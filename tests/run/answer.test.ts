@@ -390,3 +390,20 @@ test('findingItems: a summary bullet list before the top-level findings stays th
   ]);
   assert.deepEqual(findingItems('* * *\n\n1. A\n2. B'), ['* * *', '1. A', '2. B']);
 });
+
+test("#58: a review's prose before its first ## section is not a finding to tick or carry", () => {
+  const md = [
+    '# Review findings',
+    '',
+    'Round 2 fixes both round-1 findings. I did not take every point from the reviewer: the rename and the extra log line are not worth a round.',
+    '',
+    '## A heading inside a numbered finding splits it',
+    '',
+    'why',
+    '',
+    '## Typo',
+    '',
+    'here',
+  ].join('\n');
+  assert.deepEqual(findingItems(md), ['## A heading inside a numbered finding splits it\n\nwhy', '## Typo\n\nhere']);
+});

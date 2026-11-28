@@ -351,3 +351,24 @@ test("a verify round's policy check makes only breaches the fix caused findings"
   assert.ok(out.includes('Follow every policy below. A breach the fix caused is a finding, its own "## " section naming the policy; write any other breach to notes.md.\n\n'));
   assert.ok(!out.includes('each breach is a finding'));
 });
+
+test('#58: a verify round does not tell the agent to use the stage review skills unqualified', () => {
+  const v = { edgeId: 'review', round: 4, maxRounds: 3 };
+  const native = buildTask(input({ ctx: ctx({ verify: v }), skills: { native: ['code-review'] } }));
+  assert.ok(!native.includes('Use these skills: code-review.'), native);
+  const files = buildTask(input({ ctx: ctx({ verify: v }), skills: { files: ['/skills/review/SKILL.md'] } }));
+  assert.ok(!files.includes('Read and follow these skill files before you start:'), files);
+});
+
+test("#58: the task header shows the step's attempt next to the loop round", () => {
+  const state = { executed: { review: 4 } } as unknown as RunContext['state'];
+  const out = buildTask(input({ ctx: ctx({ state, round: 3, maxRounds: 3 }) }));
+  const header = out.split('\n')[0]!;
+  assert.match(header, /^# Percolator task: review \(review, .*\battempt 5\b/, header);
+  assert.match(header, /round 3\/3\)$/, header);
+});
+
+test('#58: the task tells the agent to save supplementary files in the step artifacts dir', () => {
+  const out = buildTask(input());
+  assert.ok(out.includes(`${runDir}\\steps\\review\\2\\artifacts`), out);
+});
