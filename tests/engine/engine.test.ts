@@ -1105,3 +1105,62 @@ test('a graph without when keeps its fingerprint', () => {
   // recorded on main before guards existed: in-flight runs must resume against it
   assert.equal(graphFingerprint(graph()), 'e14d09ee21e5947c65d8c93a5ef904643922b027629e71c868b77663890ddc5d');
 });
+
+// ---- the exit tail ----
+
+/** A pipeline ending in post (a review while reviewers < 2) then `last`; check writes the outputs the guards read. */
+function tailGraph(last: Pipeline['bindings'] = { reply: { when: { output: 'comment' }, builtin: 'github.comment' } }) {
+  const p: Pipeline = {
+    stages: ['intake', 'check', 'post', ...Object.keys(last ?? {})],
+    inputs: { pr: { required: true } },
+    bindings: { check: { agent: 'claude' }, post: { when: { output: 'reviewers', lt: 2 }, builtin: 'github.pr_review' }, ...last },
+  };
+  return buildGraph(mergePipelines([{ source: 'test', fragment: { pipelines: { x: p } } }]).x!);
+}
+const checkWrote = (outputs: Record<string, string>) => new FakeRuntime({ check: [pass(outputs)] });
+
+test('the first exit whose guard holds runs and the rest are skipped', async () => {
+  const rt = checkWrote({ reviewers: 'c/reviewers.md', comment: 'c/comment.md' });
+  const files = { 'c/reviewers.md': '1', 'c/comment.md': 'hi' };
+  const s = await runGraph(tailGraph(), newState(init), { runtime: rt, save: saver().save, readOutput: reader(files), now: () => 'T' });
+  assert.equal(s.status, 'completed');
+  assert.deepEqual(rt.calls, ['intake', 'check', 'post']);
+  assert.deepEqual(s.history.at(-1), { stepId: 'reply', attempt: 1, startedAt: 'T', endedAt: 'T', status: 'skipped', outputs: {}, skipReason: 'exit post ran' });
+});
+
+test('an unguarded last exit runs when the earlier ones are skipped', async () => {
+  const rt = checkWrote({ reviewers: 'c/reviewers.md' });
+  const g = tailGraph({ done: { builtin: 'percolator.report' } });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save, readOutput: reader({ 'c/reviewers.md': '3' }) });
+  assert.equal(s.status, 'completed');
+  assert.deepEqual(rt.calls, ['intake', 'check', 'done']);
+  assert.equal(s.history.find((h) => h.stepId === 'post')!.status, 'skipped');
+});
+
+test('a run where no exit ran fails', async () => {
+  const { save, saved } = saver();
+  const rt = checkWrote({ reviewers: 'c/reviewers.md' });
+  const s = await runGraph(tailGraph(), newState(init), { runtime: rt, save, readOutput: reader({ 'c/reviewers.md': '3' }) });
+  assert.equal(s.status, 'failed');
+  assert.equal(
+    s.failedReason,
+    'no exit ran: post (output reviewers < 2), reply (output comment) were all false; fix the guards or add an unguarded exit last',
+  );
+  assert.ok(!saved.some((x) => x.status === 'completed'), 'the run is never saved completed');
+  assert.equal(saved.at(-1)!.status, 'failed');
+});
+
+test('a run paused on its second exit resumes there and never runs the first', async () => {
+  const files: Record<string, string> = { 'c/reviewers.md': '3', 'c/comment.md': 'hi' };
+  const rt = new FakeRuntime({ check: [pass({ reviewers: 'c/reviewers.md', comment: 'c/comment.md' })], reply: [esc('gh is down')] });
+  const s1 = await runGraph(tailGraph(), newState(init), { runtime: rt, save: saver().save, readOutput: reader(files) });
+  assert.equal(s1.status, 'paused');
+  assert.equal(s1.currentStep, 'reply');
+  // the first exit's guard would hold now; resume does not decide it again
+  files['c/reviewers.md'] = '1';
+  s1.status = 'running';
+  const rt2 = new FakeRuntime();
+  const s2 = await runGraph(tailGraph(), s1, { runtime: rt2, save: saver().save, readOutput: reader(files) });
+  assert.deepEqual(rt2.calls, ['reply']);
+  assert.equal(s2.status, 'completed');
+});

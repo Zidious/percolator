@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { BackEdge, Graph, Step } from '../graph/build.ts';
-import { evaluateGuard, guardOf } from './guard.ts';
+import { describeGuard, evaluateGuard, guardOf } from './guard.ts';
 import type { GuardFacts } from './guard.ts';
 import type { LoopRound, NodeOutcome, RunContext, Runtime, VerifyRound } from './runtime.ts';
 import type { FindingSource, RunState, StepRecord } from './state.ts';
@@ -73,6 +73,13 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
       continue;
     }
 
+    // the exit tail is first match: once an exit ran, the ones after it are skipped
+    const ran = exitThatRan();
+    if (ran !== undefined && graph.exitSteps.indexOf(step.id) > graph.exitSteps.indexOf(ran)) {
+      await skip(i, `exit ${ran} ran`);
+      continue;
+    }
+
     const guard = guardOf(step.def);
     if (guard !== undefined) {
       const result = await evaluateGuard(guard, guardFacts(), step.id);
@@ -84,14 +91,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
         continue;
       }
       if (!result.holds) {
-        // recorded, so a resume moves past it instead of deciding again; a skipped step's contract is waived
-        const at = now();
-        const attempt = (state.executed[step.id] ?? 0) + 1;
-        state.executed[step.id] = attempt;
-        state.history.push({ stepId: step.id, attempt, startedAt: at, endedAt: at, status: 'skipped', outputs: {}, skipReason: result.reason });
-        state.cursor = i + 1;
-        settle(i);
-        await persist();
+        await skip(i, result.reason);
         continue;
       }
     }
@@ -170,10 +170,41 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
   }
   // an answer that moves past a loop at the end of the graph leaves nothing to run
   if (state.status === 'running' && state.cursor >= steps.length) {
-    state.status = 'completed';
+    finish();
     await persist();
   }
   return state;
+
+  /** Records step `i` skipped and moves past it: a resume never decides it again; a skipped step's contract is waived. */
+  async function skip(i: number, reason: string): Promise<void> {
+    const step = steps[i]!;
+    const at = now();
+    const attempt = (state.executed[step.id] ?? 0) + 1;
+    state.executed[step.id] = attempt;
+    state.history.push({ stepId: step.id, attempt, startedAt: at, endedAt: at, status: 'skipped', outputs: {}, skipReason: reason });
+    state.cursor = i + 1;
+    settle(i);
+    await persist();
+  }
+
+  /** The exit of the tail that passed, if one did. */
+  function exitThatRan(): string | undefined {
+    return graph.exitSteps.find((id) => state.history.some((h) => h.stepId === id && h.status === 'pass'));
+  }
+
+  /** The end of the graph: completed, or failed when the exit tail has more than one exit and none of them ran. */
+  function finish(): void {
+    if (graph.exitSteps.length > 1 && exitThatRan() === undefined) {
+      state.status = 'failed';
+      const tried = graph.exitSteps.map((id) => {
+        const guard = guardOf(steps.find((s) => s.id === id)!.def);
+        return guard === undefined ? id : `${id} (${describeGuard(guard)})`;
+      });
+      state.failedReason = `no exit ran: ${tried.join(', ')} were all false; fix the guards or add an unguarded exit last`;
+      return;
+    }
+    state.status = 'completed';
+  }
 
   /** What a `when` guard reads: the latest output of a key across the steps that ran, and the run's inputs. */
   function guardFacts(): GuardFacts {
@@ -222,7 +253,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
         }
       }
     }
-    if (state.status === 'running' && state.cursor >= steps.length) state.status = 'completed';
+    if (state.status === 'running' && state.cursor >= steps.length) finish();
   }
 
   /** A jump back to or before a pending jump's trigger step voids the pending round. */
