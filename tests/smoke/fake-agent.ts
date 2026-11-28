@@ -9,7 +9,7 @@
 //   findings        status fail with three "## " findings every round (a review that never passes)
 //   findings-list   like findings, written as a numbered list (as real reviews often are), not ## sections
 //   findings-once   fail with findings in round 1, pass after
-//   findings-none   status fail without writing findings
+//   findings-none   status fail with an empty findings.md (a review at its cap with nothing to tick)
 //   fail            status fail with no findings file (a test node's back-edge)
 //   comment         write comment.md (for exit: comment), status pass
 //   escalate        status escalate with a reason (no questions)
@@ -106,6 +106,7 @@ switch (behaviour) {
     break;
   case 'findings-none':
     writeRequired();
+    write('findings', '');
     done({ status: 'fail' });
     break;
   case 'fail':
