@@ -957,3 +957,151 @@ test('a verify round ends when an enclosing loop jumps back', async () => {
   assert.equal(s.status, 'completed');
   assert.deepEqual(rt.verifyOf('review'), [undefined, undefined, undefined, { edgeId: 'review', round: 4, maxRounds: 3 }, undefined]);
 });
+
+// ---- when guards ----
+
+/** reads run-dir-relative outputs from `files`; a path not in it is gone */
+const reader = (files: Record<string, string>) => async (rel: string) => {
+  const text = files[rel];
+  if (text === undefined) throw new Error(`ENOENT: ${rel}`);
+  return text;
+};
+
+test('a hook whose guard is false is recorded skipped and not run', async () => {
+  const g = graph({ audit: { command: ['x'], after: 'plan', when: { output: 'never' } } });
+  const rt = new FakeRuntime();
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save, now: () => 'T' });
+  assert.equal(s.status, 'completed');
+  assert.ok(!rt.calls.includes('audit'));
+  assert.deepEqual(s.history.find((h) => h.stepId === 'audit'), {
+    stepId: 'audit',
+    attempt: 1,
+    status: 'skipped',
+    outputs: {},
+    skipReason: 'output never was not written',
+    startedAt: 'T',
+    endedAt: 'T',
+  });
+});
+
+test('a guard reads the latest output of a step that ran', async () => {
+  const g = graph({ audit: { command: ['x'], after: 'plan', when: { output: 'outcome', is: 'reproduced' } } });
+  const rt = new FakeRuntime({ 'plan.1': [pass({ plan: 'p/plan.md', outcome: 'p/outcome.md' })] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save, readOutput: reader({ 'p/outcome.md': 'reproduced\n' }) });
+  assert.equal(s.status, 'completed');
+  assert.ok(rt.calls.includes('audit'));
+  const other = new FakeRuntime({ 'plan.1': [pass({ plan: 'p/plan.md', outcome: 'p/outcome.md' })] });
+  const s2 = await runGraph(g, newState(init), { runtime: other, save: saver().save, readOutput: reader({ 'p/outcome.md': 'flaky' }) });
+  assert.ok(!other.calls.includes('audit'));
+  assert.equal(s2.history.find((h) => h.stepId === 'audit')!.skipReason, 'outcome is "flaky", needs "reproduced"');
+  // an output whose file is gone reads as ''
+  const gone = new FakeRuntime({ 'plan.1': [pass({ plan: 'p/plan.md', outcome: 'p/outcome.md' })] });
+  const s3 = await runGraph(g, newState(init), { runtime: gone, save: saver().save, readOutput: reader({}) });
+  assert.equal(s3.history.find((h) => h.stepId === 'audit')!.skipReason, 'outcome is "", needs "reproduced"');
+});
+
+test('a guard reads the latest step to write the key, and the owner answers override it', async () => {
+  const g = graph({ audit: { command: ['x'], after: 'plan', when: { output: 'verdict', is: 'go' } } });
+  const files = { 'a/v.md': 'go', 'b/v.md': 'stop', 'ans/v.md': 'go' };
+  // plan.1 wrote it after plan.0: the later one decides
+  const later = new FakeRuntime({ 'plan.0': [pass({ verdict: 'a/v.md' })], 'plan.1': [pass({ plan: 'p', verdict: 'b/v.md' })] });
+  await runGraph(g, newState(init), { runtime: later, save: saver().save, readOutput: reader(files) });
+  assert.ok(!later.calls.includes('audit'));
+  // the owner's answer to plan.1 (as a findings answer stays until the step runs again) overrides what it wrote
+  const st = newState(init);
+  st.history.push({ stepId: 'plan.1', attempt: 1, startedAt: 'T', endedAt: 'T', status: 'pass', outputs: { plan: 'p', verdict: 'b/v.md' } });
+  st.answered = { 'plan.1': { verdict: 'ans/v.md' } };
+  st.cursor = g.steps.findIndex((x) => x.id === 'audit');
+  const rt = new FakeRuntime();
+  await runGraph(g, st, { runtime: rt, save: saver().save, readOutput: reader(files) });
+  assert.equal(rt.calls[0], 'audit');
+});
+
+test('a guard on inputs reads deps.inputs', async () => {
+  const g = graph({ audit: { command: ['x'], after: 'plan', when: { input: 'mode', is: 'deep' } } });
+  const deep = new FakeRuntime();
+  await runGraph(g, newState(init), { runtime: deep, save: saver().save, inputs: { mode: 'deep' } });
+  assert.ok(deep.calls.includes('audit'));
+  const quick = new FakeRuntime();
+  const s = await runGraph(g, newState(init), { runtime: quick, save: saver().save, inputs: { mode: 'quick' } });
+  assert.ok(!quick.calls.includes('audit'));
+  assert.equal(s.history.find((h) => h.stepId === 'audit')!.skipReason, 'mode is "quick", needs "deep"');
+});
+
+test("a skipped record does not hide the step's earlier outputs", async () => {
+  const g = graph({ audit: { agent: 'claude', after: 'implement', when: { output: 'flag' } } });
+  const rt = new FakeRuntime({
+    implement: [pass({ summary: 'x', flag: 'i/flag.md' }), pass({ summary: 'x' })],
+    audit: [pass({ note: 'a/note.md' })],
+    review: [fail('f1'), pass({ findings: '' })],
+  });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save, readOutput: reader({ 'i/flag.md': 'yes' }) });
+  assert.equal(s.status, 'completed');
+  assert.deepEqual(s.history.filter((h) => h.stepId === 'audit').map((h) => h.status), ['pass', 'skipped']);
+  const secondReview = rt.calls.lastIndexOf('review');
+  assert.deepEqual(rt.previous[secondReview]!['audit'], { note: 'a/note.md' });
+});
+
+test('a guard that errors pauses the run on that step', async () => {
+  const g = graph({ audit: { command: ['x'], after: 'plan', when: { output: 'count', lt: 3 } } });
+  const files: Record<string, string> = { 'p/count.md': 'two' };
+  const rt = new FakeRuntime({ 'plan.1': [pass({ plan: 'p/plan.md', count: 'p/count.md' })] });
+  const s1 = await runGraph(g, newState(init), { runtime: rt, save: saver().save, readOutput: reader(files) });
+  assert.equal(s1.status, 'paused');
+  assert.equal(s1.pausedReason, 'audit: when reads output "count" as a number, but it is "two"; fix the step that writes it and resume');
+  assert.equal(s1.cursor, g.steps.findIndex((x) => x.id === 'audit'));
+  assert.equal(s1.currentStep, 'audit');
+  assert.ok(!rt.calls.includes('audit'));
+  assert.ok(!s1.history.some((h) => h.stepId === 'audit'));
+  files['p/count.md'] = '1';
+  s1.status = 'running';
+  const rt2 = new FakeRuntime();
+  const s2 = await runGraph(g, s1, { runtime: rt2, save: saver().save, readOutput: reader(files) });
+  assert.equal(rt2.calls[0], 'audit');
+  assert.equal(s2.status, 'completed');
+});
+
+test("a skipped stage's contract is waived", async () => {
+  const p: Pipeline = {
+    stages: ['intake', 'implement', 'deliver'],
+    outputs: { implement: ['summary'] },
+    exit: 'pr',
+    bindings: { implement: { agent: 'claude', when: { output: 'never' } } },
+  };
+  const g = buildGraph(mergePipelines([{ source: 'test', fragment: { pipelines: { quick: p } } }]).quick!);
+  const rt = new FakeRuntime({ implement: [pass(), pass()] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.equal(s.status, 'completed');
+  assert.ok(!rt.calls.includes('implement'));
+  assert.ok(!s.history.some((h) => h.status === 'contract_error'));
+});
+
+test("a skip at a loop's jump point still decides a pending jump", async () => {
+  const g = graph({}, { review: [{ agent: 'claude' }, { agent: 'codex', when: { output: 'never' } }] });
+  const rt = new FakeRuntime({ 'review.0': [fail('f1'), pass()] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.deepEqual(rt.calls.slice(rt.calls.indexOf('implement')), ['implement', 'review.0', 'implement', 'review.0', 'deliver']);
+  assert.equal(s.rounds['review.1'], 1);
+  assert.equal(s.pendingJump, undefined);
+  assert.equal(s.status, 'completed');
+});
+
+test('resume never re-decides a skipped step', async () => {
+  const g = graph({ audit: { command: ['x'], after: 'plan', when: { output: 'plan', is: 'go' } } });
+  const files: Record<string, string> = { 'p/plan.md': 'no' };
+  const rt = new FakeRuntime({ 'plan.1': [pass({ plan: 'p/plan.md' })] });
+  const { save, saved } = saver();
+  await runGraph(g, newState(init), { runtime: rt, save, readOutput: reader(files) });
+  const afterSkip = structuredClone(saved.find((x) => x.history.at(-1)?.stepId === 'audit')!);
+  assert.equal(afterSkip.history.at(-1)!.status, 'skipped');
+  files['p/plan.md'] = 'go';
+  const rt2 = new FakeRuntime();
+  const s = await runGraph(g, afterSkip, { runtime: rt2, save: saver().save, readOutput: reader(files) });
+  assert.ok(!rt2.calls.includes('audit'));
+  assert.equal(s.status, 'completed');
+});
+
+test('a graph without when keeps its fingerprint', () => {
+  // recorded on main before guards existed: in-flight runs must resume against it
+  assert.equal(graphFingerprint(graph()), 'e14d09ee21e5947c65d8c93a5ef904643922b027629e71c868b77663890ddc5d');
+});

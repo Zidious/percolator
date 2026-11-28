@@ -8,8 +8,11 @@ export type StepRecord = {
   attempt: number;
   startedAt: string;
   endedAt: string;
-  status: 'pass' | 'fail' | 'escalate' | 'contract_error';
+  /** skipped: its `when` guard did not hold; it did not run and wrote nothing */
+  status: 'pass' | 'fail' | 'escalate' | 'contract_error' | 'skipped';
   outputs: Record<string, string>;
+  /** why the guard did not hold; set only on skipped */
+  skipReason?: string;
   /** the round, when the step ran in a round granted at a findings loop's cap (`RunContext.verify`) */
   verifyRound?: number;
 };

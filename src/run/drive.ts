@@ -116,7 +116,13 @@ async function driveHeld(
       return outcome;
     },
   };
-  const end = await runGraph(v.graph, state, { runtime: logged, save, now: () => now().toISOString() });
+  const end = await runGraph(v.graph, state, {
+    runtime: logged,
+    save,
+    now: () => now().toISOString(),
+    inputs: meta.inputs,
+    readOutput: (rel) => fs.readFile(path.join(dir, rel), 'utf8'),
+  });
 
   if (end.status === 'paused') {
     // the findings file is split once, here, so perc status and perc answer number the same items

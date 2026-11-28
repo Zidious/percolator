@@ -1,12 +1,18 @@
 import { createHash } from 'node:crypto';
 import type { BackEdge, Graph, Step } from '../graph/build.ts';
+import { evaluateGuard, guardOf } from './guard.ts';
+import type { GuardFacts } from './guard.ts';
 import type { LoopRound, NodeOutcome, RunContext, Runtime, VerifyRound } from './runtime.ts';
-import type { FindingSource, RunState } from './state.ts';
+import type { FindingSource, RunState, StepRecord } from './state.ts';
 
 export type RunDeps = {
   runtime: Runtime;
   save: (s: RunState) => Promise<void>;
   now?: () => string;
+  /** reads a run-dir-relative output file; rejects when it is gone. Without it, every output reads as '' */
+  readOutput?: (rel: string) => Promise<string>;
+  /** the run's inputs, for `when` guards on inputs */
+  inputs?: Record<string, string>;
 };
 
 /**
@@ -65,6 +71,29 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
       // saved because the skipped hook can be the jump point, which changes cursor and rounds
       await persist();
       continue;
+    }
+
+    const guard = guardOf(step.def);
+    if (guard !== undefined) {
+      const result = await evaluateGuard(guard, guardFacts(), step.id);
+      if ('error' in result) {
+        // cursor stays on the step: resume evaluates the guard again
+        state.status = 'paused';
+        state.pausedReason = result.error;
+        await persist();
+        continue;
+      }
+      if (!result.holds) {
+        // recorded, so a resume moves past it instead of deciding again; a skipped step's contract is waived
+        const at = now();
+        const attempt = (state.executed[step.id] ?? 0) + 1;
+        state.executed[step.id] = attempt;
+        state.history.push({ stepId: step.id, attempt, startedAt: at, endedAt: at, status: 'skipped', outputs: {}, skipReason: result.reason });
+        state.cursor = i + 1;
+        settle(i);
+        await persist();
+        continue;
+      }
     }
 
     const verify = verifyRoundOf(graph, state, step);
@@ -145,6 +174,19 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
     await persist();
   }
   return state;
+
+  /** What a `when` guard reads: the latest output of a key across the steps that ran, and the run's inputs. */
+  function guardFacts(): GuardFacts {
+    return {
+      output: async (key) => {
+        const rel = latestOutputPath(state, key);
+        if (rel === undefined) return undefined;
+        if (deps.readOutput === undefined) return '';
+        return deps.readOutput(rel).catch(() => '');
+      },
+      input: (name) => deps.inputs?.[name],
+    };
+  }
 
   /**
    * Round and cap of the smallest back-edge span containing step `i`; 1 of 1 outside any loop.
@@ -278,11 +320,26 @@ function missingOutputs(step: Step, outcome: NodeOutcome, graph: Graph): string[
   return (graph.contracts[step.stage] ?? []).filter((k) => typeof outcome.outputs[k] !== 'string');
 }
 
-/** Copies of each step's latest valid (non-contract_error) outputs: a runtime cannot alter history. */
+/** A record whose outputs count: a contract error's are not valid, and a skipped step wrote nothing. */
+const recordsOutputs = (h: StepRecord) => h.status !== 'contract_error' && h.status !== 'skipped';
+
+/** Copies of each step's latest valid (non-contract_error, non-skipped) outputs: a runtime cannot alter history. */
 function latestOutputs(state: RunState): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
-  for (const h of state.history) if (h.status !== 'contract_error') out[h.stepId] = h.outputs;
+  for (const h of state.history) if (recordsOutputs(h)) out[h.stepId] = h.outputs;
   // the owner's answers override the outputs of the step they answer
   for (const [stepId, answers] of Object.entries(state.answered ?? {})) out[stepId] = { ...out[stepId], ...answers };
   return structuredClone(out);
+}
+
+/** The run-dir-relative path of `key` in the latest outputs (`latestOutputs`) of the step that last recorded any. */
+function latestOutputPath(state: RunState, key: string): string | undefined {
+  const outputs = latestOutputs(state);
+  const lastAt = (stepId: string) => state.history.findLastIndex((h) => h.stepId === stepId && recordsOutputs(h));
+  const byRecency = Object.keys(outputs).sort((a, b) => lastAt(b) - lastAt(a));
+  for (const stepId of byRecency) {
+    const rel = outputs[stepId]![key];
+    if (rel !== undefined) return rel;
+  }
+  return undefined;
 }
