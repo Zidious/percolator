@@ -107,7 +107,7 @@ test('a missing or empty notes file is skipped', async () => {
     { stepId: 'review', round: 5, notes: rel('review', 5), text: ' \n\n' },
   ]);
   try {
-    assert.equal(await noticedNotes(one.ctx, one.runDir), '## Noticed in review, not fixed\n\n### Round 5\n\nTypo in docs.');
+    assert.equal(await noticedNotes(one.ctx, one.runDir), '## Noticed in review, not fixed\n\nTypo in docs.');
     assert.equal(await noticedNotes(none.ctx, none.runDir), undefined);
   } finally {
     await rm(one.runDir);
@@ -127,19 +127,19 @@ test('a non-review stage names itself, and several nodes name their step', async
   try {
     assert.equal(
       await noticedNotes(ctx, runDir),
-      '## Noticed in audit, not fixed\n\n### Round 3\n\nA.\n\n## Noticed in review, not fixed\n\n### review.0, round 4\n\nR0.\n\n### review.1, round 4\n\nR1.',
+      '## Noticed in audit, not fixed\n\nA.\n\n## Noticed in review, not fixed\n\n### review.0, round 4\n\nR0.\n\n### review.1, round 4\n\nR1.',
     );
   } finally {
     await rm(runDir);
   }
 });
 
-test('headings in a note are pushed below its round heading, not inside code fences', async () => {
+test('headings in a note are pushed below the section heading, not inside code fences', async () => {
   const { runDir, ctx } = await setup([{ stepId: 'review', round: 4, notes: rel('review', 4), text: '## Big\n\n```\n## code\n```\n# Top' }]);
   try {
     assert.equal(
       await noticedNotes(ctx, runDir),
-      '## Noticed in review, not fixed\n\n### Round 4\n\n##### Big\n\n```\n## code\n```\n#### Top',
+      '## Noticed in review, not fixed\n\n##### Big\n\n```\n## code\n```\n#### Top',
     );
   } finally {
     await rm(runDir);
@@ -152,7 +152,7 @@ test('an escalated attempt of a verify round is left out for the attempt that re
     { stepId: 'review', round: 4, status: 'pass', notes: 'steps/review/5/outputs/notes.md', text: 'Fresh.' },
   ]);
   try {
-    assert.equal(await noticedNotes(ctx, runDir), '## Noticed in review, not fixed\n\n### Round 4\n\nFresh.');
+    assert.equal(await noticedNotes(ctx, runDir), '## Noticed in review, not fixed\n\nFresh.');
   } finally {
     await rm(runDir);
   }
@@ -181,7 +181,7 @@ test('a CRLF note has its headings demoted past a fence and comes out with LF on
   try {
     assert.equal(
       await noticedNotes(ctx, runDir),
-      '## Noticed in review, not fixed\n\n### Round 4\n\n```\ncode\n```\n\n##### Security\n##### Text',
+      '## Noticed in review, not fixed\n\n```\ncode\n```\n\n##### Security\n##### Text',
     );
   } finally {
     await rm(runDir);
@@ -197,9 +197,9 @@ async function demoted(text: string): Promise<string | undefined> {
     await rm(runDir);
   }
 }
-const section = (body: string) => `## Noticed in review, not fixed\n\n### Round 4\n\n${body}`;
+const section = (body: string) => `## Noticed in review, not fixed\n\n${body}`;
 
-test('every note heading sits below its round heading', async () => {
+test('every note heading sits below the section heading', async () => {
   assert.equal(await demoted('# One\n## Two\n### Three\n#### Four\n###### Six'), section('#### One\n##### Two\n###### Three\n###### Four\n###### Six'));
 });
 

@@ -327,7 +327,7 @@ test('open_pr rerun keeps one notes section', async () => {
     await h(step, s.ctx, s.io);
     assert.equal((await h(step, s.ctx, s.io)).status, 'pass');
     assert.equal(gh.prs.length, 1);
-    assert.equal(gh.prs[0]!.body, 'Closes #7\n\nA\n\n## Noticed in review, not fixed\n\n### Round 4\n\nN4.\n');
+    assert.equal(gh.prs[0]!.body, 'Closes #7\n\nA\n\n## Noticed in review, not fixed\n\nN4.\n');
   } finally {
     await rm(s.runDir);
   }

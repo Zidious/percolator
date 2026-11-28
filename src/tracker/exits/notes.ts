@@ -4,13 +4,14 @@ import type { RunContext } from '../../engine/runtime.ts';
 
 /**
  * The notes of every verify round (history entries with `verifyRound` and a `notes` output), one
- * `## Noticed in <stage>, not fixed` section per stage in order of first appearance, one `### Round <n>` per round.
+ * `## Noticed in <stage>, not fixed` section per stage in order of first appearance, one `### Round <n>` per round
+ * (none when only one round of the stage wrote notes).
  * Only pass and fail entries count, so an escalated attempt is not repeated; a round granted again after an enclosing
  * loop jumped back keeps its place in history order, headed `(pass <n>)`. Line endings are read as LF.
  * Undefined when no verify round wrote notes; a missing or blank notes file is skipped.
  */
 export async function noticedNotes(ctx: RunContext, runDir: string): Promise<string | undefined> {
-  const byStage = new Map<string, string[]>();
+  const byStage = new Map<string, { heading: string; body: string }[]>();
   const passes = new Map<string, number>();
   for (const h of ctx.state.history) {
     if (h.verifyRound === undefined || (h.status !== 'pass' && h.status !== 'fail')) continue;
@@ -33,14 +34,16 @@ export async function noticedNotes(ctx: RunContext, runDir: string): Promise<str
     const round = h.stepId === stage ? `### Round ${h.verifyRound}` : `### ${h.stepId}, round ${h.verifyRound}`;
     const heading = pass === 1 ? round : `${round} (pass ${pass})`;
     const parts = byStage.get(stage) ?? [];
-    parts.push(`${heading}\n\n${demoteHeadings(text.trim())}`);
+    parts.push({ heading, body: demoteHeadings(text.trim()) });
     byStage.set(stage, parts);
   }
   if (byStage.size === 0) return undefined;
-  return [...byStage].map(([stage, parts]) => [`## Noticed in ${stage}, not fixed`, ...parts].join('\n\n')).join('\n\n');
+  const rounds = (parts: { heading: string; body: string }[]) =>
+    parts.length === 1 ? [parts[0]!.body] : parts.map((p) => `${p.heading}\n\n${p.body}`);
+  return [...byStage].map(([stage, parts]) => [`## Noticed in ${stage}, not fixed`, ...rounds(parts)].join('\n\n')).join('\n\n');
 }
 
-/** A heading of `level` (1-6) moved below the `### Round <n>` heading: level 4 at least, 6 at most. */
+/** A heading of `level` (1-6) moved below a `### Round <n>` heading: level 4 at least, 6 at most. */
 const below = (level: number, text: string) => `${'#'.repeat(Math.min(level + 3, 6))}${text === '' ? '' : ` ${text}`}`;
 
 /**
