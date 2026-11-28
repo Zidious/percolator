@@ -98,7 +98,7 @@ Leave `issues` out of `outputs`: an output listed there is required, so the gate
 
 ### More than one exit
 
-A pipeline other than `feature` may end in several exit stages, each bound to one exit builtin alone: its **exit tail**, the run of stages at the end of `stages` whose bindings are exits. They are tried in order, and the first whose [guard](#guards) holds runs; once one has run, the ones after it are skipped (`exit post ran`). The last may have no `when`, as the "else". If every exit was skipped, the run fails with `no exit ran: post (output reviewers < 2), reply (output comment) were all false; fix the guards or add an unguarded exit last`. (With a single exit, a guard that does not hold skips it and the run completes.)
+A pipeline other than `feature` may end in several exit stages, each bound to one exit builtin alone: its **exit tail**, the run of stages at the end of `stages` whose bindings are exits. They are tried in order, and the first whose [guard](#guards) holds runs; once one has run, the ones after it are skipped (`exit post ran`). The last may have no `when`, as the "else". If every exit was skipped, the run fails with `no exit ran: post (output reviewers < 2), reply (output comment) were all false; fix the guards or add an unguarded exit last`. (With a single exit the run fails the same way when its guard does not hold: `no exit ran: post (output reviewers < 2) was false; fix the guard or remove it`.)
 
 ```yaml
 pipelines:
@@ -111,7 +111,8 @@ pipelines:
       reviewers:
         command: [gh, pr, view, "{input_pr}", --json, reviews, --jq, "[.reviews[].author.login] | unique | length"]
         stdout: reviewers                    # what gh prints becomes outputs/reviewers.md
-      assess: { when: { output: reviewers, lt: 2 }, agent: claude, model: opus }
+      assess: { when: { output: reviewers, lt: 2 }, agent: claude, model: opus,
+               prompt: Review pull request {{input_pr}} (gh pr diff {{input_pr}}) and write your review to review.md. Do not post it. }
       post: { when: { output: reviewers, lt: 2 }, builtin: github.pr_review }
       done: { builtin: percolator.report }   # the else exit
 ```

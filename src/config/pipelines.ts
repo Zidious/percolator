@@ -224,7 +224,11 @@ export function checkPipelines(merged: Record<string, MergedPipeline>, specs: Re
       }
     };
     if (spec.next !== undefined) {
-      if (!exitKinds(spec, merged[p]!).includes('issue')) throw fail('next only applies to an issue exit; remove it or set exit: issue', at('.next'));
+      const kinds = exitKinds(spec, merged[p]!);
+      if (!kinds.includes('issue')) {
+        const fix = kinds.length > 1 ? 'remove it, or add an issue exit to the tail' : 'remove it or set exit: issue';
+        throw fail(`next only applies to an issue exit; ${fix}`, at('.next'));
+      }
       const chain = [p];
       for (let x: string | undefined = spec.next; x !== undefined && !chain.slice(1).includes(x); x = specs[x]?.next) {
         chain.push(x);

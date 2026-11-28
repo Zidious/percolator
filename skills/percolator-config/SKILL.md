@@ -106,7 +106,8 @@ pipelines:
       reviewers:
         command: [gh, pr, view, "{input_pr}", --json, reviews, --jq, "[.reviews[].author.login] | unique | length"]
         stdout: reviewers                  # script nodes only: what the command prints becomes outputs/reviewers.md
-      assess: { when: { output: reviewers, lt: 2 }, agent: claude, model: opus }
+      assess: { when: { output: reviewers, lt: 2 }, agent: claude, model: opus,
+               prompt: Review pull request {{input_pr}} (gh pr diff {{input_pr}}) and write your review to review.md. Do not post it. }
       post: { when: { output: reviewers, lt: 2 }, builtin: github.pr_review }
       done: { builtin: percolator.report }   # the else exit, no when
 ```

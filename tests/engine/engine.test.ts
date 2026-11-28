@@ -219,7 +219,7 @@ test('agreeing with none moves past the stage', async () => {
 test('agreeing with none when the loop stage ends the graph completes the run', async () => {
   const full = graph();
   const end = full.steps.findIndex((x) => x.id === 'review') + 1;
-  const g = { ...full, steps: full.steps.slice(0, end) };
+  const g = { ...full, steps: full.steps.slice(0, end), exitSteps: [] };
   const s1 = await runGraph(g, newState(init), { runtime: new FakeRuntime({ review: [fail('f1'), fail('f2'), fail('f3')] }), save: saver().save });
   assert.equal(s1.status, 'paused');
   answerFindings(s1, g, undefined);
@@ -1166,6 +1166,29 @@ test('a run where no exit ran fails', async () => {
   );
   assert.ok(!saved.some((x) => x.status === 'completed'), 'the run is never saved completed');
   assert.equal(saved.at(-1)!.status, 'failed');
+});
+
+test('a run whose only exit is skipped by its guard fails', async () => {
+  const { save, saved } = saver();
+  const rt = checkWrote({ reviewers: 'c/reviewers.md' });
+  const s = await runGraph(tailGraph({}), newState(init), { runtime: rt, save, readOutput: reader({ 'c/reviewers.md': '3' }) });
+  assert.equal(s.status, 'failed');
+  assert.equal(s.failedReason, 'no exit ran: post (output reviewers < 2) was false; fix the guard or remove it');
+  assert.ok(!saved.some((x) => x.status === 'completed'), 'the run is never saved completed');
+  assert.equal(saved.at(-1)!.currentStep, 'post');
+});
+
+test('a single unguarded exit still completes', async () => {
+  const p: Pipeline = {
+    stages: ['intake', 'check', 'done'],
+    inputs: { pr: { required: true } },
+    bindings: { check: { agent: 'claude' }, done: { builtin: 'percolator.report' } },
+  };
+  const g = buildGraph(mergePipelines([{ source: 'test', fragment: { pipelines: { x: p } } }]).x!);
+  const rt = checkWrote({});
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save, readOutput: reader({}) });
+  assert.equal(s.status, 'completed');
+  assert.deepEqual(rt.calls, ['intake', 'check', 'done']);
 });
 
 test('a run paused on its second exit resumes there and never runs the first', async () => {

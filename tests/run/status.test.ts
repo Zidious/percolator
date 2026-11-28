@@ -1040,6 +1040,26 @@ test('a failed ticketless run says how to start it again with its pipeline and i
   }
 });
 
+test('a run where no exit ran fails at its last exit', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    const reason = 'no exit ran: post (output reviewers < 2) was false; fix the guard or remove it';
+    await e.edit(m, (s) => {
+      s.status = 'failed';
+      s.currentStep = 'post';
+      s.failedReason = reason;
+      s.history.push(rec('post', 1, 'skipped'));
+    });
+    const r = (await e.status(m)) as Readable;
+    assert.equal(r.attention?.kind, 'failed');
+    assert.equal(r.attention?.message, `post failed (${reason})`);
+    assert.equal(r.currentStep, 'post');
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('status lists the issues a run opened', async () => {
   const e = await setup();
   try {

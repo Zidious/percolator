@@ -44,7 +44,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
   const persist = async (): Promise<void> => {
     const current = steps[state.cursor];
     if (current) state.currentStep = current.id;
-    else delete state.currentStep;
+    else if (state.status !== 'failed') delete state.currentStep; // a run that failed past its end keeps the step it names
     await deps.save(state);
   };
   if (state.status === 'running') {
@@ -192,15 +192,19 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
     return graph.exitSteps.find((id) => state.history.some((h) => h.stepId === id && h.status === 'pass'));
   }
 
-  /** The end of the graph: completed, or failed when the exit tail has more than one exit and none of them ran. */
+  /** The end of the graph: completed, or failed when the pipeline has an exit tail and none of its exits ran. */
   function finish(): void {
-    if (graph.exitSteps.length > 1 && exitThatRan() === undefined) {
+    if (graph.exitSteps.length > 0 && exitThatRan() === undefined) {
       state.status = 'failed';
+      state.currentStep = graph.exitSteps.at(-1);
       const tried = graph.exitSteps.map((id) => {
         const guard = guardOf(steps.find((s) => s.id === id)!.def);
         return guard === undefined ? id : `${id} (${describeGuard(guard)})`;
       });
-      state.failedReason = `no exit ran: ${tried.join(', ')} were all false; fix the guards or add an unguarded exit last`;
+      state.failedReason =
+        tried.length === 1
+          ? `no exit ran: ${tried[0]} was false; fix the guard or remove it`
+          : `no exit ran: ${tried.join(', ')} were all false; fix the guards or add an unguarded exit last`;
       return;
     }
     state.status = 'completed';

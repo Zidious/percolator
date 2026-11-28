@@ -308,7 +308,7 @@ test('next needs an issue exit somewhere in the tail', () => {
   assert.doesNotThrow(() => check(profileWith(split(tail('github.open_issues')))));
   assert.throws(() => check(profileWith(split(tail('github.open_pr')))), {
     name: 'ConfigError',
-    message: 'c.yaml:12: profiles.work.pipelines.split.next: next only applies to an issue exit; remove it or set exit: issue',
+    message: 'c.yaml:12: profiles.work.pipelines.split.next: next only applies to an issue exit; remove it, or add an issue exit to the tail',
   });
 });
 
