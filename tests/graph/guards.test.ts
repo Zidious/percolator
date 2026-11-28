@@ -87,6 +87,22 @@ test('a guard on an undeclared input is refused', () => {
   assert.deepEqual(buildGraph(declared).exits, ['pr']);
 });
 
+test('a script command placeholder for an undeclared input is refused', () => {
+  const quick: Pipeline = { stages: ['intake', 'fix', 'deliver'], bindings: { fix: { agent: 'claude' } }, exit: 'pr' };
+  throwsAt(
+    () => buildGraph(pipe({ ...quick, bindings: { fix: { command: ['gh', 'pr', 'view', '--', '{input_pr}'] } } })),
+    'command uses {input_pr}, which pipeline "x" does not declare; declare it under pipelines.x.inputs',
+    'profiles.default.pipelines.x.bindings.fix.command',
+  );
+  throwsAt(
+    () => buildGraph(pipe({ ...quick, inputs: { pr: { required: true } }, nodes: { lint: { command: ['lint', '--repo={input_repo}'], after: 'fix' } } })),
+    'command uses {input_repo}, which pipeline "x" does not declare; declare it under pipelines.x.inputs',
+    'profiles.default.pipelines.x.nodes.lint.command',
+  );
+  const declared = pipe({ ...quick, inputs: { pr: { required: false } }, bindings: { fix: { command: ['gh', 'pr', 'view', '--', '{input_pr}'] } } });
+  assert.deepEqual(buildGraph(declared).exits, ['pr']);
+});
+
 test('a loop back to a guarded stage needs the same guard', () => {
   throwsAt(
     () => buildGraph(pipe(BUGFIX)),

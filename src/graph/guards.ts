@@ -15,12 +15,15 @@ function inputsOf(g: Guard): string[] {
   return 'input' in g ? [g.input] : [];
 }
 
-function refuse(step: Step, message: string): never {
-  throw new GraphError(message, locate(step.locator, 'config', `${stepKey(step)}.when`));
+/** `{input_<name>}` in a script's argv */
+export const INPUT_PLACEHOLDER = /\{input_([a-z][a-z0-9_]*)\}/g;
+
+function refuse(step: Step, message: string, key = 'when'): never {
+  throw new GraphError(message, locate(step.locator, 'config', `${stepKey(step)}.${key}`));
 }
 
 /**
- * Refuses guards that could skip what a run needs: on intake or the fan-out stage, on undeclared inputs,
+ * Refuses a script `command` that fills in an undeclared input, and guards that could skip what a run needs: on intake or the fan-out stage, on undeclared inputs,
  * on a loop target the jumping step does not share, on an exit that is not last or whose needed output
  * only guarded stages write, and on an exit a later layer than a locked exit's puts ahead of it, by binding it
  * (located at `stagesAt`, the pipeline's stages key) or by reordering `stagesHistory`'s stages (located at that layer's stages key).
@@ -29,6 +32,11 @@ export function checkGuards(g: Graph, header: PipelineHeader, name: string, stag
   const fixed: Record<string, string> = { intake: 'nothing runs before it' };
   if (header.fan_out !== undefined) fixed[header.fan_out.stage] = 'it fans out into slices';
   for (const step of g.steps) {
+    for (const [, input] of (step.def.command ?? []).flatMap((a) => [...a.matchAll(INPUT_PLACEHOLDER)])) {
+      if (header.inputs?.[input!] === undefined) {
+        refuse(step, `command uses {input_${input}}, which pipeline "${name}" does not declare; declare it under pipelines.${name}.inputs`, 'command');
+      }
+    }
     const guard = guardOf(step.def);
     if (guard === undefined) continue;
     const why = step.role === 'slot' ? fixed[step.stage] : undefined;

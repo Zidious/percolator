@@ -159,7 +159,7 @@ when: { not: { output: reviewers, lt: 2 } }
 ### Script steps: `stdout` and inputs
 
 - **`stdout: <key>`** on a script step saves what its command prints to standard output as `outputs/<key>.md` (it still shows in the step's terminal); the exit code still decides pass or fail. Percolator runs the command through `perc capture`, an internal command (like `perc drive`), without a shell. On Windows that means the program must be a real executable (`gh`, `node script.js`), not a `.cmd` or `.bat` shim such as those npm and pnpm install.
-- **`{input_<name>}`** in a script's `command` is the run's input, like `{run_dir}`, `{outputs_dir}` and `{worktree}`; a declared input the run was not given is empty, and a name the pipeline does not declare stays as written. An argument that would start with `-` only because of the input fails the step with `<step>: input "pr" starts with "-"; pass a value that does not start with -`, so an input never reaches the program as a flag. A value after `=` in the config's own flag (`--repo={input_repo}`) is not checked.
+- **`{input_<name>}`** in a script's `command` is the run's input, like `{run_dir}`, `{outputs_dir}` and `{worktree}`; a declared input the run was not given is empty, and `perc validate` refuses a name the pipeline does not declare: `command uses {input_pr}, which pipeline "pr-review" does not declare; declare it under pipelines.pr-review.inputs`. An argument that would start with `-` only because of the input fails the step with `<step>: input "pr" starts with "-"; pass a value that does not start with -`, so an input never reaches the program as a flag. A value after `=` in the config's own flag (`--repo={input_repo}`) is not checked.
 
 ## Starting a run
 

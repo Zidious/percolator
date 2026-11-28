@@ -6,6 +6,7 @@ import { ADAPTERS } from '../adapters/index.ts';
 import { effectiveKind } from '../config/schema.ts';
 import type { NodeOutcome, RunContext, Runtime } from '../engine/runtime.ts';
 import type { Step } from '../graph/build.ts';
+import { INPUT_PLACEHOLDER } from '../graph/guards.ts';
 import { mappingsFor, resolveInGround } from '../grounds/mappings.ts';
 import type { ResolvedGround } from '../grounds/resolve.ts';
 import { HcError } from '../herdr/hc.ts';
@@ -62,8 +63,6 @@ export type HerdrRuntimeOptions = {
 
 const NAME_MAX = 32;
 
-/** `{input_<name>}` in a script's argv */
-const INPUT_PLACEHOLDER = /\{input_([a-z][a-z0-9_]*)\}/g;
 
 const slug = (s: string): string =>
   s.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
