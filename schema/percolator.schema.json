@@ -208,6 +208,15 @@
                       "type": "string",
                       "pattern": "^[a-z][a-z0-9_]*$"
                     },
+                    "when": {
+                      "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
+                      "$ref": "#/$defs/__schema0"
+                    },
+                    "stdout": {
+                      "description": "Script nodes only: write the script standard output to this output key.",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
                     "escalation": {
                       "description": "Accepted but not used yet; has no effect.",
                       "type": "boolean"
@@ -348,6 +357,15 @@
                       },
                       "when_output": {
                         "description": "Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.",
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "when": {
+                        "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
+                        "$ref": "#/$defs/__schema0"
+                      },
+                      "stdout": {
+                        "description": "Script nodes only: write the script standard output to this output key.",
                         "type": "string",
                         "pattern": "^[a-z][a-z0-9_]*$"
                       },
@@ -500,6 +518,15 @@
                 },
                 "when_output": {
                   "description": "Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.",
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                "when": {
+                  "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
+                  "$ref": "#/$defs/__schema0"
+                },
+                "stdout": {
+                  "description": "Script nodes only: write the script standard output to this output key.",
                   "type": "string",
                   "pattern": "^[a-z][a-z0-9_]*$"
                 },
@@ -1125,6 +1152,15 @@
                             "type": "string",
                             "pattern": "^[a-z][a-z0-9_]*$"
                           },
+                          "when": {
+                            "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
+                            "$ref": "#/$defs/__schema0"
+                          },
+                          "stdout": {
+                            "description": "Script nodes only: write the script standard output to this output key.",
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_]*$"
+                          },
                           "escalation": {
                             "description": "Accepted but not used yet; has no effect.",
                             "type": "boolean"
@@ -1265,6 +1301,15 @@
                             },
                             "when_output": {
                               "description": "Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.",
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9_]*$"
+                            },
+                            "when": {
+                              "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
+                              "$ref": "#/$defs/__schema0"
+                            },
+                            "stdout": {
+                              "description": "Script nodes only: write the script standard output to this output key.",
                               "type": "string",
                               "pattern": "^[a-z][a-z0-9_]*$"
                             },
@@ -1417,6 +1462,15 @@
                       },
                       "when_output": {
                         "description": "Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.",
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "when": {
+                        "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
+                        "$ref": "#/$defs/__schema0"
+                      },
+                      "stdout": {
+                        "description": "Script nodes only: write the script standard output to this output key.",
                         "type": "string",
                         "pattern": "^[a-z][a-z0-9_]*$"
                       },
@@ -1736,5 +1790,54 @@
     "version",
     "profiles"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "output": {
+          "description": "Output key of an earlier step to test (an output key like reviewers).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "input": {
+          "description": "Run input (--input key=value) to test.",
+          "type": "string"
+        },
+        "is": {
+          "description": "Holds when the value equals this text.",
+          "type": "string"
+        },
+        "in": {
+          "description": "Holds when the value equals one of these texts.",
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "lt": {
+          "description": "Holds when the value, read as a number, is less than this.",
+          "type": "number"
+        },
+        "lte": {
+          "description": "Holds when the value, read as a number, is at most this.",
+          "type": "number"
+        },
+        "gt": {
+          "description": "Holds when the value, read as a number, is greater than this.",
+          "type": "number"
+        },
+        "gte": {
+          "description": "Holds when the value, read as a number, is at least this.",
+          "type": "number"
+        },
+        "not": {
+          "description": "Holds when the inner guard does not; stands alone.",
+          "$ref": "#/$defs/__schema0"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
 }

@@ -97,6 +97,43 @@ const PromptSchema = z.union([
   }),
 ]);
 
+const OutputKeySchema = z.string().regex(/^[a-z][a-z0-9_]*$/, 'expected an output key like reviewers');
+
+export type GuardCompare = { is?: string; in?: string[]; lt?: number; lte?: number; gt?: number; gte?: number };
+export type Guard = (({ output: string } | { input: string }) & GuardCompare) | { not: Guard };
+
+const GUARD_COMPARES = ['is', 'in', 'lt', 'lte', 'gt', 'gte'] as const;
+
+/** A condition on an earlier step's output or on a run input: `{ output|input: key, <one comparison> }` or `{ not: <guard> }`. */
+export const GuardSchema: z.ZodType<Guard> = z.lazy(() =>
+  z
+    .strictObject({
+      output: OutputKeySchema.optional().describe('Output key of an earlier step to test (an output key like reviewers).'),
+      input: z.string().optional().describe('Run input (--input key=value) to test.'),
+      is: z.string().optional().describe('Holds when the value equals this text.'),
+      in: z.array(z.string()).min(1).optional().describe('Holds when the value equals one of these texts.'),
+      lt: z.number().optional().describe('Holds when the value, read as a number, is less than this.'),
+      lte: z.number().optional().describe('Holds when the value, read as a number, is at most this.'),
+      gt: z.number().optional().describe('Holds when the value, read as a number, is greater than this.'),
+      gte: z.number().optional().describe('Holds when the value, read as a number, is at least this.'),
+      not: GuardSchema.optional().describe('Holds when the inner guard does not; stands alone.'),
+    })
+    .superRefine((g, ctx) => {
+      if (g.not !== undefined) {
+        if (Object.keys(g).length > 1) {
+          ctx.addIssue({ code: 'custom', message: 'a "not" guard stands alone: put the other keys inside it' });
+        }
+        return;
+      }
+      if ((g.output === undefined) === (g.input === undefined)) {
+        ctx.addIssue({ code: 'custom', message: 'a guard names exactly one of "output" or "input"' });
+      }
+      if (GUARD_COMPARES.filter((k) => g[k] !== undefined).length > 1) {
+        ctx.addIssue({ code: 'custom', message: `a guard has at most one of ${GUARD_COMPARES.join(', ')}` });
+      }
+    }),
+) as z.ZodType<Guard>;
+
 export const NodeDefSchema = z
   .strictObject({
     kind: z
@@ -157,6 +194,10 @@ export const NodeDefSchema = z
       .regex(/^[a-z][a-z0-9_]*$/, 'expected an output key like issues')
       .optional()
       .describe('Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.'),
+    when: GuardSchema.optional().describe(
+      'Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.',
+    ),
+    stdout: OutputKeySchema.optional().describe('Script nodes only: write the script standard output to this output key.'),
     escalation: z.boolean().optional().describe('Accepted but not used yet; has no effect.'),
     required: z
       .boolean()
@@ -183,6 +224,16 @@ export const NodeDefSchema = z
         code: 'custom',
         path: ['when_output'],
         message: `"when_output" only applies to gate nodes (this node is kind "${kind}")`,
+      });
+    }
+    if (n.when !== undefined && n.when_output !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['when_output'], message: 'set when or when_output, not both' });
+    }
+    if (n.stdout !== undefined && kind !== 'script') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['stdout'],
+        message: `"stdout" only applies to script nodes (this node is kind "${kind}")`,
       });
     }
     if (kind === 'agent') {
