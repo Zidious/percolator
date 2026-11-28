@@ -10,6 +10,7 @@
       "ticket": "required",
       "inputs": [],
       "exit": "pr",
+      "exits": ["pr"],
       "description": "Groom, plan, implement and review a ticket, then open a PR",
       "steps": [
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
@@ -29,6 +30,7 @@
       "ticket": "required",
       "inputs": [],
       "exit": "pr",
+      "exits": ["pr"],
       "description": "Reproduce a bug, fix it and open a PR",
       "steps": [
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
@@ -46,6 +48,7 @@
       "ticket": "none",
       "inputs": [{ "name": "alert_url", "required": true, "description": "Datadog alert URL" }],
       "exit": "none",
+      "exits": ["none"],
       "description": "Diagnose a Datadog alert and write a report",
       "steps": [
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
@@ -65,6 +68,7 @@
         { "name": "depth", "required": false }
       ],
       "exit": "none",
+      "exits": ["none"],
       "steps": [
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
         { "id": "research", "stage": "research", "role": "core", "kind": "agent" },

@@ -28,6 +28,8 @@ export type AttentionJson = {
 export type StepJson = RunGraphStep & {
   status: 'pending' | 'running' | 'waiting' | StepRecord['status'];
   attempts: number;
+  /** skipped only: why the step's guard did not hold */
+  skipReason?: string;
   startedAt?: string;
   endedAt?: string;
   outputs: Record<string, string>;

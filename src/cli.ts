@@ -370,7 +370,7 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
       for (const n of attentionNext(a, run)) deps.out(`  next: ${n}`);
     }
     deps.out('history:');
-    for (const h of state.history.slice(-10)) deps.out(`  ${h.stepId} a${h.attempt} ${h.status}`);
+    for (const h of state.history.slice(-10)) deps.out(h.status === 'skipped' ? `  ${h.stepId}  skipped${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}` : `  ${h.stepId} a${h.attempt} ${h.status}`);
     return 0;
   }
   if (values.json) {

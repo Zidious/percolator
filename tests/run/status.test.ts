@@ -1976,3 +1976,35 @@ test('a completed run with no history has no currentStep', async () => {
     await e.cleanup();
   }
 });
+
+test('status --json marks a skipped step and says why', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    const graphFile = path.join(e.dir(m), 'graph.json');
+    const graph = JSON.parse(await fs.readFile(graphFile, 'utf8'));
+    graph.steps.find((s: { id: string }) => s.id === 'review').when = 'output reviewers < 2';
+    await fs.writeFile(graphFile, JSON.stringify(graph));
+    await e.edit(m, (s) => {
+      s.currentStep = 'deliver';
+      s.history.push({ ...rec('review', 1, 'skipped'), skipReason: 'reviewers is 2, needs < 2' });
+    });
+    const run = (await e.status(m)) as Readable;
+    assert.deepEqual(run.steps.find((s) => s.id === 'review'), {
+      id: 'review',
+      stage: 'review',
+      role: 'core',
+      kind: 'script',
+      when: 'output reviewers < 2',
+      status: 'skipped',
+      skipReason: 'reviewers is 2, needs < 2',
+      attempts: 1,
+      startedAt: T1,
+      endedAt: T2,
+      outputs: {},
+    });
+    assert.equal(run.steps.find((s) => s.id === 'plan')!.skipReason, undefined);
+  } finally {
+    await e.cleanup();
+  }
+});

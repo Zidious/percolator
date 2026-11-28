@@ -514,6 +514,7 @@ async function readRun(l: RunListing & { meta: RunMeta }, deps: DriverDeps, list
       ...s,
       status,
       attempts: h?.attempt ?? 0,
+      ...(status === 'skipped' && h?.skipReason !== undefined ? { skipReason: h.skipReason } : {}),
       ...(h !== undefined ? { startedAt: h.startedAt, endedAt: h.endedAt } : {}),
       outputs: absOutputs(dir, h?.outputs ?? {}),
     };

@@ -84,6 +84,7 @@ test('perc pipelines --json lists the repo\'s pipelines', async () => {
       { name: 'depth', required: false },
     ],
     exit: 'pr',
+    exits: ['pr'],
     description: 'Research a question',
     steps: [
       { id: 'intake', stage: 'intake', role: 'core', kind: 'builtin' },
@@ -196,4 +197,27 @@ test('the panel reads the JSON, and it has the fixture\'s keys', async () => {
 test('usage lists perc pipelines', async () => {
   const r = await run(['--help']);
   assert.ok(r.out.includes('  pipelines [--repo <dir>] [--config <file>] [--profile <name>] [--json]\n'), r.out);
+});
+
+test('perc pipelines lists every exit', async () => {
+  const cfg = await config('exits', [
+    '      pr-review:',
+    '        ticket: none',
+    '        stages: [intake, review, post, done]',
+    '        inputs:',
+    '          pr: { required: true }',
+    '        bindings:',
+    '          review: { agent: claude }',
+    '          post: { when: { output: reviewers, lt: 2 }, builtin: github.pr_review }',
+    '          done: { builtin: percolator.report }',
+  ]);
+  const args = ['pipelines', '--repo', tmp, '--config', cfg, '--profile', 'default'];
+  const text = await run(args);
+  assert.equal(text.code, 0, text.err);
+  assert.match(text.out, /^pr-review {2}ticket none {2}exit pr_review\|none {2}inputs pr$/m);
+  const json = await run([...args, '--json']);
+  const p = JSON.parse(json.out).pipelines.find((x: { name: string }) => x.name === 'pr-review');
+  assert.equal(p.exit, 'pr_review');
+  assert.deepEqual(p.exits, ['pr_review', 'none']);
+  assert.equal(p.steps.find((s: { id: string }) => s.id === 'post').when, 'output reviewers < 2');
 });
