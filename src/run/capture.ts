@@ -2,6 +2,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { writeFileAtomic } from '../util/fs.ts';
 import { UsageError } from '../util/errors.ts';
 
+const CHECK = 'check it is installed and on PATH (on Windows, a real .exe, not a .cmd shim)';
 const NEEDS = 'capture needs: capture <out-file> -- <program> [args...]';
 
 /** The arguments of `perc capture <out-file> -- <program> [args...]`. */
@@ -30,7 +31,7 @@ export async function capture(
       chunks.push(c);
       stdout.write(c);
     });
-    child.on('error', (err) => reject(new Error(`capture: cannot run "${program}": ${err.message}`)));
+    child.on('error', (err) => reject(new Error(`capture: cannot run "${program}": ${err.message}; ${CHECK}`)));
     child.on('close', (c: number | null) => resolve(c ?? 1));
   });
   await writeFileAtomic(outFile, Buffer.concat(chunks).toString('utf8'));

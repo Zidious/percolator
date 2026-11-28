@@ -103,3 +103,15 @@ test('end-to-end: perc capture runs node without a shell and saves its stdout', 
   assert.equal(stdout, '2\r\n');
   assert.equal(await fs.readFile(out, 'utf8'), '2\r\n');
 });
+
+test('a program that cannot start says what to check', async () => {
+  const dir = await tmp();
+  const spawn = (() => {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough() });
+    setImmediate(() => child.emit('error', new Error('spawn nope ENOENT')));
+    return child;
+  }) as unknown as typeof spawnFn;
+  await assert.rejects(capture(path.join(dir, 'o.md'), ['nope'], { spawn, stdout: sink().stream }), {
+    message: 'capture: cannot run "nope": spawn nope ENOENT; check it is installed and on PATH (on Windows, a real .exe, not a .cmd shim)',
+  });
+});
