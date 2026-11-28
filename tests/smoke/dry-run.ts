@@ -19,7 +19,8 @@
 //   dry-fail      a script hook with no on_fail fails → FAILED (lint failed (exit code 1)); also before: all and after hooks
 //   dry-slow      implement takes FAKE_AGENT_SLOW_S (90) → the running agent card; kill its driver → STALLED
 //   dry-inputs    ticket: optional, a required and an optional input, rendered into the prompt
-//   dry-issue     exit issue behind an approve-issue gate with when_output: no drafts → gate passes, nothing opened
+//   dry-issue     exit issue behind an approve-issue gate with when_output: no drafts → gate skipped, nothing opened
+//   dry-guard     a script saves its stdout ({input_n}) as count; n=2: assess SKIPPED, exit quiet runs, done skipped; n=1: assess runs, quiet skipped, done runs
 //   dry-fanout    plan writes two slices → fan-out of implement, one slice at a time, each slice its own run
 //   dry-cron      a schedule trigger every minute: perc watch --config … starts it
 //   dry-ticket    on a ticket: a gate (posts its comment on the issue) → review fails once → exit comment
@@ -37,7 +38,7 @@ await fs.mkdir(out, { recursive: true });
 const fake = fileURLToPath(new URL('./fake-agent.ts', import.meta.url));
 const argv = (behaviour: string) => `[${JSON.stringify(process.execPath)}, ${JSON.stringify(fake)}, ${JSON.stringify(behaviour)}]`;
 const agent = (behaviour: string, extra = '') => `{ agent: command, command: ${argv(behaviour)}${extra === '' ? '' : `, ${extra}`} }`;
-const script = (code: string) => `[${JSON.stringify(process.execPath)}, -e, ${JSON.stringify(code)}]`;
+const script = (code: string, ...args: string[]) => `[${JSON.stringify(process.execPath)}, -e, ${[code, ...args].map((a) => JSON.stringify(a)).join(', ')}]`;
 const ticketless = (description: string, stages: string, exit = 'none') =>
   `description: ${JSON.stringify(description)}\n        ticket: none\n        stages: [${stages}]\n        exit: ${exit}`;
 
@@ -142,6 +143,19 @@ profiles:
             before: open
             when_output: issues
             on_fail: { back_to: diagnose, max_rounds: 3 }
+      dry-guard:
+        description: "a guard skips assess, and the first exit whose guard holds runs"
+        ticket: none
+        inputs:
+          n: { required: true, description: the count the script prints }
+        stages: [intake, count, assess, quiet, done]
+        bindings:
+          count:
+            command: ${script('console.log(process.argv[1])', '{input_n}')}
+            stdout: count
+          assess: ${agent('pass', 'when: { output: count, lt: 2 }')}
+          quiet: { when: { output: count, gte: 2 }, builtin: percolator.report }
+          done: { builtin: percolator.report }
       dry-fanout:
         ${ticketless('plan splits into two slices, built one at a time', 'intake, plan, implement, review, deliver')}
         fan_out:
@@ -191,6 +205,8 @@ console.log(`${perc} validate --config ${file}`);
 for (const p of ['dry-feature', 'dry-loop', 'dry-once', 'dry-list', 'dry-slots', 'dry-nofind', 'dry-escalate', 'dry-timeout', 'dry-contract', 'dry-crash', 'dry-fail', 'dry-slow', 'dry-issue', 'dry-fanout']) {
   console.log(`${perc} run --pipeline ${p} --config ${file}`);
 }
+console.log(`${perc} run --pipeline dry-guard --input n=2 --config ${file}     # assess skipped, exit quiet`);
+console.log(`${perc} run --pipeline dry-guard --input n=1 --config ${file}     # assess runs, exit done`);
 console.log(`${perc} run --pipeline dry-inputs --input area=parser --input "note=keep it small" --config ${file}`);
 console.log(`${perc} run ${ticket} --pipeline dry-ticket --config ${file}`);
 console.log(`${perc} run ${ticket} --pipeline dry-triage --config ${file}`);

@@ -10,6 +10,7 @@
       "ticket": "required",
       "inputs": [],
       "exit": "pr",
+      "exits": ["pr"],
       "description": "Groom, plan, implement and review a ticket, then open a PR",
       "steps": [
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
@@ -18,7 +19,7 @@
         { "id": "plan", "stage": "plan", "role": "core", "kind": "agent" },
         { "id": "implement", "stage": "implement", "role": "core", "kind": "agent" },
         { "id": "review", "stage": "review", "role": "core", "kind": "agent" },
-        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin" }
+        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin", "exit": true }
       ],
       "loops": [{ "id": "review", "from": "review", "to": "implement", "max": 3, "atCap": "continue" }]
     },
@@ -29,13 +30,14 @@
       "ticket": "required",
       "inputs": [],
       "exit": "pr",
+      "exits": ["pr"],
       "description": "Reproduce a bug, fix it and open a PR",
       "steps": [
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
         { "id": "reproduce", "stage": "reproduce", "role": "core", "kind": "agent" },
         { "id": "fix", "stage": "fix", "role": "core", "kind": "agent" },
         { "id": "review", "stage": "review", "role": "core", "kind": "agent" },
-        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin" }
+        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin", "exit": true }
       ],
       "loops": [{ "id": "review", "from": "review", "to": "fix", "max": 3, "atCap": "continue" }]
     },
@@ -46,12 +48,13 @@
       "ticket": "none",
       "inputs": [{ "name": "alert_url", "required": true, "description": "Datadog alert URL" }],
       "exit": "none",
+      "exits": ["none"],
       "description": "Diagnose a Datadog alert and write a report",
       "steps": [
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
         { "id": "gather", "stage": "gather", "role": "core", "kind": "agent" },
         { "id": "diagnose", "stage": "diagnose", "role": "core", "kind": "agent" },
-        { "id": "report", "stage": "report", "role": "core", "kind": "builtin" }
+        { "id": "report", "stage": "report", "role": "core", "kind": "builtin", "exit": true }
       ],
       "loops": []
     },
@@ -65,11 +68,28 @@
         { "name": "depth", "required": false }
       ],
       "exit": "none",
+      "exits": ["none"],
       "steps": [
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
         { "id": "research", "stage": "research", "role": "core", "kind": "agent" },
         { "id": "write-up", "stage": "write-up", "role": "core", "kind": "agent" },
-        { "id": "report", "stage": "report", "role": "core", "kind": "builtin" }
+        { "id": "report", "stage": "report", "role": "core", "kind": "builtin", "exit": true }
+      ],
+      "loops": []
+    },
+    {
+      "name": "pr-review",
+      "default": false,
+      "router": false,
+      "ticket": "none",
+      "inputs": [{ "name": "pr", "required": true, "description": "The pull request to review" }],
+      "exit": "pr_review",
+      "exits": ["pr_review", "none"],
+      "steps": [
+        { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
+        { "id": "review", "stage": "review", "role": "core", "kind": "agent" },
+        { "id": "post", "stage": "post", "role": "core", "kind": "builtin", "when": "output reviewers < 2", "exit": true },
+        { "id": "done", "stage": "done", "role": "core", "kind": "builtin", "exit": true }
       ],
       "loops": []
     }

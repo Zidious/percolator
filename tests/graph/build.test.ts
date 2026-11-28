@@ -783,7 +783,7 @@ test('choose.command passes through to the choose step', () => {
 
 test('max_rounds_ceiling clamps the pick-pipeline cap', () => {
   const merged = triage();
-  merged.rules.push({ value: { max_rounds_ceiling: 2 }, source: 'r', locked: false });
+  merged.rules.push({ value: { max_rounds_ceiling: 2 }, source: 'r', layer: 0, locked: false });
   assert.equal(buildGraph(merged).backEdges['pick-pipeline']!.maxRounds, 2);
 });
 
@@ -967,7 +967,7 @@ test('explicit on_fail on a gate is kept', () => {
 
 test('implicit gate cap is clamped by max_rounds_ceiling', () => {
   const merged = full({ nodes: { 'approve-plan': { kind: 'gate', after: 'plan' } } }, { review: { agent: 'claude', max_rounds: 2 } });
-  merged.rules.push({ value: { max_rounds_ceiling: 2 }, source: 'r', locked: false });
+  merged.rules.push({ value: { max_rounds_ceiling: 2 }, source: 'r', layer: 0, locked: false });
   assert.equal(buildGraph(merged).backEdges['approve-plan']!.maxRounds, 2);
 });
 
@@ -1116,4 +1116,168 @@ test('implicit gate edge across a fan-out is refused', () => {
     'c.yaml:14: profiles.default.pipelines.epic.nodes.approve-x: approve-x goes back to plan on reject (a gate without on_fail returns to the stage it follows), which runs before the fan-out at implement; attach it after implement or later, or give it on_fail with back_to implement or later';
   throwsAt(() => buildGraph(epic({ nodes }, lines), undefined, CHILD), message, 'profiles.default.pipelines.epic.nodes.approve-x');
   throwsAt(() => buildGraph(epic({ nodes }, lines)), message, 'profiles.default.pipelines.epic.nodes.approve-x');
+});
+
+// ---- the exit tail ----
+
+/** Pipeline "x", merged from one profile layer at c.yaml (prefix profiles.default). */
+function px(p: Pipeline, lines: Record<string, number> = {}) {
+  return mergePipelines([
+    { source: 'profile:default', fragment: { pipelines: { x: p } }, locator: { file: 'c.yaml', lines, prefix: 'profiles.default' } },
+  ]).x!;
+}
+const REVIEW_TAIL: Pipeline = {
+  stages: ['intake', 'review', 'post', 'done'],
+  inputs: { pr: { required: true } },
+  bindings: {
+    review: { agent: 'claude' },
+    post: { when: { output: 'reviewers', lt: 2 }, builtin: 'github.pr_review' },
+    done: { builtin: 'percolator.report' },
+  },
+};
+
+test('trailing stages bound to exit builtins form the exit tail', () => {
+  const g = buildGraph(px(REVIEW_TAIL));
+  assert.deepEqual(g.exits, ['pr_review', 'none']);
+  assert.deepEqual(g.exitSteps, ['post', 'done']);
+  assert.deepEqual(g.contracts.post, ['review_url']);
+  assert.deepEqual(g.contracts.done, []);
+  assert.equal(g.exit, 'pr_review');
+});
+
+test('a one-exit pipeline, feature and a router keep their exit', () => {
+  const one = buildGraph(hotfix());
+  assert.deepEqual([one.exits, one.exitSteps], [['pr'], ['deliver']]);
+  const feature = buildGraph(full());
+  assert.deepEqual([feature.exit, feature.exits, feature.exitSteps], ['pr', ['pr'], ['deliver']]);
+  const router = buildGraph(triage(), undefined, { descriptions: {} });
+  assert.deepEqual([router.exit, router.exits, router.exitSteps], ['route', [], []]);
+});
+
+test('exit: is refused with more than one exit stage', () => {
+  throwsAt(
+    () => buildGraph(px({ ...REVIEW_TAIL, exit: 'pr_review' }, { 'profiles.default.pipelines.x.exit': 7 })),
+    'c.yaml:7: profiles.default.pipelines.x.exit: pipeline "x" has 2 exit stages (post, done); remove exit: each exit stage\'s binding names its builtin',
+    'profiles.default.pipelines.x.exit',
+  );
+});
+
+test("each exit's needs are checked", () => {
+  throwsAt(
+    () =>
+      buildGraph(
+        px({
+          stages: ['intake', 'a', 'reply', 'done'],
+          ticket: 'none',
+          bindings: { a: { agent: 'claude' }, reply: { when: { output: 'comment' }, builtin: 'github.comment' }, done: { builtin: 'percolator.report' } },
+        }),
+      ),
+    "c.yaml: profiles.default.pipelines.x: exit comment posts on the run's issue, but pipeline \"x\" has ticket: none; set ticket: required or pick another exit",
+    'profiles.default.pipelines.x',
+  );
+  throwsAt(
+    () => buildGraph(px({ ...REVIEW_TAIL, inputs: {} })),
+    'c.yaml: profiles.default.pipelines.x: exit pr_review needs input "pr" (the pull request to review); declare it under pipelines.x.inputs',
+    'profiles.default.pipelines.x',
+  );
+});
+
+test('an agent between exits ends the tail', () => {
+  throwsAt(
+    () =>
+      buildGraph(
+        px(
+          {
+            stages: ['intake', 'a', 'deliver', 'fix', 'done'],
+            bindings: { a: { agent: 'claude' }, deliver: { builtin: 'github.open_pr' }, fix: { agent: 'claude' }, done: { builtin: 'percolator.report' } },
+          },
+          { 'profiles.default.pipelines.x.bindings.deliver': 9 },
+        ),
+      ),
+    'c.yaml:9: profiles.default.pipelines.x.bindings.deliver: stage "deliver" is bound to an exit builtin, but "fix" after it is not; exits go last',
+    'profiles.default.pipelines.x.bindings.deliver',
+  );
+});
+
+test('fan-out slices get the whole exit tail; the parent runs none of it', () => {
+  const tail = epic({
+    exit: undefined,
+    stages: ['intake', 'plan', 'implement', 'post', 'done'],
+    bindings: { ...EPIC.bindings, post: { when: { output: 'ship' }, builtin: 'github.open_pr' }, done: { builtin: 'percolator.report' } },
+  });
+  const child = buildGraph(tail, undefined, CHILD);
+  assert.deepEqual([child.exits, child.exitSteps], [['pr', 'none'], ['post', 'done']]);
+  const parent = buildGraph(tail);
+  assert.deepEqual([parent.exits, parent.exitSteps], [['pr', 'none'], []]);
+});
+
+test('an exit builtin among other nodes of a stage is refused', () => {
+  const message = (s: string) => `c.yaml: profiles.default.pipelines.x.bindings.${s}: stage "${s}" binds an exit builtin among other nodes; bind the exit alone`;
+  throwsAt(
+    () =>
+      buildGraph(
+        px({
+          stages: ['intake', 'a', 'deliver', 'done'],
+          bindings: { a: { agent: 'claude' }, deliver: [{ command: ['x'] }, { builtin: 'github.open_pr' }], done: { builtin: 'percolator.report' } },
+        }),
+      ),
+    message('deliver'),
+    'profiles.default.pipelines.x.bindings.deliver',
+  );
+  throwsAt(
+    () => buildGraph(px({ stages: ['intake', 'a', 'done'], bindings: { a: { agent: 'claude' }, done: [{ command: ['x'] }, { builtin: 'percolator.report' }] } })),
+    message('done'),
+    'profiles.default.pipelines.x.bindings.done',
+  );
+});
+
+test('fan_out.stage cannot be any exit stage', () => {
+  throwsAt(
+    () =>
+      buildGraph(
+        epic({
+          exit: undefined,
+          stages: ['intake', 'plan', 'implement', 'post', 'done'],
+          fan_out: { stage: 'post', slices: { from: 'plan', output: 'slices' } },
+          bindings: { ...EPIC.bindings, post: { when: { output: 'ship' }, builtin: 'github.open_pr' }, done: { builtin: 'percolator.report' } },
+        }),
+      ),
+    'c.yaml: profiles.default.pipelines.epic.fan_out.stage: fan_out.stage cannot be intake or the exit stage',
+    'profiles.default.pipelines.epic.fan_out.stage',
+  );
+});
+
+test('a gate without on_fail that would re-run an exit is refused', () => {
+  const tail = (nodes: Pipeline['nodes']) => px({ ...REVIEW_TAIL, nodes });
+  throwsAt(
+    () => buildGraph(tail({ ok: { kind: 'gate', after: 'post' } })),
+    'c.yaml: profiles.default.pipelines.x.nodes.ok.after: gate "ok" runs after post, an exit stage, so a reject would deliver again; attach it before post, or give it on_fail: { back_to: <stage>, max_rounds: <n> }',
+    'profiles.default.pipelines.x.nodes.ok.after',
+  );
+  throwsAt(
+    () => buildGraph(tail({ ok: { kind: 'gate', before: 'done' } })),
+    'c.yaml: profiles.default.pipelines.x.nodes.ok.before: gate "ok" runs before done, an exit stage after post, so a reject would deliver again; attach it before post, or give it on_fail: { back_to: <stage>, max_rounds: <n> }',
+    'profiles.default.pipelines.x.nodes.ok.before',
+  );
+  assert.deepEqual(buildGraph(tail({ ok: { kind: 'gate', before: 'post' } })).exitSteps, ['post', 'done']);
+});
+
+test('"exits go last" names the first stage after the exit that is not one', () => {
+  throwsAt(
+    () =>
+      buildGraph(
+        px({
+          stages: ['intake', 'a', 'd1', 'd2', 'fix', 'done'],
+          bindings: {
+            a: { agent: 'claude' },
+            d1: { builtin: 'github.open_pr' },
+            d2: { builtin: 'percolator.report' },
+            fix: { agent: 'claude' },
+            done: { builtin: 'percolator.report' },
+          },
+        }),
+      ),
+    'c.yaml: profiles.default.pipelines.x.bindings.d1: stage "d1" is bound to an exit builtin, but "fix" after it is not; exits go last',
+    'profiles.default.pipelines.x.bindings.d1',
+  );
 });

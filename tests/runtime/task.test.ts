@@ -21,6 +21,7 @@ function step(over: Partial<Step> = {}): Step {
     def: { kind: 'agent', agent: 'claude' } as Step['def'],
     slotLast: true,
     source: 'core',
+    layer: -1,
     locked: false,
     ...over,
   };

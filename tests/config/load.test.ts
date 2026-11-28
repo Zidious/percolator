@@ -454,3 +454,103 @@ test('input names must be identifiers', async () => {
     },
   );
 });
+
+test('a node may set when on an output with is', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { output: outcome, is: reproduced }\n', async (file) => {
+    const f = await loadFragment(file);
+    assert.deepEqual(f.nodes?.a?.when, { output: 'outcome', is: 'reproduced' });
+  });
+});
+
+test('when accepts input, in, number comparisons and not', async () => {
+  await withYaml(
+    'nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { input: severity, in: [sev1, sev2] }\n  b:\n    command: [x]\n    after: plan\n    when: { output: reviewers, lt: 2 }\n  c:\n    command: [x]\n    after: plan\n    when: { not: { output: reviewers, gte: 2 } }\n',
+    async (file) => {
+      const f = await loadFragment(file);
+      assert.deepEqual(f.nodes?.a?.when, { input: 'severity', in: ['sev1', 'sev2'] });
+      assert.deepEqual(f.nodes?.b?.when, { output: 'reviewers', lt: 2 });
+      assert.deepEqual(f.nodes?.c?.when, { not: { output: 'reviewers', gte: 2 } });
+    },
+  );
+});
+
+test('when names exactly one of output or input', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { output: a, input: b }\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.a.when: a guard names exactly one of "output" or "input"`);
+  });
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { is: x }\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.a.when: a guard names exactly one of "output" or "input"`);
+  });
+});
+
+test('when has at most one comparison', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { output: a, is: x, lt: 2 }\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.a.when: a guard has at most one of is, in, lt, lte, gt, gte`);
+  });
+});
+
+test('when and when_output together are refused', async () => {
+  await withYaml('nodes:\n  g:\n    kind: gate\n    after: plan\n    when_output: issues\n    when: { output: issues }\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.g.when_output: set when or when_output, not both`);
+  });
+});
+
+test('stdout only applies to script nodes', async () => {
+  await withYaml('nodes:\n  a:\n    agent: claude\n    stdout: x\n    after: plan\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:4: nodes.a.stdout: "stdout" only applies to script nodes (this node is kind "agent")`);
+  });
+  await withYaml('nodes:\n  a:\n    command: [x]\n    stdout: Bad\n    after: plan\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:4: nodes.a.stdout: expected an output key like reviewers`);
+  });
+  await withYaml('nodes:\n  a:\n    command: [x]\n    stdout: reviewers\n    after: plan\n', async (file) => {
+    const f = await loadFragment(file);
+    assert.equal(f.nodes?.a?.stdout, 'reviewers');
+  });
+});
+
+test('in needs at least one value', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { output: a, in: [] }\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.a.when.in: Too small: expected array to have >=1 items`);
+  });
+});
+
+test('a not guard stands alone', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { not: { output: a, is: x }, output: b }\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.a.when: a "not" guard stands alone: put the other keys inside it`);
+  });
+});
+
+test('a guard inside not is checked too', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { not: { is: x } }\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.a.when.not: a guard names exactly one of "output" or "input"`);
+  });
+});
+
+test('is and in accept YAML numbers, kept as text', async () => {
+  await withYaml(
+    'nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { output: a, is: 2 }\n  b:\n    command: [x]\n    after: plan\n    when: { output: a, in: [1, sev2] }\n',
+    async (file) => {
+      const f = await loadFragment(file);
+      assert.deepEqual(f.nodes?.a?.when, { output: 'a', is: '2' });
+      assert.deepEqual(f.nodes?.b?.when, { output: 'a', in: ['1', 'sev2'] });
+    },
+  );
+});

@@ -118,7 +118,18 @@ type Step = Record<string, unknown>;
 
 /** Every graph step pending, with `over[id]` merged in. */
 function steps(over: Record<string, Step> = {}): Step[] {
-  return GRAPH.map(([id, stage, role, kind]) => ({ id, stage, role, kind, status: 'pending', attempts: 0, outputs: {}, ...over[id] }));
+  return GRAPH.map(([id, stage, role, kind]) => ({
+    id,
+    stage,
+    role,
+    kind,
+    // the feature's one exit step
+    ...(id === 'deliver' ? { exit: true } : {}),
+    status: 'pending',
+    attempts: 0,
+    outputs: {},
+    ...over[id],
+  }));
 }
 
 const done = (attempt = 1, outputs: Record<string, string> = {}): Step => ({ status: 'pass', attempts: attempt, startedAt: T1, endedAt: T2, outputs });
@@ -1035,6 +1046,26 @@ test('a failed ticketless run says how to start it again with its pipeline and i
     const again = `perc run --pipeline dd-alert --input alert_url=https://dd/x --repo ${m.repoRoot} --config ${m.configFile} --profile work`;
     assert.deepEqual(r.attention?.commands, [again]);
     assert.deepEqual(attentionNext(r.attention!, r), [again, `perc delete ${m.runId}`, `perc clean ${m.runId}`]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a run where no exit ran fails at its last exit', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    const reason = 'no exit ran: post (output reviewers < 2) was false; fix the guard or remove it';
+    await e.edit(m, (s) => {
+      s.status = 'failed';
+      s.currentStep = 'post';
+      s.failedReason = reason;
+      s.history.push(rec('post', 1, 'skipped'));
+    });
+    const r = (await e.status(m)) as Readable;
+    assert.equal(r.attention?.kind, 'failed');
+    assert.equal(r.attention?.message, `post failed (${reason})`);
+    assert.equal(r.currentStep, 'post');
   } finally {
     await e.cleanup();
   }
@@ -1972,6 +2003,38 @@ test('a completed run with no history has no currentStep', async () => {
     const m = await e.prepare();
     await e.edit(m, (s) => (s.status = 'completed'));
     assert.equal(Object.hasOwn((await e.status(m)) as Readable, 'currentStep'), false);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('status --json marks a skipped step and says why', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    const graphFile = path.join(e.dir(m), 'graph.json');
+    const graph = JSON.parse(await fs.readFile(graphFile, 'utf8'));
+    graph.steps.find((s: { id: string }) => s.id === 'review').when = 'output reviewers < 2';
+    await fs.writeFile(graphFile, JSON.stringify(graph));
+    await e.edit(m, (s) => {
+      s.currentStep = 'deliver';
+      s.history.push({ ...rec('review', 1, 'skipped'), skipReason: 'reviewers is 2, needs < 2' });
+    });
+    const run = (await e.status(m)) as Readable;
+    assert.deepEqual(run.steps.find((s) => s.id === 'review'), {
+      id: 'review',
+      stage: 'review',
+      role: 'core',
+      kind: 'script',
+      when: 'output reviewers < 2',
+      status: 'skipped',
+      skipReason: 'reviewers is 2, needs < 2',
+      attempts: 1,
+      startedAt: T1,
+      endedAt: T2,
+      outputs: {},
+    });
+    assert.equal(run.steps.find((s) => s.id === 'plan')!.skipReason, undefined);
   } finally {
     await e.cleanup();
   }

@@ -6,6 +6,7 @@ import { ADAPTERS } from '../adapters/index.ts';
 import { effectiveKind } from '../config/schema.ts';
 import type { NodeOutcome, RunContext, Runtime } from '../engine/runtime.ts';
 import type { Step } from '../graph/build.ts';
+import { INPUT_PLACEHOLDER } from '../graph/guards.ts';
 import { mappingsFor, resolveInGround } from '../grounds/mappings.ts';
 import type { ResolvedGround } from '../grounds/resolve.ts';
 import { HcError } from '../herdr/hc.ts';
@@ -39,6 +40,8 @@ export type HerdrRuntimeOptions = {
   inputs?: Record<string, string>;
   /** the inputs the pipeline declares: one the run was not given renders as '' in {{input_<name>}} */
   declaredInputs?: readonly string[];
+  /** absolute path of the perc CLI entry: a script with `stdout` runs through `perc capture`; default none */
+  entry?: string;
   keepTerminals?: boolean;
   /** node terminals survive perc exiting (hc --outlive-parent), so a paused run can adopt them; default true */
   outliveParent?: boolean;
@@ -59,6 +62,7 @@ export type HerdrRuntimeOptions = {
 };
 
 const NAME_MAX = 32;
+
 
 const slug = (s: string): string =>
   s.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
@@ -161,7 +165,9 @@ export class HerdrRuntime implements Runtime {
 
     let argv: string[];
     try {
-      argv = kind === 'agent' ? await this.#prepareAgent(step, ctx, io) : this.#scriptArgv(step, io);
+      const prepared = kind === 'agent' ? await this.#prepareAgent(step, ctx, io) : this.#scriptArgv(step, io);
+      if ('fail' in prepared) return { status: 'fail', outputs: {}, reason: prepared.fail };
+      argv = prepared;
     } catch (err) {
       return escalate((err as Error).message);
     }
@@ -233,11 +239,34 @@ export class HerdrRuntime implements Runtime {
     return { prompt: await fs.readFile(r.absPath, 'utf8') };
   }
 
-  #scriptArgv(step: Step, io: StepIo): string[] {
+  /**
+   * The script's argv with its placeholders filled; `fail` when a run input would make an element start with `-`.
+   * A script with `stdout` is wrapped in `perc capture`, which saves its standard output as that output key.
+   */
+  #scriptArgv(step: Step, io: StepIo): string[] | { fail: string } {
     const o = this.#o;
-    return step.def.command!.map((a) =>
-      a.replaceAll('{run_dir}', o.runDir).replaceAll('{outputs_dir}', io.outputsDir).replaceAll('{worktree}', o.worktree),
-    );
+    const inputs: Record<string, string> = {
+      ...Object.fromEntries((o.declaredInputs ?? []).map((k) => [k, ''])),
+      ...o.inputs,
+    };
+    const argv: string[] = [];
+    for (const a of step.def.command!) {
+      const filled = a
+        .replaceAll('{run_dir}', o.runDir)
+        .replaceAll('{outputs_dir}', io.outputsDir)
+        .replaceAll('{worktree}', o.worktree)
+        .replace(INPUT_PLACEHOLDER, (whole, name: string) => inputs[name] ?? whole);
+      if (filled.startsWith('-') && !a.startsWith('-')) {
+        // the input that put the `-` there: the first one in the element with a value (those before it are empty)
+        const culprit = [...a.matchAll(INPUT_PLACEHOLDER)].map((m) => m[1]!).find((n) => (inputs[n] ?? '') !== '');
+        return { fail: `${step.id}: input "${culprit}" starts with "-"; pass a value that does not start with -` };
+      }
+      argv.push(filled);
+    }
+    const key = step.def.stdout;
+    if (key === undefined) return argv;
+    if (o.entry === undefined) throw new Error(`${step.id}: stdout needs the perc entry; run it through perc drive`);
+    return [process.execPath, o.entry, 'capture', path.join(io.outputsDir, `${key}.md`), '--', ...argv];
   }
 
   async #runTerminal(step: Step, isAgent: boolean, argv: string[], io: StepIo, n: string): Promise<NodeOutcome> {

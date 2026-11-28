@@ -3,10 +3,11 @@ import { locate, slotKey } from '../config/locate.ts';
 import type { Locator, Where } from '../config/locate.ts';
 import { effectiveKind } from '../config/schema.ts';
 import type { NodeDef, Stage } from '../config/schema.ts';
-import { EXITS, EXIT_KINDS } from '../tracker/index.ts';
+import { EXITS, EXIT_KINDS, exitTail } from '../tracker/index.ts';
 import type { ExitKind } from '../tracker/index.ts';
 import { CORE_GROOM_GATE, DEFAULT_MAX_ROUNDS, FEATURE, PICK_GATE, ROUTE_CHOOSE, STAGE_CONTRACTS } from './core.ts';
 import type { PipelineHeader } from './core.ts';
+import { checkGuards } from './guards.ts';
 import type { Merged, MergedPipeline, Sourced } from './merge.ts';
 
 export type Step = {
@@ -19,6 +20,8 @@ export type Step = {
   slotLast: boolean;
   /** layer source of the binding or node this step came from (`core` for the groom gate) */
   source: string;
+  /** index of the layer that set the binding or node (`-1` for core; not fingerprinted) */
+  layer: number;
   /** the binding or node is a `required: true` lock */
   locked: boolean;
   /** where the binding or node was written, for errors */
@@ -52,11 +55,16 @@ export type BackEdge = {
 export type Graph = {
   /** the pipeline this graph runs */
   pipeline: string;
-  /** the pipeline's stages, in order; the last one is the exit stage */
+  /** the pipeline's stages, in order; the last ones (the exit tail) are its exit stages */
   stages: string[];
   /** stage → output keys its last slot node must write */
   contracts: Record<string, string[]>;
+  /** the first exit of the tail; `route` on a router */
   exit: ExitKind | 'route';
+  /** the exit tail's kinds in stage order; [] on a router */
+  exits: ExitKind[];
+  /** the exit tail's step ids in order: the first whose guard holds runs (not fingerprinted) */
+  exitSteps: string[];
   /** stages whose last slot loops back to the stage before them (review, and any with max_rounds) */
   loopStages: string[];
   steps: Step[];
@@ -77,11 +85,13 @@ export class GraphError extends ConfigError {
 /**
  * Output keys each stage of a pipeline must write. feature keeps the core contracts; other pipelines
  * take their `outputs`, falling back to the core contract of a stage named like a feature stage, and
- * the exit's own output on the exit stage.
+ * each exit's own output on its exit stage (`tail`, else `exit:` on the last stage).
  */
-export function contractsFor(header: PipelineHeader, name: string): Record<string, string[]> {
+export function contractsFor(header: PipelineHeader, name: string, tail?: readonly ExitStage[]): Record<string, string[]> {
   const stages = header.stages ?? [];
   const out: Record<string, string[]> = {};
+  const exitAt = (stage: string, i: number): ExitKind | undefined =>
+    tail !== undefined ? tail.find((e) => e.stage === stage)?.kind : i === stages.length - 1 ? header.exit : undefined;
   stages.forEach((stage, i) => {
     const core = (STAGE_CONTRACTS as Record<string, { requiredOutputs: readonly string[] }>)[stage]?.requiredOutputs;
     if (name === 'feature') {
@@ -91,15 +101,22 @@ export function contractsFor(header: PipelineHeader, name: string): Record<strin
     const own = header.outputs?.[stage];
     if (stage === 'intake') out[stage] = [...new Set(['ticket', ...(own ?? [])])];
     else if (i === stages.length - 1 && header.router === true) out[stage] = [...new Set(['route', ...(own ?? [])])];
-    else if (i === stages.length - 1 && header.exit !== undefined) out[stage] = [...new Set([...exitOutputs(header.exit), ...(own ?? [])])];
+    else if (exitAt(stage, i) !== undefined) out[stage] = [...new Set([...exitOutputs(exitAt(stage, i)!), ...(own ?? [])])];
     else out[stage] = [...(own ?? core ?? [])];
   });
   return out;
 }
 
+/** A stage of the exit tail and the exit it runs. */
+type ExitStage = { stage: string; kind: ExitKind };
+
 function exitOutputs(kind: ExitKind): string[] {
   const output = EXITS[kind].output;
   return output === undefined ? [] : [output];
+}
+
+function isExitNode(d: NodeDef): boolean {
+  return EXIT_KINDS.some((k) => EXITS[k].builtin === d.builtin);
 }
 
 function describeNode(d: NodeDef): string {
@@ -163,12 +180,15 @@ type BuildCtx = {
   bindings: Record<string, Sourced<NodeDef[]>>;
   /** the exit kind: exit:, or implied by the exit stage's binding (checkExit); undefined builds as pr (route on a router) */
   exit: ExitKind | undefined;
+  /** the exit tail of a named pipeline that is not a router (checkExit); [] otherwise */
+  tail: ExitStage[];
   /** the laid-out steps and where each stage's region starts (layoutSteps) */
   steps: Step[];
   regionStart: Record<Stage, number>;
 };
-type HeaderCtx = Omit<BuildCtx, 'bindings' | 'exit' | 'steps' | 'regionStart'>;
-type BoundCtx = Omit<BuildCtx, 'steps' | 'regionStart'>;
+type HeaderCtx = Omit<BuildCtx, 'bindings' | 'exit' | 'tail' | 'steps' | 'regionStart'>;
+type BoundCtx = Omit<BuildCtx, 'tail' | 'steps' | 'regionStart'>;
+type CheckedCtx = Omit<BuildCtx, 'steps' | 'regionStart'>;
 
 /** The whole pipeline's graph, and the stage it fans out at (if any). */
 function buildWhole(
@@ -178,24 +198,28 @@ function buildWhole(
 ): { graph: Graph; fanStage?: string } {
   const head = checkHeader({ merged, home, o });
   const bound = { ...head, ...resolveBindings(head) };
-  const checked = { ...bound, exit: checkExit(bound) };
+  const checked: CheckedCtx = { ...bound, ...checkExit(bound) };
   const ctx: BuildCtx = { ...checked, ...layoutSteps(checked) };
   const { loopStages, backEdges, failRoutes } = deriveEdges(ctx);
-  const { name, header, stages, fan, router, exit, steps, regionStart } = ctx;
+  const { name, isFeature, header, at, stages, fan, router, exit, tail, steps, regionStart } = ctx;
 
-  const contracts = contractsFor({ ...header, stages, ...(exit !== undefined ? { exit } : {}) }, name);
+  const contracts = contractsFor({ ...header, stages, ...(exit !== undefined ? { exit } : {}) }, name, isFeature ? undefined : tail);
   if (fan !== undefined) contracts[fan.slices.from] = [...new Set([...contracts[fan.slices.from]!, fan.slices.output])];
   const graph: Graph = {
     pipeline: name,
     stages,
     contracts,
     exit: router ? 'route' : (exit ?? 'pr'),
+    exits: router ? [] : isFeature ? [exit ?? 'pr'] : tail.map((e) => e.kind),
+    // feature's exit stage may hold more than one node: the exit is its last
+    exitSteps: router ? [] : isFeature ? [steps.findLast((s) => s.role === 'slot' && s.stage === stages.at(-1))!.id] : tail.map((e) => e.stage),
     loopStages,
     steps,
     regionStart,
     backEdges,
     failRoutes,
   };
+  checkGuards(graph, header, name, at('.stages'), 'stagesHistory' in merged ? merged.stagesHistory : []);
   return fan === undefined ? { graph } : { graph, fanStage: fan.stage };
 }
 
@@ -205,7 +229,7 @@ function checkHeader({ merged, home, o }: Pick<BuildCtx, 'merged' | 'home' | 'o'
   const name = named?.name ?? 'feature';
   const isFeature = name === 'feature';
   const { name: _f, ...featureHeader } = FEATURE;
-  const headerSourced: Sourced<PipelineHeader> = named?.header ?? { value: featureHeader as PipelineHeader, source: 'core', locked: false };
+  const headerSourced: Sourced<PipelineHeader> = named?.header ?? { value: featureHeader as PipelineHeader, source: 'core', layer: -1, locked: false };
   const header = headerSourced.value;
   const at = (key: string) => locate(headerSourced.locator, 'config', `pipelines.${name}${key}`);
 
@@ -269,10 +293,10 @@ function resolveBindings(ctx: HeaderCtx): Pick<BuildCtx, 'bindings' | 'exit'> {
   const bindings: Record<string, Sourced<NodeDef[]>> = { ...merged.bindings };
   let exit: ExitKind | undefined = header.exit;
   if (!isFeature) {
-    bindings.intake ??= { value: [{ builtin: 'github.intake' }], source: 'core', locked: false };
+    bindings.intake ??= { value: [{ builtin: 'github.intake' }], source: 'core', layer: -1, locked: false };
     const bound = bindings[exitStage];
     if (bound === undefined && exit !== undefined) {
-      bindings[exitStage] = { value: [{ builtin: EXITS[exit].builtin }], source: 'core', locked: false };
+      bindings[exitStage] = { value: [{ builtin: EXITS[exit].builtin }], source: 'core', layer: -1, locked: false };
     }
   }
 
@@ -297,10 +321,14 @@ function resolveBindings(ctx: HeaderCtx): Pick<BuildCtx, 'bindings' | 'exit'> {
   return { bindings, exit };
 }
 
-/** The exit kind, once the exit stage's binding is checked against it and what the exit needs. */
-function checkExit(ctx: BoundCtx): ExitKind | undefined {
-  const { name, isFeature, header, at, stages, exitStage, router, bindings } = ctx;
+/**
+ * The exit kind and the exit tail (the trailing stages bound to an exit builtin), once the exit stages' bindings are
+ * checked against `exit:` and what each exit needs.
+ */
+function checkExit(ctx: BoundCtx): Pick<BuildCtx, 'exit' | 'tail'> {
+  const { name, isFeature, header, at, stages, exitStage, fan, router, bindings } = ctx;
   let { exit } = ctx;
+  let tail: ExitStage[] = [];
   // the exit stage: never an agent; on a named pipeline its binding and exit: agree
   if (!router) {
     const exitBinding = bindings[exitStage]!;
@@ -312,7 +340,39 @@ function checkExit(ctx: BoundCtx): ExitKind | undefined {
         exitAt(),
       );
     }
+    // an exit runs alone in its stage (feature's exit stage keeps its own rules: its exit is its last node)
+    for (const stage of isFeature ? stages.slice(0, -1) : stages) {
+      const binding = bindings[stage];
+      if (binding === undefined || binding.value.length < 2 || !binding.value.some(isExitNode)) continue;
+      throw new GraphError(
+        `stage "${stage}" binds an exit builtin among other nodes; bind the exit alone`,
+        locate(binding.locator, 'config', `bindings.${stage}`),
+      );
+    }
     if (!isFeature) {
+      tail = exitTail(stages, (s) => bindings[s]?.value);
+      // only the tail holds exits: one before a stage that is not an exit is refused
+      const first = stages.length - tail.length;
+      stages.slice(0, Math.max(0, first - 1)).forEach((stage, i) => {
+        const binding = bindings[stage]!;
+        if (!binding.value.some(isExitNode)) return;
+        const next = stages.slice(i + 1).find((s) => !bindings[s]!.value.some(isExitNode))!;
+        throw new GraphError(
+          `stage "${stage}" is bound to an exit builtin, but "${next}" after it is not; exits go last`,
+          locate(binding.locator, 'config', `bindings.${stage}`),
+        );
+      });
+      if (fan !== undefined && tail.some((e) => e.stage === fan.stage)) {
+        throw new GraphError('fan_out.stage cannot be intake or the exit stage', at('.fan_out.stage'));
+      }
+      if (tail.length > 1 && header.exit !== undefined) {
+        throw new GraphError(
+          `pipeline "${name}" has ${tail.length} exit stages (${tail.map((e) => e.stage).join(', ')}); remove exit: each exit stage's binding names its builtin`,
+          at('.exit'),
+        );
+      }
+    }
+    if (!isFeature && tail.length <= 1) {
       const only = exitBinding.value.length === 1 ? exitBinding.value[0]! : undefined;
       if (exit === undefined) {
         exit = EXIT_KINDS.find((k) => only?.builtin === EXITS[k].builtin);
@@ -329,7 +389,10 @@ function checkExit(ctx: BoundCtx): ExitKind | undefined {
           exitAt(),
         );
       }
-      // what the exit needs from the pipeline: a ticket, an input, or (release) a tag
+      tail = [{ stage: exitStage, kind: exit }];
+    }
+    // what each exit needs from the pipeline: a ticket, an input, or (release) a tag
+    for (const { stage: own, kind: exit } of tail) {
       const needs = EXITS[exit].needs;
       if (needs?.ticket && header.ticket !== undefined && header.ticket !== 'required') {
         throw new GraphError(
@@ -350,12 +413,12 @@ function checkExit(ctx: BoundCtx): ExitKind | undefined {
           at(''),
         );
       }
-      if (needs?.tag && header.inputs?.tag === undefined && !stages.slice(0, -1).some((s) => header.outputs?.[s]?.includes('tag'))) {
+      if (needs?.tag && header.inputs?.tag === undefined && !stages.slice(0, stages.indexOf(own)).some((s) => header.outputs?.[s]?.includes('tag'))) {
         throw new GraphError(`exit ${exit} needs a tag: declare input "tag" or list "tag" under outputs of an earlier stage`, at(''));
       }
     }
   }
-  return exit;
+  return { exit: tail[0]?.kind ?? exit, tail };
 }
 
 /** The steps in run order (hooks, slots, a router's route slot) and where each stage's region starts. */
@@ -378,13 +441,13 @@ function layoutSteps(ctx: BoundCtx): Pick<BuildCtx, 'steps' | 'regionStart'> {
         );
       }
     }
-    return { name: nodeName, def, source: sourced.source, locked: sourced.locked, ...(sourced.locator ? { locator: sourced.locator } : {}) };
+    return { name: nodeName, def, source: sourced.source, layer: sourced.layer, locked: sourced.locked, ...(sourced.locator ? { locator: sourced.locator } : {}) };
   });
 
   const steps: Step[] = [];
   const regionStart = {} as Record<Stage, number>;
   const pushHook = (h: (typeof hooks)[number], stage: Step['stage']) =>
-    steps.push({ id: h.name, name: h.name, stage, role: 'hook', def: h.def, slotLast: false, source: h.source, locked: h.locked, ...(h.locator ? { locator: h.locator } : {}) });
+    steps.push({ id: h.name, name: h.name, stage, role: 'hook', def: h.def, slotLast: false, source: h.source, layer: h.layer, locked: h.locked, ...(h.locator ? { locator: h.locator } : {}) });
 
   for (const h of hooks.filter((h) => h.def.before === 'all')) pushHook(h, 'before-all');
   for (const stage of stages) {
@@ -407,6 +470,7 @@ function layoutSteps(ctx: BoundCtx): Pick<BuildCtx, 'steps' | 'regionStart'> {
         def,
         slotLast: i === slot.length - 1,
         source: binding.source,
+        layer: binding.layer,
         locked: binding.locked,
         ...(binding.locator ? { locator: binding.locator } : {}),
         key: slotKey(binding.locator, stage, i, slot.length),
@@ -419,7 +483,7 @@ function layoutSteps(ctx: BoundCtx): Pick<BuildCtx, 'steps' | 'regionStart'> {
   /** A router's route stage: label rules, the choose agent and its pick gate (when choose is set), then the handoff. */
   function routeSlot(): Step[] {
     const { choose } = header;
-    const where = { source: headerSourced.source, locked: headerSourced.locked, ...(headerSourced.locator ? { locator: headerSourced.locator } : {}) };
+    const where = { source: headerSourced.source, layer: headerSourced.layer, locked: headerSourced.locked, ...(headerSourced.locator ? { locator: headerSourced.locator } : {}) };
     // ids keep their place whether or not choose is set, so route.3 is always the handoff
     const defs: { id: string; def: NodeDef; key: string }[] = [{ id: 'route.0', def: { builtin: 'percolator.route_rules' }, key: 'router' }];
     if (choose !== undefined) {
@@ -455,7 +519,9 @@ function layoutSteps(ctx: BoundCtx): Pick<BuildCtx, 'steps' | 'regionStart'> {
 
 /** Loop stages, back-edges and fail routes. */
 function deriveEdges(ctx: BuildCtx): Pick<Graph, 'loopStages' | 'backEdges' | 'failRoutes'> {
-  const { merged, name, stages, router, steps, regionStart } = ctx;
+  const { merged, name, stages, router, tail, steps, regionStart } = ctx;
+  // a reject must not run an exit again: feature and a router end in one exit stage
+  const exitStages = tail.length > 0 ? tail.map((e) => e.stage) : [stages.at(-1)!];
   // loop stages: review always (default 3 rounds), any other stage whose last slot node sets max_rounds
   const lastSlotOf = (stage: string) => steps.findLast((s) => s.role === 'slot' && s.stage === stage)!;
   const loopStages = stages.filter((stage) => stage === 'review' || lastSlotOf(stage).def.max_rounds !== undefined);
@@ -477,7 +543,7 @@ function deriveEdges(ctx: BuildCtx): Pick<Graph, 'loopStages' | 'backEdges' | 'f
     const onFail = step.def.on_fail;
     if (!onFail) {
       if (!loopLast.has(step) && isImplicitGate(step, loopStages, steps)) {
-        const to = implicitBackTo(step, stages, steps);
+        const to = implicitBackTo(step, stages, exitStages, steps);
         backEdges[step.id] = {
           id: step.id,
           fromStepId: step.id,
@@ -584,8 +650,8 @@ function followsOwnStage(step: Step, steps: readonly Step[]): boolean {
  * (intake, a script-only stage) could not act on the feedback, so the reject goes back to the nearest
  * earlier stage that has one. Refused when there is none.
  */
-function implicitBackTo(step: Step, stages: readonly string[], steps: readonly Step[]): string {
-  const target = followedStage(step, stages, steps);
+function implicitBackTo(step: Step, stages: readonly string[], exitStages: readonly string[], steps: readonly Step[]): string {
+  const target = followedStage(step, stages, exitStages, steps);
   const back = stages.slice(0, stages.indexOf(target) + 1).findLast((stage) => hasAgent(stage, steps));
   if (back !== undefined) return back;
   const first = stages.find((stage) => hasAgent(stage, steps));
@@ -603,7 +669,7 @@ function hasAgent(stage: string, steps: readonly Step[]): boolean {
 }
 
 /** The stage a gate without on_fail follows: see implicitBackTo. */
-function followedStage(step: Step, stages: readonly string[], steps: readonly Step[]): string {
+function followedStage(step: Step, stages: readonly string[], exitStages: readonly string[], steps: readonly Step[]): string {
   const where = (key: string) => locate(step.locator, 'config', key);
   if (step.stage === 'before-all') {
     throw new GraphError(
@@ -619,10 +685,19 @@ function followedStage(step: Step, stages: readonly string[], steps: readonly St
   }
   const stage = step.stage;
   const followsOwn = followsOwnStage(step, steps);
-  if (followsOwn && stage === stages.at(-1)) {
+  if (followsOwn && exitStages.length === 1 && stage === exitStages[0]) {
     throw new GraphError(
       `gate "${step.id}" runs after ${stage}, the exit stage, so a reject would deliver again; attach it before ${stage}, or give it on_fail: { back_to: <stage>, max_rounds: <n> }`,
       where(step.role === 'hook' ? `${stepKey(step)}.after` : stepKey(step)),
+    );
+  }
+  // with more than one exit stage: after any of them, or opening one after the first, an exit has already run
+  const exitIndex = exitStages.indexOf(stage);
+  if (exitStages.length > 1 && (followsOwn ? exitIndex >= 0 : exitIndex > 0)) {
+    const runs = followsOwn ? `after ${stage}, an exit stage` : `before ${stage}, an exit stage after ${exitStages[0]}`;
+    throw new GraphError(
+      `gate "${step.id}" runs ${runs}, so a reject would deliver again; attach it before ${exitStages[0]}, or give it on_fail: { back_to: <stage>, max_rounds: <n> }`,
+      where(step.role === 'hook' ? `${stepKey(step)}.${followsOwn ? 'after' : 'before'}` : stepKey(step)),
     );
   }
   if (followsOwn) return stage;
@@ -638,7 +713,7 @@ function followedStage(step: Step, stages: readonly string[], steps: readonly St
 
 /** A built-in step standing in for a stage's slot. */
 function builtStep(id: string, stage: string, builtin: string): Step {
-  return { id, name: id, stage, role: 'slot', def: { builtin }, slotLast: true, source: 'core', locked: false };
+  return { id, name: id, stage, role: 'slot', def: { builtin }, slotLast: true, source: 'core', layer: -1, locked: false };
 }
 
 function refuseClash(steps: readonly Step[], id: string): void {
@@ -672,6 +747,8 @@ function sliceParent(g: Graph, fanStage: string): Graph {
     contracts: { ...Object.fromEntries(earlier.map((s) => [s, g.contracts[s]!])), [fanStage]: ['slices_done'] },
     loopStages: g.loopStages.filter((s) => earlier.includes(s)),
     steps,
+    // the parent ends at its fan-out step: each slice run runs the exit tail
+    exitSteps: [],
     regionStart: Object.fromEntries(stages.map((s) => [s, g.regionStart[s]!])),
     ...keepEdges(g, (e) => e.jumpAfterIndex < cut, new Set(steps.map((s) => s.id)), 0),
   };

@@ -119,6 +119,29 @@ profiles:
       #       prompt: Write the plan to plan.md, and split the work into independent slices in slices.md, one "## <title>" section each.
       #     implement: { agent: claude, model: opus, skills: [superpowers:executing-plans, superpowers:test-driven-development] }
       #     review: { agent: claude, model: opus, skill: deep-dive-review, max_rounds: 3 }
+
+      # A review of a pull request that steps aside once the PR has 2 or more reviewers. A script fetches the fact,
+      # guards (when) read it: the first exit whose guard holds runs, the rest are skipped.
+      # Uncomment it, then: perc validate --pipeline pr-review; run it with perc run --pipeline pr-review --input pr=#123
+      # pr-review:
+      #   description: Review a pull request unless it already has 2 reviewers
+      #   ticket: none
+      #   inputs:
+      #     pr: { required: true, description: "#123 or a PR URL" }
+      #   stages: [intake, reviewers, assess, post, done]   # post and done are both exits
+      #   outputs:
+      #     assess: [review]
+      #   bindings:
+      #     reviewers:                 # a script: its stdout becomes outputs/reviewers.md
+      #       command: [gh, pr, view, "{input_pr}", --json, reviews, --jq, "[.reviews[].author.login] | unique | length"]
+      #       stdout: reviewers
+      #     assess:
+      #       when: { output: reviewers, lt: 2 }   # skipped when the PR has 2 or more reviewers
+      #       agent: claude
+      #       model: opus
+      #       prompt: Review pull request {{input_pr}} (gh pr diff {{input_pr}}) and write your review to review.md. Do not post it.
+      #     post: { when: { output: reviewers, lt: 2 }, builtin: github.pr_review }   # posts review.md on the PR
+      #     done: { builtin: percolator.report }   # the else exit: runs only when post was skipped
 ```
 
 ## Profiles
@@ -172,14 +195,16 @@ profiles:
 | `kind` | all | `agent`, `builtin`, `script` or `gate`. Inferred from `agent`, `builtin` or `command` when left out. |
 | `agent` `model` `effort` `skill` `skills` | agent | Which agent runs the step, and with what. Rejected on any other kind. |
 | `prompt` | agent | Inline text, or `{ from: <ground>, file: … }`. |
-| `builtin` | builtin | `github.intake`, or on the exit stage the builtin of an exit, such as `github.open_pr` (see [Exits](pipelines.md#exits)). |
-| `command` | script | An argv array, never a shell string. `{run_dir}`, `{outputs_dir}` and `{worktree}` are filled in. |
+| `builtin` | builtin | `github.intake`, or on an exit stage the builtin of an exit, such as `github.open_pr` (see [Exits](pipelines.md#exits)). |
+| `command` | script | An argv array, never a shell string. `{run_dir}`, `{outputs_dir}`, `{worktree}` and `{input_<name>}` (a run input the pipeline declares, else `perc validate` refuses it; a declared one the run was not given is empty) are filled in; an argument that starts with `-` only because of an input fails the step (see [Script steps](pipelines.md#script-steps-stdout-and-inputs)). |
+| `stdout` | script | Saves what the command prints to standard output as this output key (`outputs/<key>.md`). |
 | `before` / `after` | nodes | Hook point: a stage, or `all`. At most one of the two. |
 | `on_fail` | nodes | `{ back_to: <earlier stage>, max_rounds: n }`: a bounded back-edge. `n` counts failed rounds, the first run included, so `1` escalates on the first fail. A gate without it goes back to the stage it follows (`after: X` to X, `before: X` to the stage before X; a stage with no agent, such as intake or a script-only stage, cannot act on the feedback, so it goes back to the nearest earlier stage with one, and a gate with none at or before it is refused), 3 rounds at most; a gate after a looping stage's work (`after: review`) counts as a round of that loop, so the stage that loop goes back to must have an agent, and one before it (`before: review`) goes back at once, before the stage runs. |
 | `max_rounds` | a stage's binding | Round cap for the review loop (default 3). On another stage's binding it makes that stage loop back to the one before it. |
 | `once` | hooks | Skip the hook once it has passed in this run, so a loop does not re-run it. |
 | `timeout_s` | agent, script | Escalate to you if the step is not done after n seconds; its terminal keeps running, and `perc resume` re-attaches to it. Builtins and gates ignore it. |
-| `when_output` | gate | Stop only when an earlier step wrote this output (like `issues`); otherwise the gate passes at once. Rejected on any other kind. |
+| `when` | all | Run the step only when its guard holds, else skip it: `{ output\|input: <key>, is\|in\|lt\|lte\|gt\|gte: <value> }` or `{ not: <guard> }` (see [Guards](pipelines.md#guards)). Not with `when_output`. |
+| `when_output` | gate | Short for `when: { output: <key> }`: stop only when an earlier step wrote this output (like `issues`); otherwise the gate is skipped. Rejected on any other kind. |
 | `required` | all | Locks the node: later layers may only restate it unchanged. |
 
 ## Hooks, gates and loops
@@ -245,7 +270,7 @@ Layers merge in order: core, then grounds, then your profile, then the repo. A l
   <img alt="Two layers merging: the profile replaces the ground binding for review, but cannot change the audit node the ground locked with required: true; rules from both layers apply." src="../assets/diagram-layers-light.svg" width="100%">
 </picture>
 
-Changing a locked target fails validation:
+A locked step cannot gain or change a `when` either, and a later layer cannot put an exit ahead of a locked exit (see [Guards](pipelines.md#guards)). Changing a locked target fails validation:
 
 ```text
 ~/.percolator/config.yaml:14: profiles.default.nodes.audit: locked by ~/.percolator/grounds/team@3f2a9c1e04b7/graph.yaml:5 (required: true); remove this node or restate it exactly

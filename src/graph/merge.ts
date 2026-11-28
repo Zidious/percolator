@@ -7,7 +7,8 @@ import type { Layer } from '../grounds/mappings.ts';
 import { CORE_GROOM_GATE, FEATURE } from './core.ts';
 import type { PipelineHeader } from './core.ts';
 
-export type Sourced<T> = { value: T; source: string; locked: boolean; locator?: Locator };
+/** `layer`: index of the layer that last set the value (`-1` for core). */
+export type Sourced<T> = { value: T; source: string; layer: number; locked: boolean; locator?: Locator };
 
 /** A rule set; `scope` says whether it came from the top level (applies to every pipeline) or from `pipelines.<p>.rules`. */
 export type RuleSet = Sourced<Rules> & { scope?: 'global' | 'pipeline' };
@@ -45,8 +46,14 @@ export class LockViolation extends ConfigError {
   }
 }
 
-/** One pipeline after every layer merged: what runs its stages, plus its header (stages, exit, ticket, inputs…). */
-export type MergedPipeline = Merged & { name: string; header: Sourced<PipelineHeader> };
+/** A layer's `stages` for a pipeline. */
+export type StagesSetting = { layer: number; value: string[]; locator?: Locator };
+
+/**
+ * One pipeline after every layer merged: what runs its stages, plus its header (stages, exit, ticket, inputs…),
+ * and every layer that set its stages, in merge order (the last one's are the header's).
+ */
+export type MergedPipeline = Merged & { name: string; header: Sourced<PipelineHeader>; stagesHistory: StagesSetting[] };
 
 /** The pipeline keys kept as its header, in a fixed order; a test keeps them equal to the schema's. */
 export const HEADER_KEYS = ['default', 'description', 'stages', 'outputs', 'exit', 'ticket', 'inputs', 'router', 'routes', 'choose', 'fallback', 'next', 'triggers', 'fan_out'] as const;
@@ -76,17 +83,18 @@ export function mergePipelines(layers: Layer[]): Record<string, MergedPipeline> 
       bindings: {},
       nodes:
         name === 'feature'
-          ? { [CORE_GROOM_GATE.name]: { value: structuredClone(CORE_GROOM_GATE.def) as NodeDef, source: 'core', locked: true } }
+          ? { [CORE_GROOM_GATE.name]: { value: structuredClone(CORE_GROOM_GATE.def) as NodeDef, source: 'core', layer: -1, locked: true } }
           : {},
       rules: [],
-      header: { value: name === 'feature' ? (structuredClone(featureHeader) as PipelineHeader) : {}, source: 'core', locked: false },
+      stagesHistory: [],
+      header: { value: name === 'feature' ? (structuredClone(featureHeader) as PipelineHeader) : {}, source: 'core', layer: -1, locked: false },
     });
   pipeline('feature');
   const globalRules: RuleSet[] = [];
 
-  for (const { source, fragment, locator } of layers) {
-    mergeInto(pipeline('feature'), { bindings: fragment.bindings, nodes: fragment.nodes }, source, locator);
-    if (fragment.rules) globalRules.push({ value: structuredClone(fragment.rules), source, locked: false, scope: 'global', ...(locator ? { locator } : {}) });
+  for (const [layer, { source, fragment, locator }] of layers.entries()) {
+    mergeInto(pipeline('feature'), { bindings: fragment.bindings, nodes: fragment.nodes }, source, layer, locator);
+    if (fragment.rules) globalRules.push({ value: structuredClone(fragment.rules), source, layer, locked: false, scope: 'global', ...(locator ? { locator } : {}) });
     for (const [name, def] of Object.entries(fragment.pipelines ?? {})) {
       const target = pipeline(name);
       // errors about the pipeline as a whole point at the first layer that names it
@@ -112,14 +120,16 @@ export function mergePipelines(layers: Layer[]): Record<string, MergedPipeline> 
           target.header = {
             value: { ...existing.value, ...header },
             source,
+            layer,
             locked: def.required === true,
             ...(locator ? { locator } : {}),
           };
         }
+        if (header.stages !== undefined) target.stagesHistory.push({ layer, value: structuredClone(header.stages), ...(locator ? { locator } : {}) });
       }
       const inner = withPrefix(locator, name);
-      mergeInto(target, { bindings: def.bindings, nodes: def.nodes }, source, inner);
-      if (def.rules) target.rules.push({ value: structuredClone(def.rules), source, locked: false, scope: 'pipeline', ...(inner ? { locator: inner } : {}) });
+      mergeInto(target, { bindings: def.bindings, nodes: def.nodes }, source, layer, inner);
+      if (def.rules) target.rules.push({ value: structuredClone(def.rules), source, layer, locked: false, scope: 'pipeline', ...(inner ? { locator: inner } : {}) });
     }
   }
   for (const p of Object.values(out)) p.rules.unshift(...structuredClone(globalRules));
@@ -132,6 +142,7 @@ function mergeInto(
   merged: Merged,
   fragment: { bindings?: Record<string, NodeDef | NodeDef[]> | undefined; nodes?: Record<string, NodeDef> | undefined },
   source: string,
+  layer: number,
   locator: Locator | undefined,
 ): void {
   const violation = (target: string, noun: 'binding' | 'node', existing: Sourced<unknown>) =>
@@ -151,7 +162,7 @@ function mergeInto(
       if (isDeepStrictEqual(existing.value, value)) continue;
       throw violation(`bindings.${stage}`, 'binding', existing);
     }
-    merged.bindings[stage] = { value, source, locked: value.some((n) => n.required === true), ...at };
+    merged.bindings[stage] = { value, source, layer, locked: value.some((n) => n.required === true), ...at };
   }
   for (const [name, def] of Object.entries(fragment.nodes ?? {})) {
     const existing = merged.nodes[name];
@@ -159,7 +170,7 @@ function mergeInto(
       if (isDeepStrictEqual(existing.value, def)) continue;
       throw violation(`nodes.${name}`, 'node', existing);
     }
-    merged.nodes[name] = { value: structuredClone(def), source, locked: def.required === true, ...at };
+    merged.nodes[name] = { value: structuredClone(def), source, layer, locked: def.required === true, ...at };
   }
 }
 

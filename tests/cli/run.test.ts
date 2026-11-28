@@ -1078,3 +1078,23 @@ test('status <id> of a failed run says why it failed', async () => {
     await e.cleanup();
   }
 });
+
+test('status <id> lists a skipped step with its reason', async () => {
+  const e = await setup();
+  try {
+    const meta = await e.prepare();
+    const s = await loadState(e.dir(meta.runId));
+    s.currentStep = 'deliver';
+    s.history.push(
+      { stepId: 'intake', attempt: 1, startedAt: '', endedAt: '', status: 'pass', outputs: {} },
+      { stepId: 'review', attempt: 1, startedAt: '', endedAt: '', status: 'skipped', outputs: {}, skipReason: 'reviewers is 2, needs < 2' },
+    );
+    await saveState(e.dir(meta.runId), s);
+    const hc = cliHc({ exec: async () => Promise.reject(new Error('hc not found on PATH')) });
+    const r = await e.perc(['status', meta.runId], { ...e.deps, hc });
+    const lines = r.out.split('\n');
+    assert.deepEqual(lines.slice(lines.indexOf('history:') + 1, -1), ['  intake a1 pass', '  review  skipped (reviewers is 2, needs < 2)']);
+  } finally {
+    await e.cleanup();
+  }
+});

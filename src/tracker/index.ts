@@ -28,17 +28,37 @@ export type Exit = {
   output?: string;
   /**
    * what the pipeline must declare for this exit, checked at validate: a required ticket, a required input
-   * (`is` says what it is, for the error that asks for it), or a tag (an input or an earlier stage's output)
+   * (`is` says what it is, for the error that asks for it), a tag (an input or an earlier stage's output), or the
+   * output an earlier step must write for the exit to post (`comment`: comment.md)
    */
-  needs?: { ticket?: true; input?: { name: string; is: string }; tag?: true };
+  needs?: { ticket?: true; input?: { name: string; is: string }; tag?: true; output?: string };
 };
 
 export const EXITS: Readonly<Record<ExitKind, Exit>> = Object.freeze({
   pr: { builtin: 'github.open_pr', verb: 'opens the PR', output: 'pr_url' },
-  comment: { builtin: 'github.comment', verb: 'posts the comment', output: 'comment_url', needs: { ticket: true } },
+  comment: { builtin: 'github.comment', verb: 'posts the comment', output: 'comment_url', needs: { ticket: true, output: 'comment' } },
   issue: { builtin: 'github.open_issues', verb: 'opens the issues' },
   none: { builtin: 'percolator.report', verb: 'ends the run' },
   release: { builtin: 'github.release', verb: 'tags the release', output: 'release_url', needs: { tag: true } },
-  pr_review: { builtin: 'github.pr_review', verb: 'posts the review', output: 'review_url', needs: { input: { name: 'pr', is: 'the pull request to review' } } },
+  pr_review: { builtin: 'github.pr_review', verb: 'posts the review', output: 'review_url', needs: { input: { name: 'pr', is: 'the pull request to review' }, output: 'review' } },
   private_fork_pr: { builtin: 'github.private_fork_pr', verb: 'opens the PR', output: 'pr_url', needs: { input: { name: 'advisory', is: 'the GHSA id' } } },
 });
+
+/** The exit a stage binding runs: a single node whose builtin is an exit's. */
+export function exitOf(nodes: readonly { builtin?: string }[] | undefined): ExitKind | undefined {
+  return nodes?.length === 1 ? EXIT_KINDS.find((k) => EXITS[k].builtin === nodes[0]!.builtin) : undefined;
+}
+
+/** The exit tail: the trailing stages whose binding runs an exit (exitOf), in stage order. */
+export function exitTail(
+  stages: readonly string[],
+  bindingOf: (stage: string) => readonly { builtin?: string }[] | undefined,
+): { stage: string; kind: ExitKind }[] {
+  const tail: { stage: string; kind: ExitKind }[] = [];
+  for (let i = stages.length - 1; i >= 0; i--) {
+    const kind = exitOf(bindingOf(stages[i]!));
+    if (kind === undefined) break;
+    tail.unshift({ stage: stages[i]!, kind });
+  }
+  return tail;
+}

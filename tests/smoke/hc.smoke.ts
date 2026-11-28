@@ -34,6 +34,7 @@ const scriptStep: Step = {
   } as Step['def'],
   slotLast: true,
   source: 'smoke',
+  layer: 0,
   locked: false,
 };
 

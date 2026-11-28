@@ -300,6 +300,18 @@ test('next is accepted on an issue exit, written or implied by the binding', () 
   assert.doesNotThrow(() => check(profileWith(split({ bindings: { deliver: { builtin: 'github.open_issues' } } }))));
 });
 
+test('next needs an issue exit somewhere in the tail', () => {
+  const tail = (open: string) => ({
+    stages: ['intake', 'plan', 'open', 'done'],
+    bindings: { open: { when: { output: 'issues' }, builtin: open }, done: { builtin: 'percolator.report' } },
+  });
+  assert.doesNotThrow(() => check(profileWith(split(tail('github.open_issues')))));
+  assert.throws(() => check(profileWith(split(tail('github.open_pr')))), {
+    name: 'ConfigError',
+    message: 'c.yaml:12: profiles.work.pipelines.split.next: next only applies to an issue exit; remove it, or add an issue exit to the tail',
+  });
+});
+
 test('next may name a router', () => {
   assert.doesNotThrow(() => check(profileWith({ ...triage(), ...split({ exit: 'issue', next: 'triage' }) })));
 });

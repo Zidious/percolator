@@ -4,7 +4,7 @@
 import { div, svg } from 'gpui-kit';
 import { v_flex, h_flex } from 'gpui-base';
 import { terminals } from 'herdr';
-import { ago, canPick, deleteView, driverPeek, fanOutRow, hookNote, nowTone, parentLink, pipelineChip, pipelineMarks, pipelineRows, pipelineSpans, roundNote, roundView, runNextChoices, sliceRows, slotOpensAgent, stageName, textTone, ticketTitle, took, triggerLine } from './model.js';
+import { ago, canPick, deleteView, driverPeek, fanOutRow, hookNote, nowTone, parentLink, pipelineChip, pipelineMarks, pipelineRows, pipelineSpans, roundView, runNextChoices, sliceRows, slotOpensAgent, stageName, stageNote, textTone, ticketTitle, took, triggerLine } from './model.js';
 import { chip, inlineReader, link, own } from './ui.js';
 
 const GUTTER = 26; // loop spans
@@ -185,11 +185,12 @@ function stageStop(p, t, r, row, picked) {
     return opensAgent(p, r, stop, 'now-stop');
   }
   const fill = row.state === 'past' ? t.accent : row.state === 'failed' ? t.blocked : null;
+  // a skipped stop is hollow and dim: it was passed over, not run
   const dot = div()
     .size(16)
     .rounded(gate ? 4 : 8)
     .border(2)
-    .border_color(fill ?? t.border)
+    .border_color(fill ?? (row.state === 'skipped' ? t.dim : t.border))
     .bg(fill ?? t.surface);
   // the ring around a picked stop; always there, so picking does not move the row
   return div()
@@ -203,10 +204,17 @@ function stageStop(p, t, r, row, picked) {
 function stageLabel(t, r, row) {
   const st = row.step;
   const c =
-    row.state === 'active' ? nowColor(t, r) : row.state === 'failed' ? t.blocked : row.state === 'past' ? t.foreground : t.muted;
-  const now = Date.now();
-  // a loop's target past round 1 says its round and its latest attempt's time
-  const spent = roundNote(r, st.id, now) || (row.state === 'past' ? took(st, now) : '');
+    row.state === 'active'
+      ? nowColor(t, r)
+      : row.state === 'failed'
+        ? t.blocked
+        : row.state === 'past'
+          ? t.foreground
+          : row.state === 'skipped'
+            ? t.dim
+            : t.muted;
+  // its round past round 1, why it was skipped, its guard or how long it took
+  const spent = stageNote(r, row, Date.now());
   const label = stageName(st);
   return h_flex()
     .flex_1()
@@ -225,7 +233,7 @@ function stageLabel(t, r, row) {
         .when(label !== st.id, (el) => el.tooltip(st.id))
         .child(label.toUpperCase()),
     )
-    .when(Boolean(spent), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(spent)))
+    .when(Boolean(spent), (el) => el.child(div().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(spent).child(spent)))
     .when(row.folded.length > 0, (el) =>
       el.child(
         div()
@@ -246,7 +254,8 @@ function stageLabel(t, r, row) {
 }
 
 function hookNode(p, t, r, row) {
-  const c = row.state === 'active' ? nowColor(t, r) : row.state === 'failed' ? t.blocked : row.state === 'past' ? t.accent : t.border;
+  const c =
+    row.state === 'active' ? nowColor(t, r) : row.state === 'failed' ? t.blocked : row.state === 'past' ? t.accent : row.state === 'skipped' ? t.dim : t.border;
   const filled = row.state === 'past' || row.state === 'failed';
   const node = div()
     .flex_none()
@@ -260,7 +269,7 @@ function hookNode(p, t, r, row) {
 
 function hookLabel(p, t, r, row) {
   const branch = row.state === 'future' ? t.border : row.state === 'active' ? nowColor(t, r) : t.accent;
-  const name = row.state === 'active' ? nowColor(t, r) : row.state === 'failed' ? t.blocked : t.muted;
+  const name = row.state === 'active' ? nowColor(t, r) : row.state === 'failed' ? t.blocked : row.state === 'skipped' ? t.dim : t.muted;
   return h_flex()
     .flex_1()
     .min_w(0)

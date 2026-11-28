@@ -58,7 +58,7 @@ profiles:                       # checked in order: the FIRST whose match fits w
       feature:                                       # the ticket → PR pipeline; the recommended config binds it here
         default: true                                # what perc run uses without --pipeline
         bindings: { intake: …, groom: …, plan: …, implement: …, review: …, deliver: … }
-        nodes: { <name>: { …, before|after: <stage>|all } }
+        nodes: { <name>: { …, before|after: <stage>|all, when: { … } } }
       <other>: { stages: [intake, …, <exit stage>], ticket: …, inputs: …, outputs: …, exit: …, next: …, triggers: […], fan_out: { stage: …, slices: { from: …, output: … }, max_parallel: 3 }, bindings: …, nodes: …, rules: … }
       <router>: { router: true, stages: [intake, route], routes: […], choose: { … }, fallback: …, triggers: […] }
     bindings: { … }                                  # top-level bindings and nodes also belong to feature
@@ -77,12 +77,12 @@ Everything except `version` and `grounds` belongs to one profile. Edit the featu
 ```yaml
 nodes:
   tests:
-    command: [pnpm, test]          # argv array, never a shell string; {worktree}, {run_dir}, {outputs_dir} are filled in
+    command: [pnpm, test]          # argv array, never a shell string; {worktree}, {run_dir}, {outputs_dir}, {input_<name>} are filled in
     after: implement
     on_fail: { back_to: implement, max_rounds: 2 }
 ```
 
-The command runs in the run's worktree; a non-zero exit is a fail. `max_rounds` counts failed rounds, the first run included: `2` means one retry, then the run pauses and escalates to the owner. (The review loop is different: at its cap it asks the owner which findings to fix.) Each time review sends the work back to implement, the command runs again and its round count starts fresh; add `once: true` if it should not re-run at all after it has passed. A hook sits on a stage's edge: `after: implement` and `before: review` both place a node between implement and review, so pick the one that reads best (several nodes on one hook point run in YAML order).
+The command runs in the run's worktree; a non-zero exit is a fail. `stdout: <key>` saves what it prints as that output. An argument that starts with `-` only because of an `{input_<name>}` fails the step. `max_rounds` counts failed rounds, the first run included: `2` means one retry, then the run pauses and escalates to the owner. (The review loop is different: at its cap it asks the owner which findings to fix.) Each time review sends the work back to implement, the command runs again and its round count starts fresh; add `once: true` if it should not re-run at all after it has passed. A hook sits on a stage's edge: `after: implement` and `before: review` both place a node between implement and review, so pick the one that reads best (several nodes on one hook point run in YAML order).
 
 **A human sign-off after a stage**:
 
@@ -92,6 +92,27 @@ nodes:
 ```
 
 The run waits there until the user answers, the same way as `approve-groom`. A rejection sends the run back, with the feedback, to the stage the gate follows: `after: X` to X, `before: X` to the stage before X, and a gate in a stage's binding to that stage after another node of it, else to the stage before. A stage with no agent (intake, a script-only stage) cannot act on the feedback, so the reject goes back to the nearest earlier stage with one instead (a gate after a script-only `plan` goes back to `groom`). That is 3 rounds at most (clamped by `max_rounds_ceiling`), then the run escalates. A gate after a looping stage's work (`after: review`, or after a node in the binding of `review` or a stage with `max_rounds`) counts its reject as a round of that loop, so it is refused when that loop goes back to a stage with no agent (implement a script: give the gate an `on_fail` or attach it `before: review`); one before it (`before: review`) goes back at once, before the stage runs. Give the gate an `on_fail` to send it elsewhere (`{ back_to: implement, max_rounds: 2 }`; `back_to` must be the gate's stage or an earlier one). A gate without `on_fail` that has nowhere to go back to is refused by `perc validate`: `before: all`, `after: all` (give it an `on_fail`), `before: intake`, a gate with no stage that has an agent at or before it (`after: intake` when intake is `github.intake`), and a gate after the exit stage (`after: deliver`, `after: route` in a router), since a reject would deliver again: attach it before the exit stage or give it an `on_fail`. Nodes on the same hook point run in the order they appear in the YAML.
+
+**Run a step only when a condition holds** (`when`, on any binding entry, hook, gate or exit; one guard per step):
+
+```yaml
+pipelines:
+  pr-review:
+    ticket: none
+    inputs: { pr: { required: true } }
+    stages: [intake, reviewers, assess, post, done]   # post and done are both exits: the first whose when holds runs
+    outputs: { assess: [review] }
+    bindings:
+      reviewers:
+        command: [gh, pr, view, "{input_pr}", --json, reviews, --jq, "[.reviews[].author.login] | unique | length"]
+        stdout: reviewers                  # script nodes only: what the command prints becomes outputs/reviewers.md
+      assess: { when: { output: reviewers, lt: 2 }, agent: claude, model: opus,
+               prompt: Review pull request {{input_pr}} (gh pr diff {{input_pr}}) and write your review to review.md. Do not post it. }
+      post: { when: { output: reviewers, lt: 2 }, builtin: github.pr_review }
+      done: { builtin: percolator.report }   # the else exit, no when
+```
+
+A guard is `{ output: <key> }` or `{ input: <name> }` with at most one of `is`, `in`, `lt`, `lte`, `gt`, `gte` (none: the output was written, or the input given), or `{ not: <guard> }`. It reads only the run's own data (outputs of steps that ran, the run's inputs); to decide on a fact from outside (GitHub, CI), add a script step that writes it as an output first, as `reviewers` does. Quote `is`/`in` values when the exact text matters (`is: 1.50` compares as `1.5`). A step whose guard does not hold is skipped; hooks on a skipped stage still run unless they have their own `when`. `when_output: <key>` on a gate is short for `when: { output: <key> }`; set one or the other. On Windows, a script with `stdout` runs without a shell, so its program must be a real executable (`gh`, `node script.js`), not a `.cmd`/`.bat` shim. `perc validate` refuses `when` on `intake` or the fan-out stage, a guard on an undeclared input, a loop back to a guarded stage from a step without the same guard, an exit without `when` that is not the last, an unguarded exit whose needed output (`review`, `comment`) only guarded stages write, `exit:` on a pipeline with more than one exit stage, and (locks) a `when` added to a locked step or an exit put ahead of a locked exit.
 
 **Make a stage follow a file** (policy, coding standards): the file must come from a ground. For a local file, add its directory as a ground:
 
@@ -159,7 +180,7 @@ Start one with `perc run [<ticket>] --pipeline <name> [--input key=value]…`. W
 
 ## Exits
 
-The last stage of every pipeline is its exit: a builtin Percolator runs itself, never an agent. Set `exit:` and leave the stage unbound (Percolator binds the builtin), or bind the stage to the builtin; if you do both, they must agree. Each exit reads an output an earlier stage writes, so put that key under `outputs:` of the stage before it, and tell that stage's agent to write it.
+The last stage of every pipeline is its exit: a builtin Percolator runs itself, never an agent. A pipeline other than `feature` may end in several exit stages, each bound to its builtin (no `exit:`): the first whose `when` holds runs, the rest are skipped, and the last may have no `when` (see "Run a step only when a condition holds"). Set `exit:` and leave the stage unbound (Percolator binds the builtin), or bind the stage to the builtin; if you do both, they must agree. Each exit reads an output an earlier stage writes, so put that key under `outputs:` of the stage before it, and tell that stage's agent to write it.
 
 | `exit` | Builtin | Reads | Needs | Writes |
 |---|---|---|---|---|
@@ -188,7 +209,7 @@ pipelines:
       approve-issue:
         kind: gate
         before: open
-        when_output: issues                # no issues output: the gate passes at once and nothing is opened
+        when_output: issues                # no issues output: the gate is skipped and nothing is opened
         on_fail: { back_to: diagnose, max_rounds: 3 }   # a rejection redrafts
 ```
 

@@ -604,6 +604,62 @@ test('a ticketless run drives to its PR', async () => {
   }
 });
 
+test('drive passes inputs and an output reader to the engine', async () => {
+  const e = await setup(
+    DD_ALERT.replace('          alert_url: { required: true }', '          alert_url: { required: true }\n          mode: { required: false }').replace(
+      "          triage: { command: [triage-script, '{outputs_dir}'] }",
+      [
+        "          triage: { command: [triage-script, '{outputs_dir}'] }",
+        '        nodes:',
+        '          deep: { command: [deep-script], after: triage, when: { input: mode, is: deep } }',
+        "          confirm: { command: [confirm-script], after: triage, when: { output: triage, is: 'triage output' } }",
+      ].join('\n'),
+    ),
+  );
+  e.onWait.fn = (t) => {
+    if (!['deep', 'confirm'].includes(t.labels['percolator.step']!)) return false;
+    t.state = 'finished';
+    t.exitCode = 0;
+    return true;
+  };
+  try {
+    const meta = await prepareRun(
+      { pipeline: 'dd-alert', inputs: { alert_url: 'https://dd/x', mode: 'quick' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+      e.deps,
+    );
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed', JSON.stringify(state.history));
+    assert.deepEqual(
+      state.history.map((h) => [h.stepId, h.status]),
+      [['intake', 'pass'], ['triage', 'pass'], ['deep', 'skipped'], ['confirm', 'pass'], ['deliver', 'pass']],
+    );
+    assert.equal(state.history[2]!.skipReason, 'mode is "quick", needs "deep"');
+    assert.equal(runs(e, 'deep').length, 0);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("a script step with stdout runs through the driver's perc entry", async () => {
+  const e = await setup(
+    DD_ALERT.replace("          triage: { command: [triage-script, '{outputs_dir}'] }", "          triage: { command: [triage-script, '{input_alert_url}', '{outputs_dir}'], stdout: verdict }"),
+  );
+  try {
+    const meta = await prepareRun(
+      { pipeline: 'dd-alert', inputs: { alert_url: 'https://dd/x' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+      e.deps,
+    );
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed', JSON.stringify(state.history));
+    const outputsDir = path.join(e.runDir(meta), 'steps', 'triage', '1', 'outputs');
+    assert.deepEqual((runs(e, 'triage')[0]![1] as { argv: string[] }).argv, [
+      process.execPath, e.deps.entry, 'capture', path.join(outputsDir, 'verdict.md'), '--', 'triage-script', 'https://dd/x', outputsDir,
+    ]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("an agent prompt naming a declared optional input the run was not given renders it empty", async () => {
   const e = await setup(
     DD_ALERT.replace('          alert_url: { required: true }', '          alert_url: { required: true }\n          note: { required: false }').replace(

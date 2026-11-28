@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { describeGuard, guardOf } from '../engine/guard.ts';
 import { effectiveKind } from '../config/schema.ts';
 import type { Stage } from '../config/schema.ts';
 import type { Graph } from '../graph/build.ts';
@@ -13,6 +14,10 @@ export type RunGraphStep = {
   kind: 'agent' | 'builtin' | 'script' | 'gate';
   /** a router's pick-pipeline gate only: the pipelines `perc approve --pipeline` may name */
   choices?: string[];
+  /** the step's guard in words (`output reviewers < 2`); absent when it always runs */
+  when?: string;
+  /** one of the pipeline's exits (in order, the first that runs wins); a fan-out parent has none */
+  exit?: true;
 };
 export type RunGraphLoop = { id: string; from: string; to: string; max: number; atCap: 'continue' | 'escalate' };
 export type RunGraph = { version: 1; steps: RunGraphStep[]; loops: RunGraphLoop[] };
@@ -26,6 +31,8 @@ const RunGraphSchema = z.strictObject({
       role: z.enum(['core', 'node']),
       kind: z.enum(['agent', 'builtin', 'script', 'gate']),
       choices: z.array(z.string()).optional(),
+      when: z.string().optional(),
+      exit: z.literal(true).optional(),
     }),
   ),
   loops: z.array(
@@ -42,13 +49,18 @@ const RunGraphSchema = z.strictObject({
 export function toRunGraph(g: Graph): RunGraph {
   return {
     version: 1,
-    steps: g.steps.map((s) => ({
+    steps: g.steps.map((s) => {
+      const guard = guardOf(s.def);
+      return {
       id: s.id,
       stage: s.stage,
       role: s.role === 'slot' ? 'core' : 'node',
       kind: effectiveKind(s.def),
       ...(s.choices !== undefined ? { choices: s.choices } : {}),
-    })),
+      ...(guard !== undefined ? { when: describeGuard(guard) } : {}),
+      ...(g.exitSteps.includes(s.id) ? { exit: true as const } : {}),
+      };
+    }),
     loops: Object.values(g.backEdges).map((e) => ({
       id: e.id,
       from: e.fromStepId,

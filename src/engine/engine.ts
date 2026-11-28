@@ -1,12 +1,18 @@
 import { createHash } from 'node:crypto';
 import type { BackEdge, Graph, Step } from '../graph/build.ts';
+import { describeGuard, evaluateGuard, guardOf } from './guard.ts';
+import type { GuardFacts } from './guard.ts';
 import type { LoopRound, NodeOutcome, RunContext, Runtime, VerifyRound } from './runtime.ts';
-import type { FindingSource, RunState } from './state.ts';
+import type { FindingSource, RunState, StepRecord } from './state.ts';
 
 export type RunDeps = {
   runtime: Runtime;
   save: (s: RunState) => Promise<void>;
   now?: () => string;
+  /** reads a run-dir-relative output file; rejects when it is gone. Without it, every output reads as '' */
+  readOutput?: (rel: string) => Promise<string>;
+  /** the run's inputs, for `when` guards on inputs */
+  inputs?: Record<string, string>;
 };
 
 /**
@@ -38,7 +44,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
   const persist = async (): Promise<void> => {
     const current = steps[state.cursor];
     if (current) state.currentStep = current.id;
-    else delete state.currentStep;
+    else if (state.status !== 'failed') delete state.currentStep; // a run that failed past its end keeps the step it names
     await deps.save(state);
   };
   if (state.status === 'running') {
@@ -65,6 +71,32 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
       // saved because the skipped hook can be the jump point, which changes cursor and rounds
       await persist();
       continue;
+    }
+
+    // the exit tail is first match: once an exit ran, the ones after it are skipped
+    const ran = exitThatRan();
+    if (ran !== undefined && graph.exitSteps.indexOf(step.id) > graph.exitSteps.indexOf(ran)) {
+      await skip(i, `exit ${ran} ran`);
+      continue;
+    }
+
+    const guard = guardOf(step.def);
+    // a step that started running this visit (it escalated, or broke its contract) is past its guard: never decided again
+    const last = state.history.at(-1);
+    const started = last?.stepId === step.id && (last.status === 'escalate' || last.status === 'contract_error');
+    if (guard !== undefined && !started) {
+      const result = await evaluateGuard(guard, guardFacts(), step.id);
+      if ('error' in result) {
+        // cursor stays on the step: resume evaluates the guard again
+        state.status = 'paused';
+        state.pausedReason = result.error;
+        await persist();
+        continue;
+      }
+      if (!result.holds) {
+        await skip(i, result.reason);
+        continue;
+      }
     }
 
     const verify = verifyRoundOf(graph, state, step);
@@ -141,10 +173,59 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
   }
   // an answer that moves past a loop at the end of the graph leaves nothing to run
   if (state.status === 'running' && state.cursor >= steps.length) {
-    state.status = 'completed';
+    finish();
     await persist();
   }
   return state;
+
+  /** Records step `i` skipped and moves past it: a resume never decides it again; a skipped step's contract is waived. */
+  async function skip(i: number, reason: string): Promise<void> {
+    const step = steps[i]!;
+    const at = now();
+    const attempt = (state.executed[step.id] ?? 0) + 1;
+    state.executed[step.id] = attempt;
+    state.history.push({ stepId: step.id, attempt, startedAt: at, endedAt: at, status: 'skipped', outputs: {}, skipReason: reason });
+    state.cursor = i + 1;
+    settle(i);
+    await persist();
+  }
+
+  /** The exit of the tail that passed, if one did. */
+  function exitThatRan(): string | undefined {
+    return graph.exitSteps.find((id) => state.history.some((h) => h.stepId === id && h.status === 'pass'));
+  }
+
+  /** The end of the graph: completed, or failed when the pipeline has an exit tail and none of its exits ran. */
+  function finish(): void {
+    if (graph.exitSteps.length > 0 && exitThatRan() === undefined) {
+      state.status = 'failed';
+      state.currentStep = graph.exitSteps.at(-1);
+      const tried = graph.exitSteps.map((id) => {
+        const guard = guardOf(steps.find((s) => s.id === id)!.def);
+        return guard === undefined ? id : `${id} (${describeGuard(guard)})`;
+      });
+      state.failedReason =
+        tried.length === 1
+          ? `no exit ran: ${tried[0]} was false; fix the guard or remove it`
+          : `no exit ran: ${tried.join(', ')} were all false; fix the guards or add an unguarded exit last`;
+      return;
+    }
+    state.status = 'completed';
+  }
+
+  /** What a `when` guard reads: the latest output of a key across the steps that ran, and the run's inputs. */
+  function guardFacts(): GuardFacts {
+    return {
+      output: async (key) => {
+        const rel = latestOutputPath(state, key);
+        if (rel === undefined) return undefined;
+        if (deps.readOutput === undefined) return '';
+        return deps.readOutput(rel).catch(() => '');
+      },
+      outputFile: (key) => latestOutputPath(state, key),
+      input: (name) => deps.inputs?.[name],
+    };
+  }
 
   /**
    * Round and cap of the smallest back-edge span containing step `i`; 1 of 1 outside any loop.
@@ -180,7 +261,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
         }
       }
     }
-    if (state.status === 'running' && state.cursor >= steps.length) state.status = 'completed';
+    if (state.status === 'running' && state.cursor >= steps.length) finish();
   }
 
   /** A jump back to or before a pending jump's trigger step voids the pending round. */
@@ -278,11 +359,26 @@ function missingOutputs(step: Step, outcome: NodeOutcome, graph: Graph): string[
   return (graph.contracts[step.stage] ?? []).filter((k) => typeof outcome.outputs[k] !== 'string');
 }
 
-/** Copies of each step's latest valid (non-contract_error) outputs: a runtime cannot alter history. */
+/** A record whose outputs count: a contract error's are not valid, and a skipped step wrote nothing. */
+const recordsOutputs = (h: StepRecord) => h.status !== 'contract_error' && h.status !== 'skipped';
+
+/** Copies of each step's latest valid (non-contract_error, non-skipped) outputs: a runtime cannot alter history. */
 function latestOutputs(state: RunState): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
-  for (const h of state.history) if (h.status !== 'contract_error') out[h.stepId] = h.outputs;
+  for (const h of state.history) if (recordsOutputs(h)) out[h.stepId] = h.outputs;
   // the owner's answers override the outputs of the step they answer
   for (const [stepId, answers] of Object.entries(state.answered ?? {})) out[stepId] = { ...out[stepId], ...answers };
   return structuredClone(out);
+}
+
+/** The run-dir-relative path of `key` in the latest outputs (`latestOutputs`) of the step that last recorded any. */
+function latestOutputPath(state: RunState, key: string): string | undefined {
+  const outputs = latestOutputs(state);
+  const lastAt = (stepId: string) => state.history.findLastIndex((h) => h.stepId === stepId && recordsOutputs(h));
+  const byRecency = Object.keys(outputs).sort((a, b) => lastAt(b) - lastAt(a));
+  for (const stepId of byRecency) {
+    const rel = outputs[stepId]![key];
+    if (rel !== undefined) return rel;
+  }
+  return undefined;
 }

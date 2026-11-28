@@ -46,6 +46,7 @@ function step(over: Partial<Step> = {}): Step {
     def: { agent: 'claude' } as Step['def'],
     slotLast: true,
     source: 'test',
+    layer: 0,
     locked: false,
     ...over,
   };
@@ -998,4 +999,46 @@ test('sweepTerminals re-checks run ownership: a terminal of another run listed b
     assert.deepEqual([...hc.terminals.keys()], ['other-run', 'unlabelled']);
     assert.equal(hc.terminals.get('other-run')!.state, 'live');
   }
+});
+
+/** A finished script step named reviewers with this command; returns the outcome and the argv it launched (if any). */
+async function reviewersStep(command: string[], over: Partial<HerdrRuntimeOptions> = {}, extra: Partial<Step['def']> = {}) {
+  const e = await env((t) => {
+    t.state = 'finished';
+    t.exitCode = 0;
+  });
+  const s = step({ id: 'reviewers', name: 'reviewers', role: 'hook', slotLast: false, def: { command, ...extra } as Step['def'] });
+  const out = await runtime(e, over).executeStep(s, ctx());
+  const run = e.hc.calls.find((c) => c[0] === 'run')?.[1] as { argv: string[] } | undefined;
+  return { e, out, argv: run?.argv };
+}
+
+test("a script's argv fills {input_<name>}", async () => {
+  const { argv } = await reviewersStep(['gh', 'pr', 'view', '{input_pr}', 'pr={input_pr}'], { inputs: { pr: 'owner/r#12 x=y' } });
+  assert.deepEqual(argv, ['gh', 'pr', 'view', 'owner/r#12 x=y', 'pr=owner/r#12 x=y']);
+});
+
+test('a declared input not given fills in empty', async () => {
+  const { argv } = await reviewersStep(['gh', 'pr', 'view', '{input_pr}', 'n={input_n}'], { inputs: { n: '3' }, declaredInputs: ['pr', 'n'] });
+  assert.deepEqual(argv, ['gh', 'pr', 'view', '', 'n=3']);
+});
+
+test('an input starting with - fails the step', async () => {
+  const { e, out, argv } = await reviewersStep(['gh', 'pr', 'view', '{input_pr}'], { inputs: { pr: '--web' } });
+  assert.deepEqual(out, { status: 'fail', outputs: {}, reason: 'reviewers: input "pr" starts with "-"; pass a value that does not start with -' });
+  assert.equal(argv, undefined);
+  assert.ok(!subs(e.hc).includes('run'));
+});
+
+test('a script with stdout runs through perc capture', async () => {
+  const entry = path.join('/perc', 'src', 'cli.ts');
+  const { e, argv } = await reviewersStep(['gh', 'pr', 'view', '{input_pr}'], { entry, inputs: { pr: '12' } }, { stdout: 'reviewers' });
+  const outputsDir = path.join(e.runDir, 'steps', 'reviewers', '1', 'outputs');
+  assert.deepEqual(argv, [process.execPath, entry, 'capture', path.join(outputsDir, 'reviewers.md'), '--', 'gh', 'pr', 'view', '12']);
+});
+
+test('a script with stdout and no perc entry escalates', async () => {
+  const { e, out } = await reviewersStep(['gh', 'pr', 'view'], {}, { stdout: 'reviewers' });
+  assert.deepEqual(out, { status: 'escalate', outputs: {}, reason: 'reviewers: stdout needs the perc entry; run it through perc drive' });
+  assert.ok(!subs(e.hc).includes('run'));
 });

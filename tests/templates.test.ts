@@ -126,7 +126,7 @@ test('the commented example pipelines validate once uncommented', async () => {
   await withTemplate(async (tmp, configFile) => {
     await fs.writeFile(configFile, uncommentExamples(await fs.readFile(TEMPLATE, 'utf8')));
     const rs = await validateAll({ configFile, cwd: tmp, profile: 'default', home: tmp });
-    assert.deepEqual(rs.map((r) => r.pipeline.name), ['feature', 'dd-alert', 'hotfix', 'triage', 'epic']);
+    assert.deepEqual(rs.map((r) => r.pipeline.name), ['feature', 'dd-alert', 'hotfix', 'triage', 'epic', 'pr-review']);
     const triage = rs.find((r) => r.pipeline.name === 'triage')!;
     assert.equal(triage.pipeline.router, true);
     assert.deepEqual(triage.pipeline.choose?.from, ['feature', 'hotfix']);
@@ -145,5 +145,21 @@ test('the commented fan-out example validates as a parent and as a slice', async
     const slice = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp, pipeline: 'epic', sliceFrom: 'implement' });
     assert.deepEqual(slice.graph.steps[0]!.def, { builtin: 'percolator.seed' });
     assert.equal(slice.graph.steps.at(-1)!.stage, 'deliver');
+  });
+});
+
+test("the template's commented pr-review pipeline validates when uncommented", async () => {
+  await withTemplate(async (tmp, configFile) => {
+    await fs.writeFile(configFile, uncommentExamples(await fs.readFile(TEMPLATE, 'utf8')));
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp, pipeline: 'pr-review' });
+    assert.equal(r.pipeline.ticket, 'none');
+    assert.deepEqual(r.graph.exits, ['pr_review', 'none']);
+    assert.deepEqual(r.graph.exitSteps, ['post', 'done']);
+    const def = (id: string) => r.graph.steps.find((s) => s.id === id)!.def;
+    assert.deepEqual(def('reviewers').command, ['gh', 'pr', 'view', '{input_pr}', '--json', 'reviews', '--jq', '[.reviews[].author.login] | unique | length']);
+    assert.equal(def('reviewers').stdout, 'reviewers');
+    assert.deepEqual(def('assess').when, { output: 'reviewers', lt: 2 });
+    assert.deepEqual(def('post').when, { output: 'reviewers', lt: 2 });
+    assert.equal(def('done').when, undefined);
   });
 });

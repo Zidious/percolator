@@ -11,6 +11,7 @@ import { cliHerdrApp } from './herdr/app.ts';
 import { cliHc } from './herdr/hc.ts';
 import { herdrAppHome, linkHerdr } from './herdr/link.ts';
 import { cleanRun, deleteFinished, deleteIds } from './run/delete.ts';
+import { capture, captureArgs } from './run/capture.ts';
 import { drive } from './run/drive.ts';
 import { checkResumable } from './run/resumable.ts';
 import { listRuns, readRunMeta, spaceName } from './run/meta.ts';
@@ -145,6 +146,14 @@ export const COMMANDS: readonly Command[] = [
     name: 'drive',
     usage: ['drive <run-id>', "internal: what a run's driver terminal executes"],
     run: (args, c) => runDrive(args, c.driver()),
+  },
+  {
+    name: 'capture',
+    usage: ['capture <out-file> -- <program> [args...]', "internal: runs a script step's command and saves its stdout"],
+    run: (args) => {
+      const { outFile, argv } = captureArgs(args);
+      return capture(outFile, argv);
+    },
   },
 ];
 
@@ -361,7 +370,7 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
       for (const n of attentionNext(a, run)) deps.out(`  next: ${n}`);
     }
     deps.out('history:');
-    for (const h of state.history.slice(-10)) deps.out(`  ${h.stepId} a${h.attempt} ${h.status}`);
+    for (const h of state.history.slice(-10)) deps.out(h.status === 'skipped' ? `  ${h.stepId}  skipped${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}` : `  ${h.stepId} a${h.attempt} ${h.status}`);
     return 0;
   }
   if (values.json) {

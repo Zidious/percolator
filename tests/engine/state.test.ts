@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { answerFindings, answerQuestions, grantRound, isFinished, isLive, loadState, newState, RUN_STATUSES, saveState } from '../../src/engine/state.ts';
-import type { RunState } from '../../src/engine/state.ts';
+import type { RunState, StepRecord } from '../../src/engine/state.ts';
 import type { Graph } from '../../src/graph/build.ts';
 
 let dir: string;
@@ -273,4 +273,12 @@ test('isFinished is true for completed and failed runs, isLive for running and p
     ['failed', true, false],
     ['completed', true, false],
   ]);
+});
+
+test('loadState accepts skipped records', async () => {
+  const s = newState(init);
+  const skipped: StepRecord = { stepId: 'audit', attempt: 1, startedAt: 'T', endedAt: 'T', status: 'skipped', outputs: {}, skipReason: 'output never was not written' };
+  s.history.push(skipped);
+  await saveState(dir, s);
+  assert.deepEqual((await loadState(dir)).history, [skipped]);
 });

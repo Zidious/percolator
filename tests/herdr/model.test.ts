@@ -49,6 +49,7 @@ import {
   pipelineRows,
   pipelineSpans,
   hookNote,
+  stageNote,
   roundNote,
   unfoldAfterPick,
   pipelineMarks,
@@ -233,7 +234,7 @@ test('parseStatus refuses JSON without a runs list', () => {
 test('sortRuns puts attention first, then running, then the rest, each newest first; unreadable last', () => {
   const input = runs();
   const before = ids(input);
-  assert.deepEqual(ids(sortRuns(input)), ['nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
+  assert.deepEqual(ids(sortRuns(input)), ['nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
   assert.deepEqual(ids(input), before, 'sortRuns does not mutate its input');
 });
 
@@ -502,8 +503,8 @@ test('moveRow moves the selection within the shown rows and stays at the ends', 
   assert.equal(moveRow([], 'gone', 1), null);
 });
 
-test('the fixture has timelines for t8, t3, t2, t4, t24, t16, t17, dd-alert, t21 (hotfix and triage), t22, t23 (epic and two slices), audit, t47 and nightly, and none for the rest (an older perc)', () => {
-  assert.deepEqual(runs().filter((r) => 'timeline' in r).map((r) => r.id.split('-')[0]), ['t8', 't3', 't2', 't4', 't24', 't16', 't17', 'dd', 't21', 't21', 't22', 't23', 't23', 't23', 'audit', 't47', 'nightly']);
+test('the fixture has timelines for t8, t3, t2, t4, t24, t16, t17, dd-alert, t21 (hotfix and triage), t22, t23 (epic and two slices), audit, pr-review, t47 and nightly, and none for the rest (an older perc)', () => {
+  assert.deepEqual(runs().filter((r) => 'timeline' in r).map((r) => r.id.split('-')[0]), ['t8', 't3', 't2', 't4', 't24', 't16', 't17', 'dd', 't21', 't21', 't22', 't23', 't23', 't23', 'audit', 'pr', 't47', 'nightly']);
 });
 
 test('roundView defaults to the latest round and marks it running', () => {
@@ -731,7 +732,7 @@ test('deleteCommand carries the confirmed ids, and deleteCommandIds reads them b
 test('isFinished is true for completed and failed runs only', () => {
   assert.deepEqual(
     runs().filter(isFinished).map((r) => r.id.split('-')[0]),
-    ['t3', 't9', 't15', 't21', 't23', 'audit', 't47'],
+    ['t3', 't9', 't15', 't21', 't23', 'audit', 'pr', 't47'],
   );
 });
 
@@ -761,11 +762,12 @@ test('deleteFinishedConfirm lists the finished runs, or is null when there are n
   const d = 't21-triage-20261121-065800-9e3a';
   const s = 't23-epic-20261121-090000-7c2a-s1';
   const e = 'audit-20261120-180000-2d7c';
+  const g = 'pr-review-20261127-100000-5a6b';
   const f = 't47-ask-20261126-090000-c0e1';
   assert.deepEqual(deleteFinishedConfirm(runs()), {
-    title: 'Delete 7 finished run(s)?',
-    detail: `Deletes ${a} (#3), ${b} (#9), ${c} (#15), ${d} (#21), ${s} (#23), ${e} (audit), ${f} (#47): their terminals, worktrees and records. Uncommitted changes are lost; their branches are kept.`,
-    ids: [a, b, c, d, s, e, f],
+    title: 'Delete 8 finished run(s)?',
+    detail: `Deletes ${a} (#3), ${b} (#9), ${c} (#15), ${d} (#21), ${s} (#23), ${e} (audit), ${g} (pr-review), ${f} (#47): their terminals, worktrees and records. Uncommitted changes are lost; their branches are kept.`,
+    ids: [a, b, c, d, s, e, g, f],
   });
   assert.equal(deleteFinishedConfirm(runs().filter((r) => !isFinished(r))), null);
 });
@@ -1361,7 +1363,7 @@ const started = (o: { id: string; repo: string; createdAt: string; ref?: string 
 test('readPipelines reads perc pipelines --json and refuses what it does not know', () => {
   const read = readPipelines(PIPES_RAW);
   assert.ok(read.ok);
-  assert.equal(read.data.pipelines.length, 4);
+  assert.equal(read.data.pipelines.length, 5);
   assert.deepEqual(readPipelines('nope'), { ok: false, error: 'perc pipelines --json returned invalid JSON' });
   assert.deepEqual(readPipelines('{"schema":1}'), { ok: false, error: 'perc pipelines --json returned invalid JSON' });
   assert.deepEqual(readPipelines('{"schema":2,"pipelines":[]}'), {
@@ -2191,4 +2193,131 @@ test('actionForKey picks the offered action a key takes, grant before resume', (
   assert.equal(actionForKey('g', ['resume', 'grant']), 'grant');
   assert.equal(actionForKey('a', ['reject']), undefined);
   assert.equal(actionForKey('x', ['approve']), undefined);
+});
+
+// ── skipped steps, guards and more than one exit ──
+
+const REASON = 'reviewers is 2, needs < 2';
+const T = (s: number) => `2026-11-27T10:00:${String(s).padStart(2, '0')}.000Z`;
+const ranStep = (id: string, o: Record<string, unknown> = {}) => ({
+  id,
+  stage: id,
+  role: 'core',
+  kind: 'builtin',
+  status: 'pass',
+  attempts: 1,
+  outputs: {},
+  startedAt: T(1),
+  endedAt: T(2),
+  ...o,
+});
+/** A completed pr-review run: its guarded pr_review exit was skipped, so its none exit ran. */
+const skippedRun = () =>
+  ({
+    ...readable('audit'),
+    id: 'pr-review-20261127-100000-5a6b',
+    pipeline: 'pr-review',
+    opened: [],
+    steps: [
+      ranStep('intake'),
+      ranStep('review', { kind: 'agent', outputs: { reviewers: 'samples/reviewers.md' } }),
+      ranStep('nudge', { stage: 'review', role: 'node', kind: 'agent', when: 'output reviewers < 2', status: 'skipped', skipReason: REASON }),
+      ranStep('post', { when: 'output reviewers < 2', status: 'skipped', skipReason: REASON }),
+      ranStep('done'),
+    ],
+    timeline: [
+      { kind: 'attempt', step: 'post', attempt: 1, status: 'skipped', startedAt: T(3), endedAt: T(3), outputs: {} },
+      { kind: 'attempt', step: 'done', attempt: 1, status: 'pass', startedAt: T(4), endedAt: T(5), outputs: {} },
+    ],
+  }) as unknown as Readable;
+
+test('a skipped step is dim and not failed', () => {
+  assert.equal(stepTone('skipped'), 'dim');
+  const run = skippedRun();
+  const rows = pipelineRows(run, { narrow: false, unfolded: [] });
+  assert.deepEqual(
+    rows.map((r) => [r.step.id, r.state]),
+    [['intake', 'past'], ['review', 'past'], ['nudge', 'skipped'], ['post', 'skipped'], ['done', 'past']],
+  );
+  assert.deepEqual(rowState(run), { tone: 'muted', text: 'Done' });
+  const post = timelineRows(run, 0).find((r) => r.step === 'post')!;
+  assert.deepEqual([post.mark, post.tone, post.status], ['–', 'dim', 'skipped']);
+  // a skipped hook stays in sight when the others fold: it says why it did not run
+  const narrow = pipelineRows(run, { narrow: true, unfolded: [] });
+  assert.ok(narrow.some((r) => r.step.id === 'nudge'));
+});
+
+test("a skipped step's row says why", () => {
+  const run = skippedRun();
+  const rows = pipelineRows(run, { narrow: false, unfolded: [] });
+  const row = (id: string) => rows.find((r) => r.step.id === id)!;
+  assert.equal(stageNote(run, row('post'), 0), `Skipped: ${REASON}`);
+  assert.equal(hookNote(run, row('nudge'), 0), `Skipped: ${REASON}`);
+  // a skipped step without a reason still says so; a step that ran says how long it took
+  const bare = { ...run, steps: run.steps.map((s) => (s.id === 'post' ? { ...s, skipReason: undefined } : s)) } as Readable;
+  assert.equal(stageNote(bare, pipelineRows(bare, { narrow: false, unfolded: [] }).find((r) => r.step.id === 'post')!, 0), 'Skipped');
+  assert.equal(stageNote(run, row('done'), Date.parse(T(9))), '1s');
+});
+
+test('the start picker names every exit', () => {
+  const two = { ...pipe('spike'), exit: 'pr_review', exits: ['pr_review', 'none'] };
+  assert.equal(pipelineOption(two).note, 'Ends with pr_review or none');
+  const three = { ...two, exits: ['pr_review', 'comment', 'none'] };
+  assert.equal(pipelineOption(three).note, 'Ends with pr_review, comment or none');
+});
+
+test('the preview marks guarded steps and lists the exits as alternatives', () => {
+  const pl: Pipeline = {
+    name: 'pr-review',
+    default: false,
+    router: false,
+    ticket: 'none',
+    inputs: [{ name: 'pr', required: true }],
+    exit: 'pr_review',
+    exits: ['pr_review', 'none'],
+    steps: [
+      { id: 'intake', stage: 'intake', role: 'core', kind: 'builtin' },
+      { id: 'review', stage: 'review', role: 'core', kind: 'agent' },
+      { id: 'nudge', stage: 'review', role: 'node', kind: 'agent', when: 'output reviewers < 2' },
+      { id: 'post', stage: 'post', role: 'core', kind: 'builtin', when: 'output reviewers < 2', exit: true },
+      { id: 'done', stage: 'done', role: 'core', kind: 'builtin', exit: true },
+    ],
+    loops: [],
+  };
+  const run = previewRun(pl);
+  const rows = pipelineRows(run, { narrow: false, unfolded: [] });
+  assert.deepEqual(rows.map((r) => [r.type, stageName(r.step)]), [['stage', 'intake'], ['stage', 'review'], ['hook', 'nudge'], ['stage', 'pr_review | none']]);
+  const nudge = rows.find((r) => r.step.id === 'nudge')!;
+  assert.equal(nudge.when, 'output reviewers < 2');
+  assert.equal(hookNote(run, nudge, 0), 'After · when output reviewers < 2');
+  // the exits row stands for every exit: no one guard of them
+  assert.equal(rows.at(-1)!.when, undefined);
+  assert.equal(stageNote(run, rows.at(-1)!, 0), '');
+  // a guarded core step that is not an exit says its guard
+  const guarded = previewRun({ ...pl, steps: pl.steps.map((s) => (s.id === 'review' ? { ...s, when: 'input pr' } : s)) });
+  const review = pipelineRows(guarded, { narrow: false, unfolded: [] }).find((r) => r.step.id === 'review')!;
+  assert.equal(stageNote(guarded, review, 0), 'When input pr');
+  // one exit stays its own row
+  assert.deepEqual(pipelineRows(previewRun(pipe('hotfix')), { narrow: false, unfolded: [] }).map((r) => stageName(r.step)).at(-1), 'deliver');
+});
+
+test('the preview of a fan-out pipeline with two exits keeps its steps: it ends at its fan-out step, marked as no exit', () => {
+  const pl: Pipeline = {
+    name: 'epic',
+    default: false,
+    router: false,
+    ticket: 'none',
+    inputs: [],
+    exit: 'pr',
+    exits: ['pr', 'none'],
+    steps: [
+      { id: 'intake', stage: 'intake', role: 'core', kind: 'builtin' },
+      { id: 'plan', stage: 'plan', role: 'core', kind: 'agent' },
+      { id: 'implement', stage: 'implement', role: 'core', kind: 'builtin' },
+    ],
+    loops: [],
+  };
+  const rows = pipelineRows(previewRun(pl), { narrow: false, unfolded: [] });
+  assert.deepEqual(rows.map((r) => stageName(r.step)), ['intake', 'plan', 'implement']);
+  assert.equal(pipelineOption(pl).note, 'Ends with pr or none');
 });

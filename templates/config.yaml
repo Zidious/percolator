@@ -110,3 +110,26 @@ profiles:
       #       prompt: Write the plan to plan.md, and split the work into independent slices in slices.md, one "## <title>" section each.
       #     implement: { agent: claude, model: opus, skills: [superpowers:executing-plans, superpowers:test-driven-development] }
       #     review: { agent: claude, model: opus, skill: deep-dive-review, max_rounds: 3 }
+
+      # A review of a pull request that steps aside once the PR has 2 or more reviewers. A script fetches the fact,
+      # guards (when) read it: the first exit whose guard holds runs, the rest are skipped.
+      # Uncomment it, then: perc validate --pipeline pr-review; run it with perc run --pipeline pr-review --input pr=#123
+      # pr-review:
+      #   description: Review a pull request unless it already has 2 reviewers
+      #   ticket: none
+      #   inputs:
+      #     pr: { required: true, description: "#123 or a PR URL" }
+      #   stages: [intake, reviewers, assess, post, done]   # post and done are both exits
+      #   outputs:
+      #     assess: [review]
+      #   bindings:
+      #     reviewers:                 # a script: its stdout becomes outputs/reviewers.md
+      #       command: [gh, pr, view, "{input_pr}", --json, reviews, --jq, "[.reviews[].author.login] | unique | length"]
+      #       stdout: reviewers
+      #     assess:
+      #       when: { output: reviewers, lt: 2 }   # skipped when the PR has 2 or more reviewers
+      #       agent: claude
+      #       model: opus
+      #       prompt: Review pull request {{input_pr}} (gh pr diff {{input_pr}}) and write your review to review.md. Do not post it.
+      #     post: { when: { output: reviewers, lt: 2 }, builtin: github.pr_review }   # posts review.md on the PR
+      #     done: { builtin: percolator.report }   # the else exit: runs only when post was skipped

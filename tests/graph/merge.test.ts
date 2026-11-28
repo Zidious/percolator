@@ -418,3 +418,85 @@ test('every pipeline key but bindings, nodes, rules, use and required is a heade
   const schemaKeys = Object.keys(PipelineSchema.shape).filter((k) => !notHeader.includes(k));
   assert.deepEqual([...HEADER_KEYS].sort(), schemaKeys.sort());
 });
+
+// ---- locks fully block guarding off a locked step ----
+
+const groundAt = (lines: Record<string, number>): Layer['locator'] => ({ file: 'g.yaml', lines });
+const profileAt = (lines: Record<string, number>): Layer['locator'] => ({ file: 'c.yaml', lines, prefix: 'profiles.w' });
+
+test('adding when to a locked node is a LockViolation', () => {
+  const audit = { command: ['pnpm', 'audit'], after: 'implement', required: true };
+  assert.throws(
+    () =>
+      mergeLayers([
+        { source: 'ground:co', fragment: { nodes: { audit } }, locator: groundAt({ 'nodes.audit': 3 }) },
+        { source: 'profile:w', fragment: { nodes: { audit: { ...audit, when: { input: 'never' } } } }, locator: profileAt({ 'profiles.w.nodes.audit': 7 }) },
+      ]),
+    { name: 'LockViolation', message: 'c.yaml:7: profiles.w.nodes.audit: locked by g.yaml:3 (required: true); remove this node or restate it exactly' },
+  );
+});
+
+test('adding when to a locked stage binding is a LockViolation', () => {
+  const implement = { agent: 'claude', required: true };
+  assert.throws(
+    () =>
+      mergeLayers([
+        { source: 'ground:co', fragment: { bindings: { implement } }, locator: groundAt({ 'bindings.implement': 4 }) },
+        { source: 'profile:w', fragment: { bindings: { implement: { ...implement, when: { output: 'go' } } } }, locator: profileAt({ 'profiles.w.bindings.implement': 9 }) },
+      ]),
+    { name: 'LockViolation', message: 'c.yaml:9: profiles.w.bindings.implement: locked by g.yaml:4 (required: true); remove this binding or restate it exactly' },
+  );
+});
+
+test('adding when to a locked exit binding is a LockViolation', () => {
+  const deliver = { builtin: 'github.open_pr', required: true };
+  assert.throws(
+    () =>
+      mergeLayers([
+        { source: 'ground:co', fragment: { bindings: { deliver } }, locator: groundAt({ 'bindings.deliver': 5 }) },
+        { source: 'profile:w', fragment: { bindings: { deliver: { ...deliver, when: { output: 'pr_url' } } } }, locator: profileAt({ 'profiles.w.bindings.deliver': 11 }) },
+      ]),
+    { name: 'LockViolation', message: 'c.yaml:11: profiles.w.bindings.deliver: locked by g.yaml:5 (required: true); remove this binding or restate it exactly' },
+  );
+});
+
+test('removing a when the locking layer wrote is a LockViolation', () => {
+  const audit = { command: ['pnpm', 'audit'], after: 'implement', required: true };
+  assert.throws(
+    () =>
+      mergeLayers([
+        { source: 'ground:co', fragment: { nodes: { audit: { ...audit, when: { output: 'deps_changed' } } } }, locator: groundAt({ 'nodes.audit': 3 }) },
+        { source: 'profile:w', fragment: { nodes: { audit } }, locator: profileAt({ 'profiles.w.nodes.audit': 7 }) },
+      ]),
+    { name: 'LockViolation', message: 'c.yaml:7: profiles.w.nodes.audit: locked by g.yaml:3 (required: true); remove this node or restate it exactly' },
+  );
+});
+
+test('sourced values carry their layer index', () => {
+  const m = mergePipelines([
+    L('ground:co', { bindings: { plan: { agent: 'claude' } }, rules: { max_rounds_ceiling: 4 }, pipelines: { docs: { stages: ['intake', 'deliver'], exit: 'comment' } } }),
+    L('profile:w', { bindings: { implement: { agent: 'codex' } }, nodes: { audit: { command: ['x'], after: 'plan' } }, pipelines: { docs: { rules: { max_rounds_ceiling: 2 } } } }),
+  ]);
+  const feature = m.feature!;
+  assert.equal(feature.bindings.plan!.layer, 0);
+  assert.equal(feature.bindings.implement!.layer, 1);
+  assert.equal(feature.nodes.audit!.layer, 1);
+  assert.equal(feature.nodes[CORE_GROOM_GATE.name]!.layer, -1);
+  assert.equal(feature.header.layer, -1);
+  assert.equal(m.docs!.header.layer, 0);
+  assert.deepEqual(m.docs!.rules.map((r) => [r.scope, r.layer]), [['global', 0], ['pipeline', 1]]);
+});
+
+test('stagesHistory records every layer that set stages, in merge order', () => {
+  const loc = { file: 'c.yaml', lines: {} };
+  const m = mergePipelines([
+    L('ground:a', { pipelines: { x: { stages: ['intake', 'deliver'] } } }),
+    L('ground:b', { pipelines: { x: { description: 'no stages here' } } }),
+    { source: 'profile:default', fragment: { pipelines: { x: { stages: ['intake', 'fix', 'deliver'] } } }, locator: loc },
+  ]).x!;
+  assert.deepEqual(m.stagesHistory, [
+    { layer: 0, value: ['intake', 'deliver'] },
+    { layer: 2, value: ['intake', 'fix', 'deliver'], locator: loc },
+  ]);
+  assert.deepEqual(mergePipelines([L('ground:a', { pipelines: { y: { description: 'd' } } })]).y!.stagesHistory, []);
+});

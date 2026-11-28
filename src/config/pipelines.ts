@@ -3,7 +3,7 @@ import type { PipelineHeader } from '../graph/core.ts';
 import type { MergedPipeline } from '../graph/merge.ts';
 import { appliesTo } from '../graph/rules.ts';
 import type { Violation } from '../graph/rules.ts';
-import { EXITS, EXIT_KINDS } from '../tracker/index.ts';
+import { exitTail } from '../tracker/index.ts';
 import type { ExitKind } from '../tracker/index.ts';
 import { checkRequest } from '../run/request.ts';
 import { knownTimeZone, parseCron } from '../util/cron.ts';
@@ -124,11 +124,10 @@ export function pipelineSpecs(merged: Record<string, MergedPipeline>, profile: s
   return specs;
 }
 
-/** The pipeline's exit: as written, else the one its last stage's single builtin runs. */
-function exitKind(spec: PipelineSpec, merged: MergedPipeline): ExitKind | undefined {
-  if (spec.exit !== undefined) return spec.exit;
-  const nodes = merged.bindings[spec.stages?.at(-1) ?? '']?.value ?? [];
-  return nodes.length === 1 ? EXIT_KINDS.find((k) => EXITS[k].builtin === nodes[0]!.builtin) : undefined;
+/** The pipeline's exits: as written, else the kinds of its exit tail (exitTail). */
+function exitKinds(spec: PipelineSpec, merged: MergedPipeline): ExitKind[] {
+  if (spec.exit !== undefined) return [spec.exit];
+  return exitTail(spec.stages ?? [], (stage) => merged.bindings[stage]?.value).map((e) => e.kind);
 }
 
 /** One trigger fits its pipeline: a schedule parses and runs ticketless, the others get the ticket or inputs they pass. */
@@ -225,7 +224,11 @@ export function checkPipelines(merged: Record<string, MergedPipeline>, specs: Re
       }
     };
     if (spec.next !== undefined) {
-      if (exitKind(spec, merged[p]!) !== 'issue') throw fail('next only applies to an issue exit; remove it or set exit: issue', at('.next'));
+      const kinds = exitKinds(spec, merged[p]!);
+      if (!kinds.includes('issue')) {
+        const fix = kinds.length > 1 ? 'remove it, or add an issue exit to the tail' : 'remove it or set exit: issue';
+        throw fail(`next only applies to an issue exit; ${fix}`, at('.next'));
+      }
       const chain = [p];
       for (let x: string | undefined = spec.next; x !== undefined && !chain.slice(1).includes(x); x = specs[x]?.next) {
         chain.push(x);

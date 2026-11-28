@@ -101,12 +101,12 @@ test('the fixture has a fanned-out run with a finished, a running and a pending 
   assert.ok(runs.find((r: any) => r.id === `${parent.id}-s1`).pr.url);
 });
 
-test('the pipelines fixture is what perc pipelines --json writes: feature (default), hotfix, dd-alert and spike', () => {
+test('the pipelines fixture is what perc pipelines --json writes: feature (default), hotfix, dd-alert, spike and pr-review', () => {
   const read = readPipelines(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'pipelines.json'), 'utf8'));
   assert.ok(read.ok, 'readPipelines accepts it');
   const ps: any[] = read.data.pipelines;
-  assert.deepEqual(ps.map((p) => p.name), ['feature', 'hotfix', 'dd-alert', 'spike']);
-  assert.deepEqual(ps.map((p) => [p.default, p.ticket]), [[true, 'required'], [false, 'required'], [false, 'none'], [false, 'optional']]);
+  assert.deepEqual(ps.map((p) => p.name), ['feature', 'hotfix', 'dd-alert', 'spike', 'pr-review']);
+  assert.deepEqual(ps.map((p) => [p.default, p.ticket]), [[true, 'required'], [false, 'required'], [false, 'none'], [false, 'optional'], [false, 'none']]);
   const ids = (name: string) => ps.find((p) => p.name === name).steps.map((s: any) => s.id);
   assert.deepEqual(ids('feature'), ['intake', 'groom', 'approve-groom', 'plan', 'implement', 'review', 'deliver']);
   assert.deepEqual(ids('hotfix'), ['intake', 'reproduce', 'fix', 'review', 'deliver']);
@@ -156,4 +156,19 @@ test('the fixture has a schedule-trigger run, a completed comment-exit run and a
   assert.ok(runs.some((r: any) => r.trigger?.kind === 'schedule' && typeof r.trigger.detail === 'string'));
   assert.ok(runs.some((r: any) => r.status === 'completed' && r.pr === null && typeof r.comment?.url === 'string'));
   assert.ok(runs.some((r: any) => r.attention?.kind === 'stalled' && r.currentStep === 'intake' && r.timeline.length === 1));
+});
+
+test('the fixtures have a run with a skipped step and a pipeline with two exits', () => {
+  const run = readFixture('status.json').runs.find((r: any) => r.pipeline === 'pr-review');
+  const post = run.steps.find((s: any) => s.id === 'post');
+  assert.deepEqual([post.status, post.when, post.skipReason], ['skipped', 'output reviewers < 2', 'reviewers is 2, needs < 2']);
+  assert.equal(run.status, 'completed');
+  assert.ok(run.timeline.some((e: any) => e.step === 'post' && e.status === 'skipped'));
+  const pl = readFixture('pipelines.json').pipelines.find((p: any) => p.name === 'pr-review');
+  assert.deepEqual([pl.exit, pl.exits], ['pr_review', ['pr_review', 'none']]);
+  assert.equal(pl.steps.find((s: any) => s.id === 'post').when, 'output reviewers < 2');
+  for (const p of readFixture('pipelines.json').pipelines) assert.equal(p.exit, p.exits[0], p.name);
+  for (const p of readFixture('pipelines.json').pipelines) {
+    assert.equal(p.steps.filter((s: any) => s.exit === true).length, p.exits.length, p.name);
+  }
 });

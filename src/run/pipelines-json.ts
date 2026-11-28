@@ -11,6 +11,8 @@ export type PipelineEntry = {
   ticket: PipelineSpec['ticket'];
   inputs: { name: string; required: boolean; description?: string }[];
   exit: string;
+  /** every exit in order, the first match wins; `exit` is the first */
+  exits: string[];
   description?: string;
   steps: RunGraphStep[];
   loops: RunGraphLoop[];
@@ -57,6 +59,7 @@ export async function pipelinesJson(o: { repoDir: string; configFile: string; pr
           ...(i.description !== undefined ? { description: i.description } : {}),
         })),
         exit: r.graph.exit,
+        exits: r.graph.exits.length > 0 ? r.graph.exits : [r.graph.exit],
         ...(spec.description !== undefined ? { description: spec.description } : {}),
         steps,
         loops,
@@ -65,13 +68,13 @@ export async function pipelinesJson(o: { repoDir: string; configFile: string; pr
   };
 }
 
-/** One line per pipeline: `<name>[ (default)]  ticket <mode>  exit <exit>  inputs <a, b|->`, or its error. */
+/** One line per pipeline: `<name>[ (default)]  ticket <mode>  exit <a|b>  inputs <a, b|->`, or its error. */
 export function pipelinesText(j: PipelinesJson): string {
   return j.pipelines
     .map((p) => {
       if ('error' in p) return `${p.name}  error ${p.error}\n`;
       const inputs = p.inputs.length > 0 ? p.inputs.map((i) => i.name).join(', ') : '-';
-      return `${p.name}${p.default ? ' (default)' : ''}  ticket ${p.ticket}  exit ${p.exit}  inputs ${inputs}\n`;
+      return `${p.name}${p.default ? ' (default)' : ''}  ticket ${p.ticket}  exit ${p.exits.join('|')}  inputs ${inputs}\n`;
     })
     .join('');
 }
