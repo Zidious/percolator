@@ -19,7 +19,7 @@
         { "id": "plan", "stage": "plan", "role": "core", "kind": "agent" },
         { "id": "implement", "stage": "implement", "role": "core", "kind": "agent" },
         { "id": "review", "stage": "review", "role": "core", "kind": "agent" },
-        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin" }
+        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin", "exit": true }
       ],
       "loops": [{ "id": "review", "from": "review", "to": "implement", "max": 3, "atCap": "continue" }]
     },
@@ -37,7 +37,7 @@
         { "id": "reproduce", "stage": "reproduce", "role": "core", "kind": "agent" },
         { "id": "fix", "stage": "fix", "role": "core", "kind": "agent" },
         { "id": "review", "stage": "review", "role": "core", "kind": "agent" },
-        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin" }
+        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin", "exit": true }
       ],
       "loops": [{ "id": "review", "from": "review", "to": "fix", "max": 3, "atCap": "continue" }]
     },
@@ -54,7 +54,7 @@
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
         { "id": "gather", "stage": "gather", "role": "core", "kind": "agent" },
         { "id": "diagnose", "stage": "diagnose", "role": "core", "kind": "agent" },
-        { "id": "report", "stage": "report", "role": "core", "kind": "builtin" }
+        { "id": "report", "stage": "report", "role": "core", "kind": "builtin", "exit": true }
       ],
       "loops": []
     },
@@ -73,7 +73,7 @@
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
         { "id": "research", "stage": "research", "role": "core", "kind": "agent" },
         { "id": "write-up", "stage": "write-up", "role": "core", "kind": "agent" },
-        { "id": "report", "stage": "report", "role": "core", "kind": "builtin" }
+        { "id": "report", "stage": "report", "role": "core", "kind": "builtin", "exit": true }
       ],
       "loops": []
     },
@@ -88,8 +88,8 @@
       "steps": [
         { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
         { "id": "review", "stage": "review", "role": "core", "kind": "agent" },
-        { "id": "post", "stage": "post", "role": "core", "kind": "builtin", "when": "output reviewers < 2" },
-        { "id": "done", "stage": "done", "role": "core", "kind": "builtin" }
+        { "id": "post", "stage": "post", "role": "core", "kind": "builtin", "when": "output reviewers < 2", "exit": true },
+        { "id": "done", "stage": "done", "role": "core", "kind": "builtin", "exit": true }
       ],
       "loops": []
     }

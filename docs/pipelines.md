@@ -50,7 +50,7 @@ hotfix  ticket required  exit pr  inputs severity
 pr-review  ticket none  exit pr_review|none  inputs pr
 ```
 
-With `--json` it is the contract the Herdr panel's start picker reads (`schema: 1`): the `repo` and `profile` it read, then each pipeline's `name`, `default`, `router`, `ticket`, `inputs` (name, required, description), `exit` (one of the kinds under [Exits](#exits), or `route` for a router; the first one when there are several), `exits` (every exit in order), `description`, and the `steps` and `loops` its preview draws (a guarded step carries its guard in words, `when: "output reviewers < 2"`); a pipeline that fails validation is listed with its `error` instead.
+With `--json` it is the contract the Herdr panel's start picker reads (`schema: 1`): the `repo` and `profile` it read, then each pipeline's `name`, `default`, `router`, `ticket`, `inputs` (name, required, description), `exit` (one of the kinds under [Exits](#exits), or `route` for a router; the first one when there are several), `exits` (every exit in order), `description`, and the `steps` and `loops` its preview draws (a guarded step carries its guard in words, `when: "output reviewers < 2"`, and each exit step `exit: true`; a fan-out pipeline's steps end at its fan-out step, so none is marked); a pipeline that fails validation is listed with its `error` instead.
 
 ## Exits
 

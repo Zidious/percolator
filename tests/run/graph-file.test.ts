@@ -168,3 +168,39 @@ test("graph.json records each step's guard, and still loads a graph.json without
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('toRunGraph marks the exit steps, and a graph.json without the flag still reads', async () => {
+  const p = mergePipelines([
+    {
+      source: 'profile:default',
+      fragment: {
+        pipelines: {
+          x: {
+            stages: ['intake', 'review', 'post', 'done'],
+            inputs: { pr: { required: true } },
+            bindings: {
+              review: { agent: 'claude' },
+              post: { when: { output: 'reviewers', lt: 2 }, builtin: 'github.pr_review' },
+              done: { builtin: 'percolator.report' },
+            },
+          },
+        },
+      },
+      locator: { file: 'c.yaml', lines: {}, prefix: 'profiles.default' },
+    },
+  ]).x!;
+  const g = buildGraph(p);
+  const rg = toRunGraph(g);
+  assert.deepEqual(rg.steps.filter((s) => s.exit === true).map((s) => s.id), ['post', 'done']);
+  assert.ok(rg.steps.filter((s) => s.id !== 'post' && s.id !== 'done').every((s) => !('exit' in s)));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-graph-'));
+  try {
+    await writeRunGraph(dir, g);
+    assert.deepEqual(await readRunGraph(dir), rg);
+    const old = { ...rg, steps: rg.steps.map(({ exit: _e, ...s }) => s) };
+    await fs.writeFile(path.join(dir, 'graph.json'), JSON.stringify(old));
+    assert.deepEqual(await readRunGraph(dir), old);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

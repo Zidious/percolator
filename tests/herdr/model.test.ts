@@ -2236,8 +2236,8 @@ test('the preview marks guarded steps and lists the exits as alternatives', () =
       { id: 'intake', stage: 'intake', role: 'core', kind: 'builtin' },
       { id: 'review', stage: 'review', role: 'core', kind: 'agent' },
       { id: 'nudge', stage: 'review', role: 'node', kind: 'agent', when: 'output reviewers < 2' },
-      { id: 'post', stage: 'post', role: 'core', kind: 'builtin', when: 'output reviewers < 2' },
-      { id: 'done', stage: 'done', role: 'core', kind: 'builtin' },
+      { id: 'post', stage: 'post', role: 'core', kind: 'builtin', when: 'output reviewers < 2', exit: true },
+      { id: 'done', stage: 'done', role: 'core', kind: 'builtin', exit: true },
     ],
     loops: [],
   };
@@ -2256,4 +2256,25 @@ test('the preview marks guarded steps and lists the exits as alternatives', () =
   assert.equal(stageNote(guarded, review, 0), 'When input pr');
   // one exit stays its own row
   assert.deepEqual(pipelineRows(previewRun(pipe('hotfix')), { narrow: false, unfolded: [] }).map((r) => stageName(r.step)).at(-1), 'deliver');
+});
+
+test('the preview of a fan-out pipeline with two exits keeps its steps: it ends at its fan-out step, marked as no exit', () => {
+  const pl: Pipeline = {
+    name: 'epic',
+    default: false,
+    router: false,
+    ticket: 'none',
+    inputs: [],
+    exit: 'pr',
+    exits: ['pr', 'none'],
+    steps: [
+      { id: 'intake', stage: 'intake', role: 'core', kind: 'builtin' },
+      { id: 'plan', stage: 'plan', role: 'core', kind: 'agent' },
+      { id: 'implement', stage: 'implement', role: 'core', kind: 'builtin' },
+    ],
+    loops: [],
+  };
+  const rows = pipelineRows(previewRun(pl), { narrow: false, unfolded: [] });
+  assert.deepEqual(rows.map((r) => stageName(r.step)), ['intake', 'plan', 'implement']);
+  assert.equal(pipelineOption(pl).note, 'Ends with pr or none');
 });

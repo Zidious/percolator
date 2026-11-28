@@ -189,7 +189,7 @@ export type Pipeline = {
   /** every exit in order, the first match wins; `exit` is the first */
   exits: string[];
   description?: string;
-  steps: { id: string; stage: string; role: 'core' | 'node'; kind: 'agent' | 'builtin' | 'script' | 'gate'; when?: string }[];
+  steps: { id: string; stage: string; role: 'core' | 'node'; kind: 'agent' | 'builtin' | 'script' | 'gate'; when?: string; exit?: true }[];
   loops: Omit<Loop, 'round'>[];
 };
 export type BrokenPipeline = { name: string; error: string };

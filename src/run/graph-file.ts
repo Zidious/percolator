@@ -16,6 +16,8 @@ export type RunGraphStep = {
   choices?: string[];
   /** the step's guard in words (`output reviewers < 2`); absent when it always runs */
   when?: string;
+  /** one of the pipeline's exits (in order, the first that runs wins); a fan-out parent has none */
+  exit?: true;
 };
 export type RunGraphLoop = { id: string; from: string; to: string; max: number; atCap: 'continue' | 'escalate' };
 export type RunGraph = { version: 1; steps: RunGraphStep[]; loops: RunGraphLoop[] };
@@ -30,6 +32,7 @@ const RunGraphSchema = z.strictObject({
       kind: z.enum(['agent', 'builtin', 'script', 'gate']),
       choices: z.array(z.string()).optional(),
       when: z.string().optional(),
+      exit: z.literal(true).optional(),
     }),
   ),
   loops: z.array(
@@ -55,6 +58,7 @@ export function toRunGraph(g: Graph): RunGraph {
       kind: effectiveKind(s.def),
       ...(s.choices !== undefined ? { choices: s.choices } : {}),
       ...(guard !== undefined ? { when: describeGuard(guard) } : {}),
+      ...(g.exitSteps.includes(s.id) ? { exit: true as const } : {}),
       };
     }),
     loops: Object.values(g.backEdges).map((e) => ({

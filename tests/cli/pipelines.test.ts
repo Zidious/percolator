@@ -89,7 +89,7 @@ test('perc pipelines --json lists the repo\'s pipelines', async () => {
     steps: [
       { id: 'intake', stage: 'intake', role: 'core', kind: 'builtin' },
       { id: 'research', stage: 'research', role: 'core', kind: 'agent' },
-      { id: 'deliver', stage: 'deliver', role: 'core', kind: 'builtin' },
+      { id: 'deliver', stage: 'deliver', role: 'core', kind: 'builtin', exit: true },
     ],
     loops: [],
   });
@@ -220,4 +220,39 @@ test('perc pipelines lists every exit', async () => {
   assert.equal(p.exit, 'pr_review');
   assert.deepEqual(p.exits, ['pr_review', 'none']);
   assert.equal(p.steps.find((s: { id: string }) => s.id === 'post').when, 'output reviewers < 2');
+});
+
+test('perc pipelines marks the exit steps; a fan-out pipeline, which ends at its fan-out step, has none', async () => {
+  const cfg = await config('exit-flags', [
+    '      pr-review:',
+    '        ticket: none',
+    '        stages: [intake, review, post, done]',
+    '        inputs:',
+    '          pr: { required: true }',
+    '        bindings:',
+    '          review: { agent: claude }',
+    '          post: { when: { output: reviewers, lt: 2 }, builtin: github.pr_review }',
+    '          done: { builtin: percolator.report }',
+    '      epic:',
+    '        ticket: none',
+    '        stages: [intake, plan, implement, post, done]',
+    '        inputs:',
+    '          pr: { required: true }',
+    '        bindings:',
+    '          plan: { agent: claude }',
+    '          implement: { agent: claude }',
+    '          post: { when: { output: reviewers, lt: 2 }, builtin: github.pr_review }',
+    '          done: { builtin: percolator.report }',
+    '        fan_out: { stage: implement, slices: { from: plan, output: slices } }',
+  ]);
+  const json = await run(['pipelines', '--json', '--repo', tmp, '--config', cfg, '--profile', 'default']);
+  assert.equal(json.code, 0, json.err);
+  const ps = JSON.parse(json.out).pipelines as { name: string; error?: string; exits: string[]; steps: { id: string; exit?: true }[] }[];
+  const flagged = (name: string) => ps.find((p) => p.name === name)!.steps.filter((s) => s.exit === true).map((s) => s.id);
+  assert.deepEqual(flagged('pr-review'), ['post', 'done']);
+  assert.deepEqual(flagged('feature'), ['deliver']);
+  const epic = ps.find((p) => p.name === 'epic')!;
+  assert.equal(epic.error, undefined);
+  assert.deepEqual([epic.steps.map((s) => s.id), epic.exits], [['intake', 'plan', 'implement'], ['pr_review', 'none']]);
+  assert.deepEqual(flagged('epic'), []);
 });

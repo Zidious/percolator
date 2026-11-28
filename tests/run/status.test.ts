@@ -118,7 +118,18 @@ type Step = Record<string, unknown>;
 
 /** Every graph step pending, with `over[id]` merged in. */
 function steps(over: Record<string, Step> = {}): Step[] {
-  return GRAPH.map(([id, stage, role, kind]) => ({ id, stage, role, kind, status: 'pending', attempts: 0, outputs: {}, ...over[id] }));
+  return GRAPH.map(([id, stage, role, kind]) => ({
+    id,
+    stage,
+    role,
+    kind,
+    // the feature's one exit step
+    ...(id === 'deliver' ? { exit: true } : {}),
+    status: 'pending',
+    attempts: 0,
+    outputs: {},
+    ...over[id],
+  }));
 }
 
 const done = (attempt = 1, outputs: Record<string, string> = {}): Step => ({ status: 'pass', attempts: attempt, startedAt: T1, endedAt: T2, outputs });

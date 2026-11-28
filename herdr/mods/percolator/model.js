@@ -1175,11 +1175,11 @@ export function runNextChoices(run, pipelines, runs) {
 }
 
 /** A pipeline as a run that has not started, so pipelineRows, pipelineSpans and pipelineMarks draw its preview. More
- *  than one exit (the last core steps, first match wins) shows as one step in the first's place: its `exits` are the
- *  alternatives, and no one exit's guard is its own. */
+ *  than one exit step (those marked `exit`, first match wins) shows as one step in the first's place: its `exits` are
+ *  the alternatives, and no one exit's guard is its own. A fan-out parent marks none: its exits run in its slices. */
 export function previewRun(pipeline) {
   const exits = pipeline.exits ?? [pipeline.exit];
-  const tail = exits.length > 1 ? pipeline.steps.filter((s) => s.role === 'core').slice(-exits.length).map((s) => s.id) : [];
+  const tail = exits.length > 1 ? pipeline.steps.filter((s) => s.exit === true).map((s) => s.id) : [];
   const steps = pipeline.steps.flatMap((s) => {
     if (!tail.includes(s.id)) return [s];
     if (s.id !== tail[0]) return [];

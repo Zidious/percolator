@@ -168,4 +168,7 @@ test('the fixtures have a run with a skipped step and a pipeline with two exits'
   assert.deepEqual([pl.exit, pl.exits], ['pr_review', ['pr_review', 'none']]);
   assert.equal(pl.steps.find((s: any) => s.id === 'post').when, 'output reviewers < 2');
   for (const p of readFixture('pipelines.json').pipelines) assert.equal(p.exit, p.exits[0], p.name);
+  for (const p of readFixture('pipelines.json').pipelines) {
+    assert.equal(p.steps.filter((s: any) => s.exit === true).length, p.exits.length, p.name);
+  }
 });
