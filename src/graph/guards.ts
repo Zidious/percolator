@@ -71,10 +71,10 @@ export function checkGuards(g: Graph, header: PipelineHeader, name: string, stag
   const effective = stagesHistory.at(-1);
   exits.forEach((locked, i) => {
     if (!locked.locked) return;
-    // the order as the lock's layer left it; with none, the lock's layer did not order the exits
-    const asOf = stagesHistory.findLast((h) => h.layer <= locked.layer)?.value;
+    // the order as the lock's layer left it; a later layer's stages may only keep e ahead if it already was
+    const asOf = stagesHistory.findLast((h) => h.layer <= locked.layer)?.value ?? [];
     const reordered = (e: Step) =>
-      effective !== undefined && effective.layer > locked.layer && asOf !== undefined && !(asOf.includes(e.stage) && asOf.indexOf(e.stage) < asOf.indexOf(locked.stage));
+      effective !== undefined && effective.layer > locked.layer && !(asOf.includes(e.stage) && asOf.indexOf(e.stage) < asOf.indexOf(locked.stage));
     const ahead = exits.slice(0, i).find((e) => e.layer > locked.layer || reordered(e));
     if (ahead === undefined) return;
     const lock = place(locate(locked.locator, locked.source, stepKey(locked)));

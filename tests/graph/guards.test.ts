@@ -203,8 +203,40 @@ test('a later layer cannot put an exit ahead of a locked exit', () => {
   }
 });
 
-test('an exit from the same layer as the locked exit may precede it', () => {
-  const g = buildGraph(layered({ deliver: LOCKED_DELIVER, 'skip-it': SKIP_IT }, {}));
+test("a later layer's stages cannot put an exit ahead of a locked exit when the lock's layer set no stages", () => {
+  assert.throws(
+    () => buildGraph(layered({ deliver: LOCKED_DELIVER, 'skip-it': SKIP_IT }, {})),
+    (e: unknown) => {
+      assert.ok(e instanceof GraphError);
+      assert.equal(
+        e.message,
+        'c.yaml:8: profiles.default.pipelines.x.stages: exit "skip-it" runs before "deliver", which g.yaml:3 locked (required: true); a locked exit cannot be skipped by another exit; move skip-it after deliver or remove it',
+      );
+      assert.equal(e.path, 'profiles.default.pipelines.x.stages');
+      return true;
+    },
+  );
+});
+
+test('the layer that locks an exit may set stages that put its own guarded exit first', () => {
+  const g = buildGraph(
+    mergePipelines([
+      {
+        source: 'ground:co',
+        fragment: {
+          pipelines: {
+            x: {
+              stages: ['intake', 'implement', 'skip-it', 'deliver'],
+              inputs: { skip: { required: false } },
+              bindings: { implement: { agent: 'claude' }, deliver: LOCKED_DELIVER, 'skip-it': SKIP_IT },
+            },
+          },
+        },
+        locator: { file: 'g.yaml', lines: { 'pipelines.x.bindings.deliver': 3 } },
+      },
+      { source: 'profile:default', fragment: { pipelines: { x: { description: 'later' } } } },
+    ]).x!,
+  );
   assert.deepEqual(g.exitSteps, ['skip-it', 'deliver']);
 });
 
