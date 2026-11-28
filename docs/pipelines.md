@@ -150,7 +150,7 @@ when: { not: { output: reviewers, lt: 2 } }
 |---|---|
 | `when` on `intake` or on the `fan_out.stage` | `stage "intake" cannot have a when: nothing runs before it; remove when` (`it fans out into slices` for the fanned stage) |
 | A guard on an input the pipeline does not declare | `when reads input "severity", which pipeline "pr-review" does not declare; declare it under pipelines.pr-review.inputs` |
-| A loop (`on_fail.back_to`, a `max_rounds` stage, a gate's reject) back to a guarded stage, unless the step that loops has the same guard | `test loops back to fix, which has a when (output outcome is reproduced); give test the same when, or loop back elsewhere` |
+| A loop (`on_fail.back_to`, a `max_rounds` stage, a gate's reject) back to a guarded stage, unless the step that loops has the same guard | `test loops back to fix, which has a when (output outcome is reproduced); give test the same when, or loop back elsewhere`; when the step that loops is the built-in `approve-groom` gate, `approve-groom loops back to groom, which has a when (output ticket); approve-groom is built in, so remove the when from groom` |
 | An exit without `when` that is not the last exit | `exit "done" has no when but is not the last exit; give it a when or move it last` |
 | An unguarded last exit whose needed output (`comment` for `comment`, `review` for `pr_review`) only guarded stages write | `exit "post" needs output review, which only the guarded stage "assess" writes; give post a when (like assess's) or put an unguarded exit after it` |
 

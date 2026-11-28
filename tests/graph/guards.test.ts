@@ -128,6 +128,32 @@ test('the review loop back to a guarded stage needs the same guard on review', (
   assert.deepEqual(buildGraph(pipe({ ...p, bindings: { ...p.bindings, review: { agent: 'claude', when: REPRODUCED } } })).loopStages, ['review']);
 });
 
+test('a guard on groom in feature says to remove it, since the built-in approve-groom gate loops back to it', () => {
+  throwsAt(
+    () =>
+      buildGraph(
+        mergeLayers([
+          {
+            source: 'profile:default',
+            fragment: {
+              bindings: {
+                intake: { builtin: 'github.intake' },
+                groom: { agent: 'claude', when: { output: 'ticket' } },
+                plan: { agent: 'claude' },
+                implement: { agent: 'claude' },
+                review: { agent: 'claude' },
+                deliver: { builtin: 'github.open_pr' },
+              },
+            },
+            locator: { file: 'c.yaml', lines: {}, prefix: 'profiles.default' },
+          },
+        ]),
+      ),
+    'approve-groom loops back to groom, which has a when (output ticket); approve-groom is built in, so remove the when from groom',
+    'profiles.default.bindings.groom.when',
+  );
+});
+
 const TAIL: Pipeline = {
   stages: ['intake', 'review', 'post', 'done'],
   inputs: { pr: { required: true } },

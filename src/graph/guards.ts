@@ -54,6 +54,10 @@ export function checkGuards(g: Graph, header: PipelineHeader, name: string, stag
     for (const target of g.steps.filter((s) => s.role === 'slot' && s.stage === stage)) {
       const guard = guardOf(target.def);
       if (guard === undefined || isDeepStrictEqual(guard, guardOf(from.def))) continue;
+      // a built-in gate (approve-groom) cannot be given a when: the guard has to go
+      if (from.source === 'core') {
+        refuse(target, `${from.id} loops back to ${stage}, which has a when (${describeGuard(guard)}); ${from.id} is built in, so remove the when from ${stage}`);
+      }
       refuse(from, `${from.id} loops back to ${stage}, which has a when (${describeGuard(guard)}); give ${from.id} the same when, or loop back elsewhere`);
     }
   }
