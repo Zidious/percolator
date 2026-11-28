@@ -524,6 +524,33 @@ test('in needs at least one value', async () => {
   await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { output: a, in: [] }\n', async (file) => {
     const err = await loadFragment(file).catch((e) => e);
     assert.ok(err instanceof ConfigError);
-    assert.match(err.message, /nodes\.a\.when\.in: /);
+    assert.equal(err.message, `${file}:5: nodes.a.when.in: Too small: expected array to have >=1 items`);
   });
+});
+
+test('a not guard stands alone', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { not: { output: a, is: x }, output: b }\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.a.when: a "not" guard stands alone: put the other keys inside it`);
+  });
+});
+
+test('a guard inside not is checked too', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { not: { is: x } }\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.a.when.not: a guard names exactly one of "output" or "input"`);
+  });
+});
+
+test('is and in accept YAML numbers, kept as text', async () => {
+  await withYaml(
+    'nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { output: a, is: 2 }\n  b:\n    command: [x]\n    after: plan\n    when: { output: a, in: [1, sev2] }\n',
+    async (file) => {
+      const f = await loadFragment(file);
+      assert.deepEqual(f.nodes?.a?.when, { output: 'a', is: '2' });
+      assert.deepEqual(f.nodes?.b?.when, { output: 'a', in: ['1', 'sev2'] });
+    },
+  );
 });

@@ -102,6 +102,9 @@ const OutputKeySchema = z.string().regex(/^[a-z][a-z0-9_]*$/, 'expected an outpu
 export type GuardCompare = { is?: string; in?: string[]; lt?: number; lte?: number; gt?: number; gte?: number };
 export type Guard = (({ output: string } | { input: string }) & GuardCompare) | { not: Guard };
 
+/** YAML reads an unquoted 2 as a number; guard values are compared as text. */
+const GuardTextSchema = z.union([z.string(), z.number().transform(String)]);
+
 const GUARD_COMPARES = ['is', 'in', 'lt', 'lte', 'gt', 'gte'] as const;
 
 /** A condition on an earlier step's output or on a run input: `{ output|input: key, <one comparison> }` or `{ not: <guard> }`. */
@@ -110,8 +113,8 @@ export const GuardSchema: z.ZodType<Guard> = z.lazy(() =>
     .strictObject({
       output: OutputKeySchema.optional().describe('Output key of an earlier step to test (an output key like reviewers).'),
       input: z.string().optional().describe('Run input (--input key=value) to test.'),
-      is: z.string().optional().describe('Holds when the value equals this text.'),
-      in: z.array(z.string()).min(1).optional().describe('Holds when the value equals one of these texts.'),
+      is: GuardTextSchema.optional().describe('Holds when the value equals this text.'),
+      in: z.array(GuardTextSchema).min(1).optional().describe('Holds when the value equals one of these texts.'),
       lt: z.number().optional().describe('Holds when the value, read as a number, is less than this.'),
       lte: z.number().optional().describe('Holds when the value, read as a number, is at most this.'),
       gt: z.number().optional().describe('Holds when the value, read as a number, is greater than this.'),

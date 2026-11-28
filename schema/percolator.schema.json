@@ -1806,14 +1806,20 @@
         },
         "is": {
           "description": "Holds when the value equals this text.",
-          "type": "string"
+          "type": [
+            "string",
+            "number"
+          ]
         },
         "in": {
           "description": "Holds when the value equals one of these texts.",
           "minItems": 1,
           "type": "array",
           "items": {
-            "type": "string"
+            "type": [
+              "string",
+              "number"
+            ]
           }
         },
         "lt": {
