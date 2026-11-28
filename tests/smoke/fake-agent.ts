@@ -2,7 +2,8 @@
 // Bound as `agent: command` with `command: [node, <this file>, <behaviour>]`; perc appends its message
 // ("Your task is in <task.md>. …"), and this reads the task like an agent would: its round, outputs dir and done file.
 //
-// Behaviours (round = the task's "round r/max"):
+// Behaviours (round = the task's header round: r of "round r/max" or "round r (g granted after cap max)";
+// with nested loops, "<loop> round …, <loop> round …", the first, outer loop's):
 //   pass            write each required output, status pass
 //   ask             no answers input yet: escalate with two questions; with answers: pass
 //   findings        status fail with three "## " findings every round (a review that never passes)
@@ -37,7 +38,7 @@ const pick = (re: RegExp, what: string): RegExpExecArray => {
   }
   return m;
 };
-const [header, step, stage, round] = pick(/^# Percolator task: (\S+) \((\S+), round (\d+)\/(\d+)\)/m, 'header');
+const [header, step, stage, round] = pick(/^# Percolator task: (\S+) \((\S+), (?:\S+ )?round (\d+)[/ ].*\)$/m, 'header');
 const outputsDir = pick(/Write each output as a Markdown file in (.+), named <key>\.md\./, 'outputs dir')[1]!;
 const doneFile = pick(/Write (.+?) last, as one JSON object/, 'done file')[1]!;
 const required = (/^Required: (.+)$/m.exec(task)?.[1] ?? '').split(', ').filter(Boolean).map((f) => f.replace(/\.md$/, ''));
