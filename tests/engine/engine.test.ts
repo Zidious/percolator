@@ -1018,7 +1018,8 @@ test('a guard reads the latest step to write the key, and the owner answers over
 });
 
 test('a guard on inputs reads deps.inputs', async () => {
-  const g = graph({ audit: { command: ['x'], after: 'plan', when: { input: 'mode', is: 'deep' } } });
+  // a guard may read only an input its pipeline declares
+  const g = hotfix({ inputs: { mode: { required: false } }, nodes: { audit: { command: ['x'], after: 'reproduce', when: { input: 'mode', is: 'deep' } } } });
   const deep = new FakeRuntime();
   await runGraph(g, newState(init), { runtime: deep, save: saver().save, inputs: { mode: 'deep' } });
   assert.ok(deep.calls.includes('audit'));

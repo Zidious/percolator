@@ -7,6 +7,7 @@ import { EXITS, EXIT_KINDS, exitTail } from '../tracker/index.ts';
 import type { ExitKind } from '../tracker/index.ts';
 import { CORE_GROOM_GATE, DEFAULT_MAX_ROUNDS, FEATURE, PICK_GATE, ROUTE_CHOOSE, STAGE_CONTRACTS } from './core.ts';
 import type { PipelineHeader } from './core.ts';
+import { checkGuards } from './guards.ts';
 import type { Merged, MergedPipeline, Sourced } from './merge.ts';
 
 export type Step = {
@@ -112,6 +113,10 @@ function exitOutputs(kind: ExitKind): string[] {
   return output === undefined ? [] : [output];
 }
 
+function isExitNode(d: NodeDef): boolean {
+  return EXIT_KINDS.some((k) => EXITS[k].builtin === d.builtin);
+}
+
 function describeNode(d: NodeDef): string {
   if (d.builtin !== undefined) return `builtin ${d.builtin}`;
   if (d.kind === 'gate') return 'a gate';
@@ -212,6 +217,7 @@ function buildWhole(
     backEdges,
     failRoutes,
   };
+  checkGuards(graph, header, name);
   return fan === undefined ? { graph } : { graph, fanStage: fan.stage };
 }
 
@@ -318,7 +324,7 @@ function resolveBindings(ctx: HeaderCtx): Pick<BuildCtx, 'bindings' | 'exit'> {
  * checked against `exit:` and what each exit needs.
  */
 function checkExit(ctx: BoundCtx): Pick<BuildCtx, 'exit' | 'tail'> {
-  const { name, isFeature, header, at, stages, exitStage, router, bindings } = ctx;
+  const { name, isFeature, header, at, stages, exitStage, fan, router, bindings } = ctx;
   let { exit } = ctx;
   let tail: ExitStage[] = [];
   // the exit stage: never an agent; on a named pipeline its binding and exit: agree
@@ -332,18 +338,31 @@ function checkExit(ctx: BoundCtx): Pick<BuildCtx, 'exit' | 'tail'> {
         exitAt(),
       );
     }
+    // an exit runs alone in its stage (feature's exit stage keeps its own rules: its exit is its last node)
+    for (const stage of isFeature ? stages.slice(0, -1) : stages) {
+      const binding = bindings[stage];
+      if (binding === undefined || binding.value.length < 2 || !binding.value.some(isExitNode)) continue;
+      throw new GraphError(
+        `stage "${stage}" binds an exit builtin among other nodes; bind the exit alone`,
+        locate(binding.locator, 'config', `bindings.${stage}`),
+      );
+    }
     if (!isFeature) {
       tail = exitTail(stages, (s) => bindings[s]?.value);
       // only the tail holds exits: one before a stage that is not an exit is refused
       const first = stages.length - tail.length;
       stages.slice(0, Math.max(0, first - 1)).forEach((stage, i) => {
         const binding = bindings[stage]!;
-        if (!binding.value.some((d) => EXIT_KINDS.some((k) => EXITS[k].builtin === d.builtin))) return;
+        if (!binding.value.some(isExitNode)) return;
+        const next = stages.slice(i + 1).find((s) => !bindings[s]!.value.some(isExitNode))!;
         throw new GraphError(
-          `stage "${stage}" is bound to an exit builtin, but "${stages[i + 1]}" after it is not; exits go last`,
+          `stage "${stage}" is bound to an exit builtin, but "${next}" after it is not; exits go last`,
           locate(binding.locator, 'config', `bindings.${stage}`),
         );
       });
+      if (fan !== undefined && tail.some((e) => e.stage === fan.stage)) {
+        throw new GraphError('fan_out.stage cannot be intake or the exit stage', at('.fan_out.stage'));
+      }
       if (tail.length > 1 && header.exit !== undefined) {
         throw new GraphError(
           `pipeline "${name}" has ${tail.length} exit stages (${tail.map((e) => e.stage).join(', ')}); remove exit: each exit stage's binding names its builtin`,
@@ -497,7 +516,9 @@ function layoutSteps(ctx: BoundCtx): Pick<BuildCtx, 'steps' | 'regionStart'> {
 
 /** Loop stages, back-edges and fail routes. */
 function deriveEdges(ctx: BuildCtx): Pick<Graph, 'loopStages' | 'backEdges' | 'failRoutes'> {
-  const { merged, name, stages, router, steps, regionStart } = ctx;
+  const { merged, name, stages, router, tail, steps, regionStart } = ctx;
+  // a reject must not run an exit again: feature and a router end in one exit stage
+  const exitStages = tail.length > 0 ? tail.map((e) => e.stage) : [stages.at(-1)!];
   // loop stages: review always (default 3 rounds), any other stage whose last slot node sets max_rounds
   const lastSlotOf = (stage: string) => steps.findLast((s) => s.role === 'slot' && s.stage === stage)!;
   const loopStages = stages.filter((stage) => stage === 'review' || lastSlotOf(stage).def.max_rounds !== undefined);
@@ -519,7 +540,7 @@ function deriveEdges(ctx: BuildCtx): Pick<Graph, 'loopStages' | 'backEdges' | 'f
     const onFail = step.def.on_fail;
     if (!onFail) {
       if (!loopLast.has(step) && isImplicitGate(step, loopStages, steps)) {
-        const to = implicitBackTo(step, stages, steps);
+        const to = implicitBackTo(step, stages, exitStages, steps);
         backEdges[step.id] = {
           id: step.id,
           fromStepId: step.id,
@@ -626,8 +647,8 @@ function followsOwnStage(step: Step, steps: readonly Step[]): boolean {
  * (intake, a script-only stage) could not act on the feedback, so the reject goes back to the nearest
  * earlier stage that has one. Refused when there is none.
  */
-function implicitBackTo(step: Step, stages: readonly string[], steps: readonly Step[]): string {
-  const target = followedStage(step, stages, steps);
+function implicitBackTo(step: Step, stages: readonly string[], exitStages: readonly string[], steps: readonly Step[]): string {
+  const target = followedStage(step, stages, exitStages, steps);
   const back = stages.slice(0, stages.indexOf(target) + 1).findLast((stage) => hasAgent(stage, steps));
   if (back !== undefined) return back;
   const first = stages.find((stage) => hasAgent(stage, steps));
@@ -645,7 +666,7 @@ function hasAgent(stage: string, steps: readonly Step[]): boolean {
 }
 
 /** The stage a gate without on_fail follows: see implicitBackTo. */
-function followedStage(step: Step, stages: readonly string[], steps: readonly Step[]): string {
+function followedStage(step: Step, stages: readonly string[], exitStages: readonly string[], steps: readonly Step[]): string {
   const where = (key: string) => locate(step.locator, 'config', key);
   if (step.stage === 'before-all') {
     throw new GraphError(
@@ -661,10 +682,19 @@ function followedStage(step: Step, stages: readonly string[], steps: readonly St
   }
   const stage = step.stage;
   const followsOwn = followsOwnStage(step, steps);
-  if (followsOwn && stage === stages.at(-1)) {
+  if (followsOwn && exitStages.length === 1 && stage === exitStages[0]) {
     throw new GraphError(
       `gate "${step.id}" runs after ${stage}, the exit stage, so a reject would deliver again; attach it before ${stage}, or give it on_fail: { back_to: <stage>, max_rounds: <n> }`,
       where(step.role === 'hook' ? `${stepKey(step)}.after` : stepKey(step)),
+    );
+  }
+  // with more than one exit stage: after any of them, or opening one after the first, an exit has already run
+  const exitIndex = exitStages.indexOf(stage);
+  if (exitStages.length > 1 && (followsOwn ? exitIndex >= 0 : exitIndex > 0)) {
+    const runs = followsOwn ? `after ${stage}, an exit stage` : `before ${stage}, an exit stage after ${exitStages[0]}`;
+    throw new GraphError(
+      `gate "${step.id}" runs ${runs}, so a reject would deliver again; attach it before ${exitStages[0]}, or give it on_fail: { back_to: <stage>, max_rounds: <n> }`,
+      where(step.role === 'hook' ? `${stepKey(step)}.${followsOwn ? 'after' : 'before'}` : stepKey(step)),
     );
   }
   if (followsOwn) return stage;
