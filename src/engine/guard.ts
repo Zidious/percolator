@@ -3,6 +3,8 @@ import type { Guard, GuardCompare, NodeDef } from '../config/schema.ts';
 export type GuardFacts = {
   /** undefined: no step that ran recorded the key; otherwise the file's text (possibly '') */
   output(key: string): Promise<string | undefined>;
+  /** the run-dir-relative file `output(key)` reads, when a step recorded the key */
+  outputFile(key: string): string | undefined;
   /** undefined: the run was not given this input */
   input(name: string): string | undefined;
 };
@@ -60,9 +62,11 @@ export async function evaluateGuard(g: Guard, facts: GuardFacts, stepId: string)
     if (limit === undefined) continue;
     const n = Number(text);
     if (text === '' || !Number.isFinite(n)) {
-      return {
-        error: `${stepId}: when reads ${kind} "${name}" as a number, but it is "${text}"; fix the step that writes it and resume`,
-      };
+      // a resume keeps the run's graph and inputs: only an output file can change under it
+      const next = isOutput
+        ? `edit ${facts.outputFile(name)} in the run dir and resume, or start a new run after fixing the step that writes it`
+        : `start a new run with --input ${name}=<number>`;
+      return { error: `${stepId}: when reads ${kind} "${name}" as a number, but it is "${text}"; ${next}` };
     }
     const holds = key === 'lt' ? n < limit : key === 'lte' ? n <= limit : key === 'gt' ? n > limit : n >= limit;
     return { holds, reason: `${name} is ${n}, needs ${sym} ${limit}` };

@@ -1080,7 +1080,7 @@ test('a guard that errors pauses the run on that step', async () => {
   const rt = new FakeRuntime({ 'plan.1': [pass({ plan: 'p/plan.md', count: 'p/count.md' })] });
   const s1 = await runGraph(g, newState(init), { runtime: rt, save: saver().save, readOutput: reader(files) });
   assert.equal(s1.status, 'paused');
-  assert.equal(s1.pausedReason, 'audit: when reads output "count" as a number, but it is "two"; fix the step that writes it and resume');
+  assert.equal(s1.pausedReason, 'audit: when reads output "count" as a number, but it is "two"; edit p/count.md in the run dir and resume, or start a new run after fixing the step that writes it');
   assert.equal(s1.cursor, g.steps.findIndex((x) => x.id === 'audit'));
   assert.equal(s1.currentStep, 'audit');
   assert.ok(!rt.calls.includes('audit'));

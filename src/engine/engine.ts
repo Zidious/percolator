@@ -222,6 +222,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
         if (deps.readOutput === undefined) return '';
         return deps.readOutput(rel).catch(() => '');
       },
+      outputFile: (key) => latestOutputPath(state, key),
       input: (name) => deps.inputs?.[name],
     };
   }

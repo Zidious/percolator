@@ -5,7 +5,7 @@ import type { GuardFacts } from '../../src/engine/guard.ts';
 import type { Guard, NodeDef } from '../../src/config/schema.ts';
 
 function facts(outputs: Record<string, string> = {}, inputs: Record<string, string> = {}): GuardFacts {
-  return { output: async (key) => outputs[key], input: (name) => inputs[name] };
+  return { output: async (key) => outputs[key], outputFile: (key) => `steps/plan/1/outputs/${key}.md`, input: (name) => inputs[name] };
 }
 const run = (g: Guard, f: GuardFacts) => evaluateGuard(g, f, 'review');
 
@@ -47,10 +47,15 @@ test('number comparisons parse the trimmed text', async () => {
 
 test('a number comparison on text that is not a number is an error', async () => {
   assert.deepEqual(await run({ output: 'reviewers', lt: 2 }, facts({ reviewers: 'two' })), {
-    error: 'review: when reads output "reviewers" as a number, but it is "two"; fix the step that writes it and resume',
+    error:
+      'review: when reads output "reviewers" as a number, but it is "two"; edit steps/plan/1/outputs/reviewers.md in the run dir and resume, or start a new run after fixing the step that writes it',
   });
   assert.deepEqual(await run({ output: 'reviewers', lt: 2 }, facts({ reviewers: ' \n' })), {
-    error: 'review: when reads output "reviewers" as a number, but it is ""; fix the step that writes it and resume',
+    error:
+      'review: when reads output "reviewers" as a number, but it is ""; edit steps/plan/1/outputs/reviewers.md in the run dir and resume, or start a new run after fixing the step that writes it',
+  });
+  assert.deepEqual(await run({ input: 'depth', gt: 1 }, facts({}, { depth: 'deep' })), {
+    error: 'review: when reads input "depth" as a number, but it is "deep"; start a new run with --input depth=<number>',
   });
 });
 
