@@ -46,8 +46,14 @@ export class LockViolation extends ConfigError {
   }
 }
 
-/** One pipeline after every layer merged: what runs its stages, plus its header (stages, exit, ticket, inputs…). */
-export type MergedPipeline = Merged & { name: string; header: Sourced<PipelineHeader> };
+/** A layer's `stages` for a pipeline. */
+export type StagesSetting = { layer: number; value: string[]; locator?: Locator };
+
+/**
+ * One pipeline after every layer merged: what runs its stages, plus its header (stages, exit, ticket, inputs…),
+ * and every layer that set its stages, in merge order (the last one's are the header's).
+ */
+export type MergedPipeline = Merged & { name: string; header: Sourced<PipelineHeader>; stagesHistory: StagesSetting[] };
 
 /** The pipeline keys kept as its header, in a fixed order; a test keeps them equal to the schema's. */
 export const HEADER_KEYS = ['default', 'description', 'stages', 'outputs', 'exit', 'ticket', 'inputs', 'router', 'routes', 'choose', 'fallback', 'next', 'triggers', 'fan_out'] as const;
@@ -80,6 +86,7 @@ export function mergePipelines(layers: Layer[]): Record<string, MergedPipeline> 
           ? { [CORE_GROOM_GATE.name]: { value: structuredClone(CORE_GROOM_GATE.def) as NodeDef, source: 'core', layer: -1, locked: true } }
           : {},
       rules: [],
+      stagesHistory: [],
       header: { value: name === 'feature' ? (structuredClone(featureHeader) as PipelineHeader) : {}, source: 'core', layer: -1, locked: false },
     });
   pipeline('feature');
@@ -118,6 +125,7 @@ export function mergePipelines(layers: Layer[]): Record<string, MergedPipeline> 
             ...(locator ? { locator } : {}),
           };
         }
+        if (header.stages !== undefined) target.stagesHistory.push({ layer, value: structuredClone(header.stages), ...(locator ? { locator } : {}) });
       }
       const inner = withPrefix(locator, name);
       mergeInto(target, { bindings: def.bindings, nodes: def.nodes }, source, layer, inner);

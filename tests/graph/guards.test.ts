@@ -207,3 +207,64 @@ test('an exit from the same layer as the locked exit may precede it', () => {
   const g = buildGraph(layered({ deliver: LOCKED_DELIVER, 'skip-it': SKIP_IT }, {}));
   assert.deepEqual(g.exitSteps, ['skip-it', 'deliver']);
 });
+
+// ---- a later layer cannot reorder stages to skip a locked exit ----
+
+const GROUND_STAGES = ['intake', 'implement', 'skip-it', 'deliver'];
+
+/**
+ * Pipeline x: a ground lists `groundStages`, declares input skip and binds a locked deliver and its own
+ * skip-it; a profile at c.yaml lists `profileStages`; a last layer at p.yaml only sets a description.
+ */
+function reordered(groundStages: string[], profileStages: string[], profileBindings: Pipeline['bindings'] = {}) {
+  return mergePipelines([
+    {
+      source: 'ground:co',
+      fragment: {
+        pipelines: {
+          x: {
+            stages: groundStages,
+            inputs: { skip: { required: false } },
+            bindings: { implement: { agent: 'claude' }, deliver: { ...LOCKED_DELIVER, when: { not: { input: 'skip' } } }, 'skip-it': SKIP_IT },
+          },
+        },
+      },
+      locator: { file: 'g.yaml', lines: { 'pipelines.x.bindings.deliver': 3 } },
+    },
+    {
+      source: 'profile:default',
+      fragment: { pipelines: { x: { stages: profileStages, bindings: profileBindings } } },
+      locator: { file: 'c.yaml', lines: { 'profiles.default.pipelines.x.stages': 8 }, prefix: 'profiles.default' },
+    },
+    {
+      source: 'profile:extra',
+      fragment: { pipelines: { x: { description: 'later' } } },
+      locator: { file: 'p.yaml', lines: { 'pipelines.x.description': 2 } },
+    },
+  ]).x!;
+}
+
+test('a later layer cannot reorder stages to put an exit ahead of a locked exit', () => {
+  assert.throws(
+    () => buildGraph(reordered(['intake', 'implement', 'deliver', 'skip-it'], GROUND_STAGES)),
+    (e: unknown) => {
+      assert.ok(e instanceof GraphError);
+      assert.equal(
+        e.message,
+        'c.yaml:8: profiles.default.pipelines.x.stages: exit "skip-it" runs before "deliver", which g.yaml:3 locked (required: true); a locked exit cannot be skipped by another exit; move skip-it after deliver or remove it',
+      );
+      assert.equal(e.path, 'profiles.default.pipelines.x.stages');
+      return true;
+    },
+  );
+});
+
+test('a later layer may restate the stages of the locked exit\'s layer', () => {
+  const g = buildGraph(reordered(GROUND_STAGES, GROUND_STAGES));
+  assert.deepEqual(g.exitSteps, ['skip-it', 'deliver']);
+});
+
+test('a later layer may add a stage before the exits without changing their order', () => {
+  const g = buildGraph(reordered(GROUND_STAGES, ['intake', 'implement', 'lint', 'skip-it', 'deliver'], { lint: { command: ['lint'] } }));
+  assert.deepEqual(g.exitSteps, ['skip-it', 'deliver']);
+});

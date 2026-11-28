@@ -7,6 +7,7 @@ import { EXITS } from '../tracker/index.ts';
 import { GraphError, stepKey } from './build.ts';
 import type { Graph, Step } from './build.ts';
 import type { PipelineHeader } from './core.ts';
+import type { StagesSetting } from './merge.ts';
 
 /** The inputs a guard reads. */
 function inputsOf(g: Guard): string[] {
@@ -21,10 +22,10 @@ function refuse(step: Step, message: string): never {
 /**
  * Refuses guards that could skip what a run needs: on intake or the fan-out stage, on undeclared inputs,
  * on a loop target the jumping step does not share, on an exit that is not last or whose needed output
- * only guarded stages write, and on an exit a later layer than a locked exit's puts ahead of it (`stagesAt` locates
- * that one: the pipeline's stages key).
+ * only guarded stages write, and on an exit a later layer than a locked exit's puts ahead of it, by binding it
+ * (located at `stagesAt`, the pipeline's stages key) or by reordering `stagesHistory`'s stages (located at that layer's stages key).
  */
-export function checkGuards(g: Graph, header: PipelineHeader, name: string, stagesAt: Where): void {
+export function checkGuards(g: Graph, header: PipelineHeader, name: string, stagesAt: Where, stagesHistory: readonly StagesSetting[]): void {
   const fixed: Record<string, string> = { intake: 'nothing runs before it' };
   if (header.fan_out !== undefined) fixed[header.fan_out.stage] = 'it fans out into slices';
   for (const step of g.steps) {
@@ -65,16 +66,22 @@ export function checkGuards(g: Graph, header: PipelineHeader, name: string, stag
     );
   });
 
-  // a lock may not be skipped by an exit that only a later layer put ahead of it
+  // a lock may not be skipped by an exit that only a later layer put ahead of it, by binding it or by reordering stages
   const exits = g.exitSteps.map((id) => g.steps.find((s) => s.id === id)!);
+  const effective = stagesHistory.at(-1);
   exits.forEach((locked, i) => {
     if (!locked.locked) return;
-    const ahead = exits.slice(0, i).find((e) => e.layer > locked.layer);
+    // the order as the lock's layer left it; with none, the lock's layer did not order the exits
+    const asOf = stagesHistory.findLast((h) => h.layer <= locked.layer)?.value;
+    const reordered = (e: Step) =>
+      effective !== undefined && effective.layer > locked.layer && asOf !== undefined && !(asOf.includes(e.stage) && asOf.indexOf(e.stage) < asOf.indexOf(locked.stage));
+    const ahead = exits.slice(0, i).find((e) => e.layer > locked.layer || reordered(e));
     if (ahead === undefined) return;
     const lock = place(locate(locked.locator, locked.source, stepKey(locked)));
+    const at = ahead.layer <= locked.layer && effective !== undefined ? locate(effective.locator, 'config', `pipelines.${name}.stages`) : stagesAt;
     throw new GraphError(
       `exit "${ahead.id}" runs before "${locked.id}", which ${lock} locked (required: true); a locked exit cannot be skipped by another exit; move ${ahead.id} after ${locked.id} or remove it`,
-      stagesAt,
+      at,
     );
   });
 }

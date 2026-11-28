@@ -486,3 +486,17 @@ test('sourced values carry their layer index', () => {
   assert.equal(m.docs!.header.layer, 0);
   assert.deepEqual(m.docs!.rules.map((r) => [r.scope, r.layer]), [['global', 0], ['pipeline', 1]]);
 });
+
+test('stagesHistory records every layer that set stages, in merge order', () => {
+  const loc = { file: 'c.yaml', lines: {} };
+  const m = mergePipelines([
+    L('ground:a', { pipelines: { x: { stages: ['intake', 'deliver'] } } }),
+    L('ground:b', { pipelines: { x: { description: 'no stages here' } } }),
+    { source: 'profile:default', fragment: { pipelines: { x: { stages: ['intake', 'fix', 'deliver'] } } }, locator: loc },
+  ]).x!;
+  assert.deepEqual(m.stagesHistory, [
+    { layer: 0, value: ['intake', 'deliver'] },
+    { layer: 2, value: ['intake', 'fix', 'deliver'], locator: loc },
+  ]);
+  assert.deepEqual(mergePipelines([L('ground:a', { pipelines: { y: { description: 'd' } } })]).y!.stagesHistory, []);
+});

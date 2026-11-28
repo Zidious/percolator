@@ -219,7 +219,7 @@ function buildWhole(
     backEdges,
     failRoutes,
   };
-  checkGuards(graph, header, name, at('.stages'));
+  checkGuards(graph, header, name, at('.stages'), 'stagesHistory' in merged ? merged.stagesHistory : []);
   return fan === undefined ? { graph } : { graph, fanStage: fan.stage };
 }
 
