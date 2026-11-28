@@ -640,6 +640,26 @@ test('drive passes inputs and an output reader to the engine', async () => {
   }
 });
 
+test("a script step with stdout runs through the driver's perc entry", async () => {
+  const e = await setup(
+    DD_ALERT.replace("          triage: { command: [triage-script, '{outputs_dir}'] }", "          triage: { command: [triage-script, '{input_alert_url}', '{outputs_dir}'], stdout: verdict }"),
+  );
+  try {
+    const meta = await prepareRun(
+      { pipeline: 'dd-alert', inputs: { alert_url: 'https://dd/x' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+      e.deps,
+    );
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed', JSON.stringify(state.history));
+    const outputsDir = path.join(e.runDir(meta), 'steps', 'triage', '1', 'outputs');
+    assert.deepEqual((runs(e, 'triage')[0]![1] as { argv: string[] }).argv, [
+      process.execPath, e.deps.entry, 'capture', path.join(outputsDir, 'verdict.md'), '--', 'triage-script', 'https://dd/x', outputsDir,
+    ]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("an agent prompt naming a declared optional input the run was not given renders it empty", async () => {
   const e = await setup(
     DD_ALERT.replace('          alert_url: { required: true }', '          alert_url: { required: true }\n          note: { required: false }').replace(

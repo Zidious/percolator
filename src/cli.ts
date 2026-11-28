@@ -11,6 +11,7 @@ import { cliHerdrApp } from './herdr/app.ts';
 import { cliHc } from './herdr/hc.ts';
 import { herdrAppHome, linkHerdr } from './herdr/link.ts';
 import { cleanRun, deleteFinished, deleteIds } from './run/delete.ts';
+import { capture, captureArgs } from './run/capture.ts';
 import { drive } from './run/drive.ts';
 import { checkResumable } from './run/resumable.ts';
 import { listRuns, readRunMeta, spaceName } from './run/meta.ts';
@@ -145,6 +146,14 @@ export const COMMANDS: readonly Command[] = [
     name: 'drive',
     usage: ['drive <run-id>', "internal: what a run's driver terminal executes"],
     run: (args, c) => runDrive(args, c.driver()),
+  },
+  {
+    name: 'capture',
+    usage: ['capture <out-file> -- <program> [args...]', "internal: runs a script step's command and saves its stdout"],
+    run: (args) => {
+      const { outFile, argv } = captureArgs(args);
+      return capture(outFile, argv);
+    },
   },
 ];
 

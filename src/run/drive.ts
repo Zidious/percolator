@@ -70,6 +70,7 @@ async function driveHeld(
     pipeline: meta.pipeline,
     inputs: meta.inputs,
     declaredInputs: Object.keys(v.pipeline.inputs),
+    entry: deps.entry,
     runDir: dir,
     worktree: meta.worktree,
     branch: meta.branch,
