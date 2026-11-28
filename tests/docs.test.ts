@@ -93,3 +93,10 @@ test('the README links every docs page', async () => {
   for (const page of DOCS_PAGES)
     assert.ok(links(readme).some((l) => l.split('#')[0] === `docs/${page}.md`), `README.md links docs/${page}.md`);
 });
+
+test('#41 the docs say before: all / after: all hooks run once, and a gate in a review loop asks every round', async () => {
+  const config = await fs.readFile(path.join(ROOT, 'docs', 'configuration.md'), 'utf8');
+  assert.match(config, /`before: all`[^\n]*`after: all`[^\n]*\bonce\b[^\n]*whole run/);
+  const pipelines = await fs.readFile(path.join(ROOT, 'docs', 'pipelines.md'), 'utf8');
+  assert.match(pipelines, /gate inside a review loop asks again on every review round/i);
+});

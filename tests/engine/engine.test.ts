@@ -1236,3 +1236,11 @@ test('a run paused on its second exit resumes there and never runs the first', a
   assert.deepEqual(rt2.calls, ['reply']);
   assert.equal(s2.status, 'completed');
 });
+
+test('#41 a cap of one round says "1 round"', async () => {
+  const g = graph({ qa: { before: 'deliver', kind: 'script', command: ['qa'], on_fail: { back_to: 'implement', max_rounds: 1 } } });
+  const rt = new FakeRuntime({ qa: [fail('q1')] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.equal(s.status, 'paused');
+  assert.match(s.pausedReason ?? '', /reached 1 round$/);
+});

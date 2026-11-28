@@ -390,3 +390,19 @@ test('findingItems: a summary bullet list before the top-level findings stays th
   ]);
   assert.deepEqual(findingItems('* * *\n\n1. A\n2. B'), ['* * *', '1. A', '2. B']);
 });
+
+test('#41 the summaries count in the singular for one', async () => {
+  const d = await tmp();
+  try {
+    const s = askingState({ kind: 'questions', stepId: 'plan.0', attempt: 1, items: ['Which DB?'] });
+    await saveState(d, s);
+    assert.equal(await applyAnswer(d, s, graph, { kind: 'questions', answers: ['Postgres'] }, ['Which DB?']), 'answered 1 question of plan.0');
+    const g = { ...graph, steps: graph.steps.slice(0, reviewAt + 1) };
+    assert.equal(
+      await applyAnswer(d, askingState(findings), g, { kind: 'findings', agree: [] }, ['## A']),
+      'agreed with none of 1 finding of review; the run moves on to the end',
+    );
+  } finally {
+    await rm(d);
+  }
+});

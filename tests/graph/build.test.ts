@@ -1281,3 +1281,12 @@ test('"exits go last" names the first stage after the exit that is not one', () 
     'profiles.default.pipelines.x.bindings.d1',
   );
 });
+
+test('#41 a gate after a script-only fanned stage is told its reject goes back to the nearest stage with an agent', () => {
+  const nodes = { 'approve-x': { kind: 'gate' as const, after: 'implement' } };
+  const bindings = { ...EPIC.bindings, implement: { kind: 'script' as const, command: ['make'] } };
+  const lines = { 'profiles.default.pipelines.epic.nodes.approve-x': 14 };
+  const message =
+    'c.yaml:14: profiles.default.pipelines.epic.nodes.approve-x: approve-x goes back to plan on reject, the nearest earlier stage with an agent, because implement has no agent; plan runs before the fan-out at implement, so give it on_fail with back_to implement or later, or add an agent to implement';
+  throwsAt(() => buildGraph(epic({ nodes, bindings }, lines), undefined, CHILD), message, 'profiles.default.pipelines.epic.nodes.approve-x');
+});

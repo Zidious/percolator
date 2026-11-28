@@ -573,3 +573,11 @@ test('perc watch stop names the foreground pid it stopped, not a finished watche
   assert.deepEqual(w.stopAsked, [9]);
   assert.equal(hc.terminals.has('percolator-watch'), false);
 });
+
+test('#41 validate labels a stage loop that asks at its cap "ask", not "continue"', async () => {
+  const r = await run(['validate', '--config', fx('e2e/config.yaml'), '--profile', 'work']);
+  assert.equal(r.code, 0, r.err);
+  const lines = r.out.split('\n');
+  assert.ok(lines.includes('review → implement (max 3, ask)'), r.out);
+  assert.ok(lines.includes('approve-groom → groom (max 3, escalate)'));
+});
