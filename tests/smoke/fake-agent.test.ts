@@ -10,7 +10,10 @@ import { roundLabel } from '../../src/runtime/task.ts';
 const agent = fileURLToPath(new URL('./fake-agent.ts', import.meta.url));
 
 /** Runs the fake agent on a task whose header carries `label`, the way perc writes it, and returns its done.json and outputs. */
-async function runAgent(behaviour: string, label: string): Promise<{ code: number; stderr: string; done: unknown; outputs: string[] }> {
+async function runAgent(
+  behaviour: string,
+  label: string,
+): Promise<{ code: number; stderr: string; done: unknown; outputs: string[]; texts: Record<string, string> }> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-fake-agent-'));
   try {
     const outputs = path.join(dir, 'outputs');
@@ -30,7 +33,9 @@ async function runAgent(behaviour: string, label: string): Promise<{ code: numbe
     });
     const done = await fs.readFile(doneFile, 'utf8').then(JSON.parse, () => undefined);
     const files = await fs.readdir(outputs).catch(() => []);
-    return { code, stderr, done, outputs: files };
+    const texts: Record<string, string> = {};
+    for (const f of files) texts[f] = await fs.readFile(path.join(outputs, f), 'utf8');
+    return { code, stderr, done, outputs: files, texts };
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -81,4 +86,12 @@ test('with nested loops the fake agent reads the outer loop round', async () => 
   assert.equal(r.stderr, '');
   assert.deepEqual(r.done, { status: 'fail' });
   assert.deepEqual(r.outputs.sort(), ['findings.md', 'summary.md']);
+});
+
+test('findings-none fails with an empty findings.md, so review reaches its cap with nothing to tick', async () => {
+  const r = await runAgent('findings-none', 'round 1/1');
+  assert.equal(r.stderr, '');
+  assert.deepEqual(r.done, { status: 'fail' });
+  assert.deepEqual(r.outputs.sort(), ['findings.md', 'summary.md']);
+  assert.equal(r.texts['findings.md'], '');
 });
