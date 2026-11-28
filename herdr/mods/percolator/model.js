@@ -227,7 +227,7 @@ export function took(step, now) {
   return '';
 }
 
-const TONES = { pass: 'done', running: 'working', waiting: 'blocked', fail: 'blocked', escalate: 'blocked', contract_error: 'blocked' };
+const TONES = { pass: 'done', running: 'working', waiting: 'blocked', fail: 'blocked', escalate: 'blocked', contract_error: 'blocked', skipped: 'dim' };
 
 /** The theme colour name for a step status, or null for one that has not run. */
 export function stepTone(status) {
@@ -302,6 +302,7 @@ const sentBack = (run, step) => {
 function pipeState(run, step) {
   if (step.id === run.currentStep && run.status !== 'completed') return 'active';
   if (FAILED.has(step.status) && !sentBack(run, step)) return 'failed';
+  if (step.status === 'skipped') return 'skipped';
   return step.status === 'pending' ? 'future' : 'past';
 }
 
@@ -314,7 +315,7 @@ function pipeState(run, step) {
  */
 export function pipelineRows(run, o) {
   const steps = run.steps ?? [];
-  const base = (step) => ({ step, gate: step.kind === 'gate', state: pipeState(run, step) });
+  const base = (step) => ({ step, gate: step.kind === 'gate', state: pipeState(run, step), ...(step.when ? { when: step.when } : {}) });
   const hook = (step, where) => ({ type: 'hook', ...base(step), where });
   const allHooks = (where) => steps.filter((s) => s.stage === where).map((s) => hook(s, where));
 
@@ -381,16 +382,34 @@ export function pipelineMarks(rows, stopSel) {
   return { active, reached, stripAt: stopSel ? rows.findIndex(holds) : -1 };
 }
 
-/** The muted note beside a hook row: where it runs, the round when a loop went back to it (past round 1), its latest
- *  gate decision, how long it took (or has waited). */
+/** Why a skipped step did not run: `Skipped: <reason>`, else `Skipped`. */
+const skippedNote = (s) => (s.skipReason ? `Skipped: ${s.skipReason}` : 'Skipped');
+
+/** A guarded step that has not run: its guard. */
+const guardNote = (row) => (row.when && row.state === 'future' ? `when ${row.when}` : '');
+
+/** The muted note beside a hook row: why it was skipped; else where it runs, the round when a loop went back to it
+ *  (past round 1), its latest gate decision, how long it took (or has waited), its guard before it runs. */
 export function hookNote(run, row, now) {
   const s = row.step;
+  if (row.state === 'skipped') return skippedNote(s);
   const waited = s.status === 'waiting' && s.startedAt ? `waiting ${ago(s.startedAt, now)}` : '';
   const decision = decisionNote(stepAttempts(run, s.id).at(-1)?.decision);
   const n = roundAt(run, s.id);
   // before and after are words, so they lead in sentence case; before-all and after-all are the stages' names
   const where = SIDE[row.where] === row.where ? sentence(row.where) : row.where;
-  return [where, n === null ? '' : `round ${n}`, decision, took(s, now) || waited].filter(Boolean).join(' · ');
+  return [where, n === null ? '' : `round ${n}`, decision, took(s, now) || waited, guardNote(row)].filter(Boolean).join(' · ');
+}
+
+/** The muted note beside a stage row: past round 1 of a loop back to it, its round and latest time; why it was
+ *  skipped; its guard before it runs; how long it took once it ran. */
+export function stageNote(run, row, now) {
+  const round = roundNote(run, row.step.id, now);
+  if (round) return round;
+  if (row.state === 'skipped') return skippedNote(row.step);
+  const guard = guardNote(row);
+  if (guard) return sentence(guard);
+  return row.state === 'past' ? took(row.step, now) : '';
 }
 
 /** The stages to show unfolded after the selected stop moves from `from` to `to` (null closes it): a picked stage row
@@ -471,7 +490,7 @@ export function roundView(run, stepId, roundSel) {
   };
 }
 
-const ROW_MARKS = { running: '●', pass: '✓', waiting: '■' };
+const ROW_MARKS = { running: '●', pass: '✓', waiting: '■', skipped: '–' };
 
 /** The local HH:MM of an ISO date, zero-padded; "" without one. */
 export function clock(iso) {
@@ -1124,11 +1143,14 @@ export function startPick(pipelines, want, names = null) {
   return (ok.find((p) => p.name === want) ?? ok.find((p) => p.default) ?? ok[0])?.name ?? null;
 }
 
+/** `a`, `a or b`, `a, b or c`. */
+const orList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}`);
+
 /** A pipeline's row in the picker: its name, its tags (default, how it takes a ticket) and the line under it. */
 export function pipelineOption(p) {
   if (p.error) return { name: p.name, tags: [], note: p.error, error: true };
   const ticket = p.ticket === 'none' ? ['No ticket'] : p.ticket === 'optional' ? ['Ticket optional'] : [];
-  return { name: p.name, tags: [...(p.default ? ['Default'] : []), ...ticket], note: p.description ?? `Ends with ${p.exit}`, error: false };
+  return { name: p.name, tags: [...(p.default ? ['Default'] : []), ...ticket], note: p.description ?? `Ends with ${orList(p.exits ?? [p.exit])}`, error: false };
 }
 
 /** The run id `perc run` prints (`run <id> started`), so the panel can select the new run; else null. */
@@ -1152,12 +1174,22 @@ export function runNextChoices(run, pipelines, runs) {
   return { tickets, pipelines: pipelines.filter((p) => !p.error && p.ticket !== 'none').map((p) => p.name) };
 }
 
-/** A pipeline as a run that has not started, so pipelineRows, pipelineSpans and pipelineMarks draw its preview. */
+/** A pipeline as a run that has not started, so pipelineRows, pipelineSpans and pipelineMarks draw its preview. More
+ *  than one exit (the last core steps, first match wins) shows as one step in the first's place: its `exits` are the
+ *  alternatives, and no one exit's guard is its own. */
 export function previewRun(pipeline) {
+  const exits = pipeline.exits ?? [pipeline.exit];
+  const tail = exits.length > 1 ? pipeline.steps.filter((s) => s.role === 'core').slice(-exits.length).map((s) => s.id) : [];
+  const steps = pipeline.steps.flatMap((s) => {
+    if (!tail.includes(s.id)) return [s];
+    if (s.id !== tail[0]) return [];
+    const { when: _guard, ...rest } = s;
+    return [{ ...rest, exits }];
+  });
   return {
     id: 'preview',
     status: 'pending',
-    steps: pipeline.steps.map((s) => ({ ...s, status: 'pending', attempts: 0, outputs: {} })),
+    steps: steps.map((s) => ({ ...s, status: 'pending', attempts: 0, outputs: {} })),
     loops: pipeline.loops.map((l) => ({ ...l, round: 0 })),
     timeline: [],
     ticket: null,
@@ -1195,8 +1227,9 @@ export function fanOutRow(rows) {
   return rows.findLastIndex((r) => r.type === 'stage');
 }
 
-/** A pipeline row's label: the stage of a `<stage>.<n>` step (the router's `route.3` reads `route`), else the step id. */
+/** A pipeline row's label: a preview's exits as alternatives (`pr_review | none`), the stage of a `<stage>.<n>` step (the router's `route.3` reads `route`), else the step id. */
 export function stageName(step) {
+  if (step.exits) return step.exits.join(' | ');
   const m = /^(.+)\.\d+$/.exec(step.id);
   return m && m[1] === step.stage ? step.stage : step.id;
 }

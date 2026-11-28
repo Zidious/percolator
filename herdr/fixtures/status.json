@@ -3693,6 +3693,125 @@
       "comment": null
     },
     {
+      "id": "pr-review-20261127-100000-5a6b",
+      "pipeline": "pr-review",
+      "inputs": {
+        "pr": "github.com/zidious/percolator#48"
+      },
+      "profile": "default",
+      "config": null,
+      "ticket": null,
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/pr-review-20261127-100000-5a6b",
+      "worktree": "/home/me/src/percolator/.worktrees/pr-review-20261127-100000-5a6b",
+      "createdAt": "2026-11-27T10:00:00.000Z",
+      "status": "completed",
+      "driver": {
+        "alive": false,
+        "terminal": "pr-revie_driver_a0_a443",
+        "space": "w1:s14",
+        "shown": false
+      },
+      "steps": [
+        {
+          "role": "core",
+          "kind": "builtin",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {},
+          "id": "intake",
+          "stage": "intake",
+          "startedAt": "2026-11-27T10:00:01.000Z",
+          "endedAt": "2026-11-27T10:00:02.000Z"
+        },
+        {
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {
+            "reviewers": "samples/reviewers.md"
+          },
+          "id": "review",
+          "stage": "review",
+          "startedAt": "2026-11-27T10:00:03.000Z",
+          "endedAt": "2026-11-27T10:06:40.000Z"
+        },
+        {
+          "role": "core",
+          "kind": "builtin",
+          "status": "skipped",
+          "attempts": 1,
+          "outputs": {},
+          "id": "post",
+          "stage": "post",
+          "when": "output reviewers < 2",
+          "skipReason": "reviewers is 2, needs < 2",
+          "startedAt": "2026-11-27T10:06:41.000Z",
+          "endedAt": "2026-11-27T10:06:41.000Z"
+        },
+        {
+          "role": "core",
+          "kind": "builtin",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {},
+          "id": "done",
+          "stage": "done",
+          "startedAt": "2026-11-27T10:06:42.000Z",
+          "endedAt": "2026-11-27T10:06:43.000Z"
+        }
+      ],
+      "loops": [],
+      "timeline": [
+        {
+          "kind": "attempt",
+          "step": "intake",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-27T10:00:01.000Z",
+          "endedAt": "2026-11-27T10:00:02.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "review",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-27T10:00:03.000Z",
+          "endedAt": "2026-11-27T10:06:40.000Z",
+          "outputs": {
+            "reviewers": "samples/reviewers.md"
+          }
+        },
+        {
+          "kind": "attempt",
+          "step": "post",
+          "attempt": 1,
+          "status": "skipped",
+          "startedAt": "2026-11-27T10:06:41.000Z",
+          "endedAt": "2026-11-27T10:06:41.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "done",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-27T10:06:42.000Z",
+          "endedAt": "2026-11-27T10:06:43.000Z",
+          "outputs": {}
+        }
+      ],
+      "terminals": {},
+      "graph": "full",
+      "trigger": null,
+      "comment": null
+    },
+    {
       "id": "t47-ask-20261126-090000-c0e1",
       "pipeline": "ask",
       "inputs": {},

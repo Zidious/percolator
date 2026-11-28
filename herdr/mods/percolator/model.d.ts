@@ -59,22 +59,23 @@ export type Loop = Readable['loops'][number];
 export declare function duration(seconds: number): string;
 export declare function ago(iso: string | undefined, now: number): string;
 export declare function took(step: { startedAt?: string; endedAt?: string; status: string }, now: number): string;
-export declare function stepTone(status: string): 'done' | 'working' | 'blocked' | null;
+export declare function stepTone(status: string): 'done' | 'working' | 'blocked' | 'dim' | null;
 export declare function attentionTag(kind: string): string;
 export declare function roundOf(loop: Loop): { n: number; max: number; taken: boolean; atCap: boolean };
-export declare function stageName(step: { id: string; stage: string }): string;
+export declare function stageName(step: { id: string; stage: string; exits?: string[] }): string;
 export declare function roundPill(run: RunStatusJson, stepId: string): { text: string; tone: 'dim' | 'working' | 'blocked' } | null;
 export declare function loopSpans(run: RunStatusJson): { id: string; from: string; to: string; tone: 'dim' | 'working' | 'blocked' }[];
 export declare function canPick(step: { status: string }): boolean;
-export type RowState = 'past' | 'active' | 'future' | 'failed';
+export type RowState = 'past' | 'active' | 'future' | 'failed' | 'skipped';
 export type PipeRow =
-  | { type: 'stage'; step: Step; gate: boolean; state: RowState; round: { text: string; tone: string } | null; folded: Step[] }
-  | { type: 'hook'; step: Step; where: 'before-all' | 'before' | 'after' | 'after-all'; gate: boolean; state: RowState };
+  | { type: 'stage'; step: Step; gate: boolean; state: RowState; when?: string; round: { text: string; tone: string } | null; folded: Step[] }
+  | { type: 'hook'; step: Step; where: 'before-all' | 'before' | 'after' | 'after-all'; gate: boolean; state: RowState; when?: string };
 export declare function pipelineRows(run: RunStatusJson, o: { narrow: boolean; unfolded: string[] }): PipeRow[];
 export declare function pipelineSpans(rows: PipeRow[], run: RunStatusJson): { from: number; to: number; tone: string }[];
 export declare function pipelineMarks(rows: PipeRow[], stopSel: string | null): { active: number; reached: number; stripAt: number };
 export declare function roundNote(run: RunStatusJson, stepId: string, now: number): string;
-export declare function hookNote(run: RunStatusJson, row: { step: Step; where?: string }, now: number): string;
+export declare function hookNote(run: RunStatusJson, row: { step: Step; where?: string; state?: RowState; when?: string }, now: number): string;
+export declare function stageNote(run: RunStatusJson, row: { step: Step; state: RowState; when?: string }, now: number): string;
 export declare function unfoldAfterPick(run: RunStatusJson, o: { narrow: boolean; unfolded: string[] }, from: string | null, to: string | null): string[];
 export declare function moveStop(run: RunStatusJson, selected: string | null, dir: number, unfolded?: string[], narrow?: boolean): string | null;
 export declare function moveRow(rows: RunStatusJson[], selId: string | null, dir: number): string | null;
@@ -185,8 +186,10 @@ export type Pipeline = {
   ticket: 'required' | 'optional' | 'none';
   inputs: PipelineInput[];
   exit: string;
+  /** every exit in order, the first match wins; `exit` is the first */
+  exits: string[];
   description?: string;
-  steps: { id: string; stage: string; role: 'core' | 'node'; kind: 'agent' | 'builtin' | 'script' | 'gate' }[];
+  steps: { id: string; stage: string; role: 'core' | 'node'; kind: 'agent' | 'builtin' | 'script' | 'gate'; when?: string }[];
   loops: Omit<Loop, 'round'>[];
 };
 export type BrokenPipeline = { name: string; error: string };

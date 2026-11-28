@@ -76,6 +76,22 @@
         { "id": "report", "stage": "report", "role": "core", "kind": "builtin" }
       ],
       "loops": []
+    },
+    {
+      "name": "pr-review",
+      "default": false,
+      "router": false,
+      "ticket": "none",
+      "inputs": [{ "name": "pr", "required": true, "description": "The pull request to review" }],
+      "exit": "pr_review",
+      "exits": ["pr_review", "none"],
+      "steps": [
+        { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin" },
+        { "id": "review", "stage": "review", "role": "core", "kind": "agent" },
+        { "id": "post", "stage": "post", "role": "core", "kind": "builtin", "when": "output reviewers < 2" },
+        { "id": "done", "stage": "done", "role": "core", "kind": "builtin" }
+      ],
+      "loops": []
     }
   ]
 }
