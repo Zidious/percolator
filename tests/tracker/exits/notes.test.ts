@@ -67,6 +67,18 @@ test('notes of every verify round, in round order, each under its round', async 
   }
 });
 
+test('a single round of notes renders without a round subheading (#57)', async () => {
+  const { runDir, ctx } = await setup([
+    { stepId: 'review' },
+    { stepId: 'review', round: 4, notes: rel('review', 4), text: 'Doubled numbers in labels.\n' },
+  ]);
+  try {
+    assert.equal(await noticedNotes(ctx, runDir), '## Noticed in review, not fixed\n\nDoubled numbers in labels.');
+  } finally {
+    await rm(runDir);
+  }
+});
+
 test('a notes output outside a verify round is left out', async () => {
   const { runDir, ctx } = await setup([{ stepId: 'answer', notes: rel('answer', 1), text: 'Not a verify note.' }]);
   try {

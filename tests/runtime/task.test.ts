@@ -321,6 +321,14 @@ test('verifyBrief text', () => {
   );
 });
 
+test('the verify brief keeps notes.md to problems neither fixed nor reported, not what was verified (#57)', () => {
+  assert.ok(
+    verifyBrief('review', verify).includes(
+      'notes.md holds only problems you noticed and neither fixed nor reported as findings. Leave it out if there are none. Do not report what you verified.',
+    ),
+  );
+});
+
 test('a verify round replaces the review brief with the verify brief', () => {
   const out = buildTask(input({ ctx: ctx({ verify }) }));
   assert.ok(out.includes(`## Stage contract\n\n${verifyBrief('review', verify)}`));
