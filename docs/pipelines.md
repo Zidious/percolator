@@ -20,14 +20,14 @@ profiles:
 
 | Key | What it does |
 |---|---|
-| `stages` | The stages in order. `intake` comes first and the last one is the exit stage. Required for every pipeline but `feature`, which runs its six stages unless it lists its own; a `feature` whose `stages` leave out groom has no `approve-groom` gate. |
+| `stages` | The stages in order. `intake` comes first and the last one is the exit stage (or the last few, when the pipeline has [more than one exit](#more-than-one-exit)). Required for every pipeline but `feature`, which runs its six stages unless it lists its own; a `feature` whose `stages` leave out groom has no `approve-groom` gate. |
 | `bindings` / `nodes` | What runs each stage, and the pipeline's hooks and gates, as for `feature`. On every pipeline but `feature`, `intake` left unbound runs `github.intake` and the exit stage left unbound runs the builtin of `exit`; `feature` binds every stage itself, even with its own `stages`. The exit stage is never an agent. |
 | `outputs` | Per stage, the output keys it must write (`outputs/<key>.md`). A stage left out needs none, except groom, plan, implement and review, which keep their feature outputs unless listed; `feature`'s stages keep their fixed outputs, and the exit stage writes its exit's output. |
-| `exit` | How the run ends: `pr`, `comment`, `issue`, `none`, `release`, `pr_review` or `private_fork_pr` (see [Exits](#exits)). Optional when the last stage is bound to an exit builtin; when both are set they must agree. |
+| `exit` | How the run ends: `pr`, `comment`, `issue`, `none`, `release`, `pr_review` or `private_fork_pr` (see [Exits](#exits)). Optional when the last stage is bound to an exit builtin; when both are set they must agree. Refused when the pipeline ends in more than one exit stage: each one's binding names its builtin. |
 | `inputs` | Named values a run takes with `--input <name>=<value>`; `required: true` refuses a run without it, `description` is the hint. Prompts read them as `{{input_<name>}}`. |
 | `ticket` | `required` (default), `optional` or `none`. |
 | `router` `routes` `choose` `fallback` | Make the pipeline a triage router, which hands the ticket to another pipeline (see [Triage](#triage)). |
-| `next` | On a pipeline with `exit: issue`: each issue it opens starts a linked run of this pipeline (see [Exits](#exits)). |
+| `next` | On a pipeline with an `issue` exit: each issue it opens starts a linked run of this pipeline (see [Exits](#exits)). |
 | `triggers` | What starts runs of the pipeline while `perc watch` runs (see [Triggers and perc watch](#triggers-and-perc-watch)). |
 | `fan_out` | `{ stage, slices: { from, output }, max_parallel }`: run `stage` and every stage after it once per `## ` section of the `output` that the earlier stage `from` writes, each slice in its own linked run, at most `max_parallel` (default 3) at a time (see [Fan-out](#fan-out)). |
 | `default` | `true` on the pipeline `perc run` uses without `--pipeline`; at most one per profile. Without one, `feature` is the default. |
@@ -47,13 +47,14 @@ Pipeline names start with a lower-case letter, then lower-case letters, digits a
 ```text
 feature (default)  ticket required  exit pr  inputs -
 hotfix  ticket required  exit pr  inputs severity
+pr-review  ticket none  exit pr_review|none  inputs pr
 ```
 
-With `--json` it is the contract the Herdr panel's start picker reads (`schema: 1`): the `repo` and `profile` it read, then each pipeline's `name`, `default`, `router`, `ticket`, `inputs` (name, required, description), `exit` (one of the kinds under [Exits](#exits), or `route` for a router), `description`, and the `steps` and `loops` its preview draws; a pipeline that fails validation is listed with its `error` instead.
+With `--json` it is the contract the Herdr panel's start picker reads (`schema: 1`): the `repo` and `profile` it read, then each pipeline's `name`, `default`, `router`, `ticket`, `inputs` (name, required, description), `exit` (one of the kinds under [Exits](#exits), or `route` for a router; the first one when there are several), `exits` (every exit in order), `description`, and the `steps` and `loops` its preview draws (a guarded step carries its guard in words, `when: "output reviewers < 2"`); a pipeline that fails validation is listed with its `error` instead.
 
 ## Exits
 
-The last stage of a pipeline is its exit: a builtin that Percolator runs itself, never an agent. It reads what earlier stages wrote, acts on GitHub through `gh`, and writes one output. Each one marks what it creates, so a resume after a crash finds it instead of creating it twice.
+The last stage of a pipeline is its exit (a pipeline may have [more than one](#more-than-one-exit)): a builtin that Percolator runs itself, never an agent. It reads what earlier stages wrote, acts on GitHub through `gh`, and writes one output. Each one marks what it creates, so a resume after a crash finds it instead of creating it twice.
 
 | `exit` | Builtin | What it does | What it needs | Writes | Found again on resume by |
 |---|---|---|---|---|---|
@@ -71,7 +72,7 @@ The last stage of a pipeline is its exit: a builtin that Percolator runs itself,
 exit pr_review needs input "pr" (the pull request to review); declare it under pipelines.<name>.inputs
 ```
 
-A gate before the exit is the pipeline's choice. For example, to read the drafted issues before they are opened, add an `approve-issue` gate with `when_output`, so it stops only when there are drafts:
+A gate before the exit is the pipeline's choice. For example, to read the drafted issues before they are opened, add an `approve-issue` gate with `when_output`, so it stops only when there are drafts (`when_output: issues` is short for `when: { output: issues }`, see [Guards](#guards)):
 
 ```yaml
 pipelines:
@@ -89,11 +90,75 @@ pipelines:
       approve-issue:
         kind: gate
         before: open
-        when_output: issues              # no drafts: the gate passes at once and the run ends done
+        when_output: issues              # no drafts: the gate is skipped and the run ends done
         on_fail: { back_to: diagnose, max_rounds: 3 }   # a rejection redrafts
 ```
 
 Leave `issues` out of `outputs`: an output listed there is required, so the gate would always stop. `next` is only for an `issue` exit, and it must name a pipeline that takes a ticket and has no required inputs (a `next` run gets none); a `next` that leads back to its own pipeline, directly or through other pipelines' `next`, is refused. Each new issue gets its own linked run, recorded in the exit's `created.json` before it starts, so a resume starts only the ones still missing.
+
+### More than one exit
+
+A pipeline other than `feature` may end in several exit stages, each bound to one exit builtin alone: its **exit tail**, the run of stages at the end of `stages` whose bindings are exits. They are tried in order, and the first whose [guard](#guards) holds runs; once one has run, the ones after it are skipped (`exit post ran`). The last may have no `when`, as the "else". If every exit was skipped, the run fails with `no exit ran: post (output reviewers < 2), reply (output comment) were all false; fix the guards or add an unguarded exit last`. (With a single exit, a guard that does not hold skips it and the run completes.)
+
+```yaml
+pipelines:
+  pr-review:
+    ticket: none
+    inputs: { pr: { required: true, description: "#123 or a PR URL" } }
+    stages: [intake, reviewers, assess, post, done]
+    outputs: { assess: [review] }
+    bindings:
+      reviewers:
+        command: [gh, pr, view, "{input_pr}", --json, reviews, --jq, "[.reviews[].author.login] | unique | length"]
+        stdout: reviewers                    # what gh prints becomes outputs/reviewers.md
+      assess: { when: { output: reviewers, lt: 2 }, agent: claude, model: opus }
+      post: { when: { output: reviewers, lt: 2 }, builtin: github.pr_review }
+      done: { builtin: percolator.report }   # the else exit
+```
+
+With 2 reviewers, `assess` and `post` are skipped and `done` runs; with 1, `assess` reviews, `post` posts the review and `done` is skipped. The same pipeline is commented out in the [example config](configuration.md#example-config).
+
+- **`exit:`** is refused with more than one exit stage (`pipeline "pr-review" has 2 exit stages (post, done); remove exit: each exit stage's binding names its builtin`). Each exit's needs (above) are checked, and `next:` needs an `issue` exit somewhere in the tail.
+- **Exits go last.** An exit stage before a stage that is not one is refused (`stage "post" is bound to an exit builtin, but "notify" after it is not; exits go last`), and so is an exit bound beside other nodes (`stage "post" binds an exit builtin among other nodes; bind the exit alone`).
+- **Gates.** A gate without `on_fail` after any exit stage, or before an exit stage other than the first, is refused, since an exit may already have run: `gate "x" runs after post, an exit stage, so a reject would deliver again; attach it before post, or give it on_fail: { back_to: <stage>, max_rounds: <n> }`.
+- **Fan-out.** The fanned stage cannot be one of the exits; each slice run walks the whole exit tail, first match per slice.
+
+## Guards
+
+`when` on a step (a stage's binding entry, a hook, a gate or an exit) runs it only when its guard holds; otherwise the step is **skipped**: it does not run, writes no outputs and is exempt from its stage's outputs. A guard reads only what the run holds: the outputs of steps that ran and the run's inputs. To decide on an outside fact (a PR's reviewers, a CI result), fetch it in an earlier script step that writes an output, as `reviewers` does above. Percolator decides every guard itself, never an agent.
+
+```yaml
+when: { output: issues }                       # a step that ran wrote outputs/issues.md (even empty)
+when: { output: outcome, is: reproduced }      # ...and its text, trimmed, is exactly "reproduced"
+when: { output: outcome, in: [reproduced, flaky] }
+when: { output: reviewers, lt: 2 }             # the text read as a number: lt, lte, gt, gte
+when: { input: severity, in: [sev1, sev2] }    # a run input; { input: severity } alone: the run was given it
+when: { not: { output: reviewers, lt: 2 } }
+```
+
+- **The grammar.** A guard names exactly one of `output` or `input`, and at most one of `is`, `in`, `lt`, `lte`, `gt`, `gte`; with none it means "was written" (or "was given"). `not` wraps one guard and stands alone. Anything else is refused where it is written (`a guard names exactly one of "output" or "input"`, `a guard has at most one of is, in, lt, lte, gt, gte`, `a "not" guard stands alone: put the other keys inside it`). `when` and `when_output` together are refused (`set when or when_output, not both`); `when_output: <key>` on a gate is short for `when: { output: <key> }`.
+- **What it reads.** An output is the latest one of that key from a step that ran: of the steps that wrote the key, the one whose latest record (skipped steps and contract errors left out) is most recent, with the owner's answers to a step overriding its outputs. Its file's text is compared with surrounding whitespace trimmed. A skip never hides an older output: a guard still reads what an earlier round wrote.
+- **Text and numbers.** `is` and `in` compare text exactly, case included. Quote them when the exact text matters: YAML reads an unquoted number as a number, which is turned back into text, so `is: 1.50` compares as `1.5` (`is: "1.50"` keeps it). `lt`, `lte`, `gt` and `gte` take a number and read the value as one; a value that is not a number (or is empty) pauses the run with `<step>: when reads output "reviewers" as a number, but it is "two"; fix the step that writes it and resume`, and `perc resume` reads it again.
+- **Missing.** An output no step that ran wrote, or an input the run was not given, makes every comparison false, and so `not` of it true.
+- **When it is decided.** When the run reaches the step, every time it does: a step in a loop is decided again each round. A decided step is never decided again on resume. A guard decides its own step only: hooks on a skipped stage still run unless they carry their own `when`. A skipped step never fails, so it never starts a loop round.
+- **Skipped in status.** `perc status <id>` lists a skipped step with why, `post  skipped (reviewers is 2, needs < 2)` (others read `outcome is "flaky", needs "reproduced"`, `output issues was not written`, `input severity was not given`, or `exit post ran` for an exit after the one that ran); `perc status --json` gives the step `status: skipped` and its `skipReason`, and the Herdr panel draws it dimmed with the reason.
+
+`perc validate` refuses a guard that could skip what a run needs:
+
+| Refused | Error |
+|---|---|
+| `when` on `intake` or on the `fan_out.stage` | `stage "intake" cannot have a when: nothing runs before it; remove when` (`it fans out into slices` for the fanned stage) |
+| A guard on an input the pipeline does not declare | `when reads input "severity", which pipeline "pr-review" does not declare; declare it under pipelines.pr-review.inputs` |
+| A loop (`on_fail.back_to`, a `max_rounds` stage, a gate's reject) back to a guarded stage, unless the step that loops has the same guard | `test loops back to fix, which has a when (output outcome is reproduced); give test the same when, or loop back elsewhere` |
+| An exit without `when` that is not the last exit | `exit "done" has no when but is not the last exit; give it a when or move it last` |
+| An unguarded last exit whose needed output (`comment` for `comment`, `review` for `pr_review`) only guarded stages write | `exit "post" needs output review, which only the guarded stage "assess" writes; give post a when (like assess's) or put an unguarded exit after it` |
+
+**Locks.** A guard cannot make a locked step skip. A step locked with `required: true` cannot gain, change or lose a `when` in a later layer (the usual lock error: restate it exactly), and a later layer cannot put an exit ahead of an exit an earlier layer locked, since the first match would skip it: `exit "skip-it" runs before "deliver", which team/graph.yaml:4 locked (required: true); a locked exit cannot be skipped by another exit; move skip-it after deliver or remove it`. To make sure an exit always runs, lock it, and lock the pipeline's own keys (`required: true` on the pipeline) so its `stages` cannot change either. A guard the locking layer wrote itself applies as written.
+
+### Script steps: `stdout` and inputs
+
+- **`stdout: <key>`** on a script step saves what its command prints to standard output as `outputs/<key>.md` (it still shows in the step's terminal); the exit code still decides pass or fail. Percolator runs the command through `perc capture`, an internal command (like `perc drive`), without a shell. On Windows that means the program must be a real executable (`gh`, `node script.js`), not a `.cmd` or `.bat` shim such as those npm and pnpm install.
+- **`{input_<name>}`** in a script's `command` is the run's input, like `{run_dir}`, `{outputs_dir}` and `{worktree}`; a declared input the run was not given is empty, and a name the pipeline does not declare stays as written. An argument that would start with `-` only because of the input fails the step with `<step>: input "pr" starts with "-"; pass a value that does not start with -`, so an input never reaches the program as a flag. A value after `=` in the config's own flag (`--repo={input_repo}`) is not checked.
 
 ## Starting a run
 
