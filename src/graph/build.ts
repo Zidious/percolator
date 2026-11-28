@@ -20,6 +20,8 @@ export type Step = {
   slotLast: boolean;
   /** layer source of the binding or node this step came from (`core` for the groom gate) */
   source: string;
+  /** index of the layer that set the binding or node (`-1` for core; not fingerprinted) */
+  layer: number;
   /** the binding or node is a `required: true` lock */
   locked: boolean;
   /** where the binding or node was written, for errors */
@@ -199,7 +201,7 @@ function buildWhole(
   const checked: CheckedCtx = { ...bound, ...checkExit(bound) };
   const ctx: BuildCtx = { ...checked, ...layoutSteps(checked) };
   const { loopStages, backEdges, failRoutes } = deriveEdges(ctx);
-  const { name, isFeature, header, stages, fan, router, exit, tail, steps, regionStart } = ctx;
+  const { name, isFeature, header, at, stages, fan, router, exit, tail, steps, regionStart } = ctx;
 
   const contracts = contractsFor({ ...header, stages, ...(exit !== undefined ? { exit } : {}) }, name, isFeature ? undefined : tail);
   if (fan !== undefined) contracts[fan.slices.from] = [...new Set([...contracts[fan.slices.from]!, fan.slices.output])];
@@ -217,7 +219,7 @@ function buildWhole(
     backEdges,
     failRoutes,
   };
-  checkGuards(graph, header, name);
+  checkGuards(graph, header, name, at('.stages'));
   return fan === undefined ? { graph } : { graph, fanStage: fan.stage };
 }
 
@@ -227,7 +229,7 @@ function checkHeader({ merged, home, o }: Pick<BuildCtx, 'merged' | 'home' | 'o'
   const name = named?.name ?? 'feature';
   const isFeature = name === 'feature';
   const { name: _f, ...featureHeader } = FEATURE;
-  const headerSourced: Sourced<PipelineHeader> = named?.header ?? { value: featureHeader as PipelineHeader, source: 'core', locked: false };
+  const headerSourced: Sourced<PipelineHeader> = named?.header ?? { value: featureHeader as PipelineHeader, source: 'core', layer: -1, locked: false };
   const header = headerSourced.value;
   const at = (key: string) => locate(headerSourced.locator, 'config', `pipelines.${name}${key}`);
 
@@ -291,10 +293,10 @@ function resolveBindings(ctx: HeaderCtx): Pick<BuildCtx, 'bindings' | 'exit'> {
   const bindings: Record<string, Sourced<NodeDef[]>> = { ...merged.bindings };
   let exit: ExitKind | undefined = header.exit;
   if (!isFeature) {
-    bindings.intake ??= { value: [{ builtin: 'github.intake' }], source: 'core', locked: false };
+    bindings.intake ??= { value: [{ builtin: 'github.intake' }], source: 'core', layer: -1, locked: false };
     const bound = bindings[exitStage];
     if (bound === undefined && exit !== undefined) {
-      bindings[exitStage] = { value: [{ builtin: EXITS[exit].builtin }], source: 'core', locked: false };
+      bindings[exitStage] = { value: [{ builtin: EXITS[exit].builtin }], source: 'core', layer: -1, locked: false };
     }
   }
 
@@ -439,13 +441,13 @@ function layoutSteps(ctx: BoundCtx): Pick<BuildCtx, 'steps' | 'regionStart'> {
         );
       }
     }
-    return { name: nodeName, def, source: sourced.source, locked: sourced.locked, ...(sourced.locator ? { locator: sourced.locator } : {}) };
+    return { name: nodeName, def, source: sourced.source, layer: sourced.layer, locked: sourced.locked, ...(sourced.locator ? { locator: sourced.locator } : {}) };
   });
 
   const steps: Step[] = [];
   const regionStart = {} as Record<Stage, number>;
   const pushHook = (h: (typeof hooks)[number], stage: Step['stage']) =>
-    steps.push({ id: h.name, name: h.name, stage, role: 'hook', def: h.def, slotLast: false, source: h.source, locked: h.locked, ...(h.locator ? { locator: h.locator } : {}) });
+    steps.push({ id: h.name, name: h.name, stage, role: 'hook', def: h.def, slotLast: false, source: h.source, layer: h.layer, locked: h.locked, ...(h.locator ? { locator: h.locator } : {}) });
 
   for (const h of hooks.filter((h) => h.def.before === 'all')) pushHook(h, 'before-all');
   for (const stage of stages) {
@@ -468,6 +470,7 @@ function layoutSteps(ctx: BoundCtx): Pick<BuildCtx, 'steps' | 'regionStart'> {
         def,
         slotLast: i === slot.length - 1,
         source: binding.source,
+        layer: binding.layer,
         locked: binding.locked,
         ...(binding.locator ? { locator: binding.locator } : {}),
         key: slotKey(binding.locator, stage, i, slot.length),
@@ -480,7 +483,7 @@ function layoutSteps(ctx: BoundCtx): Pick<BuildCtx, 'steps' | 'regionStart'> {
   /** A router's route stage: label rules, the choose agent and its pick gate (when choose is set), then the handoff. */
   function routeSlot(): Step[] {
     const { choose } = header;
-    const where = { source: headerSourced.source, locked: headerSourced.locked, ...(headerSourced.locator ? { locator: headerSourced.locator } : {}) };
+    const where = { source: headerSourced.source, layer: headerSourced.layer, locked: headerSourced.locked, ...(headerSourced.locator ? { locator: headerSourced.locator } : {}) };
     // ids keep their place whether or not choose is set, so route.3 is always the handoff
     const defs: { id: string; def: NodeDef; key: string }[] = [{ id: 'route.0', def: { builtin: 'percolator.route_rules' }, key: 'router' }];
     if (choose !== undefined) {
@@ -710,7 +713,7 @@ function followedStage(step: Step, stages: readonly string[], exitStages: readon
 
 /** A built-in step standing in for a stage's slot. */
 function builtStep(id: string, stage: string, builtin: string): Step {
-  return { id, name: id, stage, role: 'slot', def: { builtin }, slotLast: true, source: 'core', locked: false };
+  return { id, name: id, stage, role: 'slot', def: { builtin }, slotLast: true, source: 'core', layer: -1, locked: false };
 }
 
 function refuseClash(steps: readonly Step[], id: string): void {

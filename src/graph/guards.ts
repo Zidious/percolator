@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { locate } from '../config/locate.ts';
+import { locate, place } from '../config/locate.ts';
+import type { Where } from '../config/locate.ts';
 import type { Guard } from '../config/schema.ts';
 import { describeGuard, guardOf } from '../engine/guard.ts';
 import { EXITS } from '../tracker/index.ts';
@@ -20,9 +21,10 @@ function refuse(step: Step, message: string): never {
 /**
  * Refuses guards that could skip what a run needs: on intake or the fan-out stage, on undeclared inputs,
  * on a loop target the jumping step does not share, on an exit that is not last or whose needed output
- * only guarded stages write.
+ * only guarded stages write, and on an exit a later layer than a locked exit's puts ahead of it (`stagesAt` locates
+ * that one: the pipeline's stages key).
  */
-export function checkGuards(g: Graph, header: PipelineHeader, name: string): void {
+export function checkGuards(g: Graph, header: PipelineHeader, name: string, stagesAt: Where): void {
   const fixed: Record<string, string> = { intake: 'nothing runs before it' };
   if (header.fan_out !== undefined) fixed[header.fan_out.stage] = 'it fans out into slices';
   for (const step of g.steps) {
@@ -60,6 +62,19 @@ export function checkGuards(g: Graph, header: PipelineHeader, name: string): voi
     refuse(
       exit,
       `exit "${id}" needs output ${needed}, which only the guarded stage${stages.length > 1 ? 's' : ''} ${stages.map((s) => `"${s}"`).join(', ')} write${stages.length > 1 ? '' : 's'}; give ${id} a when (like ${stages[0]}'s) or put an unguarded exit after it`,
+    );
+  });
+
+  // a lock may not be skipped by an exit that only a later layer put ahead of it
+  const exits = g.exitSteps.map((id) => g.steps.find((s) => s.id === id)!);
+  exits.forEach((locked, i) => {
+    if (!locked.locked) return;
+    const ahead = exits.slice(0, i).find((e) => e.layer > locked.layer);
+    if (ahead === undefined) return;
+    const lock = place(locate(locked.locator, locked.source, stepKey(locked)));
+    throw new GraphError(
+      `exit "${ahead.id}" runs before "${locked.id}", which ${lock} locked (required: true); a locked exit cannot be skipped by another exit; move ${ahead.id} after ${locked.id} or remove it`,
+      stagesAt,
     );
   });
 }

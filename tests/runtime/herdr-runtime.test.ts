@@ -46,6 +46,7 @@ function step(over: Partial<Step> = {}): Step {
     def: { agent: 'claude' } as Step['def'],
     slotLast: true,
     source: 'test',
+    layer: 0,
     locked: false,
     ...over,
   };

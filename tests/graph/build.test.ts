@@ -783,7 +783,7 @@ test('choose.command passes through to the choose step', () => {
 
 test('max_rounds_ceiling clamps the pick-pipeline cap', () => {
   const merged = triage();
-  merged.rules.push({ value: { max_rounds_ceiling: 2 }, source: 'r', locked: false });
+  merged.rules.push({ value: { max_rounds_ceiling: 2 }, source: 'r', layer: 0, locked: false });
   assert.equal(buildGraph(merged).backEdges['pick-pipeline']!.maxRounds, 2);
 });
 
@@ -967,7 +967,7 @@ test('explicit on_fail on a gate is kept', () => {
 
 test('implicit gate cap is clamped by max_rounds_ceiling', () => {
   const merged = full({ nodes: { 'approve-plan': { kind: 'gate', after: 'plan' } } }, { review: { agent: 'claude', max_rounds: 2 } });
-  merged.rules.push({ value: { max_rounds_ceiling: 2 }, source: 'r', locked: false });
+  merged.rules.push({ value: { max_rounds_ceiling: 2 }, source: 'r', layer: 0, locked: false });
   assert.equal(buildGraph(merged).backEdges['approve-plan']!.maxRounds, 2);
 });
 

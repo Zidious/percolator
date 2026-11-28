@@ -165,3 +165,45 @@ test('feature with no guards still builds', () => {
   );
   assert.deepEqual(g.exitSteps, ['deliver']);
 });
+
+// ---- a locked exit cannot be skipped by an exit a later layer adds ----
+
+const LOCKED_DELIVER = { builtin: 'github.open_pr', required: true };
+const SKIP_IT = { when: { input: 'skip' }, builtin: 'percolator.report' };
+
+/** Pipeline x: a ground binds `ground`, then a profile lists the stages, declares input skip and binds `profile`. */
+function layered(ground: Pipeline['bindings'], profile: Pipeline['bindings']) {
+  return mergePipelines([
+    { source: 'ground:co', fragment: { pipelines: { x: { bindings: ground } } }, locator: { file: 'g.yaml', lines: { 'pipelines.x.bindings.deliver': 3 } } },
+    {
+      source: 'profile:default',
+      fragment: {
+        pipelines: {
+          x: { stages: ['intake', 'implement', 'skip-it', 'deliver'], inputs: { skip: { required: false } }, bindings: { implement: { agent: 'claude' }, ...profile } },
+        },
+      },
+      locator: { file: 'c.yaml', lines: { 'profiles.default.pipelines.x.stages': 8 }, prefix: 'profiles.default' },
+    },
+  ]).x!;
+}
+
+test('a later layer cannot put an exit ahead of a locked exit', () => {
+  const message =
+    'exit "skip-it" runs before "deliver", which g.yaml:3 locked (required: true); a locked exit cannot be skipped by another exit; move skip-it after deliver or remove it';
+  for (const skipIt of [SKIP_IT, { ...SKIP_IT, required: true }]) {
+    assert.throws(
+      () => buildGraph(layered({ deliver: LOCKED_DELIVER }, { 'skip-it': skipIt })),
+      (e: unknown) => {
+        assert.ok(e instanceof GraphError);
+        assert.equal(e.message, `c.yaml:8: profiles.default.pipelines.x.stages: ${message}`);
+        assert.equal(e.path, 'profiles.default.pipelines.x.stages');
+        return true;
+      },
+    );
+  }
+});
+
+test('an exit from the same layer as the locked exit may precede it', () => {
+  const g = buildGraph(layered({ deliver: LOCKED_DELIVER, 'skip-it': SKIP_IT }, {}));
+  assert.deepEqual(g.exitSteps, ['skip-it', 'deliver']);
+});

@@ -1077,6 +1077,23 @@ test("a skipped stage's contract is waived", async () => {
   assert.ok(!s.history.some((h) => h.status === 'contract_error'));
 });
 
+test('guarding a stage leaves a locked hook running', async () => {
+  const g = buildGraph(
+    mergePipelines([
+      { source: 'ground:co', fragment: { pipelines: { quick: { nodes: { audit: { command: ['pnpm', 'audit'], after: 'implement', required: true } } } } } },
+      {
+        source: 'test',
+        fragment: { pipelines: { quick: { stages: ['intake', 'implement', 'deliver'], exit: 'pr', bindings: { implement: { agent: 'claude', when: { output: 'never' } } } } } },
+      },
+    ]).quick!,
+  );
+  const rt = new FakeRuntime();
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.equal(s.status, 'completed');
+  assert.deepEqual(rt.calls, ['intake', 'audit', 'deliver']);
+  assert.equal(s.history.find((h) => h.stepId === 'implement')!.status, 'skipped');
+});
+
 test("a skip at a loop's jump point still decides a pending jump", async () => {
   const g = graph({}, { review: [{ agent: 'claude' }, { agent: 'codex', when: { output: 'never' } }] });
   const rt = new FakeRuntime({ 'review.0': [fail('f1'), pass()] });
