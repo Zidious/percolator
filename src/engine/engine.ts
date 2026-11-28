@@ -81,7 +81,10 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
     }
 
     const guard = guardOf(step.def);
-    if (guard !== undefined) {
+    // a step that started running this visit (it escalated, or broke its contract) is past its guard: never decided again
+    const last = state.history.at(-1);
+    const started = last?.stepId === step.id && (last.status === 'escalate' || last.status === 'contract_error');
+    if (guard !== undefined && !started) {
       const result = await evaluateGuard(guard, guardFacts(), step.id);
       if ('error' in result) {
         // cursor stays on the step: resume evaluates the guard again

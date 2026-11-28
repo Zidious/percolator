@@ -1017,6 +1017,37 @@ test('a guard reads the latest step to write the key, and the owner answers over
   assert.equal(rt.calls[0], 'audit');
 });
 
+test('a guarded step that escalated runs again on resume, without its guard decided again', async () => {
+  const g = graph({ audit: { command: ['x'], after: 'plan', when: { output: 'outcome', is: 'reproduced' } } });
+  const files: Record<string, string> = { 'p/outcome.md': 'reproduced' };
+  const rt = new FakeRuntime({ 'plan.1': [pass({ plan: 'p/plan.md', outcome: 'p/outcome.md' })], audit: [esc('flaky network')] });
+  const s1 = await runGraph(g, newState(init), { runtime: rt, save: saver().save, readOutput: reader(files) });
+  assert.equal(s1.status, 'paused');
+  assert.equal(s1.history.at(-1)!.stepId, 'audit');
+  // the output its guard reads changes: deciding again would skip it
+  files['p/outcome.md'] = 'flaky';
+  const rt2 = new FakeRuntime();
+  const s2 = await runGraph(g, { ...s1, status: 'running' }, { runtime: rt2, save: saver().save, readOutput: reader(files) });
+  assert.equal(rt2.calls[0], 'audit');
+  assert.ok(!s2.history.some((h) => h.stepId === 'audit' && h.status === 'skipped'));
+  assert.equal(s2.status, 'completed');
+});
+
+test('a guarded step retried for its contract is not decided again', async () => {
+  const g = graph({}, { deliver: { builtin: 'github.open_pr', when: { output: 'outcome', is: 'reproduced' } } });
+  const files: Record<string, string> = { 'p/outcome.md': 'reproduced' };
+  let reads = 0;
+  const readOutput = async (rel: string) => {
+    reads++;
+    return reader(files)(rel);
+  };
+  const rt = new FakeRuntime({ 'plan.1': [pass({ plan: 'p/plan.md', outcome: 'p/outcome.md' })], deliver: [pass({ url: 'nope' })] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save, readOutput });
+  assert.equal(s.status, 'completed');
+  assert.deepEqual(s.history.filter((h) => h.stepId === 'deliver').map((h) => h.status), ['contract_error', 'pass']);
+  assert.equal(reads, 1);
+});
+
 test('a guard on inputs reads deps.inputs', async () => {
   // a guard may read only an input its pipeline declares
   const g = hotfix({ inputs: { mode: { required: false } }, nodes: { audit: { command: ['x'], after: 'reproduce', when: { input: 'mode', is: 'deep' } } } });
