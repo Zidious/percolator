@@ -123,3 +123,15 @@ test('splitListItems: a thematic break is not a bullet', () => {
   assert.deepEqual(splitListItems('* * *\n\n1. A\n2. B'), ['* * *', '1. A', '2. B']);
   assert.deepEqual(splitListItems('- - -\n\n1. A\n2. B'), ['- - -', '1. A', '2. B']);
 });
+
+test('splitListItems: a marker indented 0-3 spaces left of the item content column is top level (#38)', () => {
+  assert.deepEqual(splitListItems(' 9. a\n10. b\n  11. c'), ['9. a', '10. b', '11. c']);
+  assert.deepEqual(splitListItems('10. a\n   1. sibling\n2. b'), ['10. a', '1. sibling', '2. b']);
+  assert.deepEqual(splitListItems('1. a\n   1. nested\n2. b'), ['1. a\n   1. nested', '2. b']);
+});
+
+test('splitListItems: a later group heading with intro text folds into the next item; one of headings only is dropped (#38)', () => {
+  assert.deepEqual(splitListItems('1. a\n### Nits\nMinor:\n1. c'), ['1. a', '### Nits\nMinor:\n1. c']);
+  assert.deepEqual(splitListItems('1. a\n### Nits\n\n1. c'), ['1. a', '1. c']);
+  assert.deepEqual(splitListItems('1. a\n### Summary\nAll fine.'), ['1. a', '### Summary\nAll fine.']);
+});

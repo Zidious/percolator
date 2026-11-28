@@ -166,12 +166,15 @@ export function itemLabel(text, n, kind) {
   const line = String(text ?? '')
     .split(/\r?\n/)
     .find((l) => l.trim() !== '');
+  const spans = [];
   const label = (line ?? '')
     .replace(/^\s*#+\s*/, '')
     .replace(/^ {0,3}\d{1,9}[.)](?:[ \t]+|$)/, '')
+    // code spans first, as CommonMark does: a ** or __ inside one is literal
+    .replace(/`([^`]*)`/g, (_, code) => `${spans.push(code) - 1}`)
     .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1')
     .replace(/(^|[\s(])__(?=\S)(.+?)(?<=\S)__(?=$|[\s,;:!?)]|\.(?:$|\s))/g, '$1$2')
-    .replace(/`([^`]*)`/g, '$1')
+    .replace(/(\d+)/g, (_, i) => spans[Number(i)])
     .trim();
   return label !== '' ? label : `${kind === 'findings' ? 'Finding' : 'Question'} ${n}`;
 }

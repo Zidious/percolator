@@ -27,8 +27,9 @@ const LEADING_H1 = /^(?:[ \t]*\r?\n| {0,3}#(?:[ \t][^\n]*)?(?:\r?\n|$))+/;
 export function findingItems(md: string): string[] {
   // a bare heading put first turns the text before the file's first heading into a section of its own
   const [preamble, ...sections] = splitSections(`##\n${md}`);
+  // without sections the preamble is the whole file: split it untrimmed, so the first marker keeps its indent
+  if (sections.length === 0) return splitListItems(md.replace(LEADING_H1, ''));
   const text = preamble!.body.replace(LEADING_H1, '').trim();
-  if (sections.length === 0) return splitListItems(text);
   const items = text === '' ? [] : [text];
   for (const s of sections) {
     const heading = s.title === '' ? '##' : `## ${s.title}`;

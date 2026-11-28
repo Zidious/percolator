@@ -5,8 +5,8 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const H2 = /^##(?:[ \t]+(.*))?$/;
 /** A heading's optional closing `#` sequence (`## Title ##`), which is not part of its title. */
 const CLOSING = /(^|\s)#+\s*$/;
-/** An ordered-list marker (`1.` or `1)`, then a space, a tab or nothing), indented up to 3 spaces; group 1 is the indent. */
-const MARKER = /^( {0,3})\d{1,9}[.)](?:[ \t]|$)/;
+/** An ordered-list marker (`1.` or `1)`, then a space, a tab or nothing), indented up to 3 spaces; group 1 is the indent, group 2 the marker. */
+const MARKER = /^( {0,3})(\d{1,9}[.)])(?:[ \t]|$)/;
 /** An unordered-list marker (`-`, `*` or `+`, then a space, a tab or nothing); group 1 is the indent. */
 const BULLET = /^(\s*)[-*+](?:[ \t]|$)/;
 /** An ATX heading line (`#` to `######`, then a space, a tab or nothing), indented up to 3 spaces. */
@@ -67,31 +67,49 @@ export function splitSections(md: string): Section[] {
 
 /**
  * One trimmed item per top-level ordered-list item (`1.` or `1)`, any number), with its continuation lines; the
- * non-blank text before the first marker is an item of its own. The first marker's indent is the top level, so a list
- * nested deeper stays in its item. A first marker nested in a bullet or indented under the text right before it is
- * not a top level: the whole text is one item. A heading line ends the item before it unless it is indented past the
- * top-level marker (then it is the item's content); an item of headings only is dropped. Lines inside fenced code blocks are never markers or headings. No marker: the whole text as one item;
- * blank: none. Lines are joined with `\n`.
+ * non-blank text before the first marker is an item of its own. After the first marker, a marker (indented 0-3 spaces)
+ * left of the current item's content column (its indent + marker width + 1) is the top level, so a right-aligned list
+ * splits and a list nested at the content column stays in its item. A first marker nested in a bullet or indented
+ * under the text right before it is not a top level: the whole text is one item. A heading line left of the current
+ * item's content column ends the item before it (indented further, it is the item's content); once the list has
+ * started, a heading with intro text folds into the next item, and an item of headings only is dropped. Lines inside
+ * fenced code blocks are never markers or headings. No marker: the whole text as one item; blank: none. Lines are
+ * joined with `\n`.
  */
 export function splitListItems(md: string): string[] {
   const lines = md.split(/\r?\n/);
   const whole = lines.join('\n').trim();
   const items: string[][] = [[]];
   const before: string[] = [];
-  let top: string | undefined;
+  let started = false;
+  // the current item's content column; a heading item's is past any marker or heading
+  let content = Infinity;
+  // the current item is a heading opened after the list started, with no marker yet
+  let group = false;
   let fence: string | undefined;
   for (const line of lines) {
     const at = fenceAt(fence, line);
     fence = at.fence;
-    const indent = at.code ? undefined : MARKER.exec(line)?.[1];
-    if (top === undefined && indent !== undefined && !isTopLevel(before, indent.length)) return whole === '' ? [] : [whole];
-    if (top === undefined && !at.code) before.push(line);
-    const heading = !at.code && HEADING.test(line) && (top === undefined || indentOf(line) <= top.length);
-    if (heading || (indent !== undefined && (top === undefined || indent === top))) items.push([]);
-    if (indent !== undefined && top === undefined) top = indent;
+    const marker = at.code ? undefined : MARKER.exec(line);
+    if (!started && marker && !isTopLevel(before, marker[1]!.length)) return whole === '' ? [] : [whole];
+    if (!started && !at.code) before.push(line);
+    const heading = !at.code && HEADING.test(line) && (!started || indentOf(line) < content);
+    const top = marker !== null && marker !== undefined && (!started || marker[1]!.length < content);
+    if (heading) {
+      items.push([]);
+      content = Infinity;
+      group = started;
+    } else if (top) {
+      // a group heading's intro text stays with the first finding under it
+      if (!(group && !onlyHeadings(items.at(-1)!))) items.push([]);
+      content = marker[1]!.length + marker[2]!.length + 1;
+      group = false;
+      started = true;
+    }
     items.at(-1)!.push(line);
   }
-  if (top === undefined) return whole === '' ? [] : [whole];
-  const onlyHeadings = (item: string[]) => item.every((l) => l.trim() === '' || HEADING.test(l));
+  if (!started) return whole === '' ? [] : [whole];
   return items.filter((item) => !onlyHeadings(item)).map((item) => item.join('\n').trim());
 }
+
+const onlyHeadings = (item: string[]) => item.every((l) => l.trim() === '' || HEADING.test(l));
