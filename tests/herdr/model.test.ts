@@ -2321,3 +2321,8 @@ test('the preview of a fan-out pipeline with two exits keeps its steps: it ends 
   assert.deepEqual(rows.map((r) => stageName(r.step)), ['intake', 'plan', 'implement']);
   assert.equal(pipelineOption(pl).note, 'Ends with pr or none');
 });
+
+test('itemLabel keeps ** and __ inside code spans (#38)', () => {
+  assert.equal(itemLabel('1. `x**2` and `y**2` overflow', 1, 'findings'), 'x**2 and y**2 overflow');
+  assert.equal(itemLabel('1. `a __b__ c` here', 1, 'findings'), 'a __b__ c here');
+});

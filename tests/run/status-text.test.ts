@@ -11,3 +11,8 @@ test('itemLine is the first non-empty line without heading, list number, bold or
 test('questionLines numbers the first line and indents the rest, keeping blank lines blank', () => {
   assert.deepEqual(questionLines(2, '\nWhich base?\n\nmain or dev\n'), ['  2. Which base?', '', '     main or dev']);
 });
+
+test('itemLine keeps ** and __ inside code spans (#38)', () => {
+  assert.equal(itemLine('1. `x**2` and `y**2` overflow'), 'x**2 and y**2 overflow');
+  assert.equal(itemLine('1. `a __b__ c` here'), 'a __b__ c here');
+});
