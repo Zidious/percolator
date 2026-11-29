@@ -78,6 +78,8 @@ export type WatchRow = {
   error: string | null;
   /** While not listed (loading or failed): its ticks, kept as they are; null once listed. */
   held: string[] | null;
+  /** Watched by name, but no longer listed with triggers: Restart drops them. */
+  gone: string[];
   pipelines: WatchPipeline[];
 };
 export declare function readWatchMemory(stored: unknown): WatchMemory;

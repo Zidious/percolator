@@ -1063,6 +1063,8 @@ export function watchRows({ offered, lists, watcher, ticks, runs }) {
       // not listed (loading, or its listing failed): its ticks are kept as they are, so a Start or Restart does not
       // drop a repo it cannot see the pipelines of
       held: list && list !== 'loading' && list.ok ? null : repoTicks,
+      // watched by name but no longer listed with triggers (renamed, or its triggers removed): Restart drops them
+      gone: list && list !== 'loading' && list.ok ? (wr?.pipelines ?? []).filter((n) => !pipes.some((p) => p.name === n)) : [],
       pipelines,
     });
   }
@@ -1093,7 +1095,8 @@ export function startLabel(n) {
 }
 
 /** While watching, what Restart to apply would change: `+` ticked and not watched, `−` watched and unticked, in row
- *  order (a watched repo whose listing failed, with nothing ticked kept, is dropped whole); and a line per repo with triggers that is new since `baseline` (repoKeys), not watched and not ticked. */
+ *  order (so is a watched pipeline no longer listed with triggers, and a watched repo whose listing failed with nothing
+ *  ticked kept, which is dropped whole); and a line per repo with triggers that is new since `baseline` (repoKeys), not watched and not ticked. */
 export function watchBanner(rows, watcher, baseline) {
   if (!watcher?.alive) return { changes: null, fresh: [] };
   const items = [];
@@ -1102,6 +1105,7 @@ export function watchBanner(rows, watcher, baseline) {
       if (p.ticked && !p.watched) items.push(`+${p.name} in ${row.name}`);
       else if (p.watched && !p.ticked) items.push(`−${p.name} in ${row.name}`);
     }
+    for (const n of row.gone) items.push(`−${n} in ${row.name} (not listed with triggers)`);
     if (row.watched && row.error !== null && row.held?.length === 0) items.push(`−${row.name} (its pipelines could not be listed)`);
   }
   const fresh =

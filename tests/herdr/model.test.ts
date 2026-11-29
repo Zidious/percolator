@@ -2796,6 +2796,19 @@ test('a watched repo whose listing failed and has no ticks is named in the banne
   });
 });
 
+test('watchBanner names a watched pipeline the listing no longer has with triggers, as Restart drops it', () => {
+  const w = watching([{ dir: PERC, pipelines: ['triage', 'old'] }]);
+  const ticks = { [repoKey(PERC)]: ['triage', 'old'] };
+  const rows = rowsOf({ offered: [PERC], watcher: w, ticks });
+  assert.deepEqual(rows[0]!.gone, ['old']);
+  assert.deepEqual(watchArgv(rows, ticks), ['watch', '--repo', PERC, '--pipeline', 'triage']);
+  assert.deepEqual(watchBanner(rows, w, [repoKey(PERC)]), { changes: 'Ticks changed: −old in percolator (not listed with triggers)', fresh: [] });
+  // a repo that is not listed keeps its ticks, so nothing is gone
+  const loading = rowsOf({ offered: [PERC], lists: { [repoKey(PERC)]: 'loading' }, watcher: w, ticks });
+  assert.deepEqual(loading[0]!.gone, []);
+  assert.deepEqual(watchBanner(loading, w, [repoKey(PERC)]), { changes: null, fresh: [] });
+});
+
 test('nextDue is true once a shown next time has passed', () => {
   assert.equal(nextDue(LISTS, Date.parse('2026-11-30T05:59:59Z')), false);
   assert.equal(nextDue(LISTS, Date.parse('2026-11-30T06:00:00Z')), true);
