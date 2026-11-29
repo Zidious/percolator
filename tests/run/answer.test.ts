@@ -412,3 +412,8 @@ test("findingItems: an indented list keeps its indent, so a marker left of item 
 test('findingItems: an indented list right under a group heading gives one item per finding (#38)', () => {
   assert.deepEqual(findingItems('### Bugs\n  1. a\n  2. b'), ['1. a', '2. b']);
 });
+
+test('findingItems: a byte order mark before the h1 title does not make the title a finding (#38)', () => {
+  assert.deepEqual(findingItems('﻿# Findings\n\n1. a\n2. b'), ['1. a', '2. b']);
+  assert.deepEqual(findingItems('﻿# Findings\n\nIntro\n\n## Bug\n\nx'), ['Intro', '## Bug\n\nx']);
+});

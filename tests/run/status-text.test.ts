@@ -22,3 +22,9 @@ test('itemLine labels a folded group finding by its marker line, not the group h
   assert.equal(itemLine('### Summary\nAll fine.'), 'Summary');
   assert.equal(itemLine('## Bug\n\n1. step one'), 'Bug');
 });
+
+test("itemLine labels a folded group by its top-level numbered line, never a nested or fenced one (#38)", () => {
+  assert.equal(itemLine('### G\n- note\n  1. sub\n2. b'), 'b');
+  assert.equal(itemLine('### Nits\n- note\n  1. sub\n  2. sub2'), 'Nits');
+  assert.equal(itemLine('### Context\n```\n1. code\n```\nIntro\n2. real'), 'real');
+});

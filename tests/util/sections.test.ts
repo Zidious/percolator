@@ -152,3 +152,7 @@ test('splitListItems: an indented list right under a heading splits (#38)', () =
   assert.deepEqual(splitListItems('### Bugs\n  1. a\n  2. b'), ['1. a', '2. b']);
   assert.deepEqual(splitListItems('1. a\n### Nits\n  1. c\n  2. d'), ['1. a', '1. c', '2. d']);
 });
+
+test('splitListItems: a group whose intro holds a nested list folds into its first top-level marker only (#38)', () => {
+  assert.deepEqual(splitListItems('1. a\n### G\n- note\n  1. sub\n2. b\n3. c'), ['1. a', '### G\n- note\n  1. sub\n2. b', '3. c']);
+});

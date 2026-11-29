@@ -24,7 +24,9 @@ const LEADING_H1 = /^(?:[ \t]*\r?\n| {0,3}#(?:[ \t][^\n]*)?(?:\r?\n|$))+/;
  * One item per `## ` section of a findings file, after the text before the first one (when not blank once a leading
  * h1 title is dropped); without any, one item per top-level numbered item (`splitListItems`); none when blank.
  */
-export function findingItems(md: string): string[] {
+export function findingItems(raw: string): string[] {
+  // a byte order mark (fs.readFile keeps it; PowerShell's Out-File writes one) would hide a leading h1 title
+  const md = raw.replace(/^\uFEFF/, '');
   // a bare heading put first turns the text before the file's first heading into a section of its own
   const [preamble, ...sections] = splitSections(`##\n${md}`);
   // without sections the preamble is the whole file: split it untrimmed, so the first marker keeps its indent

@@ -1,5 +1,6 @@
 import type { RunState } from '../engine/state.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
+import { firstTopMarker } from '../util/sections.ts';
 import type { RunMeta } from './meta.ts';
 import { failedText } from './next-steps.ts';
 import { prUrl } from './outputs.ts';
@@ -8,14 +9,15 @@ import { driverLiveness, readAttention } from './status.ts';
 
 /**
  * The line that names an asked item, without a leading heading or list marker, `**`, `__` or backticks: its first
- * non-empty line, or its first numbered line when that is a group heading (any heading but an h2 section's).
+ * non-empty line, or, when that is a group heading (any heading but an h2 section's), its first top-level numbered
+ * line outside code (`firstTopMarker`), if any.
  */
 export const itemLine = (text: string): string => {
   const spans: string[] = [];
   const lines = text.split(/\r?\n/);
   const first = lines.find((l) => l.trim() !== '') ?? '';
   const group = /^ {0,3}#{1,6}(?:[ \t]|$)/.test(first) && !/^##(?:[ \t]|$)/.test(first);
-  return ((group ? lines.find((l) => /^ {0,3}\d{1,9}[.)](?:[ \t]|$)/.test(l)) : undefined) ?? first)
+  return ((group ? firstTopMarker(text) : undefined) ?? first)
     .replace(/^\s*#+\s*/, '')
     .replace(/^ {0,3}\d{1,9}[.)](?:[ \t]+|$)/, '')
     // code spans first, as CommonMark does: a ** or __ inside one is literal

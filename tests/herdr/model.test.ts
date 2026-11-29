@@ -2332,3 +2332,13 @@ test('itemLabel labels a folded group finding by its marker line, not the group 
   assert.equal(itemLabel('### Summary\nAll fine.', 1, 'findings'), 'Summary');
   assert.equal(itemLabel('## Bug\n\n1. step one', 1, 'findings'), 'Bug');
 });
+
+test("itemLabel labels a folded group by its top-level numbered line, never a nested or fenced one (#38)", () => {
+  assert.equal(itemLabel('### G\n- note\n  1. sub\n2. b', 2, 'findings'), 'b');
+  assert.equal(itemLabel('### Nits\n- note\n  1. sub\n  2. sub2', 2, 'findings'), 'Nits');
+  assert.equal(itemLabel('### Context\n```\n1. code\n```\nIntro\n2. real', 1, 'findings'), 'real');
+});
+
+test('itemLabel keeps a question heading as its label, even over a numbered list (#38)', () => {
+  assert.equal(itemLabel('### Database choice\n1. Postgres\n2. SQLite', 1, 'questions'), 'Database choice');
+});

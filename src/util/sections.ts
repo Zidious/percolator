@@ -127,3 +127,21 @@ export function splitListItems(md: string): string[] {
 }
 
 const onlyHeadings = (item: string[]) => item.every((l) => l.trim() === '' || HEADING.test(l));
+
+/**
+ * The first line of `text` outside fenced code that `splitListItems` would take as a top-level ordered marker at the
+ * start of a list: not nested in a bullet, nor indented under the text before it; undefined when there is none.
+ */
+export function firstTopMarker(text: string): string | undefined {
+  const before: string[] = [];
+  let fence: string | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const at = fenceAt(fence, line);
+    fence = at.fence;
+    if (at.code) continue;
+    const marker = MARKER.exec(line);
+    if (marker && isTopLevel(before, marker[1]!.length)) return line;
+    before.push(line);
+  }
+  return undefined;
+}
