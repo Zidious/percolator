@@ -38,7 +38,7 @@ const pick = (re: RegExp, what: string): RegExpExecArray => {
   }
   return m;
 };
-const [header, step, stage, round] = pick(/^# Percolator task: (\S+) \((\S+), (?:\S+ )?round (\d+)[/ ].*\)$/m, 'header');
+const [header, step, stage, round] = pick(/^# Percolator task: (\S+) \((\S+), (?:attempt \d+, )?(?:\S+ )?round (\d+)[/ ].*\)$/m, 'header');
 const outputsDir = pick(/Write each output as a Markdown file in (.+), named <key>\.md\./, 'outputs dir')[1]!;
 const doneFile = pick(/Write (.+?) last, as one JSON object/, 'done file')[1]!;
 const required = (/^Required: (.+)$/m.exec(task)?.[1] ?? '').split(', ').filter(Boolean).map((f) => f.replace(/\.md$/, ''));

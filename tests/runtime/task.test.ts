@@ -59,6 +59,7 @@ function input(over: Partial<TaskInput> = {}): TaskInput {
     base: 'main',
     runDir,
     outputsDir: `${runDir}\\steps\\review\\2\\outputs`,
+    artifactsDir: `${runDir}\\steps\\review\\2\\artifacts`,
     doneFile: `${runDir}\\steps\\review\\2\\done.json`,
     mappings: [
       { as: 'policy', runPath: '/run/grounds/g/policy.md' } as MaterializedMapping,
@@ -87,7 +88,7 @@ test('renderTemplate substitutes vars and rejects unknown ones', () => {
 
 test('buildTask for review lists policies with the compliance instruction, inputs with absolute paths, and the done protocol', () => {
   const t = buildTask(input());
-  assert.match(t, /^# Percolator task: review \(review, round 2\/3\)\n/);
+  assert.match(t, /^# Percolator task: review \(review, attempt 1, round 2\/3\)\n/);
   assert.match(t, /Do not push, open pull requests or comment on the tracker; Percolator does that\./);
   assert.match(t, /## Stage contract\n\nReview the branch diff \(git diff main\.\.\.HEAD\)/);
   assert.match(t, /## Task\n\nCarry out the stage contract above\./);
@@ -224,27 +225,27 @@ const header = (over: Partial<RunContext>, s: Step = step()) => buildTask(input(
 const loop = (from: string, round: number, maxRounds: number, granted = 0) => ({ from, round, maxRounds, granted });
 
 test('the header reads round 1/1 outside any loop', () => {
-  assert.equal(header({ round: 1, maxRounds: 1 }), '# Percolator task: review (review, round 1/1)');
+  assert.equal(header({ round: 1, maxRounds: 1 }), '# Percolator task: review (review, attempt 1, round 1/1)');
 });
 
 test('the header reads the round of the one loop around the step', () => {
-  assert.equal(header({ loops: [loop('review', 2, 3)] }), '# Percolator task: review (review, round 2/3)');
+  assert.equal(header({ loops: [loop('review', 2, 3)] }), '# Percolator task: review (review, attempt 1, round 2/3)');
 });
 
 test('the header counts rounds granted past the cap', () => {
-  assert.equal(header({ round: 3, loops: [loop('review', 4, 3, 1)] }), '# Percolator task: review (review, round 4 (1 granted after cap 3))');
-  assert.equal(header({ round: 3, loops: [loop('review', 5, 3, 2)] }), '# Percolator task: review (review, round 5 (2 granted after cap 3))');
+  assert.equal(header({ round: 3, loops: [loop('review', 4, 3, 1)] }), '# Percolator task: review (review, attempt 1, round 4 (1 granted after cap 3))');
+  assert.equal(header({ round: 3, loops: [loop('review', 5, 3, 2)] }), '# Percolator task: review (review, attempt 1, round 5 (2 granted after cap 3))');
 });
 
 test('the header names the outer loop of nested loops, and an inner one only past round 1', () => {
   const implement = step({ id: 'implement', name: 'implement', stage: 'implement' });
   assert.equal(
     header({ round: 1, maxRounds: 2, loops: [loop('review', 2, 3), loop('check', 1, 2)] }, implement),
-    '# Percolator task: implement (implement, review round 2/3)',
+    '# Percolator task: implement (implement, attempt 1, review round 2/3)',
   );
   assert.equal(
     header({ round: 2, maxRounds: 2, loops: [loop('review', 2, 3), loop('check', 2, 2)] }, implement),
-    '# Percolator task: implement (implement, review round 2/3, check round 2/2)',
+    '# Percolator task: implement (implement, attempt 1, review round 2/3, check round 2/2)',
   );
 });
 
@@ -358,4 +359,25 @@ test("a verify round's policy check makes only breaches the fix caused findings"
   const out = buildTask(input({ ctx: ctx({ verify }) }));
   assert.ok(out.includes('Follow every policy below. A breach the fix caused is a finding, its own "## " section naming the policy; write any other breach to notes.md.\n\n'));
   assert.ok(!out.includes('each breach is a finding'));
+});
+
+test('#58: a verify round does not tell the agent to use the stage review skills unqualified', () => {
+  const v = { edgeId: 'review', round: 4, maxRounds: 3 };
+  const native = buildTask(input({ ctx: ctx({ verify: v }), skills: { native: ['code-review'] } }));
+  assert.ok(!native.includes('Use these skills: code-review.'), native);
+  const files = buildTask(input({ ctx: ctx({ verify: v }), skills: { files: ['/skills/review/SKILL.md'] } }));
+  assert.ok(!files.includes('Read and follow these skill files before you start:'), files);
+});
+
+test("#58: the task header shows the step's attempt next to the loop round", () => {
+  const state = { executed: { review: 4 } } as unknown as RunContext['state'];
+  const out = buildTask(input({ ctx: ctx({ state, round: 3, maxRounds: 3 }) }));
+  const header = out.split('\n')[0]!;
+  assert.match(header, /^# Percolator task: review \(review, .*\battempt 5\b/, header);
+  assert.match(header, /round 3\/3\)$/, header);
+});
+
+test('#58: the task tells the agent to save supplementary files in the step artifacts dir', () => {
+  const out = buildTask(input());
+  assert.ok(out.includes(`${runDir}\\steps\\review\\2\\artifacts`), out);
 });
