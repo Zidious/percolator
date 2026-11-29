@@ -2703,12 +2703,14 @@ test('watchRows puts each active run under its trigger\'s pipeline and repo, fin
     run('t63-done', { pipeline: 'triage', repo: PERC, trigger: { kind: 'label', detail: 'triage' }, status: 'completed', attention: undefined }),
     run('t64-manual', { pipeline: 'triage', repo: PERC, trigger: null }),
     run('t65-api', { pipeline: 'triage', repo: API, trigger: { kind: 'label', detail: 'triage' } }),
+    run('t66-nostep', { ticket: { ref: 'o/r#66', number: 66 }, pipeline: 'nightly', repo: PERC, trigger: { kind: 'schedule', detail: '0 6 * * 1-5' }, createdAt, currentStep: undefined, attention: undefined }),
   ];
   const w = watching([{ dir: PERC, pipelines: null }]);
   const rows = rowsOf({ offered: [PERC], watcher: w, ticks: { [repoKey(PERC)]: ['triage', 'nightly', 'review-pr'] }, runs: rs });
   assert.equal(needsYou(rs[0]!), true);
   assert.deepEqual(rows[0]!.pipelines[0]!.runs, [{ id: 't62-a', text: `#62 groom · needs you ${clock(createdAt)}`, needs: true }]);
-  assert.deepEqual(rows[0]!.pipelines[1]!.runs, []);
+  assert.deepEqual(rows[0]!.pipelines[1]!.runs, [{ id: 't66-nostep', text: `#66 ${clock(createdAt)}`, needs: false }]);
+  assert.deepEqual(rows[0]!.pipelines[2]!.runs, []);
 });
 
 test('watchRows shows a schedule with its next time', () => {

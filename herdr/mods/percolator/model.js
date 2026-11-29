@@ -1012,7 +1012,7 @@ const pipelineNote = (watching, ticked, watched) => {
 };
 
 /** A run's line under its pipeline: `#62 groom · needs you 10:02`. */
-const watchRunText = (r) => `${runLabel(r)} ${r.currentStep}${needsYou(r) ? ' · needs you' : ''} ${clock(r.createdAt)}`;
+const watchRunText = (r) => `${runLabel(r)}${r.currentStep ? ` ${r.currentStep}` : ''}${needsYou(r) ? ' · needs you' : ''} ${clock(r.createdAt)}`;
 
 /** The Watch tab's rows: each offered repo with pipelines with triggers (or that is watched or ticked: then a failed
  *  listing shows its error), its tick, its poll while watching, and per pipeline its tick, notes, triggers in words
