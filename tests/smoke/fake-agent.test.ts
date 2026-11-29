@@ -82,3 +82,12 @@ test('with nested loops the fake agent reads the outer loop round', async () => 
   assert.deepEqual(r.done, { status: 'fail' });
   assert.deepEqual(r.outputs.sort(), ['findings.md', 'summary.md']);
 });
+
+test('the fake agent reads a header that names the attempt before the round', async () => {
+  const r = await runAgent('findings-once', 'attempt 5, review round 1/3, check round 2/2');
+  assert.equal(r.stderr, '');
+  assert.deepEqual(r.done, { status: 'fail' });
+  const plain = await runAgent('findings-once', 'attempt 4, round 2/3');
+  assert.equal(plain.stderr, '');
+  assert.deepEqual(plain.done, { status: 'pass' });
+});

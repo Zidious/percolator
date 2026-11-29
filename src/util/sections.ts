@@ -42,6 +42,17 @@ function fenceAt(fence: string | undefined, line: string): { fence: string | und
   return { fence: closes ? undefined : fence, code: true };
 }
 
+/** Whether a line of `md` outside fenced code starts an ordered-list item (`1.` or `1)`). */
+export function hasListItem(md: string): boolean {
+  let fence: string | undefined;
+  for (const line of md.split(/\r?\n/)) {
+    const at = fenceAt(fence, line);
+    fence = at.fence;
+    if (!at.code && MARKER.test(line)) return true;
+  }
+  return false;
+}
+
 /**
  * One item per `##` heading at line start; text before the first heading is ignored and bodies are trimmed.
  * A closing `#` sequence is dropped from the title; a bare heading gives an empty title (callers decide).

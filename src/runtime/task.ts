@@ -45,6 +45,8 @@ export type TaskInput = {
   base: string;
   runDir: string;
   outputsDir: string;
+  /** the step's dir for supplementary files (full reports, logs) its outputs link to */
+  artifactsDir: string;
   doneFile: string;
   prompt?: string;
   mappings: MaterializedMapping[];
@@ -107,9 +109,11 @@ export function buildTask(t: TaskInput): string {
     ...Object.fromEntries(Object.entries(t.inputs).map(([k, v]) => [`input_${k}`, v])),
   };
   const required = ctx.graph.contracts[step.stage] ?? [];
+  // the step dir's number: an escalation runs the step again without moving its loop round on
+  const attempt = (ctx.state.executed?.[step.id] ?? 0) + 1;
 
   const sections: string[] = [
-    `# Percolator task: ${step.id} (${step.stage}, ${roundLabel(ctx)})\n\n` +
+    `# Percolator task: ${step.id} (${step.stage}, attempt ${attempt}, ${roundLabel(ctx)})\n\n` +
       'You are one node in a Percolator run. Work only on this task. Do not start other agents. Do not push, open pull requests or comment on the tracker; Percolator does that.',
   ];
 
@@ -125,9 +129,11 @@ export function buildTask(t: TaskInput): string {
   const fallback = isSlot ? 'Carry out the stage contract above.' : "Carry out the node's purpose.";
   sections.push(`## Task\n\n${t.prompt !== undefined ? renderTemplate(t.prompt, vars) : fallback}`);
 
+  // a verify round checks the ticked findings only: the stage's skills would review the whole change again
+  const verifying = isSlot && ctx.verify !== undefined;
   if ('native' in t.skills) {
-    if (t.skills.native.length > 0) sections.push(`## Skills\n\nUse these skills: ${t.skills.native.join(', ')}.`);
-  } else if (t.skills.files.length > 0) {
+    if (t.skills.native.length > 0 && !verifying) sections.push(`## Skills\n\nUse these skills: ${t.skills.native.join(', ')}.`);
+  } else if (t.skills.files.length > 0 && !verifying) {
     sections.push(
       `## Skills\n\nRead and follow these skill files before you start:\n\n${bullets(t.skills.files)}`,
     );
@@ -173,7 +179,9 @@ export function buildTask(t: TaskInput): string {
 
   sections.push(`## Workspace\n\nWorktree: ${t.worktree} (branch ${t.branch}, base ${t.base}).`);
 
-  let outputs = `## Outputs\n\nWrite each output as a Markdown file in ${t.outputsDir}, named <key>.md.`;
+  let outputs =
+    `## Outputs\n\nWrite each output as a Markdown file in ${t.outputsDir}, named <key>.md.\n\n` +
+    `Save supplementary files (full reports, logs) in ${t.artifactsDir} and link them from your outputs, never in a temp or scratch folder: that may be cleared.`;
   if (step.slotLast && isSlot && required.length > 0) {
     outputs += `\n\nRequired: ${required.map((k) => `${k}.md`).join(', ')}`;
   }
