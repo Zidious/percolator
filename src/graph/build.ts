@@ -286,19 +286,28 @@ function checkHeader({ merged, home, o }: Pick<BuildCtx, 'merged' | 'home' | 'o'
   return { merged, home, o, name, isFeature, headerSourced, header, at, stages, exitStage, fan, router };
 }
 
+/**
+ * The merged bindings plus the defaults core gives a named pipeline (not feature): `github.intake` for an unbound
+ * intake, and the exit's builtin for an unbound exit stage when the pipeline sets `exit`.
+ */
+export function withDefaultBindings(
+  merged: Record<string, Sourced<NodeDef[]>>,
+  o: { isFeature: boolean; exitStage: string; exit: ExitKind | undefined },
+): Record<string, Sourced<NodeDef[]>> {
+  const bindings: Record<string, Sourced<NodeDef[]>> = { ...merged };
+  if (o.isFeature) return bindings;
+  bindings.intake ??= { value: [{ builtin: 'github.intake' }], source: 'core', layer: -1, locked: false };
+  if (bindings[o.exitStage] === undefined && o.exit !== undefined) {
+    bindings[o.exitStage] = { value: [{ builtin: EXITS[o.exit].builtin }], source: 'core', layer: -1, locked: false };
+  }
+  return bindings;
+}
+
 /** What runs each stage; refuses a missing exit and unbound stages. */
 function resolveBindings(ctx: HeaderCtx): Pick<BuildCtx, 'bindings' | 'exit'> {
   const { merged, home, name, isFeature, header, at, stages, exitStage, router } = ctx;
-  // what runs each stage: the merged bindings, plus the defaults a named pipeline gets
-  const bindings: Record<string, Sourced<NodeDef[]>> = { ...merged.bindings };
+  const bindings = withDefaultBindings(merged.bindings, { isFeature, exitStage, exit: header.exit });
   let exit: ExitKind | undefined = header.exit;
-  if (!isFeature) {
-    bindings.intake ??= { value: [{ builtin: 'github.intake' }], source: 'core', layer: -1, locked: false };
-    const bound = bindings[exitStage];
-    if (bound === undefined && exit !== undefined) {
-      bindings[exitStage] = { value: [{ builtin: EXITS[exit].builtin }], source: 'core', layer: -1, locked: false };
-    }
-  }
 
   const unbound = stages.filter((s) => bindings[s] === undefined && !(router && s === exitStage));
   if (!isFeature && unbound.includes(exitStage) && exit === undefined) {

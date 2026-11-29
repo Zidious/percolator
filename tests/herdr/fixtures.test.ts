@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runNextChoices } from '../../herdr/mods/percolator/model.js';
+import { configGroups, readConfig, runNextChoices } from '../../herdr/mods/percolator/model.js';
 import { readPipelines } from '../../herdr/mods/percolator/status.js';
 
 function readFixture(name: string): any {
@@ -171,4 +171,21 @@ test('the fixtures have a run with a skipped step and a pipeline with two exits'
   for (const p of readFixture('pipelines.json').pipelines) {
     assert.equal(p.steps.filter((s: any) => s.exit === true).length, p.exits.length, p.name);
   }
+});
+
+test('the config fixture is what perc config show --json writes: two pipelines, a core value, a locked ground value, a repo value, a profile block', () => {
+  const read = readConfig(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'config.json'), 'utf8'));
+  assert.ok(read.ok);
+  const j = read.data;
+  assert.deepEqual(j.pipelines, ['feature', 'bugfix']);
+  assert.ok(j.values.some((v) => v.source === 'core' && v.file === null));
+  assert.ok(j.values.some((v) => v.source.startsWith('ground:') && v.locked && v.lockedBy === v.source));
+  assert.ok(j.values.some((v) => v.source.startsWith('repo:')));
+  assert.ok(j.values.some((v) => v.key === 'tracker' && v.pipeline === undefined));
+  const keys = new Set(['key', 'value', 'source', 'file', 'line', 'locked', 'lockedBy', 'pipeline', 'help']);
+  for (const v of j.values) for (const k of Object.keys(v)) assert.ok(keys.has(k), `${v.key}: ${k}`);
+  assert.deepEqual(
+    configGroups(j).map((g) => g.title),
+    ['feature (default)', 'bugfix', 'Profile'],
+  );
 });

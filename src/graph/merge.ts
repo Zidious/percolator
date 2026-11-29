@@ -64,7 +64,8 @@ function headerOf(p: Pipeline): PipelineHeader {
   return h as PipelineHeader;
 }
 
-function withPrefix(locator: Locator | undefined, name: string): Locator | undefined {
+/** `locator` moved under `pipelines.<name>`, as a layer's pipeline keys sit. */
+export function withPrefix(locator: Locator | undefined, name: string): Locator | undefined {
   if (locator === undefined) return undefined;
   return { ...locator, prefix: [locator.prefix, 'pipelines', name].filter((x) => x !== undefined && x !== '').join('.') };
 }

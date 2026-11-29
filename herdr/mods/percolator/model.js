@@ -1325,3 +1325,117 @@ export function inputRows(run) {
     title: value,
   }));
 }
+
+// ---- the Config tab: what `perc config show --json` (schema 1, src/config/show.ts) means for the view
+
+/** The argv (after node and the cli) of `perc config show --json` for a repo, profile and pipeline (null: none picked). */
+export function configArgv({ repo, profile, pipeline }) {
+  return ['config', 'show', '--repo', repo, ...(profile ? ['--profile', profile] : []), ...(pipeline ? ['--pipeline', pipeline] : []), '--json'];
+}
+
+const INVALID_CONFIG = 'perc config show --json returned invalid JSON';
+
+/** `{ ok: true, data }` for a schema 1 answer, else `{ ok: false, error }`. */
+export function readConfig(stdout) {
+  let data;
+  try {
+    data = JSON.parse(stdout);
+  } catch {
+    return { ok: false, error: INVALID_CONFIG };
+  }
+  if (data === null || typeof data !== 'object' || !Array.isArray(data.values)) return { ok: false, error: INVALID_CONFIG };
+  if (data.schema !== 1) return { ok: false, error: `perc config show --json returned schema ${data.schema}; update the Percolator panel` };
+  return { ok: true, data };
+}
+
+/** In fixtures mode, the config comes from config.json beside the status fixture. */
+export function configFixture(statusFixture) {
+  if (!/[\\/]/.test(statusFixture)) return 'config.json';
+  return `${statusFixture.replace(/[\\/][^\\/]*$/, '')}/config.json`;
+}
+
+/** `data` with only `pipeline` and the profile's values, as `--pipeline` gives (for fixtures, which cannot run perc). */
+export function narrowConfig(data, pipeline) {
+  return { ...data, pipelines: [pipeline], values: data.values.filter((v) => v.pipeline === undefined || v.pipeline === pipeline) };
+}
+
+/** A source in a chip: `core`, `ground:<name>`, `profile:<name>`, `repo` or `config`. */
+export function sourceChip(source) {
+  if (source.startsWith('ground:')) return source.replace(/\/.*$/, '').replace(/@.*$/, '');
+  if (source.startsWith('repo:')) return 'repo';
+  return source;
+}
+
+const baseName = (p) => String(p).split(/[\\/]/).pop();
+
+function nodeSummary(n) {
+  if (n === null || typeof n !== 'object') return '';
+  if (n.kind === 'gate') return 'gate';
+  if (n.builtin !== undefined) return `builtin ${n.builtin}`;
+  if (n.command !== undefined && n.agent === undefined) return `command ${[].concat(n.command).join(' ')}`;
+  const parts = [];
+  if (n.agent !== undefined) parts.push(n.agent);
+  if (n.model !== undefined) parts.push(n.model);
+  if (typeof n.prompt === 'string') parts.push(`"${n.prompt.length > 24 ? `${n.prompt.slice(0, 24).trimEnd()}…` : n.prompt}"`);
+  else if (n.prompt && typeof n.prompt.file === 'string') parts.push(baseName(n.prompt.file));
+  if (n.max_rounds !== undefined) parts.push(`max ${n.max_rounds}`);
+  return parts.join(' · ');
+}
+
+/** What runs a stage, in one line: `agent · model · "prompt…" · max N`, a builtin, a command or a gate; a list joined by →. */
+export function stageSummary(value) {
+  return Array.isArray(value) ? value.map(nodeSummary).join(' → ') : nodeSummary(value);
+}
+
+const PIPELINE_SECTIONS = ['Settings', 'Stages', 'Nodes', 'Rules', 'Mappings'];
+const PROFILE_SECTIONS = ['Rules (every pipeline)', 'Mappings', 'Grounds', 'Profile'];
+
+/** The section of a value, and whether it is a whole binding or node (labelled by its name). */
+function sectionOf(v) {
+  const rest = v.pipeline !== undefined && v.key.startsWith(`pipelines.${v.pipeline}.`) ? v.key.slice(`pipelines.${v.pipeline}.`.length) : v.key;
+  const parts = rest.split('.');
+  if (v.pipeline === undefined) {
+    const section = parts[0] === 'rules' ? 'Rules (every pipeline)' : parts[0] === 'use' ? 'Mappings' : parts[0] === 'grounds' ? 'Grounds' : 'Profile';
+    return { section, named: false };
+  }
+  const section = { bindings: 'Stages', nodes: 'Nodes', rules: 'Rules', use: 'Mappings' }[parts[0]] ?? 'Settings';
+  return { section, named: (section === 'Stages' || section === 'Nodes') && parts.length === 2, binding: section === 'Stages' && parts.length === 2 };
+}
+
+const compact = (value) => {
+  const s = JSON.stringify(value) ?? '';
+  return s.length > 80 ? `${s.slice(0, 79)}…` : s;
+};
+
+function configRow(v) {
+  const { named, binding } = sectionOf(v);
+  const scope = v.pipeline !== undefined ? `pipelines.${v.pipeline}.` : null;
+  return {
+    key: v.key,
+    // a pipeline's group names it already: its values read without pipelines.<name>.
+    label: named ? v.key.split('.').pop() : scope !== null && v.key.startsWith(scope) ? v.key.slice(scope.length) : v.key,
+    summary: binding ? stageSummary(v.value) : compact(v.value),
+    chip: sourceChip(v.source),
+    locked: v.locked === true,
+    lockTip: v.locked ? `Locked by ${v.lockedBy ?? v.source}` : null,
+    file: v.file ?? null,
+    place: v.file ? (v.line !== undefined ? `${v.file}:${v.line}` : v.file) : null,
+  };
+}
+
+function sections(values, titles) {
+  return titles
+    .map((title) => ({ title, rows: values.filter((v) => sectionOf(v).section === title).map(configRow) }))
+    .filter((s) => s.rows.length > 0);
+}
+
+/** The view of `perc config show --json`: a group per pipeline, then the profile's; each in sections of rows. */
+export function configGroups(data) {
+  const groups = data.pipelines.map((p) => ({
+    title: `${p}${p === data.default ? ' (default)' : ''}`,
+    pipeline: p,
+    sections: sections(data.values.filter((v) => v.pipeline === p), PIPELINE_SECTIONS),
+  }));
+  groups.push({ title: 'Profile', pipeline: null, sections: sections(data.values.filter((v) => v.pipeline === undefined), PROFILE_SECTIONS) });
+  return groups.filter((g) => g.sections.length > 0);
+}

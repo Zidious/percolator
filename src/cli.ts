@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { initConfig } from './config/init.ts';
+import { configShow, configShowText } from './config/show.ts';
 import { writeJsonSchema } from './config/json-schema.ts';
 import { loadState } from './engine/state.ts';
 import type { RunState } from './engine/state.ts';
@@ -29,7 +30,8 @@ import { cliGh } from './tracker/gh.ts';
 import { askLine } from './util/ask.ts';
 import { isDirectRun } from './util/entry.ts';
 import { UsageError } from './util/errors.ts';
-import { validate, validateAll, validateText } from './validate.ts';
+import { cliGit } from './grounds/git.ts';
+import { repoLayerFile, validate, validateAll, validateText } from './validate.ts';
 import { startWatch, stopWatch, watchHere } from './watch/control.ts';
 import { PICK_GATE } from './graph/core.ts';
 import { runDir } from './workspace/run-dir.ts';
@@ -62,6 +64,15 @@ export const COMMANDS: readonly Command[] = [
       '(default config: ~/.percolator/config.yaml)',
     ],
     run: (args, c) => runValidate(args, c.io),
+  },
+  {
+    name: 'config',
+    usage: [
+      'config show [<key>] [--pipeline <name>] [--repo <dir>] [--config <file>] [--profile <name>] [--json] | config path [--layer user|repo] [--repo <dir>] [--config <file>]',
+      "show: the effective config of each pipeline, every value with its source, file, line and lock (--json: the panel's contract)",
+      'path: print the file of a layer (default user: the config file; repo: <repo>/.percolator/percolator.yaml)',
+    ],
+    run: (args, c) => runConfig(args, c.io, c.home),
   },
   {
     name: 'schema',
@@ -225,6 +236,38 @@ async function runValidate(args: string[], io: Io): Promise<number> {
   };
   const results = values.pipeline !== undefined ? [await validate({ ...opts, pipeline: values.pipeline })] : await validateAll(opts);
   io.stdout(validateText(results));
+  return 0;
+}
+
+async function runConfig(args: string[], io: Io, home: string): Promise<number> {
+  const [sub, ...rest] = args;
+  if (sub === undefined) throw new UsageError('config needs a subcommand: show or path');
+  if (sub === 'path') {
+    const { values } = parse(rest, { layer: { type: 'string' }, repo: { type: 'string' }, config: { type: 'string' } });
+    const layer = values.layer ?? 'user';
+    if (layer !== 'user' && layer !== 'repo') throw new UsageError(`--layer must be user or repo, got "${layer}"`);
+    const file = layer === 'user' ? configOpts(values).configFile : await repoLayerFile(path.resolve(values.repo ?? process.cwd()), cliGit);
+    io.stdout(`${file}\n`);
+    return 0;
+  }
+  if (sub !== 'show') throw new UsageError(`unknown config subcommand "${sub}"; use show or path`);
+  const { values, positionals } = parseWith(rest, {
+    pipeline: { type: 'string' },
+    repo: { type: 'string' },
+    config: { type: 'string' },
+    profile: { type: 'string' },
+    json: { type: 'boolean' },
+  });
+  if (positionals.length > 1) throw new UsageError('config show takes at most one <key>');
+  const key = positionals[0];
+  const j = await configShow({
+    repoDir: path.resolve(values.repo ?? process.cwd()),
+    ...configOpts(values),
+    ...(values.pipeline !== undefined ? { pipeline: values.pipeline } : {}),
+    ...(key !== undefined ? { key } : {}),
+    home,
+  });
+  io.stdout(values.json ? `${JSON.stringify(j, null, 2)}\n` : configShowText(j, key));
   return 0;
 }
 

@@ -15,6 +15,7 @@ import { buildGraph } from './graph/build.ts';
 import type { Graph } from './graph/build.ts';
 import { CORE_STAGES } from './graph/core.ts';
 import { mergePipelines } from './graph/merge.ts';
+import type { MergedPipeline } from './graph/merge.ts';
 import { checkRules, RuleViolationError } from './graph/rules.ts';
 import { cliGit } from './grounds/git.ts';
 import type { Git } from './grounds/git.ts';
@@ -58,6 +59,10 @@ export type ValidateResult = {
   pipeline: PipelineSpec;
   /** Every pipeline of the profile. */
   pipelines: Record<string, PipelineSpec>;
+  /** The validated pipeline after every layer merged, each value with its source and lock. */
+  merged: MergedPipeline;
+  /** The layers merged for it, in merge order (the pipeline's own use included). */
+  layers: Layer[];
 };
 
 /** Validates one pipeline of the selected profile: `opts.pipeline`, or the profile's default. */
@@ -93,8 +98,54 @@ export async function validateEach(
   return { profile: l.name, pipelines: l.specs, results };
 }
 
+/** What `perc config show` reads: the selected profile, and each validated pipeline with its merge. */
+export type ConfigInspection = {
+  profile: string;
+  configFile: string;
+  /** Every profile name in the config, in order. */
+  profiles: string[];
+  profileDef: Profile;
+  parent?: { name: string; profile: Profile };
+  /** The config file's line index. */
+  lines: LineIndex;
+  base: { layers: Layer[]; mappings: ResolvedMapping[] };
+  specs: Record<string, PipelineSpec>;
+  results: ValidateResult[];
+};
+
+/**
+ * Validates `opts.pipeline`, or every pipeline of the selected profile (config order), as validate and
+ * validateAll do (same errors), and keeps what they merged.
+ */
+export async function inspectConfig(opts: ValidateOptions): Promise<ConfigInspection> {
+  const l = await load(opts);
+  const names = opts.pipeline !== undefined ? [pickPipeline(l.specs, opts.pipeline, l.name, l.pipelinesWhere).name] : Object.keys(l.specs);
+  const results: ValidateResult[] = [];
+  for (const name of names) results.push(await validatePipeline(l, name));
+  return {
+    profile: l.name,
+    configFile: l.configFile,
+    profiles: l.profileNames,
+    profileDef: l.profile,
+    ...(l.parent !== undefined ? { parent: l.parent } : {}),
+    lines: l.lines,
+    base: l.base,
+    specs: l.specs,
+    results,
+  };
+}
+
+/** The repo layer's file: `.percolator/percolator.yaml` at the git toplevel of `cwd`, else in `cwd`. */
+export async function repoLayerFile(cwd: string, git: Git): Promise<string> {
+  const repoRoot = (await git.toplevel(cwd)) ?? cwd;
+  return path.join(repoRoot, '.percolator', 'percolator.yaml');
+}
+
 type Loaded = {
   configFile: string;
+  /** The config file's line index. */
+  lines: LineIndex;
+  profileNames: string[];
   name: string;
   profile: Profile;
   parent: { name: string; profile: Profile } | undefined;
@@ -150,6 +201,8 @@ async function validatePipeline(l: Loaded, pipelineName: string, sliceFrom?: str
     tracker: l.profile.tracker ?? l.parent?.profile.tracker,
     pipeline,
     pipelines,
+    merged: selected,
+    layers,
   };
 }
 
@@ -208,8 +261,7 @@ async function load(opts: ValidateOptions): Promise<Loaded> {
   }
   const parent = profile.extends === undefined ? undefined : extendedProfile(config, name, profile.extends, opts.configFile, lines);
   const profileRoot = rootOf(name, profile);
-  const repoRoot = (await git.toplevel(opts.cwd)) ?? opts.cwd;
-  const repoFile = path.join(repoRoot, '.percolator', 'percolator.yaml');
+  const repoFile = await repoLayerFile(opts.cwd, git);
   let repoLayer: Located<GraphFragment> | undefined;
   const repoPresent = await (opts.lstatRepoLayer ?? fs.lstat)(repoFile).then(
     () => true,
@@ -246,6 +298,8 @@ async function load(opts: ValidateOptions): Promise<Loaded> {
   const { path: _path, ...pipelinesWhere } = locate({ file: opts.configFile, lines }, opts.configFile, `profiles.${name}.pipelines`);
   return {
     configFile: opts.configFile,
+    lines,
+    profileNames: Object.keys(config.profiles),
     name,
     profile,
     parent,

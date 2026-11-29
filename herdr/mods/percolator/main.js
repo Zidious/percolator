@@ -80,6 +80,8 @@ import { addressOf, link, own } from './ui.js';
 import { connectSource, fetchStatus, firstLine, watchRuns } from './source.js';
 import { startDialog } from './start.js';
 import { StartPicker } from './startpicker.js';
+import { ConfigTab } from './configtab.js';
+import { configView } from './config.js';
 
 const LEFT = 330; // the left column of two: the board and the pipeline
 const BLOCK = 'percolator-panel';
@@ -152,6 +154,7 @@ export default class Percolator extends View {
     this.asks = {}; // askOf(run).key → { inputs, na, ticks }: a questions or findings form, made when its run arrives
     this.startedId = null; // the run Start started: selected once a refresh lists it
     this.picker = new StartPicker(this); // + New run, ▸ Run next…
+    this.config = new ConfigTab(this); // the Config tab: perc config show --json, read only
     this.handle = cx.focus_handle();
     this.handle.focus();
 
@@ -233,7 +236,7 @@ export default class Percolator extends View {
         // a fetch started after the delete finished has seen all of it
         if (this.deleting?.doneAt !== undefined && seq > this.deleting.doneAt) this.deleting = null;
         if (this.startedId && this.runs.some((r) => r.id === this.startedId)) {
-          if (!this.rows().some((r) => r.id === this.startedId)) this.filter = 'all';
+          this.reveal(this.startedId);
           this.select(this.startedId, cx);
           this.startedId = null;
           this.revealRow();
@@ -265,6 +268,18 @@ export default class Percolator extends View {
 
   rows() {
     return visibleRuns(this.runs, this.filter);
+  }
+
+  /** Before a run is selected from elsewhere (the cup, its parent, a start): the board, on All when Active hides it. */
+  reveal(id) {
+    if (this.filter === 'config') this.filter = 'active';
+    if (!this.rows().some((r) => r.id === id)) this.filter = 'all';
+  }
+
+  /** What the area shows in place of the board and the run: 'config', 'start' (the picker) or 'runs'. */
+  areaShows(ready) {
+    if (this.filter === 'config') return 'config';
+    return ready && this.picker.start ? 'start' : 'runs';
   }
 
   current() {
@@ -694,8 +709,7 @@ export default class Percolator extends View {
     const r = this.current();
     const up = r && parentLink(r, this.runs);
     if (!up) return false;
-    // as a linked run's line does: a parent the tab hides is shown on All
-    if (!this.rows().some((x) => x.id === up.run)) this.filter = 'all';
+    this.reveal(up.run); // as a linked run's line does
     this.select(up.run, cx);
     this.revealRow();
     cx.notify();
@@ -711,6 +725,11 @@ export default class Percolator extends View {
     else if (c === 'new' || c.startsWith('new/')) this.picker.openStart(cx, c.startsWith('new/') ? c.slice(4) : null);
     else if (c === 'next') this.picker.openRunNext(cx);
     else if (c === 'start') this.picker.startRun(cx);
+    else if (c === 'config') this.config.open(cx);
+    else if (c === 'config/all') this.config.open(cx, null);
+    else if (c === 'config/reload') this.config.reload(cx);
+    else if (c === 'config/off') this.config.close(cx);
+    else if (c.startsWith('config/')) this.config.open(cx, c.slice('config/'.length));
     else if (c === 'focus') this.handle.focus();
     else if (c === 'place' && this.inWindow()) this.dockBack();
     else if (c === 'place') this.popOut();
@@ -747,7 +766,7 @@ export default class Percolator extends View {
     if (!f || !(f.at > this.seenFocus) || !this.loaded) return;
     this.seenFocus = f.at;
     if (!this.runs.some((r) => r.id === f.run)) return;
-    if (!this.rows().some((r) => r.id === f.run)) this.filter = 'all';
+    this.reveal(f.run);
     this.select(f.run, cx);
     this.revealRow();
   }
@@ -833,8 +852,9 @@ export default class Percolator extends View {
           .text_color(this.filter === id ? t.foreground : t.muted)
           .when(this.filter === id, (el) => el.bg(t.raised))
           .on_click((_e, cx) => {
-            this.filter = id;
             this.notice = null;
+            if (id === 'config') return this.config.open(cx, this.config.pipeline);
+            this.filter = id;
             if (!this.rows().some((r) => r.id === this.sel)) this.select(this.rows()[0]?.id ?? null, cx);
             cx.notify();
           })
@@ -867,6 +887,7 @@ export default class Percolator extends View {
       .items_center()
       .child(tab('active', 'Active'))
       .child(tab('all', 'All'))
+      .child(tab('config', 'Config'))
       .when(this.filter === 'all', (el) => el.child(link(t, 'delete-finished', 'Delete Finished Runs ↗', (_e, cx) => this.deleteFinished(cx)).flex_shrink_1().min_w(0).truncate()))
       .when(Boolean(this.notice), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(this.notice)));
     const bar = h_flex()
@@ -958,11 +979,13 @@ export default class Percolator extends View {
           .child(pipeline(this, t, r, fold, narrow, parts.under))
           .when(!two, (el) => el.child(turn(this, t, r, narrow, parts.side))),
       );
-    const starting = ready && Boolean(this.picker.start);
+    const shows = this.areaShows(ready);
+    const configuring = shows === 'config'; // unlinked too: the tab says to link perc
+    const starting = shows === 'start';
     const leftColumn = v_flex()
       .id('left')
       .min_h(0)
-      .when(starting, (el) => el.hidden()) // kept, so its frames stay measured
+      .when(starting || configuring, (el) => el.hidden()) // kept, so its frames stay measured
       .when(two, (el) => el.w(LEFT).flex_none().h_full())
       .when(!two, (el) => el.flex_1().min_w(0))
       .child(
@@ -996,7 +1019,7 @@ export default class Percolator extends View {
         .h_full()
         .border_l(1)
         .border_color(t.border)
-        .when(starting, (el) => el.hidden())
+        .when(starting || configuring, (el) => el.hidden())
         .when(!ready, (el) => el.child(this.placeholder(t)))
         .when(Boolean(r), (el) =>
           el.child(div().flex_none().child(header(this, t, r, false))).child(turn(this, t, r, false, parts.side, true)),
@@ -1011,7 +1034,21 @@ export default class Percolator extends View {
       .on_size_change((size, cx) => this.measured('area', size, cx))
       .child(leftColumn)
       .when(two, (el) => el.child(rightColumn()))
-      .when(starting, (el) => el.child(this.startFrame(t, { narrow, cols, fold })));
+      .when(starting, (el) => el.child(this.startFrame(t, { narrow, cols, fold })))
+      .when(configuring, (el) => el.child(this.configFrame(t, { narrow, fold })));
+  }
+
+  /** The Config tab in place of the board and the run, scrolling on its own. */
+  configFrame(t, at) {
+    const view = configView(this.config, t, at, startRepos(this.openSpaces(), this.picker.tops, this.runs));
+    return div()
+      .id('config-frame')
+      .flex_1()
+      .min_w(0)
+      .min_h(0)
+      .relative()
+      .child(v_flex().id('config').absolute().inset_0().overflow_y_scroll().child(view))
+      .child(Scrollbar.vertical('config').absolute().inset_0());
   }
 
   /** The start picker in place of the board and the run, scrolling on its own. */

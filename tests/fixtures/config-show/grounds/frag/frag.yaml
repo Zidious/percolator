@@ -1,0 +1,2 @@
+rules:
+  allowed_agents: [claude]

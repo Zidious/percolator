@@ -63,5 +63,5 @@ The diagram shows the [example config](docs/configuration.md#example-config) mid
 - [Configuration](docs/configuration.md): the config file, the example config, profiles, node fields, hooks, gates and loops, grounds, rules and locks.
 - [Pipelines](docs/pipelines.md): your own pipelines, exits, guards (`when`), starting a run, triage, triggers and `perc watch`, fan-out.
 - [Steering a run](docs/steering.md): what each status means and how to answer it, step dirs, clean and delete.
-- [Integrations](docs/integrations.md): the `perc status --json` and `perc pipelines --json` contract, and the Herdr panel.
+- [Integrations](docs/integrations.md): the `perc status --json`, `perc pipelines --json` and `perc config show --json` contracts, and the Herdr panel.
 - [Local development](docs/development.md): running perc from a checkout, and contributing.
