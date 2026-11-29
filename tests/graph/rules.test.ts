@@ -444,3 +444,45 @@ test('a pipeline required_nodes entry is still checked', () => {
     ['node "approve-groom" is required by required_nodes but is not defined; add it under nodes:'],
   );
 });
+
+// #67: the run's review cap comes from the last review slot (buildGraph), so the ceiling check reads that slot too
+function fullWithReview(review: NonNullable<GraphFragment['bindings']>['review'], rules: Rules): Merged {
+  return mergeLayers([
+    {
+      source: 'repo:base',
+      fragment: {
+        bindings: {
+          intake: { agent: 'claude' },
+          groom: { agent: 'claude' },
+          plan: { agent: 'claude' },
+          implement: { agent: 'claude' },
+          review,
+          deliver: { builtin: 'github.open_pr' },
+        },
+      },
+    },
+    { source: 'rules:0', fragment: { rules } },
+  ]);
+}
+
+const reviewCap = (merged: Merged) => {
+  const graph = buildGraph(merged);
+  const edge = Object.values(graph.backEdges).find((e) => graph.steps.find((s) => s.id === e.fromStepId)?.stage === 'review');
+  return edge!.maxRounds;
+};
+
+test('max_rounds_ceiling reads the review slot whose max_rounds the run uses: an unused earlier slot over it passes', () => {
+  const merged = fullWithReview([{ agent: 'claude', max_rounds: 5 }, { agent: 'codex', max_rounds: 2 }], { max_rounds_ceiling: 2 });
+  assert.equal(reviewCap(merged), 2);
+  assert.deepEqual(checkRules(merged), []);
+});
+
+test('max_rounds_ceiling reads the review slot whose max_rounds the run uses: the last slot default over it fails', () => {
+  const merged = fullWithReview([{ agent: 'claude', max_rounds: 2 }, { agent: 'codex' }], { max_rounds_ceiling: 2 });
+  assert.equal(reviewCap(merged), 3);
+  const v = checkRules(merged);
+  assert.equal(v.length, 1);
+  assert.equal(v[0]!.rule, 'max_rounds_ceiling');
+  assert.equal(v[0]!.target, 'bindings.review.1');
+  assert.equal(v[0]!.message, 'allows 3 review rounds, over max_rounds_ceiling 2 (from rules:0); set max_rounds to 2 or less');
+});
