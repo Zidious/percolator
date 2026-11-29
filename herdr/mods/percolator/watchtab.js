@@ -28,7 +28,7 @@ export class WatchTab {
     this.error = null; // the tab's error line
     this.busy = null; // 'start' | 'stop' | 'restart' while perc runs
     this.seq = 0; // each listing takes the next; an answer whose listing is not the latest is dropped
-    this.startedHere = false; // the live watcher was started from this panel: it set the baseline already
+    this.listing = 0; // listings in flight: a status does not start another meanwhile
   }
 
   fixtures() {
@@ -82,6 +82,15 @@ export class WatchTab {
 
   /** Lists every offered repo's pipelines; a repo not listed yet shows as loading meanwhile. */
   async load(cx) {
+    this.listing++;
+    try {
+      return await this.listOnce(cx);
+    } finally {
+      this.listing--;
+    }
+  }
+
+  async listOnce(cx) {
     const seq = ++this.seq;
     if (this.fixtures()) this.fixtureRepos = await watchFixtureRepos(this.panel);
     const repos = this.offered();
@@ -166,10 +175,7 @@ export class WatchTab {
       this.busy = null;
       // a started watcher beats only after its first poll: until then the tab says Starting…, not Start again
       p.watchStartedAt = ok && starts ? Date.now() : null;
-      if (ok && starts) {
-        this.startedHere = true;
-        this.remember({ ...this.mem(), ticked, baseline });
-      }
+      if (ok && starts) this.remember({ ...this.mem(), ticked, baseline });
       p.refresh(cx);
       await this.load(cx);
       cx.notify();
@@ -185,14 +191,14 @@ export class WatchTab {
     cx.notify();
   }
 
-  /** After each status: a watcher first seen alive that this panel did not start takes the offered repos as the
-   *  baseline of the new-repo note; a schedule's next time that has come lists the pipelines again. */
+  /** After each status: a watcher first seen alive while no baseline is stored (one started outside the panel; a
+   *  start from the panel stores its own, which outlives a panel reload) takes the offered repos as the baseline of
+   *  the new-repo note; a schedule's next time that has come lists the pipelines again, unless a listing is in flight. */
   onStatus(cx, now = Date.now()) {
     const alive = this.watcher().alive === true;
-    if (alive && !this.seenAlive && !this.startedHere) this.remember({ ...this.mem(), baseline: this.offered().map(repoKey) });
-    if (!alive) this.startedHere = false;
+    if (alive && !this.seenAlive && this.mem().baseline === null) this.remember({ ...this.mem(), baseline: this.offered().map(repoKey) });
     this.seenAlive = alive;
-    if (nextDue(this.lists, now)) this.list(cx);
+    if (this.listing === 0 && nextDue(this.lists, now)) this.list(cx);
   }
 
   /** `watch/toggle/<repo-name>[/<pipeline>]`: that tick, the repo matched by its folder name. */

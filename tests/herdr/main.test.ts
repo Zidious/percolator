@@ -1628,3 +1628,34 @@ for (const shows of ['runs', 'start', 'config', 'watch'] as const) {
     }
   });
 }
+
+test('two statuses in a row while a next time is due start one listing, not one each', async () => {
+  const { w, cx, calls, settle, done } = watchTabOn();
+  try {
+    w.open(cx);
+    await settle();
+    const listed = () => calls.filter((a) => a[1] === 'pipelines').length;
+    const before = listed();
+    w.onStatus(cx, Date.parse('2026-11-30T06:00:00Z'));
+    w.onStatus(cx, Date.parse('2026-11-30T06:00:01Z'));
+    await settle();
+    assert.equal(listed(), before + 1);
+    assert.notEqual(w.lists['/a'], 'loading');
+  } finally {
+    done();
+  }
+});
+
+test('a stored baseline survives a fresh Watch tab seeing the watcher alive', async () => {
+  const stored = { added: [], ticked: { '/a': ['triage'] }, baseline: ['/old'] };
+  const { v, w, cx, store, settle, done } = watchTabOn({ store: { 'percolator.watch': stored } });
+  try {
+    w.open(cx);
+    await settle();
+    v.watcherJson = ALIVE;
+    w.onStatus(cx, Date.parse('2026-11-28T10:00:00Z'));
+    assert.deepEqual((store['percolator.watch'] as { baseline: string[] }).baseline, ['/old']);
+  } finally {
+    done();
+  }
+});
