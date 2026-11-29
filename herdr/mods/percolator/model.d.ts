@@ -51,10 +51,56 @@ export declare function keyHints(run: RunStatusJson | null, runs: RunStatusJson[
 export type SliceRow = { index: number; title: string; id: string; status: RunStatusJson['status'] | 'pending'; stepLabel: string; prUrl?: string };
 export declare function sliceRows(run: RunStatusJson, runs: RunStatusJson[]): SliceRow[];
 export declare function fanOutRow(rows: PipeRow[]): number;
+export type WatcherState = { state: 'watching' | 'starting' | 'stale' | 'off'; label: string; line: string; button: 'start' | 'stop' | null };
 export declare function watcherState(
   status: StatusJson,
   o?: { startedAt: number | null; now: number; live: { address: string; name?: string }[] },
-): { alive: boolean; label: string; argv: string[] | null };
+): WatcherState;
+export type WatchMemory = { added: string[]; ticked: Record<string, string[]> | null; baseline: string[] | null };
+export type Listing = { ok: true; data: PipelinesJson } | { ok: false; error: string } | 'loading';
+export type WatchPipeline = {
+  name: string;
+  ticked: boolean;
+  watched: boolean;
+  note: '' | 'not watched' | 'after restart' | 'stops after restart';
+  error: string | null;
+  triggers: string[];
+  runs: { id: string; text: string; needs: boolean }[] | null;
+};
+export type WatchRow = {
+  repo: string;
+  name: string;
+  under: string;
+  tick: 'on' | 'part' | 'off';
+  watched: boolean;
+  poll: string | null;
+  pollError: string | null;
+  error: string | null;
+  pipelines: WatchPipeline[];
+};
+export declare function readWatchMemory(stored: unknown): WatchMemory;
+export declare function watchOffered(
+  watcher: StatusJson['watcher'] | undefined,
+  spaces: SpaceInfo[],
+  tops: Record<string, string>,
+  runs: RunStatusJson[],
+  added: string[],
+): string[];
+export declare function effectiveTicks(memory: WatchMemory, watcher: StatusJson['watcher'] | undefined, lists: Record<string, Listing>): Record<string, string[]>;
+export declare function toggleTick(ticks: Record<string, string[]>, repo: string, pipeline: string | null, lists: Record<string, Listing>): Record<string, string[]>;
+export declare function watchRows(o: {
+  offered: string[];
+  lists: Record<string, Listing>;
+  watcher: StatusJson['watcher'] | undefined;
+  ticks: Record<string, string[]>;
+  runs: RunStatusJson[];
+  now?: number;
+}): WatchRow[];
+export declare function watchArgv(rows: WatchRow[], ticks: Record<string, string[]>): string[] | null;
+export declare function tickCount(rows: WatchRow[], ticks: Record<string, string[]>): number;
+export declare function startLabel(n: number): string;
+export declare function watchBanner(rows: WatchRow[], watcher: StatusJson['watcher'] | undefined, baseline: string[] | null): { changes: string | null; fresh: string[] };
+export declare function nextDue(lists: Record<string, Listing>, now: number): boolean;
 export declare function nowTone(run: RunStatusJson): 'blocked' | 'working';
 export type Loop = Readable['loops'][number];
 export declare function duration(seconds: number): string;

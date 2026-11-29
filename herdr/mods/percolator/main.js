@@ -228,7 +228,7 @@ export default class Percolator extends View {
         this.runs = sortRuns(got.data.runs);
         this.syncAsks();
         this.watcher = watcherState(got.data, { startedAt: this.watchStartedAt, now: Date.now(), live: terminals() });
-        if (this.watcher.alive) this.watchStartedAt = null;
+        if (this.watcher.state === 'watching') this.watchStartedAt = null;
         this.notice = finishedNotice(this.notice, this.runs, false);
         this.error = null;
         this.loaded = true;
