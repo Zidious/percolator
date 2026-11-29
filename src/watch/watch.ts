@@ -148,7 +148,7 @@ async function pollRepo(
     if (picked !== undefined) {
       for (const name of picked) {
         if (pickError !== undefined) break;
-        const spec = specs[name];
+        const spec = Object.hasOwn(specs, name) ? specs[name] : undefined;
         if (spec === undefined) pickError = `no pipeline ${name} in ${repoDir}; perc pipelines --repo ${repoDir} lists them`;
         else if ((spec.triggers ?? []).length === 0) pickError = `pipeline ${name} has no triggers in ${repoDir}; add a trigger or stop watching it`;
       }

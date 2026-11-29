@@ -173,18 +173,20 @@ test("a picked pipeline without triggers is the repo's poll error, and the other
   }
 });
 
-test("a picked pipeline that does not exist is the repo's poll error", async () => {
-  const e = await setupRunEnv();
-  try {
-    await e.writeConfig(TWO);
-    await loop(e, { pick: { [e.root]: ['nope'] } });
-    assert.deepEqual((await watchJson(e)).polls, {
-      [e.root]: { at: '2026-11-22T10:15:00.000Z', error: `no pipeline nope in ${e.root}; perc pipelines --repo ${e.root} lists them` },
-    });
-  } finally {
-    await e.cleanup();
-  }
-});
+for (const name of ['nope', 'constructor', 'toString']) {
+  test(`a picked pipeline that does not exist (${name}) is the repo's poll error`, async () => {
+    const e = await setupRunEnv();
+    try {
+      await e.writeConfig(TWO);
+      await loop(e, { pick: { [e.root]: [name] } });
+      assert.deepEqual((await watchJson(e)).polls, {
+        [e.root]: { at: '2026-11-22T10:15:00.000Z', error: `no pipeline ${name} in ${e.root}; perc pipelines --repo ${e.root} lists them` },
+      });
+    } finally {
+      await e.cleanup();
+    }
+  });
+}
 
 test('a broken repo records its poll error and the next repo still polls', async () => {
   const e = await setupRunEnv();
