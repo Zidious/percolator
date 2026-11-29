@@ -108,12 +108,17 @@ export function wallClock(at: Date, timeZone?: string): Wall {
   };
 }
 
-export function cronMatches(c: Cron, wall: Wall): boolean {
-  if (!c.minute.includes(wall.mi) || !c.hour.includes(wall.h) || !c.month.includes(wall.mo)) return false;
+/** The month, day-of-month and day-of-week part of `cronMatches`. */
+export function dayMatches(c: Cron, wall: Wall): boolean {
+  if (!c.month.includes(wall.mo)) return false;
   const domOk = c.dom.includes(wall.d);
   const dowOk = c.dow.includes(wall.dow);
   if (!c.domAny && !c.dowAny) return domOk || dowOk;
   return domOk && dowOk;
+}
+
+export function cronMatches(c: Cron, wall: Wall): boolean {
+  return c.minute.includes(wall.mi) && c.hour.includes(wall.h) && dayMatches(c, wall);
 }
 
 const MINUTE_MS = 60_000;
@@ -136,6 +141,39 @@ export function latestTick(
     if (cronMatches(c, wall)) return { at, key: wall.key };
   }
   return undefined;
+}
+
+const MAX_LOOKAHEAD_MS = 366 * 24 * 60 * MINUTE_MS;
+
+/**
+ * The first minute strictly after `after` that matches `c` in `timeZone`, looking ahead at most
+ * 366 days. Days and hours that cannot match are skipped a wall hour at a time near midnight, so a
+ * DST change never skips a matching minute.
+ */
+export function nextTick(c: Cron, after: Date, timeZone?: string): { at: Date; wall: Wall } | undefined {
+  const end = after.getTime() + MAX_LOOKAHEAD_MS;
+  let t = Math.floor(after.getTime() / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
+  while (t <= end) {
+    const wall = wallClock(new Date(t), timeZone);
+    if (cronMatches(c, wall)) return { at: new Date(t), wall };
+    if (!dayMatches(c, wall)) {
+      const toMidnight = (23 - wall.h) * 60 + (60 - wall.mi);
+      t += Math.max(60 - wall.mi, toMidnight - 60) * MINUTE_MS;
+    } else if (!c.hour.includes(wall.h)) {
+      t += (60 - wall.mi) * MINUTE_MS;
+    } else {
+      t += MINUTE_MS;
+    }
+  }
+  return undefined;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A wall clock as `Mon 30 Nov 06:00`. */
+export function wallText(w: Wall): string {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${WEEKDAYS[w.dow]} ${w.d} ${MONTHS[w.mo - 1]} ${pad(w.h)}:${pad(w.mi)}`;
 }
 
 export function knownTimeZone(tz: string): boolean {
