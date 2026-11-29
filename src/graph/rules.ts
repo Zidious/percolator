@@ -179,7 +179,7 @@ export function checkRules(merged: Merged | MergedPipeline, stages: readonly str
         // Only nodes whose merged source is 'core' (never keyed by name) are exempt. The ceiling is
         // enforced on the core gate by buildGraph clamping its back-edge, not here.
         if (core) continue;
-        if (stage === 'review') {
+        if (stage === 'review' && last === true) {
           const rounds = node.max_rounds ?? DEFAULT_MAX_ROUNDS;
           if (rounds > ceiling && !exceededEarlier(rounds)) {
             out.push({

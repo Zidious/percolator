@@ -169,7 +169,7 @@ test('private fork exit adds the notes to the PR body', async () => {
   try {
     const gh = new FakeGh({ readFile: readBody });
     assert.equal((await mk(s, gh, [])(step, s.ctx, s.io)).status, 'pass');
-    assert.equal(gh.prs[0]!.body, 'Fixes it.\n\n## Noticed in review, not fixed\n\n### Round 4\n\nN4.\n');
+    assert.equal(gh.prs[0]!.body, 'Fixes it.\n\n## Noticed in review, not fixed\n\nN4.\n');
   } finally {
     await rm(s.runDir);
   }

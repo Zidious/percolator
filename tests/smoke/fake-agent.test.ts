@@ -6,11 +6,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { roundLabel } from '../../src/runtime/task.ts';
+import { collectOutputs } from '../../src/runtime/outcome.ts';
+import { findingItems } from '../../src/run/answer.ts';
 
 const agent = fileURLToPath(new URL('./fake-agent.ts', import.meta.url));
 
-/** Runs the fake agent on a task whose header carries `label`, the way perc writes it, and returns its done.json and outputs. */
-async function runAgent(behaviour: string, label: string): Promise<{ code: number; stderr: string; done: unknown; outputs: string[] }> {
+/** Runs the fake agent on a task whose header carries `label`, the way perc writes it, and returns its done.json, outputs and the keys perc collects from them. */
+async function runAgent(
+  behaviour: string,
+  label: string,
+): Promise<{ code: number; stderr: string; done: unknown; outputs: string[]; texts: Record<string, string>; collected: string[] }> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-fake-agent-'));
   try {
     const outputs = path.join(dir, 'outputs');
@@ -30,7 +35,11 @@ async function runAgent(behaviour: string, label: string): Promise<{ code: numbe
     });
     const done = await fs.readFile(doneFile, 'utf8').then(JSON.parse, () => undefined);
     const files = await fs.readdir(outputs).catch(() => []);
-    return { code, stderr, done, outputs: files };
+    const texts: Record<string, string> = {};
+    for (const f of files) texts[f] = await fs.readFile(path.join(outputs, f), 'utf8');
+    const got = await collectOutputs(outputs, dir);
+    const collected = 'outputs' in got ? Object.keys(got.outputs).sort() : [got.error];
+    return { code, stderr, done, outputs: files, texts, collected };
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -90,4 +99,12 @@ test('the fake agent reads a header that names the attempt before the round', as
   const plain = await runAgent('findings-once', 'attempt 4, round 2/3');
   assert.equal(plain.stderr, '');
   assert.deepEqual(plain.done, { status: 'pass' });
+});
+
+test('findings-none fails with a findings.md perc collects but with no items, so review reaches its cap with nothing to tick', async () => {
+  const r = await runAgent('findings-none', 'round 1/1');
+  assert.equal(r.stderr, '');
+  assert.deepEqual(r.done, { status: 'fail' });
+  assert.deepEqual(r.collected, ['findings', 'summary']);
+  assert.deepEqual(findingItems(r.texts['findings.md']!), []);
 });
