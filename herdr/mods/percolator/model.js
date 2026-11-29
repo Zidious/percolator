@@ -991,9 +991,12 @@ export function effectiveTicks(memory, watcher, lists) {
 }
 
 /** The ticks after a click: on a repo tick (`pipeline` null), all its pipelines from none or some, none from all; on a
- *  pipeline tick, that pipeline toggled. A repo left with none is dropped. */
+ *  pipeline tick, that pipeline toggled. A repo left with none is dropped. A repo not listed (loading, or its listing
+ *  failed) keeps its ticks as they are: its pipelines are not known. */
 export function toggleTick(ticks, repo, pipeline, lists) {
   const key = repoKey(repo);
+  const list = lists[key];
+  if (!(list && list !== 'loading' && list.ok)) return ticks;
   const all = triggered(lists[key]).map((p) => p.name);
   const cur = ticks[key] ?? [];
   let next;

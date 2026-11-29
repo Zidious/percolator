@@ -2677,6 +2677,17 @@ test('toggleTick: a repo tick ticks all from empty or partial, unticks all from 
   assert.deepEqual(rowsOf({ offered: [PERC] }).map((r) => r.tick), ['off']);
 });
 
+for (const api of [{ ok: false, error: 'no config in api' }, 'loading'] as const) {
+  test(`toggleTick leaves the ticks of a repo whose listing ${api === 'loading' ? 'is loading' : 'failed'} as they are`, () => {
+    const lists = { ...LISTS, [repoKey(API)]: api };
+    const ticks = { [repoKey(API)]: ['nightly'] };
+    assert.deepEqual(toggleTick(ticks, API, null, lists), ticks);
+    assert.deepEqual(toggleTick(ticks, API, 'nightly', lists), ticks);
+    const rows = rowsOf({ offered: [API], lists, ticks: toggleTick(ticks, API, null, lists) });
+    assert.deepEqual(watchArgv(rows, ticks), ['watch', '--repo', API, '--pipeline', 'nightly']);
+  });
+}
+
 test('watchRows marks pipeline notes while watching: not watched, after restart, stops after restart', () => {
   const w = watching([{ dir: PERC, pipelines: ['triage', 'nightly'], polledAt: '2026-11-28T10:14:00.000Z' }]);
   const rows = rowsOf({ offered: [PERC, API], watcher: w, ticks: { [repoKey(PERC)]: ['triage', 'review-pr'] } });
