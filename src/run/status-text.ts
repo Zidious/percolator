@@ -1,7 +1,7 @@
 import type { RunState } from '../engine/state.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
 import type { RunMeta } from './meta.ts';
-import { failedText } from './next-steps.ts';
+import { failedText, unnamed } from './next-steps.ts';
 import { prUrl } from './outputs.ts';
 import type { DriverDeps } from './prepare.ts';
 import { driverLiveness, readAttention } from './status.ts';
@@ -49,7 +49,7 @@ export async function runDetail(dir: string, meta: RunMeta, state: RunState, dep
     return driver === undefined ? what : `${what}; ${driver}`;
   }
   if (waitingText) return waitingText;
-  if (state.status === 'paused') return state.pausedReason ?? '';
+  if (state.status === 'paused') return unnamed(state.pausedReason ?? '', state.currentStep ?? '');
   if (state.status === 'completed') return (await prUrl(dir, state)) ?? '';
   if (state.status === 'failed') return failedText(state.currentStep ?? '-', state.failedReason);
   return '';

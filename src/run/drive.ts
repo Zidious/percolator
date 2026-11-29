@@ -13,6 +13,7 @@ import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { ensureWorktree } from '../workspace/worktree.ts';
 import { numberFindings } from './answer.ts';
 import { builtinHandlers } from './builtins.ts';
+import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
 import type { RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
@@ -128,7 +129,7 @@ async function driveHeld(
   if (end.status === 'paused') {
     // the findings file is split once, here, so perc status and perc answer number the same items
     if (await numberFindings(dir, end)) await saveState(dir, end);
-    deps.out(`run ${runId} paused at ${end.currentStep}: ${end.pausedReason}`);
+    deps.out(`run ${runId} paused at ${end.currentStep}: ${unnamed(end.pausedReason ?? '', end.currentStep ?? '')}`);
     deps.out(
       end.asking !== undefined
         ? `answer with: perc answer ${runId} (perc status ${runId} lists them)`

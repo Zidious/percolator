@@ -19,7 +19,7 @@ import { listRuns } from './meta.ts';
 import type { RunListing, RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { askedItems } from './answer.ts';
-import { pickDetail, runAgain, suggestion, yourTurn } from './next-steps.ts';
+import { pickDetail, runAgain, suggestion, unnamed, yourTurn } from './next-steps.ts';
 import type { YourTurnInput } from './next-steps.ts';
 import type { AttemptJson, AttentionJson, AttentionKind, ChildJson, ReviewItem, RunStatusJson, StatusJson, StepJson, TicketJson, TimelineJson } from './status-json.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
@@ -287,7 +287,7 @@ const cap: AttentionCheck = async (o) => {
   const loop = o.loops.find((l) => l.id === state.pausedCap);
   const from = loop?.from ?? current;
   // the message names the step: drop the edge id the engine's reason starts with
-  const reason = (state.pausedReason ?? '').replace(/^cap: (?:\S+ (?=reached ))?/, '');
+  const reason = unnamed(state.pausedReason ?? '', current ?? '').replace(/^cap: /, '');
   const backTo = o.steps.find((s) => s.id === loop?.to)?.stage;
   const wroteFindings = from !== undefined && latest(state, from)?.outputs?.['findings'] !== undefined;
   const x: Partial<YourTurnInput> = { reason, ...(backTo !== undefined ? { backTo } : {}), ...(wroteFindings ? {} : { nothingToTick: true }) };

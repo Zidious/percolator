@@ -72,8 +72,14 @@ function gateDetail(a: Pick<YourTurnInput, 'backTo' | 'capRounds' | 'capAsksFind
   return `Rejecting sends the run back to ${a.backTo} with your feedback.`;
 }
 
-/** A contract reason without the step the message already names: `contract: review missing x` → `contract: missing x`. */
-function unnamed(reason: string, step: string): string {
+/**
+ * An engine reason without the step a line already names next to it:
+ * `contract: review missing x` → `contract: missing x`, `cap: approve-groom reached 3 rounds` → `cap: reached 3 rounds`.
+ * A loop's reason names its edge, the step that decided, so that id is always dropped.
+ */
+export function unnamed(reason: string, step: string): string {
+  const loop = /^(cap|findings): \S+ (?=reached )/.exec(reason);
+  if (loop !== null) return `${loop[1]}: ${reason.slice(loop[0].length)}`;
   const m = /^contract: (\S+) /.exec(reason);
   return m !== null && (m[1] === step || step.startsWith(`${m[1]}.`)) ? `contract: ${reason.slice(m[0].length)}` : reason;
 }
