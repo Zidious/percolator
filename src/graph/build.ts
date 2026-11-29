@@ -778,6 +778,14 @@ function sliceChild(g: Graph, sliceFrom: string): Graph {
       );
     }
     if (isImplicitGate(step, g.loopStages, g.steps)) {
+      const followed = followedStage(step, g.stages, [], g.steps);
+      if (g.regionStart[followed]! >= cut) {
+        // it already follows a stage of the slice: the reject skips back past stages without an agent
+        throw new GraphError(
+          `${step.id} goes back to ${target} on reject, the nearest earlier stage with an agent, because ${followed} has no agent; ${target} runs before the fan-out at ${sliceFrom}, so give it on_fail with back_to ${sliceFrom} or later, or add an agent to ${followed}`,
+          locate(step.locator, 'config', key),
+        );
+      }
       throw new GraphError(
         `${step.id} goes back to ${target} on reject (a gate without on_fail returns to the stage it follows), which runs before the fan-out at ${sliceFrom}; attach it after ${sliceFrom} or later, or give it on_fail with back_to ${sliceFrom} or later`,
         locate(step.locator, 'config', key),

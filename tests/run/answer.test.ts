@@ -300,7 +300,7 @@ test('applyAnswer at the end of the graph says the run moves on to the end', asy
   try {
     const g = { ...graph, steps: graph.steps.slice(0, reviewAt + 1) };
     const summary = await applyAnswer(d, askingState(findings), g, { kind: 'findings', agree: [] }, ['## A']);
-    assert.equal(summary, 'agreed with none of 1 findings of review; the run moves on to the end');
+    assert.equal(summary, 'agreed with none of 1 finding of review; the run moves on to the end');
   } finally {
     await rm(d);
   }

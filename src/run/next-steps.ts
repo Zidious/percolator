@@ -4,6 +4,7 @@ import type { RunState } from '../engine/state.ts';
 import { ROUTE_CHOOSE } from '../graph/core.ts';
 import { latest } from './outputs.ts';
 import { parsePick } from './route.ts';
+import { plural } from '../util/plural.ts';
 import type { AttentionJson, AttentionKind } from './status-json.ts';
 
 export type YourTurnInput = {
@@ -27,12 +28,12 @@ export type YourTurnInput = {
   sliceOf?: string;
   /** a pick-pipeline gate: the pipelines `perc approve --pipeline` may name */
   choices?: string[];
-  /** findings: the stage a granted round goes back to; gate: the stage a reject goes back to (none: a reject ends the run) */
+  /** findings, cap: the stage a granted round goes back to; gate: the stage a reject goes back to (none: a reject ends the run) */
   backTo?: string;
   /** gate: its loop is on its last round, so a reject pauses at this cap of rounds (asking which findings to fix, for a stage loop) */
   capRounds?: number;
   capAsksFindings?: boolean;
-  /** findings: the failing step wrote none, so the only answer is to move on */
+  /** findings: the failing step wrote none, so the only answer is to move on; cap: it wrote none, so a granted round goes back without any */
   nothingToTick?: boolean;
 };
 
@@ -56,7 +57,7 @@ export function runAgain(a: Pick<YourTurnInput, 'ticket' | 'pipeline' | 'inputs'
   const pipeline = a.pipeline !== undefined ? [`--pipeline ${a.pipeline}`] : [];
   const inputs = Object.entries(a.inputs ?? {}).map(([k, v]) => `--input ${k}=${quoted(v)}`);
   const config = a.config !== undefined ? [`--config ${quoted(a.config)}`] : [];
-  const profile = a.profile !== undefined ? [`--profile ${a.profile}`] : [];
+  const profile = a.profile !== undefined ? [`--profile ${quoted(a.profile)}`] : [];
   return ['perc run', ...(a.ticket ? [a.ticket] : []), ...pipeline, ...inputs, `--repo ${quoted(a.repoRoot)}`, ...config, ...profile].join(' ');
 }
 
@@ -65,10 +66,16 @@ function gateDetail(a: Pick<YourTurnInput, 'backTo' | 'capRounds' | 'capAsksFind
   if (a.backTo === undefined) return "Rejecting ends the run; a failed run can't be resumed.";
   if (a.capRounds !== undefined) {
     return a.capAsksFindings === true
-      ? `Rejecting pauses the run at its cap (${a.capRounds} rounds) to ask which findings to fix.`
-      : `Rejecting pauses the run at its cap (${a.capRounds} rounds); perc resume grants one more.`;
+      ? `Rejecting pauses the run at its cap (${plural(a.capRounds, 'round')}) to ask which findings to fix.`
+      : `Rejecting pauses the run at its cap (${plural(a.capRounds, 'round')}); perc resume grants one more.`;
   }
   return `Rejecting sends the run back to ${a.backTo} with your feedback.`;
+}
+
+/** A contract reason without the step the message already names: `contract: review missing x` → `contract: missing x`. */
+function unnamed(reason: string, step: string): string {
+  const m = /^contract: (\S+) /.exec(reason);
+  return m !== null && (m[1] === step || step.startsWith(`${m[1]}.`)) ? `contract: ${reason.slice(m[0].length)}` : reason;
 }
 
 /** A failed step, with why it failed when the run recorded it (`lint failed (exit code 1)`). */
@@ -93,13 +100,17 @@ export function yourTurn(a: YourTurnInput): { message: string; detail?: string; 
     case 'cap':
       return {
         message: `${a.step} hit its cap (${a.reason})`,
-        detail: 'Grant one more round and the run goes back with the open findings.',
+        // a step that wrote no findings (a script, a hook) has none to go back with
+        detail:
+          a.nothingToTick === true && a.backTo !== undefined
+            ? `Grant one more round and the run goes back to ${a.backTo}.`
+            : 'Grant one more round and the run goes back with the open findings.',
         next: resume,
       };
     case 'paused': {
       // the runtime's reasons start with the step, which the message already names
       const reason = a.reason ?? ''; // attentionNext asks for the commands only
-      const why = reason.startsWith(`${a.step}: `) ? reason.slice(a.step.length + 2) : reason;
+      const why = reason.startsWith(`${a.step}: `) ? reason.slice(a.step.length + 2) : unnamed(reason, a.step);
       return { message: `${a.step} paused`, ...(why.trim() !== '' ? { detail: why } : {}), next: resume };
     }
     case 'questions':

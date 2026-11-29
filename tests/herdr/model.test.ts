@@ -668,6 +668,13 @@ test('timelineRows shows a cap as its own row', () => {
   assert.deepEqual([cap.mark, cap.tone, cap.step, cap.note], ['↺', 'blocked', 'review', 'review → implement hit its cap of 3 rounds']);
 });
 
+test('#41 timelineRows counts a cap of one round in the singular', () => {
+  const run = readable('t4');
+  const timeline = (run.timeline ?? []).map((e) => (e.kind === 'cap' ? { ...e, max: 1 } : e));
+  const cap = timelineRows({ ...run, timeline }, 0).find((r) => r.status === 'cap')!;
+  assert.equal(cap.note, 'review → implement hit its cap of 1 round');
+});
+
 test('timelineRows without a timeline lists the steps that ran, newest first', () => {
   assert.deepEqual(timelineRows(readable('t9'), 0).map((r) => r.key), ['implement#1', 'plan#1', 'approve-groom#1', 'groom#1', 'intake#1']);
 });

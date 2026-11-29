@@ -33,7 +33,7 @@ test('validate prints profile, grounds, mappings, steps and back-edges', async (
   assert.ok(lines.some((l) => /^policy .*policies[\\/]sdlc\.md$/.test(l)));
   assert.ok(lines.includes('1. intake: builtin github.intake'));
   assert.ok(lines.includes('3. approve-groom (after groom): gate'));
-  assert.ok(lines.includes('review → implement (max 3, continue)'));
+  assert.ok(lines.includes('review → implement (max 3, ask)'));
   assert.ok(lines.includes('approve-groom → groom (max 3, escalate)'));
 });
 
@@ -223,7 +223,7 @@ test('perc validate of a fan-out pipeline prints its slice runs after the parent
       '4. deliver: builtin github.open_pr',
       '',
       'back-edges:',
-      'review → implement (max 3, continue)',
+      'review → implement (max 3, ask)',
       '',
     ].join('\n'),
   );

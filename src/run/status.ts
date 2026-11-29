@@ -267,7 +267,8 @@ const asked: AttentionCheck = async (o) => {
   return {
     kind: asking.kind,
     since: lastEnd,
-    ...turn(asking.kind, asking.stepId, findings),
+    // findings from more than one slot: name their stage, not only the slot that decided (slot ids are `<stage>.<i>`)
+    ...turn(asking.kind, asking.kind === 'findings' && (asking.also ?? []).length > 0 ? (o.steps.find((s) => s.id === asking.stepId)?.stage ?? asking.stepId.replace(/\.\d+$/, '')) : asking.stepId, findings),
     // every step whose findings are numbered, the others first as the items are
     review: [...new Set([...(asking.kind === 'findings' ? (asking.also ?? []).map((s) => s.stepId) : []), asking.stepId])].flatMap(failing),
     actions: ['answer'],
@@ -279,9 +280,14 @@ const asked: AttentionCheck = async (o) => {
 const cap: AttentionCheck = async (o) => {
   const { state, current, lastEnd, turn, failing } = o;
   if (state.status !== 'paused' || state.pausedCap === undefined) return undefined;
-  const from = o.loops.find((l) => l.id === state.pausedCap)?.from ?? current;
-  const reason = (state.pausedReason ?? '').replace(/^cap: /, '');
-  return { kind: 'cap', since: lastEnd, ...turn('cap', current, { reason }), review: failing(from), actions: ['grant'] };
+  const loop = o.loops.find((l) => l.id === state.pausedCap);
+  const from = loop?.from ?? current;
+  // the message names the step: drop the edge id the engine's reason starts with
+  const reason = (state.pausedReason ?? '').replace(/^cap: (?:\S+ (?=reached ))?/, '');
+  const backTo = o.steps.find((s) => s.id === loop?.to)?.stage;
+  const wroteFindings = from !== undefined && latest(state, from)?.outputs?.['findings'] !== undefined;
+  const x: Partial<YourTurnInput> = { reason, ...(backTo !== undefined ? { backTo } : {}), ...(wroteFindings ? {} : { nothingToTick: true }) };
+  return { kind: 'cap', since: lastEnd, ...turn('cap', current, x), review: failing(from), actions: ['grant'] };
 };
 
 /** Any other paused run. */

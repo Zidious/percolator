@@ -785,6 +785,6 @@ test('validateText prints one block per pipeline: header, grounds, mappings, ste
   const lines = block.split('\n');
   assert.deepEqual(lines.slice(0, 5), ['pipeline: feature (default)', 'profile: work', 'approvers: the gh user running perc', 'ground company local', 'ground team local']);
   assert.ok(block.includes('\nsteps:\n1. intake: builtin github.intake\n2. groom: claude\n3. approve-groom (after groom): gate\n'), block);
-  assert.ok(block.endsWith('\nback-edges:\napprove-groom → groom (max 3, escalate)\nreview → implement (max 3, continue)\n'), block);
+  assert.ok(block.endsWith('\nback-edges:\napprove-groom → groom (max 3, escalate)\nreview → implement (max 3, ask)\n'), block);
   assert.equal(validateText([r, r]), `${block}\n${block}`);
 });

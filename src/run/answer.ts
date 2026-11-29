@@ -5,6 +5,7 @@ import type { Asking, RunState } from '../engine/state.ts';
 import type { Graph } from '../graph/build.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
+import { plural } from '../util/plural.ts';
 import { splitListItems, splitSections } from '../util/sections.ts';
 import { stepDir } from '../workspace/run-dir.ts';
 
@@ -166,12 +167,12 @@ export async function applyAnswer(dir: string, state: RunState, graph: Graph, a:
     await fs.mkdir(attemptDir, { recursive: true });
     await writeFileAtomic(file, `# Answers to ${asking.stepId}'s questions\n\n${body}\n`);
     answerQuestions(state, rel(file));
-    summary = `answered ${items.length} questions of ${asking.stepId}`;
+    summary = `answered ${plural(items.length, 'question')} of ${asking.stepId}`;
   } else if (asking.kind === 'findings' && a.kind === 'findings') {
     const edge = graph.backEdges[asking.edgeId];
     if (!edge) throw new Error(`run ${state.runId} asks about back-edge "${asking.edgeId}", which is not in this graph (config changed since this run started); start a new run`);
     const sources = [...(asking.also ?? []), asking];
-    const of = `of ${items.length} findings of ${sources.map((x) => x.stepId).join(', ')}`;
+    const of = `of ${plural(items.length, 'finding')} of ${sources.map((x) => x.stepId).join(', ')}`;
     if (a.agree.length > 0) {
       // the items' steps as numbered when the run paused; split again for a state that did not keep them
       const itemSteps =

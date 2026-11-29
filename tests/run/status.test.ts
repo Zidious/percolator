@@ -501,7 +501,7 @@ test('paused at cap', async () => {
         attention: {
           kind: 'cap',
           since: T2,
-          message: 'approve-groom hit its cap (approve-groom reached 3 rounds)',
+          message: 'approve-groom hit its cap (reached 3 rounds)',
           detail: 'Grant one more round and the run goes back with the open findings.',
           review: [{ step: 'approve-groom', key: 'findings', path: path.join(e.dir(m), findings) }],
           actions: ['grant'],

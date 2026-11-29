@@ -520,7 +520,7 @@ export function timelineRows(run, now) {
             status: 'cap',
             started: clock(e.at),
             took: '',
-            note: `${e.from} → ${e.to} hit its cap of ${e.max} rounds`,
+            note: `${e.from} → ${e.to} hit its cap of ${e.max} round${e.max === 1 ? '' : 's'}`,
           }
         : {
             key: `${e.step}#${e.attempt}`,
