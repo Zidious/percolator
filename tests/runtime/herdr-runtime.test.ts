@@ -1042,3 +1042,12 @@ test('a script with stdout and no perc entry escalates', async () => {
   assert.deepEqual(out, { status: 'escalate', outputs: {}, reason: 'reviewers: stdout needs the perc entry; run it through perc drive' });
   assert.ok(!subs(e.hc).includes('run'));
 });
+
+test('#58: an agent step gets an artifacts dir in its step dir', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: '# Plan' });
+  });
+  await runtime(e).executeStep(step(), ctx());
+  const stat = await fs.stat(path.join(e.runDir, 'steps', 'plan', '1', 'artifacts')).catch(() => undefined);
+  assert.ok(stat?.isDirectory(), 'steps/plan/1/artifacts is missing');
+});

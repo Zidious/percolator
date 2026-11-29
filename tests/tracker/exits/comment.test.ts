@@ -115,7 +115,7 @@ test('comment exit adds the notes before its marker', async () => {
     const gh = newGh();
     assert.equal((await githubComment({ gh, runDir: s.runDir, runId: 'r1' })(step, s.ctx, s.io)).status, 'pass');
     const posted = gh.issues.get(`${REPO}#7`)!.comments;
-    assert.equal(posted[0]!.body, `Answer.\n\n## Noticed in review, not fixed\n\n### Round 4\n\nN4.\n\n${MARKER}\n`);
+    assert.equal(posted[0]!.body, `Answer.\n\n## Noticed in review, not fixed\n\nN4.\n\n${MARKER}\n`);
   } finally {
     await rm(s.runDir);
   }
@@ -141,7 +141,7 @@ test('comment exit re-run edits its comment to one notes section', async () => {
     await h(step, s.ctx, s.io);
     const posted = gh.issues.get(`${REPO}#7`)!.comments;
     assert.equal(posted.length, 1);
-    assert.equal(posted[0]!.body, `Answer.\n\n## Noticed in review, not fixed\n\n### Round 4\n\nN4.\n\n${MARKER}\n`);
+    assert.equal(posted[0]!.body, `Answer.\n\n## Noticed in review, not fixed\n\nN4.\n\n${MARKER}\n`);
   } finally {
     await rm(s.runDir);
   }

@@ -123,3 +123,46 @@ test('splitListItems: a thematic break is not a bullet', () => {
   assert.deepEqual(splitListItems('* * *\n\n1. A\n2. B'), ['* * *', '1. A', '2. B']);
   assert.deepEqual(splitListItems('- - -\n\n1. A\n2. B'), ['- - -', '1. A', '2. B']);
 });
+
+test('splitListItems: a marker indented 0-3 spaces left of the item content column is top level (#38)', () => {
+  assert.deepEqual(splitListItems(' 9. a\n10. b\n  11. c'), ['9. a', '10. b', '11. c']);
+  assert.deepEqual(splitListItems('10. a\n   1. sibling\n2. b'), ['10. a', '1. sibling', '2. b']);
+  assert.deepEqual(splitListItems('1. a\n   1. nested\n2. b'), ['1. a\n   1. nested', '2. b']);
+});
+
+test('splitListItems: a later group heading with intro text folds into the next item; one of headings only is dropped (#38)', () => {
+  assert.deepEqual(splitListItems('1. a\n### Nits\nMinor:\n1. c'), ['1. a', '### Nits\nMinor:\n1. c']);
+  assert.deepEqual(splitListItems('1. a\n### Nits\n\n1. c'), ['1. a', '1. c']);
+  assert.deepEqual(splitListItems('1. a\n### Summary\nAll fine.'), ['1. a', '### Summary\nAll fine.']);
+});
+
+test('splitListItems: after the list starts, a marker inside a bullet of the current item stays in it (#38)', () => {
+  assert.deepEqual(splitListItems('1. a\n- note\n  1. sub\n2. b'), ['1. a\n- note\n  1. sub', '2. b']);
+});
+
+test('splitListItems: the first marker after a group heading stays in the group only inside a bullet (#38)', () => {
+  assert.deepEqual(splitListItems('1. a\n### Nits\n- note\n  1. sub\n  2. sub2'), [
+    '1. a',
+    '### Nits\n- note\n  1. sub\n  2. sub2',
+  ]);
+  assert.deepEqual(splitListItems('1. a\n### Nits\nMinor:\n  1. c'), ['1. a', '### Nits\nMinor:\n  1. c']);
+});
+
+test('splitListItems: an indented list right under a heading splits (#38)', () => {
+  assert.deepEqual(splitListItems('### Bugs\n  1. a\n  2. b'), ['1. a', '2. b']);
+  assert.deepEqual(splitListItems('1. a\n### Nits\n  1. c\n  2. d'), ['1. a', '1. c', '2. d']);
+});
+
+test('splitListItems: a group whose intro holds a nested list folds into its first top-level marker only (#38)', () => {
+  assert.deepEqual(splitListItems('1. a\n### G\n- note\n  1. sub\n2. b\n3. c'), ['1. a', '### G\n- note\n  1. sub\n2. b', '3. c']);
+});
+
+test('splitListItems: an indented list right under a group intro folds its first marker only; the rest split (#38)', () => {
+  assert.deepEqual(splitListItems('1. a\n### G\nIntro\n  1. x\n  2. y\n  3. z\n  4. w'), [
+    '1. a',
+    '### G\nIntro\n  1. x',
+    '2. y',
+    '3. z',
+    '4. w',
+  ]);
+});

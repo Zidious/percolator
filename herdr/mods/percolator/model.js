@@ -160,18 +160,54 @@ export function runAgainArgv(run) {
   ];
 }
 
-/** An asked item's label: its first non-empty line without a leading heading or list marker, `**`, `__` or backticks;
- *  `Finding <n>` or `Question <n>` when that leaves nothing. */
+/** The first line of a group heading's finding, outside fenced code, that perc's findings split takes as the group's
+ *  top-level ordered marker: not nested in a bullet's content before it; a copy of
+ *  `firstTopMarker` in src/util/sections.ts, which must change with it. */
+function firstTopMarker(lines) {
+  const before = [];
+  let fence;
+  for (const line of lines) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence !== undefined) {
+      if (f !== undefined && f[0] === fence[0] && f.length >= fence.length && line.trim() === f) fence = undefined;
+      continue;
+    }
+    if (f !== undefined) {
+      fence = f;
+      continue;
+    }
+    const m = /^( {0,3})\d{1,9}[.)](?:[ \t]|$)/.exec(line);
+    if (m) {
+      const indent = m[1].length;
+      const nested = before.some((l) => {
+        const b = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(l) ? null : /^(\s*)[-*+](?:[ \t]|$)/.exec(l);
+        return b !== null && b[1].length + 2 <= indent;
+      });
+      if (!nested) return line;
+    }
+    before.push(line);
+  }
+  return undefined;
+}
+
+/** An asked item's label: its first non-empty line, or, for a finding whose first line is a group heading (any heading
+ *  but an h2 section's), its first top-level numbered line outside code, if any; without a leading heading or list
+ *  marker, `**`, `__` or backticks; `Finding <n>` or `Question <n>` when that leaves nothing. */
 export function itemLabel(text, n, kind) {
-  const line = String(text ?? '')
-    .split(/\r?\n/)
-    .find((l) => l.trim() !== '');
+  const lines = String(text ?? '').split(/\r?\n/);
+  const first = lines.find((l) => l.trim() !== '');
+  const group =
+    kind === 'findings' && first !== undefined && /^ {0,3}#{1,6}(?:[ \t]|$)/.test(first) && !/^##(?:[ \t]|$)/.test(first);
+  const line = (group ? firstTopMarker(lines) : undefined) ?? first;
+  const spans = [];
   const label = (line ?? '')
     .replace(/^\s*#+\s*/, '')
     .replace(/^ {0,3}\d{1,9}[.)](?:[ \t]+|$)/, '')
+    // code spans first, as CommonMark does: a ** or __ inside one is literal
+    .replace(/`([^`]*)`/g, (_, code) => `${spans.push(code) - 1}`)
     .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1')
     .replace(/(^|[\s(])__(?=\S)(.+?)(?<=\S)__(?=$|[\s,;:!?)]|\.(?:$|\s))/g, '$1$2')
-    .replace(/`([^`]*)`/g, '$1')
+    .replace(/(\d+)/g, (_, i) => spans[Number(i)])
     .trim();
   return label !== '' ? label : `${kind === 'findings' ? 'Finding' : 'Question'} ${n}`;
 }

@@ -53,15 +53,15 @@ function refuses(fn: () => unknown, message: string): void {
 test('findingItems: one item per ## section, one item per numbered item without any, none when blank', () => {
   assert.deepEqual(findingItems('## A\n\nwhy\n\n## B\nmore'), ['## A\n\nwhy', '## B\n\nmore']);
   assert.deepEqual(findingItems('  \n## A\nx'), ['## A\n\nx']);
-  assert.deepEqual(findingItems('1. bug A\n2. bug B\n\n## Policy compliance\nok'), ['1. bug A\n2. bug B', '## Policy compliance\n\nok']);
+  assert.deepEqual(findingItems('1. bug A\n2. bug B\n\n## Policy compliance\nok'), ['## Policy compliance\n\nok']);
   assert.deepEqual(findingItems('1. one\n2. two'), ['1. one', '2. two']);
   assert.deepEqual(findingItems('  \n'), []);
   assert.deepEqual(findingItems('## Policy compliance\n\nok\n## Bug\n'), ['## Policy compliance\n\nok', '## Bug']);
 });
 
-test('findingItems: an h1 title before the first ## section is not a finding; text after it still is', () => {
+test('findingItems: an h1 title before the first ## section is not a finding, nor is a list after it', () => {
   assert.deepEqual(findingItems('# Review findings\n\n## Missing test\nwhy\n## Typo\nhere'), ['## Missing test\n\nwhy', '## Typo\n\nhere']);
-  assert.deepEqual(findingItems('# Review findings\n\n1. bug A\n\n## Typo\nhere'), ['1. bug A', '## Typo\n\nhere']);
+  assert.deepEqual(findingItems('# Review findings\n\n1. bug A\n\n## Typo\nhere'), ['## Typo\n\nhere']);
   assert.deepEqual(findingItems('# Review findings\n'), []);
 });
 
@@ -83,9 +83,8 @@ test("findingItems: t25's numbered-list reviews give one item per finding (9, 4,
   assert.ok(findingItems(r3!)[2]!.startsWith('3. **The summary says "answered 1 questions"**'));
 });
 
-test('findingItems: a numbered list before ## sections stays one preamble item; each section is one item', async () => {
+test('findingItems: a numbered list before ## sections is not a finding; each section is one item', async () => {
   assert.deepEqual(findingItems(await fixture('list-then-sections.md')), [
-    '1. **Bug A** (`a.ts:1`).\n   Detail A.\n\n2. **Bug B**.',
     '## Policy compliance\n\nOne breach.',
     '## Typo\n\nREADME.md: "teh".',
   ]);
@@ -405,4 +404,53 @@ test('#41 the summaries count in the singular for one', async () => {
   } finally {
     await rm(d);
   }
+});
+
+test('findingItems: an indented numbered list gives one item per finding (#38)', () => {
+  assert.deepEqual(findingItems('  1. a\n  2. b\n  3. c'), ['1. a', '2. b', '3. c']);
+  const aligned = Array.from({ length: 10 }, (_, i) => `${String(i + 1).padStart(2)}. x${i + 1}`).join('\n');
+  assert.deepEqual(findingItems(aligned), Array.from({ length: 10 }, (_, i) => `${i + 1}. x${i + 1}`));
+});
+
+test("findingItems: a later group heading's intro is not a finding of its own (#38)", () => {
+  const items = findingItems('### Bugs\nTwo bugs here.\n1. a\n2. b\n### Nits\nMinor:\n1. c');
+  assert.equal(items.length, 4);
+  assert.deepEqual(items.slice(0, 3), ['### Bugs\nTwo bugs here.', '1. a', '2. b']);
+  assert.equal(items[3], '### Nits\nMinor:\n1. c');
+});
+
+test("findingItems: an indented list keeps its indent, so a marker left of item 1's content is a sibling (#38)", () => {
+  assert.deepEqual(findingItems('\n  1. a\n   2. b'), ['1. a', '2. b']);
+  assert.deepEqual(findingItems('# Findings\n\n  1. a\n     more\n   2. b'), ['1. a\n     more', '2. b']);
+});
+
+test('findingItems: an indented list right under a group heading gives one item per finding (#38)', () => {
+  assert.deepEqual(findingItems('### Bugs\n  1. a\n  2. b'), ['1. a', '2. b']);
+});
+
+test('findingItems: a byte order mark before the h1 title does not make the title a finding (#38)', () => {
+  assert.deepEqual(findingItems('﻿# Findings\n\n1. a\n2. b'), ['1. a', '2. b']);
+  assert.deepEqual(findingItems('﻿# Findings\n\nIntro\n\n## Bug\n\nx'), ['## Bug\n\nx']);
+});
+
+test("#58: a review's prose before its first ## section is not a finding to tick or carry", () => {
+  const md = [
+    '# Review findings',
+    '',
+    'Round 2 fixes both round-1 findings. I did not take every point from the reviewer: the rename and the extra log line are not worth a round.',
+    '',
+    '## A heading inside a numbered finding splits it',
+    '',
+    'why',
+    '',
+    '## Typo',
+    '',
+    'here',
+  ].join('\n');
+  assert.deepEqual(findingItems(md), ['## A heading inside a numbered finding splits it\n\nwhy', '## Typo\n\nhere']);
+});
+
+test("#58: a review's numbered list of dismissed points before its first ## section is not a finding", () => {
+  const md = '# Review\n\nI did not take these points:\n1. the rename\n2. the extra log line\n\n## Real bug\n\nwhy';
+  assert.deepEqual(findingItems(md), ['## Real bug\n\nwhy']);
 });

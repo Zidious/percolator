@@ -2328,3 +2328,28 @@ test('the preview of a fan-out pipeline with two exits keeps its steps: it ends 
   assert.deepEqual(rows.map((r) => stageName(r.step)), ['intake', 'plan', 'implement']);
   assert.equal(pipelineOption(pl).note, 'Ends with pr or none');
 });
+
+test('itemLabel keeps ** and __ inside code spans (#38)', () => {
+  assert.equal(itemLabel('1. `x**2` and `y**2` overflow', 1, 'findings'), 'x**2 and y**2 overflow');
+  assert.equal(itemLabel('1. `a __b__ c` here', 1, 'findings'), 'a __b__ c here');
+});
+
+test('itemLabel labels a folded group finding by its marker line, not the group heading (#38)', () => {
+  assert.equal(itemLabel('### Nits\nMinor:\n1. c', 4, 'findings'), 'c');
+  assert.equal(itemLabel('### Summary\nAll fine.', 1, 'findings'), 'Summary');
+  assert.equal(itemLabel('## Bug\n\n1. step one', 1, 'findings'), 'Bug');
+});
+
+test("itemLabel labels a folded group by its top-level numbered line, never a nested or fenced one (#38)", () => {
+  assert.equal(itemLabel('### G\n- note\n  1. sub\n2. b', 2, 'findings'), 'b');
+  assert.equal(itemLabel('### Nits\n- note\n  1. sub\n  2. sub2', 2, 'findings'), 'Nits');
+  assert.equal(itemLabel('### Context\n```\n1. code\n```\nIntro\n2. real', 1, 'findings'), 'real');
+});
+
+test('itemLabel keeps a question heading as its label, even over a numbered list (#38)', () => {
+  assert.equal(itemLabel('### Database choice\n1. Postgres\n2. SQLite', 1, 'questions'), 'Database choice');
+});
+
+test('itemLabel labels a group intro over an indented list by its first marker (#38)', () => {
+  assert.equal(itemLabel('### G\nIntro\n  1. x', 2, 'findings'), 'x');
+});

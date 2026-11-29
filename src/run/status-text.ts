@@ -1,20 +1,32 @@
 import type { RunState } from '../engine/state.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
+import { firstTopMarker } from '../util/sections.ts';
 import type { RunMeta } from './meta.ts';
 import { failedText, unnamed } from './next-steps.ts';
 import { prUrl } from './outputs.ts';
 import type { DriverDeps } from './prepare.ts';
 import { driverLiveness, readAttention } from './status.ts';
 
-/** The first non-empty line of an asked item, without a leading heading or list marker, `**`, `__` or backticks. */
-export const itemLine = (text: string): string =>
-  (text.split(/\r?\n/).find((l) => l.trim() !== '') ?? '')
+/**
+ * The line that names an asked item, without a leading heading or list marker, `**`, `__` or backticks: its first
+ * non-empty line, or, when that is a group heading (any heading but an h2 section's), its first top-level numbered
+ * line outside code (`firstTopMarker`), if any.
+ */
+export const itemLine = (text: string): string => {
+  const spans: string[] = [];
+  const lines = text.split(/\r?\n/);
+  const first = lines.find((l) => l.trim() !== '') ?? '';
+  const group = /^ {0,3}#{1,6}(?:[ \t]|$)/.test(first) && !/^##(?:[ \t]|$)/.test(first);
+  return ((group ? firstTopMarker(text) : undefined) ?? first)
     .replace(/^\s*#+\s*/, '')
     .replace(/^ {0,3}\d{1,9}[.)](?:[ \t]+|$)/, '')
+    // code spans first, as CommonMark does: a ** or __ inside one is literal
+    .replace(/`([^`]*)`/g, (_, code: string) => `${spans.push(code) - 1}`)
     .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1')
     .replace(/(^|[\s(])__(?=\S)(.+?)(?<=\S)__(?=$|[\s,;:!?)]|\.(?:$|\s))/g, '$1$2')
-    .replace(/`([^`]*)`/g, '$1')
+    .replace(/(\d+)/g, (_, i: string) => spans[Number(i)]!)
     .trim();
+};
 
 /** A question in full: its first line numbered, the rest indented under it (blank lines kept blank). */
 export const questionLines = (n: number, text: string): string[] => {

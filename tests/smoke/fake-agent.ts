@@ -9,7 +9,7 @@
 //   findings        status fail with three "## " findings every round (a review that never passes)
 //   findings-list   like findings, written as a numbered list (as real reviews often are), not ## sections
 //   findings-once   fail with findings in round 1, pass after
-//   findings-none   status fail without writing findings
+//   findings-none   status fail with no findings in findings.md, a title only (a review at its cap with nothing to tick)
 //   fail            status fail with no findings file (a test node's back-edge)
 //   comment         write comment.md (for exit: comment), status pass
 //   escalate        status escalate with a reason (no questions)
@@ -38,7 +38,7 @@ const pick = (re: RegExp, what: string): RegExpExecArray => {
   }
   return m;
 };
-const [header, step, stage, round] = pick(/^# Percolator task: (\S+) \((\S+), (?:\S+ )?round (\d+)[/ ].*\)$/m, 'header');
+const [header, step, stage, round] = pick(/^# Percolator task: (\S+) \((\S+), (?:attempt \d+, )?(?:\S+ )?round (\d+)[/ ].*\)$/m, 'header');
 const outputsDir = pick(/Write each output as a Markdown file in (.+), named <key>\.md\./, 'outputs dir')[1]!;
 const doneFile = pick(/Write (.+?) last, as one JSON object/, 'done file')[1]!;
 const required = (/^Required: (.+)$/m.exec(task)?.[1] ?? '').split(', ').filter(Boolean).map((f) => f.replace(/\.md$/, ''));
@@ -106,6 +106,7 @@ switch (behaviour) {
     break;
   case 'findings-none':
     writeRequired();
+    write('findings', `# Review findings, round ${r}\n`);
     done({ status: 'fail' });
     break;
   case 'fail':
