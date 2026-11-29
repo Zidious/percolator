@@ -16,3 +16,9 @@ test('itemLine keeps ** and __ inside code spans (#38)', () => {
   assert.equal(itemLine('1. `x**2` and `y**2` overflow'), 'x**2 and y**2 overflow');
   assert.equal(itemLine('1. `a __b__ c` here'), 'a __b__ c here');
 });
+
+test('itemLine labels a folded group finding by its marker line, not the group heading (#38)', () => {
+  assert.equal(itemLine('### Nits\nMinor:\n1. c'), 'c');
+  assert.equal(itemLine('### Summary\nAll fine.'), 'Summary');
+  assert.equal(itemLine('## Bug\n\n1. step one'), 'Bug');
+});

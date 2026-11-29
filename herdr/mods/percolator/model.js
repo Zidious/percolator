@@ -160,12 +160,14 @@ export function runAgainArgv(run) {
   ];
 }
 
-/** An asked item's label: its first non-empty line without a leading heading or list marker, `**`, `__` or backticks;
- *  `Finding <n>` or `Question <n>` when that leaves nothing. */
+/** An asked item's label: its first non-empty line, or its first numbered line when that is a group heading (any
+ *  heading but an h2 section's), without a leading heading or list marker, `**`, `__` or backticks; `Finding <n>` or
+ *  `Question <n>` when that leaves nothing. */
 export function itemLabel(text, n, kind) {
-  const line = String(text ?? '')
-    .split(/\r?\n/)
-    .find((l) => l.trim() !== '');
+  const lines = String(text ?? '').split(/\r?\n/);
+  const first = lines.find((l) => l.trim() !== '');
+  const group = first !== undefined && /^ {0,3}#{1,6}(?:[ \t]|$)/.test(first) && !/^##(?:[ \t]|$)/.test(first);
+  const line = (group ? lines.find((l) => /^ {0,3}\d{1,9}[.)](?:[ \t]|$)/.test(l)) : undefined) ?? first;
   const spans = [];
   const label = (line ?? '')
     .replace(/^\s*#+\s*/, '')

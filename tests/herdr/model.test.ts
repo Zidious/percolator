@@ -2326,3 +2326,9 @@ test('itemLabel keeps ** and __ inside code spans (#38)', () => {
   assert.equal(itemLabel('1. `x**2` and `y**2` overflow', 1, 'findings'), 'x**2 and y**2 overflow');
   assert.equal(itemLabel('1. `a __b__ c` here', 1, 'findings'), 'a __b__ c here');
 });
+
+test('itemLabel labels a folded group finding by its marker line, not the group heading (#38)', () => {
+  assert.equal(itemLabel('### Nits\nMinor:\n1. c', 4, 'findings'), 'c');
+  assert.equal(itemLabel('### Summary\nAll fine.', 1, 'findings'), 'Summary');
+  assert.equal(itemLabel('## Bug\n\n1. step one', 1, 'findings'), 'Bug');
+});

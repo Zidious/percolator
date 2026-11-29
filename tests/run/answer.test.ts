@@ -401,10 +401,14 @@ test("findingItems: a later group heading's intro is not a finding of its own (#
   const items = findingItems('### Bugs\nTwo bugs here.\n1. a\n2. b\n### Nits\nMinor:\n1. c');
   assert.equal(items.length, 4);
   assert.deepEqual(items.slice(0, 3), ['### Bugs\nTwo bugs here.', '1. a', '2. b']);
-  assert.ok(items[3]!.endsWith('1. c'), `item 4 is the nit, got ${JSON.stringify(items[3])}`);
+  assert.equal(items[3], '### Nits\nMinor:\n1. c');
 });
 
 test("findingItems: an indented list keeps its indent, so a marker left of item 1's content is a sibling (#38)", () => {
   assert.deepEqual(findingItems('\n  1. a\n   2. b'), ['1. a', '2. b']);
   assert.deepEqual(findingItems('# Findings\n\n  1. a\n     more\n   2. b'), ['1. a\n     more', '2. b']);
+});
+
+test('findingItems: an indented list right under a group heading gives one item per finding (#38)', () => {
+  assert.deepEqual(findingItems('### Bugs\n  1. a\n  2. b'), ['1. a', '2. b']);
 });

@@ -135,3 +135,20 @@ test('splitListItems: a later group heading with intro text folds into the next 
   assert.deepEqual(splitListItems('1. a\n### Nits\n\n1. c'), ['1. a', '1. c']);
   assert.deepEqual(splitListItems('1. a\n### Summary\nAll fine.'), ['1. a', '### Summary\nAll fine.']);
 });
+
+test('splitListItems: after the list starts, a marker inside a bullet of the current item stays in it (#38)', () => {
+  assert.deepEqual(splitListItems('1. a\n- note\n  1. sub\n2. b'), ['1. a\n- note\n  1. sub', '2. b']);
+});
+
+test("splitListItems: the first marker after a group heading is checked as a file's first marker is (#38)", () => {
+  assert.deepEqual(splitListItems('1. a\n### Nits\n- note\n  1. sub\n  2. sub2'), [
+    '1. a',
+    '### Nits\n- note\n  1. sub\n  2. sub2',
+  ]);
+  assert.deepEqual(splitListItems('1. a\n### Nits\nMinor:\n  1. c'), ['1. a', '### Nits\nMinor:\n  1. c']);
+});
+
+test('splitListItems: an indented list right under a heading splits (#38)', () => {
+  assert.deepEqual(splitListItems('### Bugs\n  1. a\n  2. b'), ['1. a', '2. b']);
+  assert.deepEqual(splitListItems('1. a\n### Nits\n  1. c\n  2. d'), ['1. a', '1. c', '2. d']);
+});
