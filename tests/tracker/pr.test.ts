@@ -303,8 +303,8 @@ test('open_pr of a fan-out slice without an issue titles the PR <pipeline>: <sli
 
 test('prBody puts the notes after the description', () => {
   assert.equal(
-    prBody(7, 'Adds X.', { notes: '## Noticed in review, not fixed\n\n### Round 4\n\nN.' }),
-    'Closes #7\n\nAdds X.\n\n## Noticed in review, not fixed\n\n### Round 4\n\nN.\n',
+    prBody(7, 'Adds X.', { notes: '## Noticed in review, not fixed\n\nN.' }),
+    'Closes #7\n\nAdds X.\n\n## Noticed in review, not fixed\n\nN.\n',
   );
 });
 
@@ -313,7 +313,7 @@ test('open_pr adds the notes of every verify round to the body', async () => {
   try {
     const gh = new FakeGh({ readFile: readBody });
     assert.equal((await mk(s, gh)(step, s.ctx, s.io)).status, 'pass');
-    assert.equal(gh.prs[0]!.body, 'Closes #7\n\n## Noticed in review, not fixed\n\n### Round 4\n\nN4.\n\n### Round 5\n\nN5.\n');
+    assert.equal(gh.prs[0]!.body, 'Closes #7\n\n## Noticed in review, not fixed\n\n### Review round 4 (after the cap)\n\nN4.\n\n### Review round 5 (after the cap)\n\nN5.\n');
   } finally {
     await rm(s.runDir);
   }
