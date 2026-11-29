@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { ConfigError } from '../../src/config/load.ts';
 import { RuleViolationError } from '../../src/graph/rules.ts';
 import { EXIT_KINDS, EXITS } from '../../src/tracker/index.ts';
-import { groundVersion, profileFragment, validate, validateAll, validateText } from '../../src/validate.ts';
+import { groundVersion, inspectConfig, profileFragment, repoLayerFile, validate, validateAll, validateText } from '../../src/validate.ts';
 import { GraphFragmentSchema } from '../../src/config/schema.ts';
 import type { Profile } from '../../src/config/schema.ts';
 import type { ResolvedGround } from '../../src/grounds/resolve.ts';
@@ -787,4 +787,61 @@ test('validateText prints one block per pipeline: header, grounds, mappings, ste
   assert.ok(block.includes('\nsteps:\n1. intake: builtin github.intake\n2. groom: claude\n3. approve-groom (after groom): gate\n'), block);
   assert.ok(block.endsWith('\nback-edges:\napprove-groom → groom (max 3, escalate)\nreview → implement (max 3, ask)\n'), block);
   assert.equal(validateText([r, r]), `${block}\n${block}`);
+});
+
+test("inspectConfig returns every pipeline's merged bindings with their sources", async () => {
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-repo-'));
+  try {
+    await fs.mkdir(path.join(cwd, '.percolator'));
+    await fs.writeFile(
+      path.join(cwd, '.percolator', 'percolator.yaml'),
+      'nodes:\n  repo-check:\n    command: [echo, hi]\n    after: plan\n',
+    );
+    const ins = await inspectConfig({ ...trusted(), cwd });
+    assert.deepEqual(
+      ins.results.map((r) => r.pipeline.name),
+      Object.keys(ins.specs),
+    );
+    assert.equal(ins.results[0]!.merged.bindings.review!.source, 'ground:company/percolator.yaml@local');
+    assert.equal(ins.results[0]!.merged.bindings.review!.locked, true);
+    assert.equal(ins.results[0]!.merged.nodes['repo-check']!.source, 'repo:.percolator/percolator.yaml');
+    assert.ok(ins.results[0]!.layers.some((l) => l.source === 'repo:.percolator/percolator.yaml'));
+    assert.deepEqual(ins.profiles, ['work']);
+    assert.equal(ins.profile, 'work');
+    assert.equal(ins.configFile, fx('e2e/config-trusted.yaml'));
+  } finally {
+    await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('inspectConfig with --pipeline validates that pipeline only', async () => {
+  const ins = await inspectConfig({ ...trusted(), pipeline: 'feature' });
+  assert.deepEqual(
+    ins.results.map((r) => r.pipeline.name),
+    ['feature'],
+  );
+});
+
+test('inspectConfig on an unknown pipeline fails as validate --pipeline does', async () => {
+  const expected = await validate({ ...opts(), pipeline: 'nope' }).then(
+    () => assert.fail('validate should fail'),
+    (e: Error) => e.message,
+  );
+  await assert.rejects(inspectConfig({ ...opts(), pipeline: 'nope' }), { message: expected });
+});
+
+test("inspectConfig fails with validate's message", async () => {
+  await assert.rejects(inspectConfig({ ...opts(), configFile: fx('e2e/config-override.yaml') }), {
+    message: `${fx('e2e/config-override.yaml')}:13: profiles.work.bindings.review: locked by ${fx('e2e/grounds/company/percolator.yaml')}:2 (required: true); remove this binding or restate it exactly`,
+  });
+});
+
+test('repoLayerFile is the repo file at the git toplevel, else in the dir', async () => {
+  const git = new FakeGit();
+  const top = path.join(os.tmpdir(), 'perc-top');
+  const cwd = path.join(top, 'src');
+  git.toplevels.set(cwd, top);
+  assert.equal(await repoLayerFile(cwd, git), path.join(top, '.percolator', 'percolator.yaml'));
+  const other = path.join(os.tmpdir(), 'perc-other');
+  assert.equal(await repoLayerFile(other, git), path.join(other, '.percolator', 'percolator.yaml'));
 });
