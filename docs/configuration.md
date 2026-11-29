@@ -278,3 +278,25 @@ A locked step cannot gain or change a `when` either, and a later layer cannot pu
 
 > [!NOTE]
 > **Repo config is opt-in.** A repo can carry `.percolator/percolator.yaml` as the last layer. That file can add nodes that run commands, so Percolator ignores it unless the profile sets `trust_repo_config: true`.
+
+## Seeing the effective config
+
+`perc config show` prints the config a run would use, after every layer merged: each pipeline's settings, stages (its bindings, in stage order), nodes, rules and mappings, then, once for the profile, the rules that apply to every pipeline, the mappings, the grounds (with their pinned version) and the profile's own blocks (`extends`, `match`, `trust_repo_config`, `tracker`, `runtime`). Under each value it names its source (`core`, `ground:<ground>/<file>@<commit12>`, `profile:<name>`, `repo:.percolator/percolator.yaml`, or `config` for grounds), the file and line it was set at, and the layer that locked it:
+
+```text
+$ perc config show bindings.review.max_rounds --profile default
+profile default  ~/.percolator/config.yaml
+layers: core, ground:team/graph.yaml@3f2a9c1e04b7, profile:default
+
+pipeline feature (default)
+  stages
+    bindings.review.max_rounds = 3
+      ground:team/graph.yaml@3f2a9c1e04b7  ~/.percolator/grounds/team@3f2a9c1e04b7/graph.yaml:4  locked by ground:team/graph.yaml@3f2a9c1e04b7
+```
+
+- **`<key>`** limits it to one value or a subtree: a path as you write it in a profile (`bindings.review`, `pipelines.bugfix`, `tracker.approvers`, `bindings.deliver.0.builtin`); `pipelines.feature.bindings.…` is the same as `bindings.…`. A key the schema does not have is refused (exit 2); one that is not set prints `<key>: not set`.
+- **`--pipeline <name>`** shows that pipeline only (the profile's values stay); without it, every pipeline of the profile.
+- **`--repo <dir>`** reads the repo layer of that repo (default the current directory); outside a repo no profile matches, so pass `--profile`.
+- **`--json`** prints the same as a stable contract (`schema: 1`): `profile`, `configFile`, `repo`, `default`, `profiles`, `pipelines`, `layers` (each `{ source, file }`) and `values` (each `{ key, value, source, file, line?, locked, lockedBy?, pipeline?, help? }`, `help` being the schema's description of the key). The Herdr panel's Config tab reads it.
+
+A config that does not validate fails with the same message as `perc validate`. `perc config path` prints the config file; `perc config path --layer repo [--repo <dir>]` prints the repo layer's file (`.percolator/percolator.yaml` at the repo's top), whether or not it exists. Neither command changes any file: edit the YAML (or ask the `percolator-config` skill), then look again.

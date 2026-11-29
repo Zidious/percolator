@@ -19,6 +19,8 @@ node src/cli.ts run [<ticket>] [--pipeline <name>] [--input key=value]...  # sta
 node src/cli.ts approve <id> [--pipeline <name>]  # answer a gate; --pipeline answers a router's pick-pipeline gate
 node src/cli.ts answer <id> [--answer <n>=<text>]... [--na <n>]... [--agree <n>,…]  # answer a run paused on questions or findings at a cap
 node src/cli.ts pipelines [--repo <dir>] [--profile <name>] [--json]  # list the repo's pipelines (--json: the panel's contract)
+node src/cli.ts config show [<key>] [--pipeline <name>] [--repo <dir>] [--profile <name>] [--json]  # the effective config, with sources and locks
+node src/cli.ts config path [--layer user|repo]  # the file of a layer
 node src/cli.ts delete <id>...|--finished [--yes]  # remove runs; keeps branches
 node src/cli.ts watch [--repo <dir>]... [--interval <s>] [--foreground]  # start runs from triggers (hc terminal percolator-watch); `watch stop` ends it
 pnpm herdr:sync                       # mirror herdr/mods/* into the Herdr app (reloads live; removes stale files, keeps perc.json); after any panel/cup change
@@ -50,7 +52,7 @@ Read the module before changing it.
 | Dir | What |
 |---|---|
 | `src/cli.ts` | `perc` entry: arg parsing, commands, exit codes (0 ok, 1 error/failed run, 2 usage); `COMMANDS` builds both the help and the dispatch (a new command is one entry) |
-| `src/config/` | zod schema (single source for config keys), YAML loading with located errors, profiles; `pipelines.ts`: pipeline specs, the default pipeline, checks across pipelines (routes, next, triggers); `triggers.ts`: trigger kinds, and `onTrigger`, through which everything that treats kinds differently goes (a kind without a handler fails typecheck) |
+| `src/config/` | zod schema (single source for config keys), YAML loading with located errors, profiles; `pipelines.ts`: pipeline specs, the default pipeline, checks across pipelines (routes, next, triggers); `triggers.ts`: trigger kinds, and `onTrigger`, through which everything that treats kinds differently goes (a kind without a handler fails typecheck); `show.ts`: `perc config show` (the effective config, its JSON contract and text); `keys.ts`: config keys against the schema |
 | `src/grounds/` | git grounds: resolve and pin (`percolator.lock`), layers, mappings |
 | `src/graph/` | core stages and contracts, layer merge with locks, rules, graph build; `guards.ts`: the checks on `when` guards and the exit tail (what a guard may not skip) |
 | `src/engine/` | `runGraph`, run state, `Runtime` interface; `guard.ts`: evaluating a `when` guard and its words |
@@ -67,7 +69,7 @@ Read the module before changing it.
 | `templates/` | recommended config written by `perc init` |
 | `skills/` | agent-agnostic skills shipped in the package |
 | `scripts/` | repo tooling run by package scripts (`herdr-sync.ts`); typechecked, tested under `tests/scripts/` |
-| `herdr/` | Herdr panel (`mods/percolator/`, plain JS, pure logic in `model.js` with its `ATTENTION` and `ACTIONS` tables (a new attention kind or action is one entry), what the cup needs too in `status.js` (`model.js` re-exports it), the start picker drawn in `start.js` over its state and handlers in `startpicker.js`) and status-bar cup (`mods/percolator-cup/`), layout, fixtures |
+| `herdr/` | Herdr panel (`mods/percolator/`, plain JS, pure logic in `model.js` with its `ATTENTION` and `ACTIONS` tables (a new attention kind or action is one entry), what the cup needs too in `status.js` (`model.js` re-exports it), the start picker drawn in `start.js` over its state and handlers in `startpicker.js`, the Config tab drawn in `config.js` over its state and handlers in `configtab.js`) and status-bar cup (`mods/percolator-cup/`), layout, fixtures |
 | `docs/` | user-facing topic pages linked from `README.md` (how it works, configuration, pipelines, steering, integrations, development); `docs/superpowers/` is local scratch, never committed |
 
 ## Conventions
@@ -75,7 +77,7 @@ Read the module before changing it.
 - **Test fakes:** never spawn the real `hc`, `herdr-app` or `gh`: use `FakeHc`, `FakeHerdrApp`, `FakeGh`, `ExecRecorder` (`tests/helpers/`). Unit tests use `FakeGit`; real git only via `makeRepo()` / `setupRunEnv()`. Engine tests use `FakeRuntime`.
 - **No prompts:** git and gh run with prompt-free env (`gitEnv`, the gh client's env); credentials in URLs are redacted from errors.
 - **Errors:** one line, name the file or run, say what to do next; tests assert the exact text. A mistake in how perc was called subclasses `UsageError` (`src/util/errors.ts`): the CLI prints it with the usage and exits 2.
-- **Panel contract:** `perc status --json` and `herdr/mods/percolator/status.js` with `model.js` (its only readers) change together; so do `perc pipelines --json` (`src/run/pipelines-json.ts`) and the start picker's readers in `status.js` and `model.js`. After changing either mod, run `pnpm herdr:sync` so the running app shows it (Herdr does not follow symlinks or junctions). Herdr refuses cross-mod imports, so the cup carries copies of the panel's `status.js`, `mark.js`, `source.js`; re-copy them, and `tests/herdr/cup.test.ts` keeps them equal.
+- **Panel contract:** `perc status --json` and `herdr/mods/percolator/status.js` with `model.js` (its only readers) change together; so do `perc pipelines --json` (`src/run/pipelines-json.ts`) and the start picker's readers in `status.js` and `model.js`, and `perc config show --json` (`src/config/show.ts`) and the Config tab's readers in `model.js`. After changing either mod, run `pnpm herdr:sync` so the running app shows it (Herdr does not follow symlinks or junctions). Herdr refuses cross-mod imports, so the cup carries copies of the panel's `status.js`, `mark.js`, `source.js`; re-copy them, and `tests/herdr/cup.test.ts` keeps them equal.
 - **Resume-safe:** run ids, terminal names and posted comments are deterministic or marked (`src/tracker/markers.ts`) so a resume finds them instead of duplicating them.
 - **Docs stay true:** `README.md` (the newcomer path) and `docs/*.md` (the topic pages it links) are the user-facing docs. A change that makes anything in them wrong (requirements, stages, the example config in `docs/configuration.md`, config keys, statuses and how to answer them, integrations, setup) updates them in the same commit, including the diagrams in `assets/diagram-*-{light,dark}.svg` (both themes). A new integration gets a row in the Integrations table and its own `##` section in `docs/integrations.md`. New reference material goes in the docs page it belongs to, not the README. `tests/docs.test.ts` checks their links. Check them before calling the work done.
 
