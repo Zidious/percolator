@@ -192,9 +192,18 @@ export type Pipeline = {
   description?: string;
   steps: { id: string; stage: string; role: 'core' | 'node'; kind: 'agent' | 'builtin' | 'script' | 'gate'; when?: string; exit?: true }[];
   loops: Omit<Loop, 'round'>[];
+  triggers: TriggerEntry[];
 };
-export type BrokenPipeline = { name: string; error: string };
-export type PipelinesJson = { schema: 1; repo: string; profile: string; pipelines: (Pipeline | BrokenPipeline)[] };
+/** A trigger in plain words; a schedule carries its next time (ISO) and that time on its zone's wall clock. */
+export type TriggerEntry = {
+  id: string;
+  kind: 'schedule' | 'label' | 'pr_opened' | 'dependabot' | 'check_failed';
+  text: string;
+  next?: string;
+  nextText?: string;
+};
+export type BrokenPipeline = { name: string; error: string; triggers: TriggerEntry[] };
+export type PipelinesJson = { schema: 2; repo: string; profile: string; pipelines: (Pipeline | BrokenPipeline)[] };
 export type StartChoice = { pipeline: Pipeline; ticket?: string; inputs: Record<string, string>; repo: string | null };
 export declare function startFields(pipeline: Pipeline): {
   ticket: 'required' | 'optional' | 'hidden';

@@ -187,7 +187,7 @@ test("Refresh lists the picked repo's pipelines again, so a fixed config shows",
   Object.assign(v, { conn: 'perc', perc: { node: 'node', cli: 'cli.js' } });
   p.openStart(cx);
   p.pipes['C:/src/old'] = { ok: false, error: 'no profile matches this repository' };
-  fakes.exec = async () => ({ code: 0, stdout: JSON.stringify({ schema: 1, pipelines: [{ name: 'feature', inputs: [] }] }), stderr: '' });
+  fakes.exec = async () => ({ code: 0, stdout: JSON.stringify({ schema: 2, pipelines: [{ name: 'feature', inputs: [] }] }), stderr: '' });
   try {
     p.refreshRepos(cx);
     await settle();

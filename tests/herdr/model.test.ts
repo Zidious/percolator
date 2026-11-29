@@ -1375,9 +1375,13 @@ test('readPipelines reads perc pipelines --json and refuses what it does not kno
   assert.equal(read.data.pipelines.length, 5);
   assert.deepEqual(readPipelines('nope'), { ok: false, error: 'perc pipelines --json returned invalid JSON' });
   assert.deepEqual(readPipelines('{"schema":1}'), { ok: false, error: 'perc pipelines --json returned invalid JSON' });
-  assert.deepEqual(readPipelines('{"schema":2,"pipelines":[]}'), {
+  assert.deepEqual(readPipelines('{"schema":1,"pipelines":[]}'), {
     ok: false,
-    error: 'perc pipelines --json returned schema 2; update the Percolator panel',
+    error: 'perc pipelines --json returned schema 1; update the Percolator panel',
+  });
+  assert.deepEqual(readPipelines('{"schema":3,"pipelines":[]}'), {
+    ok: false,
+    error: 'perc pipelines --json returned schema 3; update the Percolator panel',
   });
 });
 
@@ -1606,7 +1610,7 @@ test('startPick keeps the wanted pipeline while it is listed and pickable, else 
   assert.equal(startPick(all, null), 'feature');
   const noDefault = all.map((p) => ('error' in p ? p : { ...p, default: false }));
   assert.equal(startPick(noDefault.slice(1), null), 'hotfix');
-  assert.equal(startPick([{ name: 'broken', error: 'x' }], null), null);
+  assert.equal(startPick([{ name: 'broken', error: 'x', triggers: [] }], null), null);
   // run next: only the names it offers
   assert.equal(startPick(all, null, ['hotfix', 'spike']), 'hotfix');
   assert.equal(startPick(all, 'spike', ['hotfix', 'spike']), 'spike');
@@ -1622,7 +1626,7 @@ test('pipelineOption gives a picker row its tags and its note: the description, 
   });
   assert.deepEqual(pipelineOption(pipe('dd-alert')).tags, ['No ticket']);
   assert.deepEqual(pipelineOption(pipe('spike')), { name: 'spike', tags: ['Ticket optional'], note: 'Ends with none', error: false });
-  assert.deepEqual(pipelineOption({ name: 'broken', error: 'pipelines.broken: no exit' }), {
+  assert.deepEqual(pipelineOption({ name: 'broken', error: 'pipelines.broken: no exit', triggers: [] }), {
     name: 'broken',
     tags: [],
     note: 'pipelines.broken: no exit',
@@ -1643,11 +1647,11 @@ test('wouldStart says what a fixture-mode Start would run', () => {
   );
 });
 
-const ALL_PIPES_START = () => [...(JSON.parse(PIPES_RAW).pipelines as Pipeline[]), { name: 'broken', error: 'pipelines.broken: no exit' }];
+const ALL_PIPES_START = () => [...(JSON.parse(PIPES_RAW).pipelines as Pipeline[]), { name: 'broken', error: 'pipelines.broken: no exit', triggers: [] }];
 
 // ── run next and the pipeline preview ──
 
-const ALL_PIPES = () => [...(JSON.parse(PIPES_RAW).pipelines as Pipeline[]), { name: 'broken', error: 'pipelines.broken: no exit' }];
+const ALL_PIPES = () => [...(JSON.parse(PIPES_RAW).pipelines as Pipeline[]), { name: 'broken', error: 'pipelines.broken: no exit', triggers: [] }];
 const T3 = 'github.com/zidious/percolator#3';
 
 test('run next is hidden while the ticket has a live run', () => {
@@ -2292,6 +2296,7 @@ test('the preview marks guarded steps and lists the exits as alternatives', () =
       { id: 'done', stage: 'done', role: 'core', kind: 'builtin', exit: true },
     ],
     loops: [],
+    triggers: [],
   };
   const run = previewRun(pl);
   const rows = pipelineRows(run, { narrow: false, unfolded: [] });
@@ -2325,6 +2330,7 @@ test('the preview of a fan-out pipeline with two exits keeps its steps: it ends 
       { id: 'implement', stage: 'implement', role: 'core', kind: 'builtin' },
     ],
     loops: [],
+    triggers: [],
   };
   const rows = pipelineRows(previewRun(pl), { narrow: false, unfolded: [] });
   assert.deepEqual(rows.map((r) => stageName(r.step)), ['intake', 'plan', 'implement']);
