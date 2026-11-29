@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasListItem, splitListItems, splitSections } from '../../src/util/sections.ts';
+import { splitListItems, splitSections } from '../../src/util/sections.ts';
 
 test('splitSections splits on h2 and skips code fences', () => {
   const md = [
@@ -122,13 +122,4 @@ test('splitListItems: a bullet summary before a column-0 list is intro text, not
 test('splitListItems: a thematic break is not a bullet', () => {
   assert.deepEqual(splitListItems('* * *\n\n1. A\n2. B'), ['* * *', '1. A', '2. B']);
   assert.deepEqual(splitListItems('- - -\n\n1. A\n2. B'), ['- - -', '1. A', '2. B']);
-});
-
-test('hasListItem: an ordered-list marker at line start, outside fenced code', () => {
-  assert.equal(hasListItem('Summary.\n\n1. bug A\n2) bug B'), true);
-  assert.equal(hasListItem('   3. indented up to three'), true);
-  assert.equal(hasListItem('Round 2 fixes both findings. 1. is not a marker mid-line.'), false);
-  assert.equal(hasListItem('- a bullet\n* another'), false);
-  assert.equal(hasListItem('```\n1. in code\n```'), false);
-  assert.equal(hasListItem(''), false);
 });

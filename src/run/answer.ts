@@ -5,7 +5,7 @@ import type { Asking, RunState } from '../engine/state.ts';
 import type { Graph } from '../graph/build.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
-import { hasListItem, splitListItems, splitSections } from '../util/sections.ts';
+import { splitListItems, splitSections } from '../util/sections.ts';
 import { stepDir } from '../workspace/run-dir.ts';
 
 /** The owner's answer to what a run asks: per question its text or null (N/A); or the 1-based findings they agree with. */
@@ -21,16 +21,16 @@ export class AnswerError extends UsageError {}
 const LEADING_H1 = /^(?:[ \t]*\r?\n| {0,3}#(?:[ \t][^\n]*)?(?:\r?\n|$))+/;
 
 /**
- * One item per `## ` section of a findings file, after the text before the first one when it holds a numbered list
- * (once a leading h1 title is dropped): prose there is the reviewer's summary, often of points they dismissed, not a
- * finding to tick or carry. Without any section, one item per top-level numbered item (`splitListItems`); none when blank.
+ * One item per `## ` section of a findings file; the text before the first one is the reviewer's summary, often of
+ * points they dismissed (as prose or a list), not a finding to tick or carry. Without any section, one item per
+ * top-level numbered item (`splitListItems`) once a leading h1 title is dropped; none when blank.
  */
 export function findingItems(md: string): string[] {
   // a bare heading put first turns the text before the file's first heading into a section of its own
   const [preamble, ...sections] = splitSections(`##\n${md}`);
   const text = preamble!.body.replace(LEADING_H1, '').trim();
   if (sections.length === 0) return splitListItems(text);
-  const items = hasListItem(text) ? [text] : [];
+  const items: string[] = [];
   for (const s of sections) {
     const heading = s.title === '' ? '##' : `## ${s.title}`;
     items.push(s.body === '' ? heading : `${heading}\n\n${s.body}`);
