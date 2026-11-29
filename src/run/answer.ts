@@ -25,11 +25,13 @@ const LEADING_H1 = /^(?:[ \t]*\r?\n| {0,3}#(?:[ \t][^\n]*)?(?:\r?\n|$))+/;
  * points they dismissed (as prose or a list), not a finding to tick or carry. Without any section, one item per
  * top-level numbered item (`splitListItems`) once a leading h1 title is dropped; none when blank.
  */
-export function findingItems(md: string): string[] {
+export function findingItems(raw: string): string[] {
+  // a byte order mark (fs.readFile keeps it; PowerShell's Out-File writes one) would hide a leading h1 title
+  const md = raw.replace(/^\uFEFF/, '');
   // a bare heading put first turns the text before the file's first heading into a section of its own
   const [preamble, ...sections] = splitSections(`##\n${md}`);
-  const text = preamble!.body.replace(LEADING_H1, '').trim();
-  if (sections.length === 0) return splitListItems(text);
+  // without sections the preamble is the whole file: split it untrimmed, so the first marker keeps its indent
+  if (sections.length === 0) return splitListItems(md.replace(LEADING_H1, ''));
   const items: string[] = [];
   for (const s of sections) {
     const heading = s.title === '' ? '##' : `## ${s.title}`;

@@ -390,6 +390,33 @@ test('findingItems: a summary bullet list before the top-level findings stays th
   assert.deepEqual(findingItems('* * *\n\n1. A\n2. B'), ['* * *', '1. A', '2. B']);
 });
 
+test('findingItems: an indented numbered list gives one item per finding (#38)', () => {
+  assert.deepEqual(findingItems('  1. a\n  2. b\n  3. c'), ['1. a', '2. b', '3. c']);
+  const aligned = Array.from({ length: 10 }, (_, i) => `${String(i + 1).padStart(2)}. x${i + 1}`).join('\n');
+  assert.deepEqual(findingItems(aligned), Array.from({ length: 10 }, (_, i) => `${i + 1}. x${i + 1}`));
+});
+
+test("findingItems: a later group heading's intro is not a finding of its own (#38)", () => {
+  const items = findingItems('### Bugs\nTwo bugs here.\n1. a\n2. b\n### Nits\nMinor:\n1. c');
+  assert.equal(items.length, 4);
+  assert.deepEqual(items.slice(0, 3), ['### Bugs\nTwo bugs here.', '1. a', '2. b']);
+  assert.equal(items[3], '### Nits\nMinor:\n1. c');
+});
+
+test("findingItems: an indented list keeps its indent, so a marker left of item 1's content is a sibling (#38)", () => {
+  assert.deepEqual(findingItems('\n  1. a\n   2. b'), ['1. a', '2. b']);
+  assert.deepEqual(findingItems('# Findings\n\n  1. a\n     more\n   2. b'), ['1. a\n     more', '2. b']);
+});
+
+test('findingItems: an indented list right under a group heading gives one item per finding (#38)', () => {
+  assert.deepEqual(findingItems('### Bugs\n  1. a\n  2. b'), ['1. a', '2. b']);
+});
+
+test('findingItems: a byte order mark before the h1 title does not make the title a finding (#38)', () => {
+  assert.deepEqual(findingItems('﻿# Findings\n\n1. a\n2. b'), ['1. a', '2. b']);
+  assert.deepEqual(findingItems('﻿# Findings\n\nIntro\n\n## Bug\n\nx'), ['## Bug\n\nx']);
+});
+
 test("#58: a review's prose before its first ## section is not a finding to tick or carry", () => {
   const md = [
     '# Review findings',
