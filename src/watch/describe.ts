@@ -34,11 +34,16 @@ export function triggerText(t: Trigger): string {
   });
 }
 
-/** `t` as listed at `now`; a schedule with a next tick within a year gets `next` and `nextText`. */
+/** `t` as listed at `now`; a schedule with a next tick within a year gets `next` and `nextText` (a broken one none). */
 export function triggerEntry(t: Trigger, now: Date): TriggerEntry {
   const entry: TriggerEntry = { id: triggerId(t), kind: triggerKind(t), text: triggerText(t) };
   if ('schedule' in t) {
-    const n = nextTick(parseCron(t.schedule), now, t.timezone);
+    let n: ReturnType<typeof nextTick>;
+    try {
+      n = nextTick(parseCron(t.schedule), now, t.timezone);
+    } catch {
+      // a bad expression or time zone: the pipeline's validation error says so, and it has no next time
+    }
     if (n) {
       entry.next = n.at.toISOString();
       entry.nextText = wallText(n.wall);

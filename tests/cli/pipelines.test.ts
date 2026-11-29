@@ -185,6 +185,31 @@ test('a broken pipeline is listed with its error and its triggers', async () => 
   assert.deepEqual(broken.triggers, [{ id: triggerId({ label: 'triage' }), kind: 'label', text: 'issues labelled triage' }]);
 });
 
+for (const [what, trigger, text] of [
+  ['an out-of-range schedule', '{ schedule: "61 * * * *" }', 'schedule 61 * * * *'],
+  ['an unknown time zone', '{ schedule: "0 6 * * *", timezone: Mars/Base }', 'every day at 06:00 Mars/Base'],
+] as const) {
+  test(`a pipeline with ${what} is listed with its error and its trigger, with the other pipelines`, async () => {
+    const cfg = await config(`bad-schedule-${what.length}`, [
+      ...HOTFIX,
+      '      nightly:',
+      '        stages: [intake, fix, deliver]',
+      '        exit: pr',
+      '        triggers:',
+      `          - ${trigger}`,
+      '        bindings:',
+      '          fix: { agent: claude }',
+    ]);
+    const r = await run(['pipelines', '--json', '--repo', tmp, '--config', cfg, '--profile', 'default']);
+    assert.equal(r.code, 0, r.err);
+    const ps = JSON.parse(r.out).pipelines as { name: string; error?: string; triggers: { kind: string; text: string; next?: string }[] }[];
+    const nightly = ps.find((p) => p.name === 'nightly')!;
+    assert.equal(typeof nightly.error, 'string');
+    assert.deepEqual(nightly.triggers.map((t) => [t.kind, t.text, t.next]), [['schedule', text, undefined]]);
+    assert.ok(ps.some((p) => p.name === 'hotfix'));
+  });
+}
+
 test('a pipeline with several rule violations is listed with the first only', async () => {
   const cfg = path.join(tmp, 'rules.yaml');
   await fs.writeFile(
