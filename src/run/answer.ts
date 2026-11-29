@@ -21,8 +21,9 @@ export class AnswerError extends UsageError {}
 const LEADING_H1 = /^(?:[ \t]*\r?\n| {0,3}#(?:[ \t][^\n]*)?(?:\r?\n|$))+/;
 
 /**
- * One item per `## ` section of a findings file, after the text before the first one (when not blank once a leading
- * h1 title is dropped); without any, one item per top-level numbered item (`splitListItems`); none when blank.
+ * One item per `## ` section of a findings file; the text before the first one is the reviewer's summary, often of
+ * points they dismissed (as prose or a list), not a finding to tick or carry. Without any section, one item per
+ * top-level numbered item (`splitListItems`) once a leading h1 title is dropped; none when blank.
  */
 export function findingItems(raw: string): string[] {
   // a byte order mark (fs.readFile keeps it; PowerShell's Out-File writes one) would hide a leading h1 title
@@ -31,8 +32,7 @@ export function findingItems(raw: string): string[] {
   const [preamble, ...sections] = splitSections(`##\n${md}`);
   // without sections the preamble is the whole file: split it untrimmed, so the first marker keeps its indent
   if (sections.length === 0) return splitListItems(md.replace(LEADING_H1, ''));
-  const text = preamble!.body.replace(LEADING_H1, '').trim();
-  const items = text === '' ? [] : [text];
+  const items: string[] = [];
   for (const s of sections) {
     const heading = s.title === '' ? '##' : `## ${s.title}`;
     items.push(s.body === '' ? heading : `${heading}\n\n${s.body}`);

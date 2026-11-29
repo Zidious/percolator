@@ -42,7 +42,7 @@ test('none exit writes the notes to its outputs', async () => {
     assert.deepEqual(out, { status: 'pass', outputs: { notes: 'steps/report/1/outputs/notes.md' } });
     assert.equal(
       await fs.readFile(path.join(s.io.outputsDir, 'notes.md'), 'utf8'),
-      '## Noticed in review, not fixed\n\n### Round 4\n\nN4.\n\n### Round 5\n\nN5.\n',
+      '## Noticed in review, not fixed\n\n### Review round 4 (after the cap)\n\nN4.\n\n### Review round 5 (after the cap)\n\nN5.\n',
     );
   } finally {
     await rm(s.runDir);

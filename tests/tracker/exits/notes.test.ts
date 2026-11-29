@@ -60,8 +60,20 @@ test('notes of every verify round, in round order, each under its round', async 
   try {
     assert.equal(
       await noticedNotes(ctx, runDir),
-      '## Noticed in review, not fixed\n\n### Round 4\n\nDoubled numbers in labels.\n\n### Round 5\n\nTypo in docs.',
+      '## Noticed in review, not fixed\n\n### Review round 4 (after the cap)\n\nDoubled numbers in labels.\n\n### Review round 5 (after the cap)\n\nTypo in docs.',
     );
+  } finally {
+    await rm(runDir);
+  }
+});
+
+test('a single round of notes renders without a round subheading (#57)', async () => {
+  const { runDir, ctx } = await setup([
+    { stepId: 'review' },
+    { stepId: 'review', round: 4, notes: rel('review', 4), text: 'Doubled numbers in labels.\n' },
+  ]);
+  try {
+    assert.equal(await noticedNotes(ctx, runDir), '## Noticed in review, not fixed\n\nDoubled numbers in labels.');
   } finally {
     await rm(runDir);
   }
@@ -95,7 +107,7 @@ test('a missing or empty notes file is skipped', async () => {
     { stepId: 'review', round: 5, notes: rel('review', 5), text: ' \n\n' },
   ]);
   try {
-    assert.equal(await noticedNotes(one.ctx, one.runDir), '## Noticed in review, not fixed\n\n### Round 5\n\nTypo in docs.');
+    assert.equal(await noticedNotes(one.ctx, one.runDir), '## Noticed in review, not fixed\n\nTypo in docs.');
     assert.equal(await noticedNotes(none.ctx, none.runDir), undefined);
   } finally {
     await rm(one.runDir);
@@ -115,19 +127,19 @@ test('a non-review stage names itself, and several nodes name their step', async
   try {
     assert.equal(
       await noticedNotes(ctx, runDir),
-      '## Noticed in audit, not fixed\n\n### Round 3\n\nA.\n\n## Noticed in review, not fixed\n\n### review.0, round 4\n\nR0.\n\n### review.1, round 4\n\nR1.',
+      '## Noticed in audit, not fixed\n\nA.\n\n## Noticed in review, not fixed\n\n### review.0, review round 4 (after the cap)\n\nR0.\n\n### review.1, review round 4 (after the cap)\n\nR1.',
     );
   } finally {
     await rm(runDir);
   }
 });
 
-test('headings in a note are pushed below its round heading, not inside code fences', async () => {
+test('headings in a note are pushed below the section heading, not inside code fences', async () => {
   const { runDir, ctx } = await setup([{ stepId: 'review', round: 4, notes: rel('review', 4), text: '## Big\n\n```\n## code\n```\n# Top' }]);
   try {
     assert.equal(
       await noticedNotes(ctx, runDir),
-      '## Noticed in review, not fixed\n\n### Round 4\n\n##### Big\n\n```\n## code\n```\n#### Top',
+      '## Noticed in review, not fixed\n\n#### Big\n\n```\n## code\n```\n### Top',
     );
   } finally {
     await rm(runDir);
@@ -140,7 +152,7 @@ test('an escalated attempt of a verify round is left out for the attempt that re
     { stepId: 'review', round: 4, status: 'pass', notes: 'steps/review/5/outputs/notes.md', text: 'Fresh.' },
   ]);
   try {
-    assert.equal(await noticedNotes(ctx, runDir), '## Noticed in review, not fixed\n\n### Round 4\n\nFresh.');
+    assert.equal(await noticedNotes(ctx, runDir), '## Noticed in review, not fixed\n\nFresh.');
   } finally {
     await rm(runDir);
   }
@@ -155,7 +167,7 @@ test('a round granted again after an enclosing loop jumps back keeps both passes
   try {
     assert.equal(
       await noticedNotes(ctx, runDir),
-      '## Noticed in review, not fixed\n\n### Round 4\n\nA.\n\n### Round 5\n\nB.\n\n### Round 4 (pass 2)\n\nC.',
+      '## Noticed in review, not fixed\n\n### Review round 4 (after the cap)\n\nA.\n\n### Review round 5 (after the cap)\n\nB.\n\n### Review round 4 (after the cap, pass 2)\n\nC.',
     );
   } finally {
     await rm(runDir);
@@ -169,7 +181,7 @@ test('a CRLF note has its headings demoted past a fence and comes out with LF on
   try {
     assert.equal(
       await noticedNotes(ctx, runDir),
-      '## Noticed in review, not fixed\n\n### Round 4\n\n```\ncode\n```\n\n##### Security\n##### Text',
+      '## Noticed in review, not fixed\n\n```\ncode\n```\n\n#### Security\n#### Text',
     );
   } finally {
     await rm(runDir);
@@ -185,14 +197,33 @@ async function demoted(text: string): Promise<string | undefined> {
     await rm(runDir);
   }
 }
-const section = (body: string) => `## Noticed in review, not fixed\n\n### Round 4\n\n${body}`;
+const section = (body: string) => `## Noticed in review, not fixed\n\n${body}`;
 
-test('every note heading sits below its round heading', async () => {
-  assert.equal(await demoted('# One\n## Two\n### Three\n#### Four\n###### Six'), section('#### One\n##### Two\n###### Three\n###### Four\n###### Six'));
+test('the headings of notes from several rounds sit below their round heading', async () => {
+  const { runDir, ctx } = await setup([
+    { stepId: 'review', round: 4, notes: rel('review', 4), text: '# One\n## Two' },
+    { stepId: 'review', round: 5, notes: rel('review', 5), text: 'Five.' },
+  ]);
+  try {
+    assert.equal(
+      await noticedNotes(ctx, runDir),
+      '## Noticed in review, not fixed\n\n### Review round 4 (after the cap)\n\n#### One\n##### Two\n\n### Review round 5 (after the cap)\n\nFive.',
+    );
+  } finally {
+    await rm(runDir);
+  }
+});
+
+test('a single round of notes has its headings directly under the section, not skipping a level (#57)', async () => {
+  assert.equal(await demoted('# One\n## Two'), section('### One\n#### Two'));
+});
+
+test('every note heading sits below the section heading', async () => {
+  assert.equal(await demoted('# One\n## Two\n### Three\n#### Four\n###### Six'), section('### One\n#### Two\n##### Three\n###### Four\n###### Six'));
 });
 
 test('an indented heading and a bare # line are demoted', async () => {
-  assert.equal(await demoted('Text\n\n   ## Security\n#'), section('Text\n\n##### Security\n####'));
+  assert.equal(await demoted('Text\n\n   ## Security\n#'), section('Text\n\n#### Security\n###'));
 });
 
 test('a heading needs a space after its #', async () => {
@@ -200,7 +231,7 @@ test('a heading needs a space after its #', async () => {
 });
 
 test('a setext heading becomes a demoted heading', async () => {
-  assert.equal(await demoted('Summary\n=======\n\nTwo lines\nof title\n---\n\nAfter.'), section('#### Summary\n\n##### Two lines of title\n\nAfter.'));
+  assert.equal(await demoted('Summary\n=======\n\nTwo lines\nof title\n---\n\nAfter.'), section('### Summary\n\n#### Two lines of title\n\nAfter.'));
 });
 
 test('a rule after a blank line is not a setext heading', async () => {
@@ -210,16 +241,16 @@ test('a rule after a blank line is not a setext heading', async () => {
 test('a fence closes only on a bare fence line, so an info-string line stays inside', async () => {
   assert.equal(
     await demoted('```\n## a\n```ts\n## b\n```\n## c'),
-    section('```\n## a\n```ts\n## b\n```\n##### c'),
+    section('```\n## a\n```ts\n## b\n```\n#### c'),
   );
 });
 
 test('a line indented four spaces does not open a fence', async () => {
-  assert.equal(await demoted('Text\n\n    ```\n## real'), section('Text\n\n    ```\n##### real'));
+  assert.equal(await demoted('Text\n\n    ```\n## real'), section('Text\n\n    ```\n#### real'));
 });
 
 test('a shorter or other-character fence line does not close a fence', async () => {
-  assert.equal(await demoted('````\n```\n~~~~\n## in\n````\n## out'), section('````\n```\n~~~~\n## in\n````\n##### out'));
+  assert.equal(await demoted('````\n```\n~~~~\n## in\n````\n## out'), section('````\n```\n~~~~\n## in\n````\n#### out'));
 });
 
 test('an unreadable notes file escalates naming the step and what to do', async () => {

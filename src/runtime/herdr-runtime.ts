@@ -182,6 +182,9 @@ export class HerdrRuntime implements Runtime {
     const mappings = mappingsFor(step, o.mappings);
     const taskFile = path.join(io.stepDir, 'task.md');
 
+    const artifactsDir = path.join(io.stepDir, 'artifacts');
+    await fs.mkdir(artifactsDir, { recursive: true });
+
     if (!(await exists(taskFile))) {
       const refs = [...(def.skill !== undefined ? [def.skill] : []), ...(def.skills ?? [])];
       let skills: { native: string[] } | { files: string[] };
@@ -206,6 +209,7 @@ export class HerdrRuntime implements Runtime {
         base: o.base,
         runDir: o.runDir,
         outputsDir: io.outputsDir,
+        artifactsDir,
         doneFile: path.join(io.stepDir, 'done.json'),
         ...(await this.#prompt(step)),
         mappings,

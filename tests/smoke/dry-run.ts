@@ -11,7 +11,7 @@
 //   dry-once      review fails in round 1 only → completes (exit none)
 //   dry-list      review writes its findings as a numbered list (as real reviews do) → FINDINGS at once (cap 1)
 //   dry-slots     two review slots both fail → FINDINGS listing both steps' findings (cap 1)
-//   dry-nofind    review fails without findings → FINDINGS with nothing to tick
+//   dry-nofind    review fails with no findings in findings.md → FINDINGS with nothing to tick
 //   dry-escalate  implement escalates with a reason → PAUSED
 //   dry-timeout   implement hangs, timeout_s 10 → PAUSED (timed out)
 //   dry-contract  implement passes without summary.md → contract error
