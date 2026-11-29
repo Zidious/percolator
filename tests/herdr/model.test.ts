@@ -256,7 +256,7 @@ test('rowState gives the tone and the board text for each kind of run', () => {
     ['t12', 'blocked', 'Paused · plan'],
     ['t25', 'blocked', 'Your turn · plan has questions'],
     ['t24', 'blocked', 'Your turn · review findings at cap'],
-    ['t26', 'blocked', 'Your turn · review.1 findings at cap'],
+    ['t26', 'blocked', 'Your turn · review findings at cap'], // two slots: the stage, not only the slot that decided
     ['t9', 'blocked', 'Failed · implement'],
     ['t11', 'blocked', 'Stalled · driver stopped'],
     ['t13', 'working', 'groom'],

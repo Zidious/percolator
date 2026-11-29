@@ -102,9 +102,9 @@ export function yourTurn(a: YourTurnInput): { message: string; detail?: string; 
         message: `${a.step} hit its cap (${a.reason})`,
         // a step that wrote no findings (a script, a hook) has none to go back with
         detail:
-          a.nothingToTick === true && a.backTo !== undefined
-            ? `Grant one more round and the run goes back to ${a.backTo}.`
-            : 'Grant one more round and the run goes back with the open findings.',
+          a.nothingToTick !== true
+            ? 'Grant one more round and the run goes back with the open findings.'
+            : `Grant one more round and the run goes back${a.backTo !== undefined ? ` to ${a.backTo}` : ''}.`,
         next: resume,
       };
     case 'paused': {

@@ -23,7 +23,7 @@ export type AttentionJson = {
   /** a pick-pipeline gate only: the pipelines `pick` may name (`perc approve <id> --pipeline <name>`) */
   choices?: string[];
   /** questions or findings only: what the run asks, item by item (`perc answer <id>` numbers them from 1) */
-  asked?: { step: string; attempt: number; items: string[] };
+  asked?: { step: string; stage?: string; attempt: number; items: string[] };
 };
 export type StepJson = RunGraphStep & {
   status: 'pending' | 'running' | 'waiting' | StepRecord['status'];

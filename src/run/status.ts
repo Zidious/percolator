@@ -264,15 +264,19 @@ const asked: AttentionCheck = async (o) => {
     if (backTo !== undefined) findings.backTo = backTo;
     if (items.length === 0) findings.nothingToTick = true;
   }
+  // findings from more than one slot: name their stage, not only the slot that decided (slot ids are `<stage>.<i>`)
+  const stage =
+    asking.kind === 'findings' && (asking.also ?? []).length > 0
+      ? (o.steps.find((s) => s.id === asking.stepId)?.stage ?? asking.stepId.replace(/\.\d+$/, ''))
+      : undefined;
   return {
     kind: asking.kind,
     since: lastEnd,
-    // findings from more than one slot: name their stage, not only the slot that decided (slot ids are `<stage>.<i>`)
-    ...turn(asking.kind, asking.kind === 'findings' && (asking.also ?? []).length > 0 ? (o.steps.find((s) => s.id === asking.stepId)?.stage ?? asking.stepId.replace(/\.\d+$/, '')) : asking.stepId, findings),
+    ...turn(asking.kind, stage ?? asking.stepId, findings),
     // every step whose findings are numbered, the others first as the items are
     review: [...new Set([...(asking.kind === 'findings' ? (asking.also ?? []).map((s) => s.stepId) : []), asking.stepId])].flatMap(failing),
     actions: ['answer'],
-    asked: { step: asking.stepId, attempt: asking.attempt, items },
+    asked: { step: asking.stepId, ...(stage !== undefined ? { stage } : {}), attempt: asking.attempt, items },
   };
 };
 

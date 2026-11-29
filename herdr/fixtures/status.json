@@ -1535,6 +1535,7 @@
         ],
         "asked": {
           "step": "review.1",
+          "stage": "review",
           "attempt": 3,
           "items": [
             "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.",

@@ -2128,9 +2128,18 @@ test('#41 two review slots at the cap: the message names the stage, not only the
     });
     const r = (await e.status(m)) as Readable;
     assert.equal(r.attention?.message, 'review hit its cap with findings left');
+    // the panel's row names the stage too; the answer still goes to the slot that decided
+    assert.deepEqual(r.attention?.asked, { step: 'review.1', stage: 'review', attempt: 3, items: ['## A0', '## A1'] });
   } finally {
     await e.cleanup();
   }
+});
+
+test('#41 yourTurn cap with no findings and no known stage to go back to does not mention findings', () => {
+  assert.equal(
+    yourTurn({ ...TURN, kind: 'cap', reason: 'reached 3 rounds', nothingToTick: true }).detail,
+    'Grant one more round and the run goes back.',
+  );
 });
 
 test('#41 a gate on the last round of a one-round loop says "1 round"', () => {
