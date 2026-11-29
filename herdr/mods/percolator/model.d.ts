@@ -226,7 +226,7 @@ export declare function detailParts(
   o: { cols: Columns; narrow: boolean; unfolded: string[]; stopSel: string | null },
 ): { under: boolean; side: ('box' | 'outcome' | 'strip')[] };
 
-// `perc pipelines --json` (schema 1): steps and loops as a run's, minus the per-run fields.
+// `perc pipelines --json` (schema 2): steps and loops as a run's, minus the per-run fields.
 export type PipelineInput = { name: string; required: boolean; description?: string };
 export type Pipeline = {
   name: string;

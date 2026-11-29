@@ -1241,7 +1241,7 @@ export function selectAfterRefresh(rows, selId, pending) {
   return rows[0]?.id ?? null;
 }
 
-// ── starting a run (`perc pipelines --json`, schema 1) ──
+// ── starting a run (`perc pipelines --json`, schema 2) ──
 
 /** What the start dialog asks for a pipeline: its ticket field (hidden when it takes none) and its inputs. */
 export function startFields(pipeline) {
