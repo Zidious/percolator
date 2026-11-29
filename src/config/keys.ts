@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import { UsageError } from '../util/errors.ts';
-import { ProfileSchema, UserConfigSchema } from './schema.ts';
+import { ProfileSchema, STAGES, UserConfigSchema } from './schema.ts';
 
 // zod 4's internal definition, read only as far as the walk needs
 type Def = {
@@ -83,9 +83,15 @@ export function keyHelp(key: string): string | undefined {
   return lookup(key)?.help;
 }
 
-/** Feature's bindings and nodes in their top-level form: `pipelines.feature.bindings.x` → `bindings.x`. */
+/**
+ * Feature's nodes and core-stage bindings in their top-level form: `pipelines.feature.bindings.review` → `bindings.review`.
+ * A stage feature adds itself has no top-level form, so its key stays.
+ */
 export function normalizeKey(key: string): string {
-  return key.replace(/^pipelines\.feature\.(bindings|nodes)(?=\.|$)/, '$1');
+  const m = /^pipelines\.feature\.(bindings|nodes)(?:\.([^.]+))?(?=\.|$)/.exec(key);
+  if (m === null) return key;
+  if (m[1] === 'bindings' && m[2] !== undefined && !(STAGES as readonly string[]).includes(m[2])) return key;
+  return key.slice('pipelines.feature.'.length);
 }
 
 /** Throws a UsageError unless `key` is a config key that does not start with `-`. */

@@ -1,8 +1,10 @@
 import { locate } from './locate.ts';
 import type { Locator } from './locate.ts';
 import { checkConfigKey, keyHelp, normalizeKey } from './keys.ts';
+import { STAGES } from './schema.ts';
 import type { Profile } from './schema.ts';
 import { CORE_STAGES, FEATURE } from '../graph/core.ts';
+import { withDefaultBindings } from '../graph/build.ts';
 import { HEADER_KEYS, withPrefix } from '../graph/merge.ts';
 import type { Git } from '../grounds/git.ts';
 import type { Layer, ResolvedMapping } from '../grounds/mappings.ts';
@@ -34,7 +36,7 @@ export type ConfigShowJson = {
   profiles: string[];
   /** The pipelines shown, config order. */
   pipelines: string[];
-  /** `core` first when feature is shown, then the merge order, each source once. */
+  /** Each shown pipeline's layers in its merge order (`core` first for feature), pipeline after pipeline, each source once. */
   layers: { source: string; file: string | null }[];
   values: ConfigValue[];
 };
@@ -93,9 +95,16 @@ function mappingEntry(m: ResolvedMapping, pipeline?: string): Entry {
   return entry({ key, value, source, locked: m.required === true, ...(pipeline !== undefined ? { pipeline } : {}) }, locator, rel);
 }
 
-function pipelineEntries(r: ValidateResult, base: ResolvedMapping[]): Entry[] {
+/** Which layer a value came from: a pipeline's own graph mappings add layers the profile's base does not have. */
+const layerId = (l: { source: string; locator?: Locator | undefined }): string => `${l.source}|${l.locator?.file ?? ''}|${l.locator?.prefix ?? ''}`;
+
+function pipelineEntries(r: ValidateResult, base: { layers: Layer[]; mappings: ResolvedMapping[] }): Entry[] {
   const name = r.pipeline.name;
-  const scoped = (k: string) => (name === 'feature' ? k : `pipelines.${name}.${k}`);
+  // feature's core stages and its nodes are written top-level; a stage of its own only under pipelines.feature
+  const scoped = (k: string) =>
+    name === 'feature' && !(k.startsWith('bindings.') && !(STAGES as readonly string[]).includes(k.slice('bindings.'.length)))
+      ? k
+      : `pipelines.${name}.${k}`;
   const out: Entry[] = [];
   const { sources, lockedBy } = headerSources(r.layers, name);
   const header = r.merged.header.value as Record<string, unknown>;
@@ -104,8 +113,14 @@ function pipelineEntries(r: ValidateResult, base: ResolvedMapping[]): Entry[] {
     const s = sources[k] ?? { source: r.merged.header.source };
     out.push(entry({ key: `pipelines.${name}.${k}`, value: header[k], source: s.source, locked: lockedBy !== undefined, pipeline: name }, s.locator, k, lockedBy));
   }
-  for (const stage of r.pipeline.stages ?? CORE_STAGES) {
-    const b = r.merged.bindings[stage];
+  const stages = r.pipeline.stages ?? CORE_STAGES;
+  const bindings = withDefaultBindings(r.merged.bindings, {
+    isFeature: name === 'feature',
+    exitStage: stages[stages.length - 1]!,
+    exit: r.merged.header.value.exit,
+  });
+  for (const stage of stages) {
+    const b = bindings[stage];
     if (b === undefined) continue;
     const value = b.value.length === 1 ? b.value[0] : b.value;
     out.push(entry({ key: scoped(`bindings.${stage}`), value, source: b.source, locked: b.locked, pipeline: name }, b.locator, `bindings.${stage}`));
@@ -113,11 +128,13 @@ function pipelineEntries(r: ValidateResult, base: ResolvedMapping[]): Entry[] {
   for (const [n, node] of Object.entries(r.merged.nodes)) {
     out.push(entry({ key: scoped(`nodes.${n}`), value: node.value, source: node.source, locked: node.locked, pipeline: name }, node.locator, `nodes.${n}`));
   }
+  const baseLayers = new Set(base.layers.map(layerId));
   for (const rs of r.merged.rules) {
-    if (rs.scope !== 'pipeline') continue;
+    // top-level rules of a layer only this pipeline maps (its own use) apply to it alone
+    if (rs.scope !== 'pipeline' && baseLayers.has(layerId(rs))) continue;
     out.push(entry({ key: `pipelines.${name}.rules`, value: rs.value, source: rs.source, locked: false, pipeline: name }, rs.locator, 'rules'));
   }
-  const inBase = new Set(base.map(mappingId));
+  const inBase = new Set(base.mappings.map(mappingId));
   for (const m of r.mappings) if (!inBase.has(mappingId(m))) out.push(mappingEntry(m, name));
   return out;
 }
@@ -125,9 +142,8 @@ function pipelineEntries(r: ValidateResult, base: ResolvedMapping[]): Entry[] {
 function profileEntries(ins: ConfigInspection): Entry[] {
   const out: Entry[] = [];
   const cfg: Locator = { file: ins.configFile, lines: ins.lines };
-  for (const rs of ins.results[0]?.merged.rules ?? []) {
-    if (rs.scope !== 'global') continue;
-    out.push(entry({ key: 'rules', value: rs.value, source: rs.source, locked: false }, rs.locator, 'rules'));
+  for (const l of ins.base.layers) {
+    if (l.fragment.rules) out.push(entry({ key: 'rules', value: l.fragment.rules, source: l.source, locked: false }, l.locator, 'rules'));
   }
   for (const m of ins.base.mappings) out.push(mappingEntry(m));
   for (const g of Object.values(ins.results[0]?.grounds ?? {})) {
@@ -157,8 +173,9 @@ export async function configShow(o: {
   home: string;
   git?: Git;
 }): Promise<ConfigShowJson> {
+  // checked as written (pipelines.feature.bindings.<own stage> has no top-level form), then matched normalised
+  if (o.key !== undefined) checkConfigKey(o.key);
   const key = o.key !== undefined ? normalizeKey(o.key) : undefined;
-  if (key !== undefined) checkConfigKey(key);
   const ins = await inspectConfig({
     configFile: o.configFile,
     cwd: o.repoDir,
@@ -178,7 +195,7 @@ export async function configShow(o: {
     if (r.pipeline.name === 'feature') add('core', null);
     for (const l of r.layers) add(l.source, l.locator?.file ?? null);
   }
-  const entries = [...ins.results.flatMap((r) => pipelineEntries(r, ins.base.mappings)), ...profileEntries(ins)];
+  const entries = [...ins.results.flatMap((r) => pipelineEntries(r, ins.base)), ...profileEntries(ins)];
   return {
     schema: 1,
     profile: ins.profile,

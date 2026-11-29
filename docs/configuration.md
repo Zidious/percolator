@@ -281,7 +281,7 @@ A locked step cannot gain or change a `when` either, and a later layer cannot pu
 
 ## Seeing the effective config
 
-`perc config show` prints the config a run would use, after every layer merged: each pipeline's settings, stages (its bindings, in stage order), nodes, rules and mappings, then, once for the profile, the rules that apply to every pipeline, the mappings, the grounds (with their pinned version) and the profile's own blocks (`extends`, `match`, `trust_repo_config`, `tracker`, `runtime`). Under each value it names its source (`core`, `ground:<ground>/<file>@<commit12>`, `profile:<name>`, `repo:.percolator/percolator.yaml`, or `config` for grounds), the file and line it was set at, and the layer that locked it:
+`perc config show` prints the config a run would use, after every layer merged: each pipeline's settings, stages (its bindings, in stage order, with the `github.intake` and exit builtin core binds for a named pipeline that leaves them unbound), nodes, rules and mappings, then, once for the profile, the rules that apply to every pipeline, the mappings, the grounds (with their pinned version) and the profile's own blocks (`extends`, `match`, `trust_repo_config`, `tracker`, `runtime`). Under each value it names its source (`core`, `ground:<ground>/<file>@<commit12>`, `profile:<name>`, `repo:.percolator/percolator.yaml`, or `config` for grounds), the file and line it was set at, and the layer that locked it:
 
 ```text
 $ perc config show bindings.review.max_rounds --profile default

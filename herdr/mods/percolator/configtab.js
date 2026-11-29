@@ -40,13 +40,16 @@ export class ConfigTab {
     this.fetch(cx);
   }
 
+  // another repo or profile has its own pipelines: back to All, whose answer lists them
   pickRepo(repo, cx) {
     this.repo = repo;
+    this.pipeline = null;
     this.fetch(cx);
   }
 
   pickProfile(name, cx) {
     this.profile = name;
+    this.pipeline = null;
     this.fetch(cx);
   }
 
@@ -92,6 +95,7 @@ export class ConfigTab {
       if (got.ok) {
         this.view = got.data;
         if (all) this.names = got.data.pipelines;
+        else if (!this.names.includes(this.pipeline)) this.names = [...this.names, this.pipeline]; // opened narrowed
         this.error = null;
       } else this.error = got.error;
       this.loading = false;

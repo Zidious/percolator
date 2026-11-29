@@ -133,6 +133,7 @@ function bugfixValues(): ConfigValue[] {
     v({ key: 'pipelines.bugfix.exit', value: 'pr', ...work, line: 27 }),
     v({ key: 'pipelines.bugfix.bindings.intake', value: { builtin: 'github.intake' }, ...work, line: 29 }),
     v({ key: 'pipelines.bugfix.bindings.fix', value: { agent: 'claude', prompt: 'Fix the bug the ticket describes.' }, ...work, line: 30 }),
+    v({ key: 'pipelines.bugfix.bindings.deliver', value: { builtin: 'github.open_pr' }, source: 'core', file: null, locked: false, pipeline: 'bugfix' }),
     v({ key: 'pipelines.bugfix.rules', value: { allowed_agents: ['claude'] }, ...work, line: 31 }),
   ];
 }
@@ -292,6 +293,8 @@ test('configShowText prints the groups of show', async () => {
       `      ${at(29)}`,
       '    pipelines.bugfix.bindings.fix = {"agent":"claude","prompt":"Fix the bug the ticket describes."}',
       `      ${at(30)}`,
+      '    pipelines.bugfix.bindings.deliver = {"builtin":"github.open_pr"}',
+      '      core',
       '  rules',
       '    pipelines.bugfix.rules = {"allowed_agents":["claude"]}',
       `      ${at(31)}`,
@@ -335,4 +338,88 @@ test("the panel reads configShow's JSON: readConfig takes it and configGroups gr
     configGroups(read.data).map((g) => g.title),
     ['feature (default)', 'bugfix', 'Profile'],
   );
+});
+
+// ---- review fixes
+
+async function writeConfig(name: string, text: string): Promise<string> {
+  const file = path.join(dir, name);
+  await fs.writeFile(file, text);
+  return file;
+}
+
+const FEATURE_SIX = `    bindings:
+      intake: { builtin: github.intake }
+      groom: { agent: claude }
+      plan: { agent: claude }
+      implement: { agent: claude }
+      review: { agent: claude }
+      deliver: { builtin: github.open_pr }
+`;
+
+test('a feature stage outside the core six is keyed under pipelines.feature, and that key is accepted', async () => {
+  const cfg = await writeConfig(
+    'custom-feature.yaml',
+    `version: 1
+profiles:
+  work:
+    trust_repo_config: true
+    pipelines:
+      feature:
+        stages: [intake, triage, deliver]
+        bindings:
+          intake: { builtin: github.intake }
+          triage: { agent: claude, model: opus }
+          deliver: { builtin: github.open_pr }
+`,
+  );
+  const at = (key?: string) => configShow({ repoDir: dir, configFile: cfg, home, git: showGit(), profile: 'work', ...(key ? { key } : {}) });
+  const keys = (await at()).values.map((x) => x.key);
+  assert.ok(keys.includes('pipelines.feature.bindings.triage'), keys.join(', '));
+  assert.ok(keys.includes('bindings.intake'), keys.join(', '));
+  assert.deepEqual((await at('pipelines.feature.bindings.triage.model')).values, [
+    v({ key: 'pipelines.feature.bindings.triage.model', value: 'opus', source: 'profile:work', file: cfg, line: 10, locked: false, pipeline: 'feature' }),
+  ]);
+  assert.deepEqual(
+    (await at('pipelines.feature.bindings.intake')).values.map((x) => x.key),
+    ['bindings.intake'],
+  );
+});
+
+test("a named pipeline shows the intake and exit bindings core gives it", async () => {
+  const j = await show({ key: 'pipelines.bugfix.bindings.deliver' });
+  assert.deepEqual(j.values, [
+    v({ key: 'pipelines.bugfix.bindings.deliver', value: { builtin: 'github.open_pr' }, source: 'core', file: null, locked: false, pipeline: 'bugfix' }),
+  ]);
+});
+
+test("rules from a pipeline's own graph mapping show under that pipeline, never as every pipeline's", async () => {
+  const cfg = await writeConfig(
+    'frag-rules.yaml',
+    `version: 1
+grounds:
+  frag: { path: ${JSON.stringify(fx('config-show/grounds/frag'))} }
+profiles:
+  work:
+    trust_repo_config: true
+${FEATURE_SIX}    pipelines:
+      bugfix:
+        stages: [intake, fix, deliver]
+        exit: pr
+        use:
+          - { from: frag, file: frag.yaml, as: graph }
+        bindings:
+          fix: { agent: claude }
+`,
+  );
+  const frag = 'ground:frag/frag.yaml@local';
+  for (const pipeline of [undefined, 'bugfix']) {
+    const j = await configShow({ repoDir: dir, configFile: cfg, home, git: showGit(), profile: 'work', ...(pipeline ? { pipeline } : {}) });
+    const rules = j.values.filter((x) => x.key === 'rules' || x.key.endsWith('.rules'));
+    assert.deepEqual(
+      rules.map((x) => [x.key, x.source, x.pipeline]),
+      [['pipelines.bugfix.rules', frag, 'bugfix']],
+      `pipeline ${pipeline ?? 'all'}`,
+    );
+  }
 });

@@ -55,5 +55,6 @@ test('normalizeKey writes feature bindings and nodes in their top-level form', (
   assert.equal(normalizeKey('pipelines.feature.bindings.review'), 'bindings.review');
   assert.equal(normalizeKey('pipelines.feature.nodes.lint.command'), 'nodes.lint.command');
   assert.equal(normalizeKey('pipelines.feature.stages'), 'pipelines.feature.stages');
+  assert.equal(normalizeKey('pipelines.feature.bindings.triage.model'), 'pipelines.feature.bindings.triage.model', 'a stage of its own');
   assert.equal(normalizeKey('pipelines.bugfix.bindings.review'), 'pipelines.bugfix.bindings.review');
 });

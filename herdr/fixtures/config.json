@@ -281,6 +281,17 @@
       "help": "The node that runs this stage, or a list of nodes run in order."
     },
     {
+      "key": "pipelines.bugfix.bindings.deliver",
+      "value": {
+        "builtin": "github.open_pr"
+      },
+      "source": "core",
+      "file": null,
+      "locked": false,
+      "pipeline": "bugfix",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
       "key": "pipelines.bugfix.rules",
       "value": {
         "max_rounds_ceiling": 2

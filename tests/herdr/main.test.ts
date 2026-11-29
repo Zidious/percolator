@@ -1164,3 +1164,37 @@ test('Open file opens the value\'s file', () => {
   assert.deepEqual(cx.opened, [fileUrl('C:\\Users\\you\\.percolator\\config.yaml')]);
   delete fakes.exec;
 });
+
+test('opened narrowed, the Config tab offers the pipeline it shows as a chip', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    c.open(cx, 'bugfix');
+    calls[0]!.answer(showOk(configJson({ pipelines: ['bugfix'] })));
+    await settle();
+    assert.deepEqual(c.names, ['bugfix']);
+    c.pickPipeline(null, cx);
+    calls[1]!.answer(showOk(configJson()));
+    await settle();
+    assert.deepEqual(c.names, ['feature', 'bugfix']);
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('picking another repo or profile while narrowed goes back to All, whose answer lists that config’s pipelines', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    c.open(cx, 'bugfix');
+    c.pickRepo('C:/src/other', cx);
+    assert.equal(c.pipeline, null);
+    assert.deepEqual(calls[1]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--json']);
+    c.pickPipeline('bugfix', cx);
+    c.pickProfile('base', cx);
+    assert.equal(c.pipeline, null);
+    assert.deepEqual(calls[3]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--profile', 'base', '--json']);
+    for (const call of calls) call.answer(showOk(configJson()));
+    await settle();
+  } finally {
+    delete fakes.exec;
+  }
+});
