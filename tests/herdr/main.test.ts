@@ -1267,6 +1267,8 @@ test('the Config tab is drawn when perc is not linked, and says to link it', asy
 
 const WATCHTAB: string = '../../herdr/mods/percolator/watchtab.js'; // untyped, as the view is
 const { WatchTab } = await import(WATCHTAB);
+const WATCHVIEW: string = '../../herdr/mods/percolator/watch.js'; // untyped too
+const { watchView } = await import(WATCHVIEW);
 
 const listingOf = (repo: string, pipes: [string, string[]][]) =>
   JSON.stringify({
@@ -1584,14 +1586,23 @@ test('the watch/toggle/<repo>/<pipeline> command clicks that tick', async () => 
  *  colour is a string, so a view's drawing code runs end to end. */
 async function drawable() {
   const base = (await import('gpui-base' as string)) as { Scrollbar: Record<string, unknown> };
+  const ids: unknown[] = [];
+  const texts: string[] = [];
   const el: any = new Proxy(function () {}, {
-    get: (_t, k) => (k === 'when' ? (c: unknown, f: (e: unknown) => unknown) => (c ? f(el) : el) : () => el),
+    get: (_t, k) => {
+      if (k === 'when') return (c: unknown, f: (e: unknown) => unknown) => (c ? f(el) : el);
+      if (k === 'id') return (id: unknown) => (ids.push(id), el);
+      if (k === 'child') return (c: unknown) => (typeof c === 'string' && texts.push(c), el);
+      return () => el;
+    },
   });
   for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) fakes[n] = () => el;
   base.Scrollbar.vertical = () => el;
   const t = new Proxy({}, { get: () => '#888' });
   return {
     t,
+    ids,
+    texts,
     done() {
       for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) delete fakes[n];
       delete base.Scrollbar.vertical;
@@ -1657,5 +1668,25 @@ test('a stored baseline survives a fresh Watch tab seeing the watcher alive', as
     assert.deepEqual((store['percolator.watch'] as { baseline: string[] }).baseline, ['/old']);
   } finally {
     done();
+  }
+});
+
+test('the Watch tab offers Restart to apply only when the ticks differ from what is watched, not for the new-repo note alone', async () => {
+  const b = listingOf('/b', [['triage', ['issues labelled triage']]]);
+  for (const [ticked, restart] of [[['triage'], false], [['triage', 'nightly'], true]] as const) {
+    const store = { 'percolator.watch': { added: ['/b'], ticked: { '/a': ticked }, baseline: ['/a'] } };
+    const { v, w, cx, settle, done } = watchTabOn({ store, listings: { '/a': listingOf('/a', [['triage', ['issues labelled triage']], ['nightly', ['every day at 06:00']]]), '/b': b } });
+    const d = await drawable();
+    try {
+      w.open(cx);
+      await settle();
+      v.watcherJson = ALIVE;
+      watchView(v, d.t, false);
+      assert.ok(d.texts.includes('b has triggers but is not watched · tick it to watch it'), d.texts.join(' | '));
+      assert.equal(d.ids.includes('watch-restart'), restart, `ticked ${ticked.join(', ')}`);
+    } finally {
+      d.done();
+      done();
+    }
   }
 });

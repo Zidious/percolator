@@ -65,7 +65,10 @@ function banner(w, t, b) {
     .border_color(t.accent)
     .when(Boolean(b.changes), (el) => el.child(div().text_size(11.5).child(b.changes)))
     .children(b.fresh.map((line) => div().text_size(11.5).text_color(t.muted).child(line)))
-    .child(h_flex().child(button(t, 'watch-restart', w.busy === 'restart' ? '…' : 'Restart to apply', 'ok', (_e, cx) => w.restart(cx), { disabled: Boolean(w.busy) })));
+    // a restart applies changed ticks only: the new-repo note alone asks for a tick first
+    .when(Boolean(b.changes), (el) =>
+      el.child(h_flex().child(button(t, 'watch-restart', w.busy === 'restart' ? '…' : 'Restart to apply', 'ok', (_e, cx) => w.restart(cx), { disabled: Boolean(w.busy) }))),
+    );
 }
 
 function pipelineRow(w, t, row, p, ri, pi) {
