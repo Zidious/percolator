@@ -1,0 +1,191 @@
+import { locate } from './locate.ts';
+import type { Locator } from './locate.ts';
+import { keyHelp } from './keys.ts';
+import type { Profile } from './schema.ts';
+import { CORE_STAGES, FEATURE } from '../graph/core.ts';
+import { HEADER_KEYS, withPrefix } from '../graph/merge.ts';
+import type { Git } from '../grounds/git.ts';
+import type { Layer, ResolvedMapping } from '../grounds/mappings.ts';
+import { groundVersion, inspectConfig } from '../validate.ts';
+import type { ConfigInspection, ValidateResult } from '../validate.ts';
+
+/** One value of the effective config: where it came from and whether it is locked. */
+export type ConfigValue = {
+  key: string;
+  value: unknown;
+  source: string;
+  file: string | null;
+  line?: number;
+  locked: boolean;
+  lockedBy?: string;
+  pipeline?: string;
+  help?: string;
+};
+
+/** What `perc config show --json` prints (the panel's Config tab reads only this). */
+export type ConfigShowJson = {
+  schema: 1;
+  profile: string;
+  configFile: string;
+  repo: string;
+  /** The profile's default pipeline. */
+  default: string;
+  /** Every profile in the config. */
+  profiles: string[];
+  /** The pipelines shown, config order. */
+  pipelines: string[];
+  /** `core` first when feature is shown, then the merge order, each source once. */
+  layers: { source: string; file: string | null }[];
+  values: ConfigValue[];
+};
+
+/** A value and how to locate it: `path` is relative to the locator's prefix. */
+type Entry = { value: ConfigValue; locator?: Locator; path: string };
+
+const PROFILE_BLOCKS = ['extends', 'match', 'trust_repo_config', 'tracker', 'runtime'] as const;
+
+function entry(
+  o: { key: string; value: unknown; source: string; locked: boolean; pipeline?: string },
+  locator: Locator | undefined,
+  path: string,
+  lockedBy?: string,
+): Entry {
+  const line = locator !== undefined ? locate(locator, o.source, path).line : undefined;
+  const help = keyHelp(o.key);
+  return {
+    value: {
+      key: o.key,
+      value: o.value,
+      source: o.source,
+      file: locator?.file ?? null,
+      ...(line !== undefined ? { line } : {}),
+      locked: o.locked,
+      ...(o.locked ? { lockedBy: lockedBy ?? o.source } : {}),
+      ...(o.pipeline !== undefined ? { pipeline: o.pipeline } : {}),
+      ...(help !== undefined ? { help } : {}),
+    },
+    ...(locator !== undefined ? { locator } : {}),
+    path,
+  };
+}
+
+/** Where each header key of pipeline `name` was last set, replaying the layers as mergePipelines does. */
+function headerSources(layers: Layer[], name: string): { sources: Record<string, { source: string; locator?: Locator }>; lockedBy?: string } {
+  const sources: Record<string, { source: string; locator?: Locator }> = {};
+  if (name === 'feature') for (const k of Object.keys(FEATURE)) if (k !== 'name') sources[k] = { source: 'core' };
+  let lockedBy: string | undefined;
+  for (const { source, fragment, locator } of layers) {
+    const p = fragment.pipelines?.[name];
+    if (p === undefined || lockedBy !== undefined) continue;
+    const inner = withPrefix(locator, name);
+    for (const k of HEADER_KEYS) if (p[k] !== undefined) sources[k] = { source, ...(inner !== undefined ? { locator: inner } : {}) };
+    if (p.required === true) lockedBy = source;
+  }
+  return lockedBy !== undefined ? { sources, lockedBy } : { sources };
+}
+
+const mappingId = (m: ResolvedMapping): string => `${m.source}|${m.locator?.file ?? ''}|${m.locator?.prefix ?? ''}|${m.path ?? ''}`;
+
+function mappingEntry(m: ResolvedMapping, pipeline?: string): Entry {
+  const { absPath: _a, ground: _g, commit: _c, source, locator, path: p, ...value } = m;
+  const rel = p ?? '';
+  const key = pipeline !== undefined && (locator?.prefix ?? '').split('.').slice(-2).join('.') === `pipelines.${pipeline}` ? `pipelines.${pipeline}.${rel}` : rel;
+  return entry({ key, value, source, locked: m.required === true, ...(pipeline !== undefined ? { pipeline } : {}) }, locator, rel);
+}
+
+function pipelineEntries(r: ValidateResult, base: ResolvedMapping[]): Entry[] {
+  const name = r.pipeline.name;
+  const scoped = (k: string) => (name === 'feature' ? k : `pipelines.${name}.${k}`);
+  const out: Entry[] = [];
+  const { sources, lockedBy } = headerSources(r.layers, name);
+  const header = r.merged.header.value as Record<string, unknown>;
+  for (const k of HEADER_KEYS) {
+    if (header[k] === undefined) continue;
+    const s = sources[k] ?? { source: r.merged.header.source };
+    out.push(entry({ key: `pipelines.${name}.${k}`, value: header[k], source: s.source, locked: lockedBy !== undefined, pipeline: name }, s.locator, k, lockedBy));
+  }
+  for (const stage of r.pipeline.stages ?? CORE_STAGES) {
+    const b = r.merged.bindings[stage];
+    if (b === undefined) continue;
+    const value = b.value.length === 1 ? b.value[0] : b.value;
+    out.push(entry({ key: scoped(`bindings.${stage}`), value, source: b.source, locked: b.locked, pipeline: name }, b.locator, `bindings.${stage}`));
+  }
+  for (const [n, node] of Object.entries(r.merged.nodes)) {
+    out.push(entry({ key: scoped(`nodes.${n}`), value: node.value, source: node.source, locked: node.locked, pipeline: name }, node.locator, `nodes.${n}`));
+  }
+  for (const rs of r.merged.rules) {
+    if (rs.scope !== 'pipeline') continue;
+    out.push(entry({ key: `pipelines.${name}.rules`, value: rs.value, source: rs.source, locked: false, pipeline: name }, rs.locator, 'rules'));
+  }
+  const inBase = new Set(base.map(mappingId));
+  for (const m of r.mappings) if (!inBase.has(mappingId(m))) out.push(mappingEntry(m, name));
+  return out;
+}
+
+function profileEntries(ins: ConfigInspection): Entry[] {
+  const out: Entry[] = [];
+  const cfg: Locator = { file: ins.configFile, lines: ins.lines };
+  for (const rs of ins.results[0]?.merged.rules ?? []) {
+    if (rs.scope !== 'global') continue;
+    out.push(entry({ key: 'rules', value: rs.value, source: rs.source, locked: false }, rs.locator, 'rules'));
+  }
+  for (const m of ins.base.mappings) out.push(mappingEntry(m));
+  for (const g of Object.values(ins.results[0]?.grounds ?? {})) {
+    out.push(entry({ key: `grounds.${g.name}`, value: { ...g.source, version: groundVersion(g) }, source: 'config', locked: false }, cfg, `grounds.${g.name}`));
+  }
+  for (const block of PROFILE_BLOCKS) {
+    const inherits = block === 'tracker' || block === 'runtime';
+    const from: { name: string; profile: Profile } | undefined =
+      ins.profileDef[block] !== undefined
+        ? { name: ins.profile, profile: ins.profileDef }
+        : inherits && ins.parent?.profile[block] !== undefined
+          ? ins.parent
+          : undefined;
+    if (from === undefined) continue;
+    out.push(entry({ key: block, value: from.profile[block], source: `profile:${from.name}`, locked: false }, cfg, `profiles.${from.name}.${block}`));
+  }
+  return out;
+}
+
+/** The effective config of the selected profile: every pipeline (or `o.pipeline`), each value with its source and lock. */
+export async function configShow(o: {
+  repoDir: string;
+  configFile: string;
+  profile?: string;
+  pipeline?: string;
+  key?: string;
+  home: string;
+  git?: Git;
+}): Promise<ConfigShowJson> {
+  const ins = await inspectConfig({
+    configFile: o.configFile,
+    cwd: o.repoDir,
+    home: o.home,
+    ...(o.profile !== undefined ? { profile: o.profile } : {}),
+    ...(o.pipeline !== undefined ? { pipeline: o.pipeline } : {}),
+    ...(o.git !== undefined ? { git: o.git } : {}),
+  });
+  const layers: { source: string; file: string | null }[] = [];
+  const seen = new Set<string>();
+  const add = (source: string, file: string | null) => {
+    if (seen.has(source)) return;
+    seen.add(source);
+    layers.push({ source, file });
+  };
+  for (const r of ins.results) {
+    if (r.pipeline.name === 'feature') add('core', null);
+    for (const l of r.layers) add(l.source, l.locator?.file ?? null);
+  }
+  const entries = [...ins.results.flatMap((r) => pipelineEntries(r, ins.base.mappings)), ...profileEntries(ins)];
+  return {
+    schema: 1,
+    profile: ins.profile,
+    configFile: ins.configFile,
+    repo: o.repoDir,
+    default: Object.values(ins.specs).find((s) => s.default)?.name ?? 'feature',
+    profiles: ins.profiles,
+    pipelines: ins.results.map((r) => r.pipeline.name),
+    layers,
+    values: entries.map((e) => e.value),
+  };
+}
