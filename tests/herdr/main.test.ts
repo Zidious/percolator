@@ -1198,3 +1198,67 @@ test('picking another repo or profile while narrowed goes back to All, whose ans
     delete fakes.exec;
   }
 });
+
+// ---- leaving the Config tab
+
+test('+ New run on the Config tab leaves it, so the start picker is drawn', () => {
+  const { p, cx } = panelWithListedPipelines();
+  const v = p.panel;
+  v.filter = 'config';
+  v.conn = 'perc';
+  p.openStart(cx);
+  assert.equal(v.filter, 'active');
+  assert.equal(v.areaShows(true), 'start');
+});
+
+test('Run next on the Config tab leaves it, so the start picker is drawn', () => {
+  const { p, cx } = panelWithListedPipelines();
+  const v = p.panel;
+  Object.assign(v, { filter: 'config', conn: 'perc', sel: 'r1' });
+  p.openRunNext(cx);
+  assert.equal(v.filter, 'active');
+  assert.equal(v.areaShows(true), 'start');
+});
+
+for (const [id, filter] of [['t2-20261121-005347-f0ab', 'active'], ['t3-20261120-142211-e012', 'all']] as const) {
+  test(`a run picked in the cup while on the Config tab shows the board on ${filter} with it selected`, async () => {
+    const { p, cx } = await panelOnFixture(HOTFIX);
+    Object.assign(p, { filter: 'config', loaded: true, seenFocus: 0 });
+    fakes.shared = (key: string) => (key === 'percolator.focus' ? { run: id, at: 1 } : undefined);
+    try {
+      p.followFocus(cx);
+      assert.equal(p.sel, id);
+      assert.equal(p.filter, filter);
+      assert.equal(p.areaShows(true), 'runs');
+    } finally {
+      delete fakes.run;
+      delete fakes.shared;
+    }
+  });
+}
+
+test("a slice's parent picked while on the Config tab shows the board on Active", async () => {
+  const { p, cx } = await panelOnFixture(`${EPIC}-s2`);
+  try {
+    p.filter = 'config';
+    assert.equal(p.toParent(cx), true);
+    assert.equal(p.sel, EPIC);
+    assert.equal(p.filter, 'active');
+  } finally {
+    delete fakes.run;
+  }
+});
+
+test('a run started while on the Config tab shows the board with it selected', () => {
+  const { v } = pickerOn({ runs: [{ id: 'r1', status: 'running' }], filter: 'config' });
+  v.reveal('r1');
+  assert.equal(v.filter, 'active');
+});
+
+test('the Config tab is drawn when perc is not linked, and says to link it', async () => {
+  const { v, c, cx, settle } = configTabOn({ conn: 'missing', perc: null });
+  c.open(cx);
+  await settle();
+  assert.equal(v.areaShows(false), 'config');
+  assert.equal(c.error, 'Run perc herdr link once to connect');
+});

@@ -236,7 +236,7 @@ export default class Percolator extends View {
         // a fetch started after the delete finished has seen all of it
         if (this.deleting?.doneAt !== undefined && seq > this.deleting.doneAt) this.deleting = null;
         if (this.startedId && this.runs.some((r) => r.id === this.startedId)) {
-          if (!this.rows().some((r) => r.id === this.startedId)) this.filter = 'all';
+          this.reveal(this.startedId);
           this.select(this.startedId, cx);
           this.startedId = null;
           this.revealRow();
@@ -268,6 +268,18 @@ export default class Percolator extends View {
 
   rows() {
     return visibleRuns(this.runs, this.filter);
+  }
+
+  /** Before a run is selected from elsewhere (the cup, its parent, a start): the board, on All when Active hides it. */
+  reveal(id) {
+    if (this.filter === 'config') this.filter = 'active';
+    if (!this.rows().some((r) => r.id === id)) this.filter = 'all';
+  }
+
+  /** What the area shows in place of the board and the run: 'config', 'start' (the picker) or 'runs'. */
+  areaShows(ready) {
+    if (this.filter === 'config') return 'config';
+    return ready && this.picker.start ? 'start' : 'runs';
   }
 
   current() {
@@ -697,8 +709,7 @@ export default class Percolator extends View {
     const r = this.current();
     const up = r && parentLink(r, this.runs);
     if (!up) return false;
-    // as a linked run's line does: a parent the tab hides is shown on All
-    if (!this.rows().some((x) => x.id === up.run)) this.filter = 'all';
+    this.reveal(up.run); // as a linked run's line does
     this.select(up.run, cx);
     this.revealRow();
     cx.notify();
@@ -755,7 +766,7 @@ export default class Percolator extends View {
     if (!f || !(f.at > this.seenFocus) || !this.loaded) return;
     this.seenFocus = f.at;
     if (!this.runs.some((r) => r.id === f.run)) return;
-    if (!this.rows().some((r) => r.id === f.run)) this.filter = 'all';
+    this.reveal(f.run);
     this.select(f.run, cx);
     this.revealRow();
   }
@@ -968,8 +979,9 @@ export default class Percolator extends View {
           .child(pipeline(this, t, r, fold, narrow, parts.under))
           .when(!two, (el) => el.child(turn(this, t, r, narrow, parts.side))),
       );
-    const configuring = this.filter === 'config' && this.conn !== 'missing';
-    const starting = ready && Boolean(this.picker.start) && !configuring;
+    const shows = this.areaShows(ready);
+    const configuring = shows === 'config'; // unlinked too: the tab says to link perc
+    const starting = shows === 'start';
     const leftColumn = v_flex()
       .id('left')
       .min_h(0)

@@ -90,6 +90,7 @@ export class StartPicker {
     this.probeSpaces(cx);
     const repo = startRepo(this.panel.openSpaces(), this.tops, this.panel.runs);
     this.start = { mode: 'new', run: null, repo, auto: pick === null, pick, tickets: [], ticket: '', error: null, said: null };
+    this.leaveConfig();
     this.loadPipelines(cx);
   }
 
@@ -109,7 +110,13 @@ export class StartPicker {
     const r = this.panel.current();
     if (!r || this.start?.run === r.id) return this.closeStart(cx);
     this.start = { mode: 'next', run: r.id, repo: r.repo, auto: false, pick: null, tickets: [], ticket: '', error: null, said: null };
+    this.leaveConfig();
     this.loadPipelines(cx);
+  }
+
+  // the picker is drawn in place of the runs, which the Config tab hides
+  leaveConfig() {
+    if (this.panel.filter === 'config') this.panel.filter = 'active';
   }
 
   closeStart(cx) {
