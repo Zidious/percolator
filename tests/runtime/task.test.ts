@@ -317,7 +317,15 @@ const verify = { edgeId: 'review', round: 4, maxRounds: 3 };
 test('verifyBrief text', () => {
   assert.equal(
     verifyBrief('review', verify),
-    'This round was granted by the owner at the cap of review (round 4, after cap 3): verify the ticked findings, do not review the whole change again. The findings the owner ticked are the findings inputs from the review stage (an empty findings file means none of that step\'s findings were ticked). Check that each ticked finding is fixed and that its fix broke nothing nearby. Write to findings.md only a ticked finding that is not fixed or a regression its fix caused, one "## <title>" section per finding, with its detail under it. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail. Write anything else you notice to notes.md, never to findings.md: notes are not ticked and do not start another round. Where the task below asks for a full review, this contract wins.',
+    'This round was granted by the owner at the cap of review (round 4, after cap 3): verify the ticked findings, do not review the whole change again. The findings the owner ticked are the findings inputs from the review stage (an empty findings file means none of that step\'s findings were ticked). Check that each ticked finding is fixed and that its fix broke nothing nearby. Write to findings.md only a ticked finding that is not fixed or a regression its fix caused, one "## <title>" section per finding, with its detail under it. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail. Write any other problem you notice to notes.md, never to findings.md: notes are not ticked and do not start another round. notes.md holds only problems you noticed and neither fixed nor reported as findings. Leave it out if there are none. Do not report what you verified. Your verification belongs in your final message. Where the task below asks for a full review, this contract wins.',
+  );
+});
+
+test('the verify brief keeps notes.md to problems neither fixed nor reported, not what was verified (#57)', () => {
+  assert.ok(
+    verifyBrief('review', verify).includes(
+      'notes.md holds only problems you noticed and neither fixed nor reported as findings. Leave it out if there are none. Do not report what you verified.',
+    ),
   );
 });
 
@@ -342,7 +350,7 @@ test('a custom max_rounds stage gets the same verify brief', () => {
 
 test('a verify round asks for notes.md as an optional output', () => {
   const out = buildTask(input({ ctx: ctx({ verify }) }));
-  assert.ok(out.includes('Required: findings.md\n\nOptional: notes.md (anything you noticed that is not a ticked finding)'));
+  assert.ok(out.includes('Required: findings.md\n\nOptional: notes.md (problems you noticed that are neither fixed nor findings; leave it out if there are none)'));
   assert.ok(!buildTask(input()).includes('notes.md'));
 });
 

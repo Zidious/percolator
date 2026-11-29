@@ -71,7 +71,7 @@ function customBrief(stage: string, pipeline: string, required: string[]): strin
 
 /** The stage contract of a round the owner granted at a findings loop's cap: verify the ticked findings only. */
 export function verifyBrief(stage: string, v: VerifyRound): string {
-  return `This round was granted by the owner at the cap of ${stage} (round ${v.round}, after cap ${v.maxRounds}): verify the ticked findings, do not review the whole change again. The findings the owner ticked are the findings inputs from the ${stage} stage (an empty findings file means none of that step's findings were ticked). Check that each ticked finding is fixed and that its fix broke nothing nearby. Write to findings.md only a ticked finding that is not fixed or a regression its fix caused, one "## <title>" section per finding, with its detail under it. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail. Write anything else you notice to notes.md, never to findings.md: notes are not ticked and do not start another round. Where the task below asks for a full review, this contract wins.`;
+  return `This round was granted by the owner at the cap of ${stage} (round ${v.round}, after cap ${v.maxRounds}): verify the ticked findings, do not review the whole change again. The findings the owner ticked are the findings inputs from the ${stage} stage (an empty findings file means none of that step's findings were ticked). Check that each ticked finding is fixed and that its fix broke nothing nearby. Write to findings.md only a ticked finding that is not fixed or a regression its fix caused, one "## <title>" section per finding, with its detail under it. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail. Write any other problem you notice to notes.md, never to findings.md: notes are not ticked and do not start another round. notes.md holds only problems you noticed and neither fixed nor reported as findings. Leave it out if there are none. Do not report what you verified. Your verification belongs in your final message. Where the task below asks for a full review, this contract wins.`;
 }
 
 /**
@@ -177,7 +177,7 @@ export function buildTask(t: TaskInput): string {
   if (step.slotLast && isSlot && required.length > 0) {
     outputs += `\n\nRequired: ${required.map((k) => `${k}.md`).join(', ')}`;
   }
-  if (isSlot && ctx.verify) outputs += '\n\nOptional: notes.md (anything you noticed that is not a ticked finding)';
+  if (isSlot && ctx.verify) outputs += '\n\nOptional: notes.md (problems you noticed that are neither fixed nor findings; leave it out if there are none)';
   sections.push(outputs);
 
   let finish =
