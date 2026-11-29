@@ -21,7 +21,14 @@ export const WATCH_TERMINAL = 'percolator-watch';
 /** The label that marks the watcher terminal: the only terminal perc removes that is not a run's. */
 export const WATCHER_LABELS = { 'percolator.role': 'watcher' } as const;
 
-export type WatchOptions = { repos: string[]; configFile: string; profile?: string; intervalS: number };
+/**
+ * `pick` maps a resolved repo dir to the pipelines watched in it; a repo absent from it watches every
+ * pipeline with triggers.
+ */
+export type WatchOptions = { repos: string[]; pick?: Record<string, string[]>; configFile: string; profile?: string; intervalS: number };
+
+/** A repo's last poll as `watch.json` records it: when it finished, and its one-line error. */
+export type PollResult = { at: string; error?: string };
 
 /** `<home>/.percolator/watch/stop.json`: `perc watch stop` asks the watcher with this pid to stop. */
 export const stopFile = (home: string): string => path.join(percDir(home), 'watch', 'stop.json');
@@ -63,6 +70,7 @@ export async function waitForWatcherExit(
 
 const exists = (p: string): Promise<boolean> => fs.stat(p).then(() => true, () => false);
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+const firstLine = (err: unknown): string => messageOf(err).split('\n')[0]!;
 
 /**
  * Poll every repo's triggers each `intervalS` until `deps.signal` aborts, starting one run per firing
@@ -90,7 +98,8 @@ export async function watchLoop(o: WatchOptions, deps: DriverDeps & { signal?: A
   // whose first poll fails (validate, origin, gh) still gets both on its first poll that gets that far
   const fresh = { recover: new Set(o.repos), seed: new Set(o.repos) };
   // beat before the first pass and after each repo, so a long pass (recovery, slow grounds) never looks dead
-  const beat = (): Promise<void> => writeHeartbeat(deps, o, startedAt, now());
+  const polls: Record<string, PollResult> = {};
+  const beat = (): Promise<void> => writeHeartbeat(deps, o, startedAt, now(), polls);
   // a request naming this pid before it has beaten was meant for an earlier watcher with the same pid
   if (await asked()) await fs.rm(stopFile(deps.home), { force: true });
   await beat();
@@ -98,7 +107,8 @@ export async function watchLoop(o: WatchOptions, deps: DriverDeps & { signal?: A
     pruneLedger(ledger, now());
     for (const repoDir of o.repos) {
       if (await stopped()) break pass;
-      await pollRepo(repoDir, o, deps, ledger, fresh);
+      const { error } = await pollRepo(repoDir, o, deps, ledger, fresh);
+      polls[repoDir] = { at: now().toISOString(), ...(error !== undefined ? { error } : {}) };
       await beat();
     }
     if (await stopped()) break;
@@ -119,12 +129,13 @@ async function pollRepo(
   deps: DriverDeps,
   ledger: Ledger,
   fresh: { recover: Set<string>; seed: Set<string> },
-): Promise<void> {
+): Promise<{ error?: string }> {
   const now = (deps.now ?? (() => new Date()))();
   const ledgerHome = percDir(deps.home);
   const log = (s: string) => deps.out(`watch: ${s}`);
   let repo: string;
   let specs;
+  let pickError: string | undefined;
   try {
     const v = await validate({
       configFile: o.configFile,
@@ -133,14 +144,26 @@ async function pollRepo(
       ...(o.profile !== undefined ? { profile: o.profile } : {}),
     });
     specs = v.pipelines;
+    const picked = o.pick?.[repoDir];
+    if (picked !== undefined) {
+      for (const name of picked) {
+        if (pickError !== undefined) break;
+        const spec = specs[name];
+        if (spec === undefined) pickError = `no pipeline ${name} in ${repoDir}; perc pipelines --repo ${repoDir} lists them`;
+        else if ((spec.triggers ?? []).length === 0) pickError = `pipeline ${name} has no triggers in ${repoDir}; add a trigger or stop watching it`;
+      }
+      // an unpicked pipeline never fires, and its marks are left alone
+      specs = Object.fromEntries(Object.entries(specs).filter(([name]) => picked.includes(name)));
+    }
     const root = await cliGit.toplevel(repoDir);
     const origin = root === undefined ? undefined : await cliGit.remoteUrl(root);
     if (origin === undefined) throw new Error(`${root ?? repoDir} has no origin to watch; add one (git remote add origin <url>)`);
     repo = await ghRepo(origin, deps.sshHostname ?? sshHostname());
   } catch (err) {
     log(`${repoDir}: ${messageOf(err)}`);
-    return;
+    return { error: firstLine(err) };
   }
+  if (pickError !== undefined) log(`${repoDir}: ${pickError}`);
 
   const start = async (f: Firing, runId: string): Promise<void> => {
     const meta = await prepareRun(
@@ -216,7 +239,7 @@ async function pollRepo(
   } catch (err) {
     ledger.lastPoll = marks;
     log(`${repoDir}: ${messageOf(err)}`);
-    return;
+    return { error: firstLine(err) };
   }
   fresh.seed.delete(repoDir);
 
@@ -227,4 +250,5 @@ async function pollRepo(
     log(r.error === undefined ? `${f.key} → run ${r.runId}` : `${f.key} → run ${r.runId} failed: ${r.error}`);
   }
   await saveLedger(ledgerHome, ledger);
+  return pickError !== undefined ? { error: pickError } : {};
 }

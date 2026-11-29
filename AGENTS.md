@@ -22,7 +22,7 @@ node src/cli.ts pipelines [--repo <dir>] [--profile <name>] [--json]  # list the
 node src/cli.ts config show [<key>] [--pipeline <name>] [--repo <dir>] [--profile <name>] [--json]  # the effective config, with sources and locks
 node src/cli.ts config path [--layer user|repo]  # the file of a layer
 node src/cli.ts delete <id>...|--finished [--yes]  # remove runs; keeps branches
-node src/cli.ts watch [--repo <dir>]... [--interval <s>] [--foreground]  # start runs from triggers (hc terminal percolator-watch); `watch stop` ends it
+node src/cli.ts watch [--repo <dir> [--pipeline <name>]...]... [--interval <s>] [--foreground]  # start runs from triggers (hc terminal percolator-watch); --pipeline picks a repo's pipelines; `watch stop` ends it
 pnpm herdr:sync                       # mirror herdr/mods/* into the Herdr app (reloads live; removes stale files, keeps perc.json); after any panel/cup change
 node tests/smoke/hc.smoke.ts          # manual smoke tests against the real hc / gh (gh.smoke.ts); flags in each file's header; never in pnpm test
 node tests/smoke/panel.shots.ts [--out dir]   # screenshots of every fixture state at 280/380/720 and in the window; needs Herdr open

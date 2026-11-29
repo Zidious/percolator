@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DriverDeps } from '../run/prepare.ts';
 import { writeFileAtomic } from '../util/fs.ts';
-import type { WatchOptions } from './watch.ts';
+import type { PollResult, WatchOptions } from './watch.ts';
 
 /** `<home>/.percolator/watch/watch.json`: who is watching, and its last heartbeat. */
 export type WatchFile = {
@@ -14,12 +14,22 @@ export type WatchFile = {
   heartbeatAt: string;
   repos: string[];
   intervalS: number;
+  /** resolved repo dir → the pipelines watched in it; a repo watching all is absent */
+  pick?: Record<string, string[]>;
+  /** resolved repo dir → its last poll */
+  polls?: Record<string, PollResult>;
 };
 
 export const percDir = (home: string): string => path.join(home, '.percolator');
 export const watchFile = (home: string): string => path.join(percDir(home), 'watch', 'watch.json');
 
-export async function writeHeartbeat(deps: DriverDeps, o: WatchOptions, startedAt: string, at: Date): Promise<void> {
+export async function writeHeartbeat(
+  deps: DriverDeps,
+  o: WatchOptions,
+  startedAt: string,
+  at: Date,
+  polls: Record<string, PollResult> = {},
+): Promise<void> {
   const w: WatchFile = {
     pid: deps.pid ?? process.pid,
     host: os.hostname(),
@@ -28,6 +38,8 @@ export async function writeHeartbeat(deps: DriverDeps, o: WatchOptions, startedA
     heartbeatAt: at.toISOString(),
     repos: o.repos,
     intervalS: o.intervalS,
+    pick: o.pick ?? {},
+    polls,
   };
   const file = watchFile(deps.home);
   await fs.mkdir(path.dirname(file), { recursive: true });

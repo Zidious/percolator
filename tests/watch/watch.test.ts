@@ -40,14 +40,14 @@ const exists = (p: string) => fs.lstat(p).then(() => true, () => false);
 /** Runs `watchLoop` for `polls` polls with a clock that moves a minute per poll; returns the log lines. */
 async function loop(
   e: RunEnv,
-  o: { polls?: number; start?: string; onSleep?: (n: number) => Promise<void> | void; repos?: string[] } = {},
+  o: { polls?: number; start?: string; onSleep?: (n: number) => Promise<void> | void; repos?: string[]; pick?: Record<string, string[]> } = {},
 ): Promise<string[]> {
   const lines: string[] = [];
   const ac = new AbortController();
   let clock = new Date(o.start ?? '2026-11-22T10:15:00Z');
   let n = 0;
   await watchLoop(
-    { repos: o.repos ?? [e.root], configFile: e.configFile, profile: 'work', intervalS: 60 },
+    { repos: o.repos ?? [e.root], pick: o.pick ?? {}, configFile: e.configFile, profile: 'work', intervalS: 60 },
     {
       ...e.deps,
       now: () => clock,
@@ -119,6 +119,105 @@ test('a broken config is logged and skipped', async () => {
     assert.deepEqual(lines, [`watch: ${e.root}: ${message}`]);
     assert.deepEqual(e.deps.hc.calls, []);
     assert.deepEqual(e.deps.gh.calls, []);
+    assert.deepEqual((await watchJson(e)).polls, { [e.root]: { at: '2026-11-22T10:15:00.000Z', error: message } });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+const watchJson = async (e: RunEnv) => JSON.parse(await fs.readFile(path.join(pdir(e), 'watch', 'watch.json'), 'utf8')) as {
+  pick?: Record<string, string[]>;
+  polls?: Record<string, { at: string; error?: string }>;
+};
+
+const TWO = [
+  '    pipelines:',
+  ...['triage', 'bugs', 'review'].flatMap((name) => [
+    `      ${name}:`,
+    '        stages: [intake, fix, deliver]',
+    '        exit: pr',
+    '        ticket: optional',
+    '        bindings:',
+    '          fix: { command: [echo, fix] }',
+    ...(name === 'review' ? [] : ['        triggers:', `          - { label: ${name === 'triage' ? 'triage' : 'bug'} }`]),
+  ]),
+].join('\n');
+
+test('an unpicked pipeline never fires', async () => {
+  const e = await setupRunEnv();
+  try {
+    await e.writeConfig(TWO);
+    e.deps.gh.addIssue(REPO, 7, { labels: ['triage'] });
+    e.deps.gh.addIssue(REPO, 8, { labels: ['bug'] });
+    await loop(e, { pick: { [e.root]: ['triage'] } });
+    assert.deepEqual(Object.keys((await loadLedger(pdir(e))).fired), [`label:${REPO}:triage:7`]);
+    assert.deepEqual((await watchJson(e)).pick, { [e.root]: ['triage'] });
+    assert.deepEqual((await watchJson(e)).polls, { [e.root]: { at: '2026-11-22T10:15:00.000Z' } });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("a picked pipeline without triggers is the repo's poll error, and the others still poll", async () => {
+  const e = await setupRunEnv();
+  try {
+    await e.writeConfig(TWO);
+    e.deps.gh.addIssue(REPO, 7, { labels: ['triage'] });
+    const lines = await loop(e, { pick: { [e.root]: ['review', 'triage'] } });
+    const error = `pipeline review has no triggers in ${e.root}; add a trigger or stop watching it`;
+    assert.deepEqual((await watchJson(e)).polls, { [e.root]: { at: '2026-11-22T10:15:00.000Z', error } });
+    assert.deepEqual(Object.keys((await loadLedger(pdir(e))).fired), [`label:${REPO}:triage:7`]);
+    assert.equal(lines[0], `watch: ${e.root}: ${error}`);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("a picked pipeline that does not exist is the repo's poll error", async () => {
+  const e = await setupRunEnv();
+  try {
+    await e.writeConfig(TWO);
+    await loop(e, { pick: { [e.root]: ['nope'] } });
+    assert.deepEqual((await watchJson(e)).polls, {
+      [e.root]: { at: '2026-11-22T10:15:00.000Z', error: `no pipeline nope in ${e.root}; perc pipelines --repo ${e.root} lists them` },
+    });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a broken repo records its poll error and the next repo still polls', async () => {
+  const e = await setupRunEnv();
+  const bare = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'perc-bare-')));
+  try {
+    await e.writeConfig(TWO);
+    e.deps.gh.addIssue(REPO, 7, { labels: ['triage'] });
+    await loop(e, { repos: [bare, e.root], pick: { [e.root]: ['triage'] } });
+    const w = await watchJson(e);
+    assert.match(w.polls?.[bare]?.error ?? '', /has no origin to watch; add one/);
+    assert.deepEqual(w.polls?.[e.root], { at: '2026-11-22T10:15:00.000Z' });
+    assert.deepEqual(w.pick, { [e.root]: ['triage'] });
+    assert.deepEqual(Object.keys((await loadLedger(pdir(e))).fired), [`label:${REPO}:triage:7`]);
+  } finally {
+    await fs.rm(bare, { recursive: true, force: true });
+    await e.cleanup();
+  }
+});
+
+test("a later successful poll clears the repo's error", async () => {
+  const e = await setupRunEnv();
+  try {
+    await e.writeConfig('    nope: 1');
+    const polls: unknown[] = [];
+    await loop(e, {
+      polls: 2,
+      onSleep: async (n) => {
+        polls.push((await watchJson(e)).polls);
+        if (n === 1) await e.writeConfig(TWO);
+      },
+    });
+    assert.equal(typeof (polls[0] as Record<string, { error?: string }>)[e.root]?.error, 'string');
+    assert.deepEqual(polls[1], { [e.root]: { at: '2026-11-22T10:16:00.000Z' } });
   } finally {
     await e.cleanup();
   }
@@ -138,6 +237,8 @@ test('heartbeat is written each poll', async () => {
       heartbeatAt: at,
       repos: [e.root],
       intervalS: 60,
+      pick: {},
+      polls: { [e.root]: { at } },
     });
     assert.deepEqual(beats, [beat('2026-11-22T10:15:00.000Z'), beat('2026-11-22T10:16:00.000Z')]);
   } finally {

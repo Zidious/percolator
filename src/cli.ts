@@ -90,9 +90,10 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'watch',
     usage: [
-      'watch [--repo <dir>]... [--config <file>] [--profile <name>] [--interval <s>] [--foreground] | watch stop',
+      'watch [--repo <dir> [--pipeline <name>]...]... [--config <file>] [--profile <name>] [--interval <s>] [--foreground] | watch stop',
       "start runs from the pipelines' triggers, polling each repo every --interval seconds (default 60, at least 15)",
       'in hc terminal percolator-watch (--foreground: in this one); watch stop ends it',
+      '--pipeline after a --repo watches only those pipelines of it (default: every pipeline with triggers)',
     ],
     run: (args, c) => runWatch(args, c.driver()),
   },
@@ -516,22 +517,58 @@ function intervalArg(v: string | undefined): number {
 }
 
 async function runWatch(args: string[], deps: DriverDeps): Promise<number> {
-  const { values, positionals } = parseWith(args, {
+  const options = {
     repo: { type: 'string', multiple: true },
+    pipeline: { type: 'string', multiple: true },
     config: { type: 'string' },
     profile: { type: 'string' },
     interval: { type: 'string' },
     foreground: { type: 'boolean' },
-  });
+  } as const;
+  let parsed;
+  try {
+    parsed = parseArgs({ args, options, allowPositionals: true, tokens: true });
+  } catch (err) {
+    throw new UsageError((err as Error).message);
+  }
+  const { values, positionals, tokens } = parsed;
   if (positionals.length > 0 && !(positionals.length === 1 && positionals[0] === 'stop')) {
     throw new UsageError(`watch takes no arguments other than stop, got "${positionals.join(' ')}"`);
   }
   if (positionals[0] === 'stop') return stopWatch(deps);
   const intervalS = intervalArg(values.interval);
-  const repos = (values.repo ?? [process.cwd()]).map((r) => path.resolve(r));
-  const o = { repos, ...configOpts(values), intervalS };
+  const { repos, pick } = watchedRepos(tokens, values.repo !== undefined);
+  const o = { repos, pick, ...configOpts(values), intervalS };
   if (values.foreground) return watchHere(o, deps);
   return startWatch(o, deps);
+}
+
+/**
+ * The repos of `perc watch` in order, and the pipelines picked in each: a --pipeline picks from the
+ * nearest --repo before it, or from the current folder when no --repo is given.
+ */
+function watchedRepos(
+  tokens: { kind: string; name?: string; value?: string | undefined }[],
+  anyRepo: boolean,
+): { repos: string[]; pick: Record<string, string[]> } {
+  const repos: string[] = anyRepo ? [] : [path.resolve(process.cwd())];
+  const pick: Record<string, string[]> = {};
+  let current: string | undefined = anyRepo ? undefined : repos[0];
+  for (const t of tokens) {
+    if (t.kind !== 'option' || t.value === undefined) continue;
+    if (t.name === 'repo') {
+      const dir = path.resolve(t.value);
+      if (repos.includes(dir)) throw new UsageError(`--repo ${dir} is given twice; give each repo once`);
+      repos.push(dir);
+      current = dir;
+    } else if (t.name === 'pipeline') {
+      if (current === undefined) {
+        throw new UsageError(`--pipeline ${t.value} comes before any --repo; put each --pipeline after the --repo it picks from`);
+      }
+      (pick[current] ??= []).push(t.value);
+    }
+  }
+  return { repos, pick };
 }
 
 const ttyAsk = (question: string) => askLine(question, { input: process.stdin, output: process.stdout });

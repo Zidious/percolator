@@ -370,6 +370,37 @@ test('perc watch launches the watcher terminal', async () => {
   assert.equal(r.out, `watcher started in terminal percolator-watch\n  repos ${tmp}, ${fx('.')}\n  stop with: perc watch stop\n`);
 });
 
+test("perc watch passes each repo's --pipeline to the watcher terminal", async () => {
+  const hc = new FakeHc();
+  const cfg = path.join(tmp, 'watch.yaml');
+  const b = fx('.');
+  const r = await runWith(['watch', '--repo', tmp, '--pipeline', 'triage', '--pipeline', 'nightly', '--repo', b, '--config', cfg], { hc, home: tmp, entry: WATCH_ENTRY });
+  assert.equal(r.code, 0, r.err);
+  const runs = hc.calls.filter((c) => c[0] === 'run') as [string, { argv: string[] }][];
+  assert.deepEqual(runs[0]![1].argv.slice(4, 12), ['--repo', tmp, '--pipeline', 'triage', '--pipeline', 'nightly', '--repo', b]);
+  assert.equal(r.out, `watcher started in terminal percolator-watch\n  repos ${tmp} (triage, nightly), ${b}\n  stop with: perc watch stop\n`);
+});
+
+test('perc watch --pipeline with no --repo picks from the current folder', async () => {
+  const hc = new FakeHc();
+  const r = await runWith(['watch', '--pipeline', 'triage', '--config', path.join(tmp, 'watch.yaml')], { hc, home: tmp, entry: WATCH_ENTRY });
+  assert.equal(r.code, 0, r.err);
+  const runs = hc.calls.filter((c) => c[0] === 'run') as [string, { argv: string[] }][];
+  assert.deepEqual(runs[0]![1].argv.slice(4, 8), ['--repo', process.cwd(), '--pipeline', 'triage']);
+});
+
+test('perc watch refuses a --pipeline before the first --repo', async () => {
+  const r = await runWith(['watch', '--pipeline', 'nightly', '--repo', tmp], { hc: new FakeHc(), home: tmp, entry: WATCH_ENTRY });
+  assert.equal(r.code, 2);
+  assert.ok(r.err.startsWith('--pipeline nightly comes before any --repo; put each --pipeline after the --repo it picks from\n\nusage: perc'), r.err);
+});
+
+test('perc watch refuses the same --repo twice', async () => {
+  const r = await runWith(['watch', '--repo', tmp, '--repo', path.join(tmp, '.')], { hc: new FakeHc(), home: tmp, entry: WATCH_ENTRY });
+  assert.equal(r.code, 2);
+  assert.ok(r.err.startsWith(`--repo ${path.resolve(tmp)} is given twice; give each repo once\n\nusage: perc`), r.err);
+});
+
 test('perc watch refuses a second watcher', async () => {
   const hc = new FakeHc();
   hc.add({ name: 'percolator-watch', labels: { 'percolator.role': 'watcher' } });
@@ -444,9 +475,10 @@ test('usage lists perc watch', async () => {
   assert.ok(
     r.out.includes(
       [
-        '  watch [--repo <dir>]... [--config <file>] [--profile <name>] [--interval <s>] [--foreground] | watch stop',
+        '  watch [--repo <dir> [--pipeline <name>]...]... [--config <file>] [--profile <name>] [--interval <s>] [--foreground] | watch stop',
         "      start runs from the pipelines' triggers, polling each repo every --interval seconds (default 60, at least 15)",
         '      in hc terminal percolator-watch (--foreground: in this one); watch stop ends it',
+        '      --pipeline after a --repo watches only those pipelines of it (default: every pipeline with triggers)',
         '',
       ].join('\n'),
     ),
