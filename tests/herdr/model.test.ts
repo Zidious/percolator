@@ -2755,6 +2755,34 @@ test('watchBanner names a new unwatched, unticked repo outside the baseline', ()
   assert.deepEqual(watchBanner(rows, w, [...base, repoKey(WEB)]), { changes: null, fresh: [] });
 });
 
+for (const api of [{ ok: false, error: 'no config in api' }, 'loading'] as const) {
+  test(`a watched repo whose listing is ${api === 'loading' ? 'still loading' : 'one that failed'} keeps its ticked pipelines in Start and Restart`, () => {
+    const w = watching([
+      { dir: PERC, pipelines: ['triage'] },
+      { dir: API, pipelines: ['fix-ci'] },
+    ]);
+    const ticks = { [repoKey(PERC)]: ['triage', 'review-pr'], [repoKey(API)]: ['fix-ci'] };
+    const rows = rowsOf({ offered: [PERC, API], lists: { ...LISTS, [repoKey(API)]: api }, watcher: w, ticks });
+    assert.deepEqual(watchArgv(rows, ticks), ['watch', '--repo', PERC, '--pipeline', 'triage', '--pipeline', 'review-pr', '--repo', API, '--pipeline', 'fix-ci']);
+    assert.equal(tickCount(rows, ticks), 3);
+    assert.deepEqual(watchBanner(rows, w, [repoKey(PERC), repoKey(API)]), { changes: 'Ticks changed: +review-pr in percolator', fresh: [] });
+  });
+}
+
+test('a watched repo whose listing failed and has no ticks is named in the banner, as Restart drops it', () => {
+  const w = watching([
+    { dir: PERC, pipelines: ['triage'] },
+    { dir: API, pipelines: null },
+  ]);
+  const ticks = { [repoKey(PERC)]: ['triage', 'review-pr'] };
+  const rows = rowsOf({ offered: [PERC, API], lists: { ...LISTS, [repoKey(API)]: { ok: false, error: 'no config in api' } }, watcher: w, ticks });
+  assert.deepEqual(watchArgv(rows, ticks), ['watch', '--repo', PERC, '--pipeline', 'triage', '--pipeline', 'review-pr']);
+  assert.deepEqual(watchBanner(rows, w, [repoKey(PERC), repoKey(API)]), {
+    changes: 'Ticks changed: +review-pr in percolator, −api (its pipelines could not be listed)',
+    fresh: [],
+  });
+});
+
 test('nextDue is true once a shown next time has passed', () => {
   assert.equal(nextDue(LISTS, Date.parse('2026-11-30T05:59:59Z')), false);
   assert.equal(nextDue(LISTS, Date.parse('2026-11-30T06:00:00Z')), true);

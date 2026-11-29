@@ -1057,14 +1057,18 @@ export function watchRows({ offered, lists, watcher, ticks, runs }) {
       poll,
       pollError: wr?.error ?? null,
       error: list && list !== 'loading' && !list.ok ? list.error : null,
+      // not listed (loading, or its listing failed): its ticks are kept as they are, so a Start or Restart does not
+      // drop a repo it cannot see the pipelines of
+      held: list && list !== 'loading' && list.ok ? null : repoTicks,
       pipelines,
     });
   }
   return repoChoices(rows).map(({ open: _o, ...r }) => r);
 }
 
-/** The ticked pipelines still listed, per row in row order. */
-const tickedNames = (row, ticks) => row.pipelines.filter((p) => (ticks[repoKey(row.repo)] ?? []).includes(p.name)).map((p) => p.name);
+/** The ticked pipelines still listed (all ticked ones while the row is not listed), per row in row order. */
+const tickedNames = (row, ticks) =>
+  row.held !== null ? row.held : row.pipelines.filter((p) => (ticks[repoKey(row.repo)] ?? []).includes(p.name)).map((p) => p.name);
 
 /** `perc watch` over exactly the ticked pipelines still listed, each `--pipeline` after its `--repo`; null with none. */
 export function watchArgv(rows, ticks) {
@@ -1086,7 +1090,7 @@ export function startLabel(n) {
 }
 
 /** While watching, what Restart to apply would change: `+` ticked and not watched, `−` watched and unticked, in row
- *  order; and a line per repo with triggers that is new since `baseline` (repoKeys), not watched and not ticked. */
+ *  order (a watched repo whose listing failed, with nothing ticked kept, is dropped whole); and a line per repo with triggers that is new since `baseline` (repoKeys), not watched and not ticked. */
 export function watchBanner(rows, watcher, baseline) {
   if (!watcher?.alive) return { changes: null, fresh: [] };
   const items = [];
@@ -1095,6 +1099,7 @@ export function watchBanner(rows, watcher, baseline) {
       if (p.ticked && !p.watched) items.push(`+${p.name} in ${row.name}`);
       else if (p.watched && !p.ticked) items.push(`−${p.name} in ${row.name}`);
     }
+    if (row.watched && row.error !== null && row.held?.length === 0) items.push(`−${row.name} (its pipelines could not be listed)`);
   }
   const fresh =
     baseline === null

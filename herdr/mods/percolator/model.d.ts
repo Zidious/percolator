@@ -76,6 +76,8 @@ export type WatchRow = {
   poll: string | null;
   pollError: string | null;
   error: string | null;
+  /** While not listed (loading or failed): its ticks, kept as they are; null once listed. */
+  held: string[] | null;
   pipelines: WatchPipeline[];
 };
 export declare function readWatchMemory(stored: unknown): WatchMemory;
