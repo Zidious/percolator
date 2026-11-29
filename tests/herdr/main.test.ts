@@ -1577,3 +1577,54 @@ test('the watch/toggle/<repo>/<pipeline> command clicks that tick', async () => 
     done();
   }
 });
+
+// ---- drawing
+
+/** Stands in Herdr's element builders with one chainable element whose `when` runs its branch, and a theme whose every
+ *  colour is a string, so a view's drawing code runs end to end. */
+async function drawable() {
+  const base = (await import('gpui-base' as string)) as { Scrollbar: Record<string, unknown> };
+  const el: any = new Proxy(function () {}, {
+    get: (_t, k) => (k === 'when' ? (c: unknown, f: (e: unknown) => unknown) => (c ? f(el) : el) : () => el),
+  });
+  for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) fakes[n] = () => el;
+  base.Scrollbar.vertical = () => el;
+  const t = new Proxy({}, { get: () => '#888' });
+  return {
+    t,
+    done() {
+      for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) delete fakes[n];
+      delete base.Scrollbar.vertical;
+    },
+  };
+}
+
+for (const shows of ['runs', 'start', 'config', 'watch'] as const) {
+  test(`the panel's body draws the ${shows} area without throwing`, async () => {
+    const { v, cx, settle, done } = watchTabOn();
+    const d = await drawable();
+    try {
+      v.loaded = true;
+      v.area = { height: 600 };
+      Object.assign(v, { drag: true, ratio: 0.4 }); // the board ratio of a drag: no localStorage outside Herdr
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const fixture = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'status.json');
+      v.runs = [...JSON.parse(fs.readFileSync(fixture, 'utf8')).runs, ...v.runs]; // r1 (on /a) stays for the picker
+      v.sel = HOTFIX;
+      Object.assign(v, { files: {}, stopSel: null, unfolded: [], rejecting: false, width: 900 });
+      if (shows === 'watch') {
+        v.watch.open(cx);
+        await settle();
+      }
+      v.config = new ConfigTab(v);
+      if (shows === 'config') v.filter = 'config';
+      if (shows === 'start') v.picker.start = { repo: '/a' };
+      assert.equal(v.areaShows(true), shows);
+      for (const cols of ['one', 'two']) assert.ok(v.body(d.t, { narrow: false, cols, fold: false }));
+    } finally {
+      d.done();
+      done();
+    }
+  });
+}

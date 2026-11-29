@@ -952,8 +952,8 @@ export default class Percolator extends View {
     const shows = this.areaShows(ready);
     const configuring = shows === 'config'; // unlinked too: the tab says to link perc
     const watching = shows === 'watch';
-    const away = starting || configuring || watching;
     const starting = shows === 'start';
+    const away = starting || configuring || watching;
     const leftColumn = v_flex()
       .id('left')
       .min_h(0)
