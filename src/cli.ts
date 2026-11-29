@@ -36,6 +36,7 @@ import { startWatch, stopWatch, watchHere } from './watch/control.ts';
 import { PICK_GATE } from './graph/core.ts';
 import { runDir } from './workspace/run-dir.ts';
 import { pipeWriter } from './util/pipe.ts';
+import { samePath } from './util/paths.ts';
 
 export type Io = { stdout(s: string): void; stderr(s: string): void };
 
@@ -558,14 +559,15 @@ function watchedRepos(
     if (t.kind !== 'option' || t.value === undefined) continue;
     if (t.name === 'repo') {
       const dir = path.resolve(t.value);
-      if (repos.includes(dir)) throw new UsageError(`--repo ${dir} is given twice; give each repo once`);
+      if (repos.some((r) => samePath(r, dir))) throw new UsageError(`--repo ${dir} is given twice; give each repo once`);
       repos.push(dir);
       current = dir;
     } else if (t.name === 'pipeline') {
       if (current === undefined) {
         throw new UsageError(`--pipeline ${t.value} comes before any --repo; put each --pipeline after the --repo it picks from`);
       }
-      (pick[current] ??= []).push(t.value);
+      const picked = (pick[current] ??= []);
+      if (!picked.includes(t.value)) picked.push(t.value);
     }
   }
   return { repos, pick };

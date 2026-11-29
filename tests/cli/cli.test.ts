@@ -401,6 +401,27 @@ test('perc watch refuses the same --repo twice', async () => {
   assert.ok(r.err.startsWith(`--repo ${path.resolve(tmp)} is given twice; give each repo once\n\nusage: perc`), r.err);
 });
 
+test('perc watch refuses one repo spelled two ways on Windows', { skip: process.platform !== 'win32' }, async () => {
+  const r = await runWith(['watch', '--repo', tmp, '--repo', tmp.toUpperCase()], { hc: new FakeHc(), home: tmp, entry: WATCH_ENTRY });
+  assert.equal(r.code, 2);
+  assert.ok(r.err.startsWith(`--repo ${path.resolve(tmp.toUpperCase())} is given twice; give each repo once
+
+usage: perc`), r.err);
+});
+
+test('perc watch keeps a --pipeline given twice for one repo once', async () => {
+  const hc = new FakeHc();
+  const r = await runWith(['watch', '--repo', tmp, '--pipeline', 'triage', '--pipeline', 'triage', '--config', path.join(tmp, 'watch.yaml')], { hc, home: tmp, entry: WATCH_ENTRY });
+  assert.equal(r.code, 0, r.err);
+  const runs = hc.calls.filter((c) => c[0] === 'run') as [string, { argv: string[] }][];
+  assert.deepEqual(runs[0]![1].argv.slice(4, 8), ['--repo', tmp, '--pipeline', 'triage']);
+  assert.ok(runs[0]![1].argv.indexOf('--pipeline', 7) === -1, runs[0]![1].argv.join(' '));
+  assert.equal(r.out, `watcher started in terminal percolator-watch
+  repos ${tmp} (triage)
+  stop with: perc watch stop
+`);
+});
+
 test('perc watch refuses a second watcher', async () => {
   const hc = new FakeHc();
   hc.add({ name: 'percolator-watch', labels: { 'percolator.role': 'watcher' } });
