@@ -236,7 +236,7 @@ test('parseStatus refuses JSON without a runs list', () => {
 test('sortRuns puts attention first, then running, then the rest, each newest first; unreadable last', () => {
   const input = runs();
   const before = ids(input);
-  assert.deepEqual(ids(sortRuns(input)), ['nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
+  assert.deepEqual(ids(sortRuns(input)), ['nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 'review', 't31', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
   assert.deepEqual(ids(input), before, 'sortRuns does not mutate its input');
 });
 
@@ -244,7 +244,7 @@ test('visibleRuns "active" hides completed and failed runs unless they need atte
   const rs = runs();
   const failedQuiet = { ...readable('t9'), id: 't99-quiet' } as Readable;
   delete failedQuiet.attention;
-  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't24', 't26', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't5']);
+  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't24', 't26', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't31', 'review', 't5']);
 });
 
 test('visibleRuns "all" keeps everything in order', () => {
@@ -366,26 +366,26 @@ test('actionArgv refuses a reject without feedback', () => {
 
 test('needsCount counts runs with attention; runningCount counts running runs that need nothing', () => {
   assert.equal(needsCount(runs()), 12);
-  assert.equal(runningCount(runs()), 8);
+  assert.equal(runningCount(runs()), 10);
   assert.equal(needsCount([]), 0);
   assert.equal(runningCount([]), 0);
 });
 
-test('readStatus accepts schema 2', () => {
+test('readStatus accepts schema 3', () => {
   assert.deepEqual(readStatus(RAW), { ok: true, data: load() });
 });
 
-test('readStatus refuses schema 1', () => {
-  assert.deepEqual(readStatus('{"schema":1,"runs":[]}'), {
+test('readStatus refuses schema 2', () => {
+  assert.deepEqual(readStatus('{"schema":2,"runs":[]}'), {
     ok: false,
-    error: 'perc status --json returned schema 1; update the Percolator panel',
+    error: 'perc status --json returned schema 2; update the Percolator panel',
   });
 });
 
 test('readStatus refuses another schema and says to update the panel', () => {
-  assert.deepEqual(readStatus('{"schema":3,"runs":[]}'), {
+  assert.deepEqual(readStatus('{"schema":4,"runs":[]}'), {
     ok: false,
-    error: 'perc status --json returned schema 3; update the Percolator panel',
+    error: 'perc status --json returned schema 4; update the Percolator panel',
   });
 });
 
@@ -1883,13 +1883,13 @@ test('fanOutRow is the row of the last stage, where the fan-out step sits; -1 wi
 
 test('watcherState labels and argv', () => {
   const st = load();
-  assert.deepEqual(watcherState(st), { alive: true, label: 'Watching 1 repo', argv: ['watch', 'stop'] });
-  const two = { ...st, watcher: { alive: true, since: 'x', repos: ['/a', '/b'] } };
+  assert.deepEqual(watcherState(st), { alive: true, label: 'Watching 2 repos', argv: ['watch', 'stop'] });
+  const two = { ...st, watcher: { alive: true, since: 'x', repos: [{ dir: '/a', pipelines: null }, { dir: '/b', pipelines: null }] } };
   assert.equal(watcherState(two).label, 'Watching 2 repos');
   const off = { ...st, watcher: { alive: false, repos: [] } };
   assert.deepEqual(watcherState(off), { alive: false, label: 'Not watching', argv: ['watch', '--repo', '/home/me/src/percolator'] });
   // with no earlier runs there is no repo to watch: no Start button
-  assert.deepEqual(watcherState({ schema: 2, runs: [], watcher: { alive: false, repos: [] } }), { alive: false, label: 'Not watching', argv: null });
+  assert.deepEqual(watcherState({ schema: 3, runs: [], watcher: { alive: false, repos: [] } }), { alive: false, label: 'Not watching', argv: null });
   // a perc without the watcher field reads as not watching
   const { watcher: _w, ...older } = st;
   assert.equal(watcherState(older as StatusJson).label, 'Not watching');
@@ -1902,13 +1902,13 @@ test('watcherState says starting… after Start until the heartbeat appears, and
   assert.deepEqual(watcherState(off, { startedAt: now - 5_000, now, live }), { alive: false, label: 'Starting…', argv: null });
   assert.deepEqual(watcherState(off, { startedAt: now - 5_000, now, live: [] }), { alive: false, label: 'Starting…', argv: null });
   // the heartbeat came: watching
-  assert.equal(watcherState(load(), { startedAt: now - 5_000, now, live }).label, 'Watching 1 repo');
+  assert.equal(watcherState(load(), { startedAt: now - 5_000, now, live }).label, 'Watching 2 repos');
   // a minute without a heartbeat: starting is over
   assert.equal(watcherState(off, { startedAt: now - 61_000, now, live: [] }).label, 'Not watching');
 });
 
 test('watcherState offers Stop when the heartbeat is stale but the percolator-watch terminal is live', () => {
-  const off = { ...load(), watcher: { alive: false, repos: ['/r'] } };
+  const off = { ...load(), watcher: { alive: false, repos: [{ dir: '/r', pipelines: null }] } };
   const live = [{ address: 'w:1', name: 'percolator-watch' }];
   assert.deepEqual(watcherState(off, { startedAt: null, now: 0, live }), { alive: false, label: 'Watcher not responding', argv: ['watch', 'stop'] });
   assert.equal(watcherState(off, { startedAt: null, now: 0, live: [{ address: 'x', name: 'other' }] }).label, 'Not watching');

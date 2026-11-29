@@ -39,9 +39,9 @@ test('the fixture is what perc writes: hooks carry their plain stage, loops go b
   assert.equal(runs.find((r: any) => r.id.startsWith('t17-')).currentStep, 'implement.1');
 });
 
-test('the fixture is schema 2: every readable run has its pipeline, inputs, parent, children and opened issues', () => {
+test('the fixture is schema 3: every readable run has its pipeline, inputs, parent, children and opened issues', () => {
   const j = readFixture('status.json');
-  assert.equal(j.schema, 2);
+  assert.equal(j.schema, 3);
   for (const r of j.runs.filter((r: any) => r.status !== 'unreadable')) {
     assert.equal(typeof r.pipeline, 'string', r.id);
     assert.equal(typeof r.inputs, 'object', r.id);
@@ -64,11 +64,28 @@ test('the fixture has a ticketless run and a hotfix run', () => {
 });
 
 test('the empty fixture has no runs and no watcher', () =>
-  assert.deepEqual(readFixture('empty.json'), { schema: 2, runs: [], watcher: { alive: false, repos: [] } }));
+  assert.deepEqual(readFixture('empty.json'), { schema: 3, runs: [], watcher: { alive: false, repos: [] } }));
 
-test('the fixture has a watcher on its repo, a triage parent with a hotfix child, and a triage run waiting at its pick', () => {
+test("status.json's watcher has a failed poll and active runs started by triggers", () => {
   const j = readFixture('status.json');
-  assert.deepEqual(j.watcher, { alive: true, since: '2026-11-21T05:00:00.000Z', repos: ['/home/me/src/percolator'] });
+  assert.deepEqual(j.watcher, {
+    alive: true,
+    since: '2026-11-21T05:00:00.000Z',
+    intervalS: 60,
+    repos: [
+      { dir: '/home/me/src/percolator', pipelines: ['triage', 'nightly'], polledAt: '2026-11-28T10:14:00.000Z' },
+      { dir: '/home/me/src/api', pipelines: null, polledAt: '2026-11-28T10:14:02.000Z', error: 'config.yaml:31: pipelines.fix-ci.triggers.0: set ticket: none' },
+    ],
+  });
+  const active = (pipeline: string) =>
+    j.runs.filter((r: any) => r.pipeline === pipeline && r.trigger !== null && !['completed', 'failed'].includes(r.status));
+  assert.equal(active('triage').length, 2);
+  assert.equal(j.runs.filter((r: any) => r.pipeline === 'triage' && r.trigger !== null && r.status === 'completed').length, 1);
+  assert.deepEqual(active('review-pr').map((r: any) => r.trigger.kind), ['dependabot']);
+});
+
+test('the fixture has a triage parent with a hotfix child, and a triage run waiting at its pick', () => {
+  const j = readFixture('status.json');
   const parent = j.runs.find((r: any) => r.pipeline === 'triage' && r.status === 'completed');
   const child = j.runs.find((r: any) => r.pipeline === 'hotfix');
   assert.equal(child.parent, parent.id);

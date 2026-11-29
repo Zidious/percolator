@@ -595,7 +595,7 @@ export async function statusJson(deps: DriverDeps): Promise<StatusJson> {
   };
   await Promise.all(Array.from({ length: Math.min(READ_AT_ONCE, listed.length) }, worker));
   const now = (deps.now ?? (() => new Date()))();
-  return { schema: 2, runs, watcher: await watcherStatus(deps.home, now, deps.pidAlive ?? pidAlive) };
+  return { schema: 3, runs, watcher: await watcherStatus(deps.home, now, deps.pidAlive ?? pidAlive) };
 }
 
 /** The step's saved agent screen (`<runDir>/steps/<step>/<n>/transcript.txt`) when a pause reason names it. Matched as

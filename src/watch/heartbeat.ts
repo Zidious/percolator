@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { DriverDeps } from '../run/prepare.ts';
+import type { WatchedRepoJson, WatcherJson } from '../run/status-json.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import type { PollResult, WatchOptions } from './watch.ts';
 
@@ -69,12 +70,27 @@ export async function watcherStatus(
   home: string,
   now: Date,
   isPidAlive: (pid: number) => boolean,
-): Promise<{ alive: boolean; since?: string; repos: string[] }> {
+): Promise<WatcherJson> {
   const r = await readWatch(home, now, isPidAlive);
   if (r === undefined) return { alive: false, repos: [] };
   const { w, alive } = r;
-  const repos = Array.isArray(w.repos) ? w.repos.filter((x): x is string => typeof x === 'string') : [];
-  return alive && typeof w.startedAt === 'string' ? { alive, since: w.startedAt, repos } : { alive: false, repos };
+  const record = (x: unknown): Record<string, unknown> => (x !== null && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
+  const pick = record(w.pick);
+  const polls = record(w.polls);
+  const dirs = Array.isArray(w.repos) ? w.repos.filter((x): x is string => typeof x === 'string') : [];
+  const repos = dirs.map((dir): WatchedRepoJson => {
+    const picked = pick[dir];
+    const poll = record(polls[dir]);
+    return {
+      dir,
+      pipelines: Array.isArray(picked) ? picked.filter((x): x is string => typeof x === 'string') : null,
+      ...(typeof poll.at === 'string' ? { polledAt: poll.at } : {}),
+      ...(typeof poll.at === 'string' && typeof poll.error === 'string' ? { error: poll.error } : {}),
+    };
+  });
+  return alive && typeof w.startedAt === 'string' && typeof w.intervalS === 'number'
+    ? { alive, since: w.startedAt, intervalS: w.intervalS, repos }
+    : { alive: false, repos };
 }
 
 /**

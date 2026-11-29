@@ -744,7 +744,7 @@ test('a delete of two runs that removes the selected one and fails on the other 
   const stderr = 'run r2: worktree w2 is still in use; close what holds it and run perc delete r2 again\n';
   const { p, cx, done } = panelDeleting('r1', async (_node: unknown, argv: unknown) =>
     (argv as string[]).includes('status')
-      ? { code: 0, stdout: JSON.stringify({ schema: 2, runs: [{ id: 'r2' }, { id: 'r3' }] }), stderr: '' }
+      ? { code: 0, stdout: JSON.stringify({ schema: 3, runs: [{ id: 'r2' }, { id: 'r3' }] }), stderr: '' }
       : { code: 1, stdout: 'deleted run r1: …\n', stderr },
   );
   fakes.terminals = () => [];

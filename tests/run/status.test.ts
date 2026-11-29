@@ -905,7 +905,7 @@ test('status json keeps going past a broken run', async () => {
     const badStateFile = path.join(e.dir(badState), 'state.json');
     await fs.writeFile(badStateFile, '{not json');
     assert.deepEqual(await statusJson(e.deps), {
-      schema: 2,
+      schema: 3,
       runs: [
         {
           id: noState.runId,
@@ -958,7 +958,7 @@ test('status json never loads config', async () => {
   try {
     const m = await e.prepare();
     await fs.rm(e.configFile);
-    assert.deepEqual(await statusJson(e.deps), { schema: 2, runs: [expected(m, { ...FRESH, attention: { kind: 'stalled', since: m.createdAt, ...STALLED_FRESH, actions: ['resume'] }, timeline: freshTimeline(m) })], watcher: { alive: false, repos: [] } });
+    assert.deepEqual(await statusJson(e.deps), { schema: 3, runs: [expected(m, { ...FRESH, attention: { kind: 'stalled', since: m.createdAt, ...STALLED_FRESH, actions: ['resume'] }, timeline: freshTimeline(m) })], watcher: { alive: false, repos: [] } });
   } finally {
     await e.cleanup();
   }
@@ -978,13 +978,13 @@ async function ticketless(e: Env): Promise<RunMeta> {
   return rewriteMeta(e, m, { pipeline: 'dd-alert', inputs: { alert_url: 'https://dd/x' } }, ['ticket', 'issue']);
 }
 
-test('statusJson is schema 2 with pipeline and inputs', async () => {
+test('statusJson is schema 3 with pipeline and inputs', async () => {
   const e = await setup();
   try {
     const m = await e.prepare();
     const hotfix = await rewriteMeta(e, m, { pipeline: 'hotfix', inputs: { service: 'api', note: 'a=b c' } });
     const j = await statusJson(e.deps);
-    assert.equal(j.schema, 2);
+    assert.equal(j.schema, 3);
     const r = j.runs[0] as Readable;
     assert.deepEqual([r.pipeline, r.inputs, r.ticket, r.parent, r.children], ['hotfix', hotfix.inputs, { ref: TICKET, number: 5 }, null, []]);
   } finally {
@@ -1681,12 +1681,16 @@ test('watcher alive from a fresh heartbeat; dead from a stale one', async () => 
     assert.deepEqual((await statusJson(e.deps)).watcher, { alive: false, repos: [] });
     e.deps.pidAlive = (pid) => pid === 4242;
     await writeWatch(e);
-    assert.deepEqual((await statusJson(e.deps)).watcher, { alive: true, since: T1, repos: ['/r/a', '/r/b'] });
+    const repos = [
+      { dir: '/r/a', pipelines: null },
+      { dir: '/r/b', pipelines: null },
+    ];
+    assert.deepEqual((await statusJson(e.deps)).watcher, { alive: true, since: T1, intervalS: 60, repos });
     await writeWatch(e, { heartbeatAt: new Date(e.clock.t - 181_000).toISOString() });
-    assert.deepEqual((await statusJson(e.deps)).watcher, { alive: false, repos: ['/r/a', '/r/b'] });
+    assert.deepEqual((await statusJson(e.deps)).watcher, { alive: false, repos });
     await writeWatch(e);
     e.deps.pidAlive = () => false;
-    assert.deepEqual((await statusJson(e.deps)).watcher, { alive: false, repos: ['/r/a', '/r/b'] });
+    assert.deepEqual((await statusJson(e.deps)).watcher, { alive: false, repos });
   } finally {
     await e.cleanup();
   }

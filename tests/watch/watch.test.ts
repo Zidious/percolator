@@ -599,12 +599,53 @@ test('watcher alive from a fresh heartbeat; dead from a stale one', async (t) =>
       ),
     );
   await write({});
-  assert.deepEqual(await watcherStatus(home, now, (pid) => pid === 9), { alive: true, since: '2026-11-22T09:00:00.000Z', repos: ['/r'] });
-  assert.deepEqual(await watcherStatus(home, now, () => false), { alive: false, repos: ['/r'] });
+  const repos = [{ dir: '/r', pipelines: null }];
+  assert.deepEqual(await watcherStatus(home, now, (pid) => pid === 9), { alive: true, since: '2026-11-22T09:00:00.000Z', intervalS: 60, repos });
+  assert.deepEqual(await watcherStatus(home, now, () => false), { alive: false, repos });
   await write({ heartbeatAt: '2026-11-22T10:11:59.000Z' });
-  assert.deepEqual(await watcherStatus(home, now, () => true), { alive: false, repos: ['/r'] });
+  assert.deepEqual(await watcherStatus(home, now, () => true), { alive: false, repos });
   await write({ host: 'elsewhere' });
-  assert.deepEqual(await watcherStatus(home, now, () => true), { alive: false, repos: ['/r'] });
+  assert.deepEqual(await watcherStatus(home, now, () => true), { alive: false, repos });
+});
+
+test("watcherStatus reports each repo's pick, last poll and error", async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-watcher-'));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  await fs.mkdir(path.join(home, '.percolator', 'watch'), { recursive: true });
+  await fs.writeFile(
+    path.join(home, '.percolator', 'watch', 'watch.json'),
+    JSON.stringify({
+      pid: 9,
+      host: os.hostname(),
+      startedAt: '2026-11-22T09:00:00.000Z',
+      heartbeatAt: '2026-11-22T10:14:00.000Z',
+      repos: ['/a', '/b', '/c'],
+      intervalS: 60,
+      pick: { '/a': ['triage', 'nightly'], '/b': ['fix-ci'] },
+      polls: { '/a': { at: '2026-11-22T10:13:00.000Z' }, '/b': { at: '2026-11-22T10:14:00.000Z', error: 'config.yaml:3: nope' } },
+    }),
+  );
+  assert.deepEqual(await watcherStatus(home, new Date('2026-11-22T10:15:00Z'), () => true), {
+    alive: true,
+    since: '2026-11-22T09:00:00.000Z',
+    intervalS: 60,
+    repos: [
+      { dir: '/a', pipelines: ['triage', 'nightly'], polledAt: '2026-11-22T10:13:00.000Z' },
+      { dir: '/b', pipelines: ['fix-ci'], polledAt: '2026-11-22T10:14:00.000Z', error: 'config.yaml:3: nope' },
+      { dir: '/c', pipelines: null },
+    ],
+  });
+});
+
+test('watcherStatus reads a watch.json from before polls as repos without polls', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-watcher-'));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  await fs.mkdir(path.join(home, '.percolator', 'watch'), { recursive: true });
+  await fs.writeFile(
+    path.join(home, '.percolator', 'watch', 'watch.json'),
+    JSON.stringify({ pid: 9, host: os.hostname(), startedAt: 'x', heartbeatAt: '2026-11-22T10:14:00.000Z', repos: ['/a'], intervalS: 60, pick: 3, polls: { '/a': 'no' } }),
+  );
+  assert.deepEqual((await watcherStatus(home, new Date('2026-11-22T10:15:00Z'), () => true)).repos, [{ dir: '/a', pipelines: null }]);
 });
 
 test('otherWatcher is a live watcher in watch.json that is not this process', async (t) => {
