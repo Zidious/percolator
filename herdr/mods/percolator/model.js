@@ -971,20 +971,34 @@ export function watchOffered(watcher, spaces, tops, runs, added) {
   return out;
 }
 
+/** Whether a repo's listing has come back ok (not loading, not failed). */
+const listed = (list) => Boolean(list && list !== 'loading' && list.ok);
 /** The pipelines of a listing that have triggers (a broken one included: its triggers parsed). */
-const triggered = (list) => (list && list !== 'loading' && list.ok ? list.data.pipelines.filter((p) => (p.triggers ?? []).length > 0) : []);
+const triggered = (list) => (listed(list) ? list.data.pipelines.filter((p) => (p.triggers ?? []).length > 0) : []);
 const watchedRepo = (watcher, dir) => (watcher?.alive ? (watcher.repos.find((r) => sameRepo(r.dir, dir)) ?? null) : null);
 const watchesPipeline = (wr, name) => wr !== null && (wr.pipelines === null || wr.pipelines.includes(name));
 
+/** A repo's ticks while it is not listed and watched whole: every pipeline with triggers, whichever they turn out to
+ *  be (not a pipeline name, which starts with a letter). */
+const WHOLE = '*';
+
 /** The ticks by repoKey: the stored choice; with none stored, what the watcher watches (a repo it watches whole counts
- *  as every listed pipeline with triggers), or nothing when it is not watching. */
+ *  as every listed pipeline with triggers), or nothing when it is not watching. A repo ticked whole (`['*']`) stays so
+ *  while it is not listed, and reads as its listed pipelines with triggers once it is. */
 export function effectiveTicks(memory, watcher, lists) {
-  if (memory.ticked !== null) return memory.ticked;
+  const whole = (key) => (listed(lists[key]) ? triggered(lists[key]).map((p) => p.name) : [WHOLE]);
   const out = {};
+  if (memory.ticked !== null) {
+    for (const [key, names] of Object.entries(memory.ticked)) {
+      const got = names.includes(WHOLE) ? whole(key) : names;
+      if (got.length > 0) out[key] = got;
+    }
+    return out;
+  }
   if (!watcher?.alive) return out;
   for (const r of watcher.repos) {
     const key = repoKey(r.dir);
-    const names = r.pipelines ?? triggered(lists[key]).map((p) => p.name);
+    const names = r.pipelines ?? whole(key);
     if (names.length > 0) out[key] = names;
   }
   return out;
@@ -995,8 +1009,7 @@ export function effectiveTicks(memory, watcher, lists) {
  *  failed) keeps its ticks as they are: its pipelines are not known. */
 export function toggleTick(ticks, repo, pipeline, lists) {
   const key = repoKey(repo);
-  const list = lists[key];
-  if (!(list && list !== 'loading' && list.ok)) return ticks;
+  if (!listed(lists[key])) return ticks;
   const all = triggered(lists[key]).map((p) => p.name);
   const cur = ticks[key] ?? [];
   let next;
@@ -1062,9 +1075,9 @@ export function watchRows({ offered, lists, watcher, ticks, runs }) {
       error: list && list !== 'loading' && !list.ok ? list.error : null,
       // not listed (loading, or its listing failed): its ticks are kept as they are, so a Start or Restart does not
       // drop a repo it cannot see the pipelines of
-      held: list && list !== 'loading' && list.ok ? null : repoTicks,
+      held: listed(list) ? null : repoTicks,
       // watched by name but no longer listed with triggers (renamed, or its triggers removed): Restart drops them
-      gone: list && list !== 'loading' && list.ok ? (wr?.pipelines ?? []).filter((n) => !pipes.some((p) => p.name === n)) : [],
+      gone: listed(list) ? (wr?.pipelines ?? []).filter((n) => !pipes.some((p) => p.name === n)) : [],
       pipelines,
     });
   }
@@ -1075,16 +1088,17 @@ export function watchRows({ offered, lists, watcher, ticks, runs }) {
 const tickedNames = (row, ticks) =>
   row.held !== null ? row.held : row.pipelines.filter((p) => (ticks[repoKey(row.repo)] ?? []).includes(p.name)).map((p) => p.name);
 
-/** `perc watch` over exactly the ticked pipelines still listed, each `--pipeline` after its `--repo`; null with none. */
+/** `perc watch` over exactly the ticked pipelines still listed, each `--pipeline` after its `--repo` (a repo ticked
+ *  whole and not listed: its `--repo` alone); null with none. */
 export function watchArgv(rows, ticks) {
   const args = rows.flatMap((row) => {
     const names = tickedNames(row, ticks);
-    return names.length === 0 ? [] : ['--repo', row.repo, ...names.flatMap((n) => ['--pipeline', n])];
+    return names.length === 0 ? [] : ['--repo', row.repo, ...names.filter((n) => n !== WHOLE).flatMap((n) => ['--pipeline', n])];
   });
   return args.length === 0 ? null : ['watch', ...args];
 }
 
-/** How many ticked pipelines Start would watch. */
+/** How many ticked pipelines Start would watch (a repo ticked whole and not listed counts as one). */
 export function tickCount(rows, ticks) {
   return rows.reduce((n, row) => n + tickedNames(row, ticks).length, 0);
 }

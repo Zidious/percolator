@@ -56,6 +56,7 @@ export declare function watcherState(
   status: StatusJson,
   o?: { startedAt: number | null; now: number; live: { address: string; name?: string }[] },
 ): WatcherState;
+/** ticked: per repoKey the ticked pipeline names, or `['*']` for a repo ticked whole while it was not listed. */
 export type WatchMemory = { added: string[]; ticked: Record<string, string[]> | null; baseline: string[] | null };
 export type Listing = { ok: true; data: PipelinesJson } | { ok: false; error: string } | 'loading';
 export type WatchPipeline = {

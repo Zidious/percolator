@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { deleteView } from '../../herdr/mods/percolator/model.js';
+import { deleteView, watchBanner } from '../../herdr/mods/percolator/model.js';
 
 // main.js imports Herdr's host modules, which only exist inside the app: stand them in with exports that call the
 // test's fake in `fakes` (by name, `InputState.new` for a static) when it set one, and do nothing otherwise.
@@ -1390,6 +1390,28 @@ test('Start is refused while nothing is ticked', async () => {
 });
 
 const ALIVE = { alive: true, since: '2026-11-28T09:00:00.000Z', intervalS: 60, repos: [{ dir: '/a', pipelines: ['triage'] }] };
+
+test('a tick clicked while a repo watched whole is not listed yet keeps that repo watched whole', async () => {
+  const watcherJson = { alive: true, since: '2026-11-28T09:00:00.000Z', intervalS: 60, repos: [{ dir: '/a', pipelines: null }, { dir: '/b', pipelines: null }] };
+  const listings: Record<string, string> = { '/a': listingOf('/a', [['triage', ['issues labelled triage']], ['nightly', ['every day at 06:00']]]) };
+  const { w, cx, calls, settle, done } = watchTabOn({ panel: { watcherJson }, listings });
+  try {
+    w.open(cx);
+    await settle();
+    w.toggle('/a', 'triage', cx);
+    // while /b is still not listed, Restart keeps watching it whole
+    w.restart(cx);
+    await settle();
+    assert.deepEqual(calls.filter((a) => a[1] === 'watch').at(-1), ['cli.ts', 'watch', '--repo', '/a', '--pipeline', 'nightly', '--repo', '/b']);
+    listings['/b'] = listingOf('/b', [['fix-ci', ['failed checks on main']]]);
+    await w.load(cx);
+    const b = w.rows().find((r: { repo: string }) => r.repo === '/b');
+    assert.deepEqual(b.pipelines.map((p: { name: string; ticked: boolean }) => [p.name, p.ticked]), [['fix-ci', true]]);
+    assert.deepEqual(watchBanner(w.rows(), watcherJson, ['/a', '/b']), { changes: 'Ticks changed: −triage in a', fresh: [] });
+  } finally {
+    done();
+  }
+});
 
 test('Restart stops the watcher, then starts it with the new ticks, and stores the baseline', async () => {
   const { w, cx, calls, store, settle, done } = watchTabOn({ panel: { watcherJson: ALIVE } });
