@@ -1,6 +1,6 @@
 import { locate } from './locate.ts';
 import type { Locator } from './locate.ts';
-import { keyHelp } from './keys.ts';
+import { checkConfigKey, keyHelp, normalizeKey } from './keys.ts';
 import type { Profile } from './schema.ts';
 import { CORE_STAGES, FEATURE } from '../graph/core.ts';
 import { HEADER_KEYS, withPrefix } from '../graph/merge.ts';
@@ -157,6 +157,8 @@ export async function configShow(o: {
   home: string;
   git?: Git;
 }): Promise<ConfigShowJson> {
+  const key = o.key !== undefined ? normalizeKey(o.key) : undefined;
+  if (key !== undefined) checkConfigKey(key);
   const ins = await inspectConfig({
     configFile: o.configFile,
     cwd: o.repoDir,
@@ -186,6 +188,76 @@ export async function configShow(o: {
     profiles: ins.profiles,
     pipelines: ins.results.map((r) => r.pipeline.name),
     layers,
-    values: entries.map((e) => e.value),
+    values: key === undefined ? entries.map((e) => e.value) : narrow(entries, key),
   };
+}
+
+/**
+ * The values at `key`: a value of that key, every value under it, or the part of a value it points into
+ * (located at the deeper path; a one-node binding reads a leading `0` as itself).
+ */
+function narrow(entries: Entry[], key: string): ConfigValue[] {
+  const pipeline = /^pipelines\.([^.]+)$/.exec(key)?.[1];
+  const out: ConfigValue[] = [];
+  for (const e of entries) {
+    const own = e.value.key;
+    if (own === key || own.startsWith(`${key}.`) || (pipeline !== undefined && e.value.pipeline === pipeline)) {
+      out.push(e.value);
+      continue;
+    }
+    if (!key.startsWith(`${own}.`)) continue;
+    const rest = key.slice(own.length + 1).split('.');
+    const oneNode = /(^|\.)bindings\.[^.]+$/.test(own) && !Array.isArray(e.value.value) && rest[0] === '0';
+    let value: unknown = e.value.value;
+    for (const seg of oneNode ? rest.slice(1) : rest) {
+      value = value !== null && typeof value === 'object' && Object.hasOwn(value, seg) ? (value as Record<string, unknown>)[seg] : undefined;
+      if (value === undefined) break;
+    }
+    if (value === undefined) continue;
+    const line = e.locator !== undefined ? locate(e.locator, e.value.source, `${e.path}.${rest.join('.')}`).line : undefined;
+    const help = keyHelp(key);
+    const { line: _line, help: _help, ...base } = e.value;
+    out.push({ ...base, key, value, ...(line !== undefined ? { line } : {}), ...(help !== undefined ? { help } : {}) });
+  }
+  return out;
+}
+
+const PIPELINE_GROUPS = ['settings', 'stages', 'nodes', 'rules', 'mappings'] as const;
+const PROFILE_GROUPS = ['rules (every pipeline)', 'mappings', 'grounds', 'blocks'] as const;
+
+/** The group of `show` a value is printed in. */
+function groupOf(v: ConfigValue): string {
+  if (v.pipeline !== undefined) {
+    const scope = `pipelines.${v.pipeline}.`;
+    const first = (v.key.startsWith(scope) ? v.key.slice(scope.length) : v.key).split('.')[0];
+    return first === 'bindings' ? 'stages' : first === 'nodes' ? 'nodes' : first === 'rules' ? 'rules' : first === 'use' ? 'mappings' : 'settings';
+  }
+  const first = v.key.split('.')[0];
+  return first === 'rules' ? 'rules (every pipeline)' : first === 'use' ? 'mappings' : first === 'grounds' ? 'grounds' : 'blocks';
+}
+
+function valueLines(v: ConfigValue): string[] {
+  const where = v.file === null ? '' : `  ${v.line !== undefined ? `${v.file}:${v.line}` : v.file}`;
+  const lock = v.locked ? `  locked by ${v.lockedBy ?? v.source}` : '';
+  return [`    ${v.key} = ${JSON.stringify(v.value)}`, `      ${v.source}${where}${lock}`];
+}
+
+function groupLines(values: ConfigValue[], groups: readonly string[]): string[] {
+  return groups.flatMap((g) => {
+    const of = values.filter((v) => groupOf(v) === g);
+    return of.length === 0 ? [] : [`  ${g}`, ...of.flatMap(valueLines)];
+  });
+}
+
+/** What `perc config show` prints: the profile and its layers, then each pipeline's values by group, then the profile's. */
+export function configShowText(j: ConfigShowJson, key?: string): string {
+  if (key !== undefined && j.values.length === 0) return `${key}: not set\n`;
+  const blocks: string[][] = [[`profile ${j.profile}  ${j.configFile}`, `layers: ${j.layers.map((l) => l.source).join(', ')}`]];
+  for (const p of j.pipelines) {
+    const lines = groupLines(j.values.filter((v) => v.pipeline === p), PIPELINE_GROUPS);
+    if (lines.length > 0) blocks.push([`pipeline ${p}${p === j.default ? ' (default)' : ''}`, ...lines]);
+  }
+  const profile = groupLines(j.values.filter((v) => v.pipeline === undefined), PROFILE_GROUPS);
+  if (profile.length > 0) blocks.push(['profile', ...profile]);
+  return `${blocks.map((b) => b.join('\n')).join('\n\n')}\n`;
 }

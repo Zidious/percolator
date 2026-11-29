@@ -4,8 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { keyHelp } from '../../src/config/keys.ts';
-import { configShow } from '../../src/config/show.ts';
+import { configShow, configShowText } from '../../src/config/show.ts';
 import type { ConfigShowJson, ConfigValue } from '../../src/config/show.ts';
+import { UsageError } from '../../src/util/errors.ts';
 import { validate, validateAll } from '../../src/validate.ts';
 import { FakeGit } from '../helpers/fake-git.ts';
 
@@ -221,4 +222,107 @@ test('configShow fails as validate does when one pipeline is broken', async () =
   );
   assert.match(expected, /fix/);
   await assert.rejects(configShow({ repoDir, configFile: broken, home, git: showGit(), profile: 'work' }), { message: expected });
+});
+
+const reviewRounds = (key: string): ConfigValue =>
+  v({ key, value: 3, source: GROUND, file: groundFile(), line: 4, locked: true, lockedBy: GROUND, pipeline: 'feature' });
+
+test('key bindings.review.max_rounds shows the one value, located at its line, locked by the ground', async () => {
+  const j = await show({ key: 'bindings.review.max_rounds' });
+  assert.deepEqual(j.values, [reviewRounds('bindings.review.max_rounds')]);
+  assert.equal(j.values[0]!.help, 'Round cap for the review loop, read from the last node bound to review; default 3.');
+});
+
+test('key pipelines.feature.bindings.review.max_rounds is the same value', async () => {
+  const j = await show({ key: 'pipelines.feature.bindings.review.max_rounds' });
+  assert.deepEqual(j.values, [reviewRounds('bindings.review.max_rounds')]);
+});
+
+test('bindings.plan.0.model on a one-node binding narrows into it', async () => {
+  const j = await show({ key: 'bindings.plan.0.model' });
+  assert.deepEqual(j.values, [
+    v({ key: 'bindings.plan.0.model', value: 'opus', source: 'profile:work', file: configFile, line: 17, locked: false, pipeline: 'feature' }),
+  ]);
+});
+
+test('key pipelines.bugfix shows every bugfix value', async () => {
+  assert.deepEqual((await show({ key: 'pipelines.bugfix' })).values, bugfixValues());
+});
+
+test('key tracker shows the inherited block', async () => {
+  assert.deepEqual((await show({ key: 'tracker' })).values, profileValues().filter((x) => x.key === 'tracker'));
+});
+
+test('a valid key that is not set gives no values', async () => {
+  const j = await show({ key: 'runtime.base' });
+  assert.deepEqual(j.values, []);
+  assert.equal(configShowText(j, 'runtime.base'), 'runtime.base: not set\n');
+  assert.deepEqual((await show({ key: 'bindings.review.model' })).values, []);
+});
+
+test('an unknown key is a usage error naming it', async () => {
+  await assert.rejects(show({ key: 'bindings.bogus' }), (e: unknown) => {
+    assert.ok(e instanceof UsageError);
+    assert.equal(
+      e.message,
+      'unknown config key "bindings.bogus"; keys are paths in a profile, such as bindings.review.max_rounds, pipelines.<name>.stages or tracker.approvers',
+    );
+    return true;
+  });
+});
+
+test('configShowText prints the groups of show', async () => {
+  const j = await show({ pipeline: 'bugfix' });
+  const at = (line: number) => `profile:work  ${configFile}:${line}`;
+  assert.equal(
+    configShowText(j),
+    [
+      `profile work  ${configFile}`,
+      `layers: profile:base, ${GROUND}, profile:work, ${REPO}`,
+      '',
+      'pipeline bugfix',
+      '  settings',
+      '    pipelines.bugfix.stages = ["intake","fix","deliver"]',
+      `      ${at(26)}`,
+      '    pipelines.bugfix.exit = "pr"',
+      `      ${at(27)}`,
+      '  stages',
+      '    pipelines.bugfix.bindings.intake = {"builtin":"github.intake"}',
+      `      ${at(29)}`,
+      '    pipelines.bugfix.bindings.fix = {"agent":"claude","prompt":"Fix the bug the ticket describes."}',
+      `      ${at(30)}`,
+      '  rules',
+      '    pipelines.bugfix.rules = {"allowed_agents":["claude"]}',
+      `      ${at(31)}`,
+      '',
+      'profile',
+      '  rules (every pipeline)',
+      '    rules = {"allowed_agents":["claude"]}',
+      `      ${at(22)}`,
+      '  mappings',
+      '    use.0 = {"from":"policy","file":"graph.yaml","as":"graph","applies_to":["*"],"required":false}',
+      `      ${at(14)}`,
+      '  grounds',
+      '    grounds.policy = {"git":"https://example.com/policy.git","ref":"main","version":"main (c0123456789a)"}',
+      `      config  ${configFile}:3`,
+      '  blocks',
+      '    extends = "base"',
+      `      ${at(10)}`,
+      '    match = {"path":"~/never/**"}',
+      `      ${at(12)}`,
+      '    trust_repo_config = true',
+      `      ${at(11)}`,
+      '    tracker = {"kind":"github","approvers":["alice"]}',
+      `      profile:base  ${configFile}:6`,
+      '',
+    ].join('\n'),
+  );
+});
+
+test('configShowText marks the default pipeline, core values and locks', async () => {
+  const text = configShowText(await show({ key: 'bindings' }));
+  assert.ok(text.includes('pipeline feature (default)\n  stages\n'), text);
+  assert.ok(text.includes(`      ${GROUND}  ${groundFile()}:2  locked by ${GROUND}\n`), text);
+  const nodes = configShowText(await show({ key: 'nodes.approve-groom' }));
+  assert.ok(nodes.includes('\n      core  locked by core\n'), nodes);
 });
