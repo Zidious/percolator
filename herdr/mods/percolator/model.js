@@ -1409,9 +1409,11 @@ const compact = (value) => {
 
 function configRow(v) {
   const { named, binding } = sectionOf(v);
+  const scope = v.pipeline !== undefined ? `pipelines.${v.pipeline}.` : null;
   return {
     key: v.key,
-    label: named ? v.key.split('.').pop() : v.key,
+    // a pipeline's group names it already: its values read without pipelines.<name>.
+    label: named ? v.key.split('.').pop() : scope !== null && v.key.startsWith(scope) ? v.key.slice(scope.length) : v.key,
     summary: binding ? stageSummary(v.value) : compact(v.value),
     chip: sourceChip(v.source),
     locked: v.locked === true,

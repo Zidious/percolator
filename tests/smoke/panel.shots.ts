@@ -8,7 +8,8 @@
 // Needs Herdr open. It takes over the panel while it runs: it backs up the installed percolator and percolator-cup
 // mods (perc.json included) and settings.json, mirrors herdr/mods/* into the app home with perc.json pointing at the
 // fixtures, and drives the panel with `herdr-app do`: layout.switch, layout.resize, percolator-cup.open/<id>,
-// percolator.key/<key>, percolator.place, app.theme, app.zoom_in/out. In `finally` it puts back the mods, settings.json, the
+// percolator.key/<key>, percolator.place, percolator.new/<pipeline>, percolator.config[/<pipeline>|/off], app.theme,
+// app.zoom_in/out. In `finally` it puts back the mods, settings.json, the
 // zoom, the panel's width and shown/hidden state and the layout, and prints whether every backed-up file hashes equal.
 // Ctrl-C (SIGINT, SIGTERM, SIGBREAK) or closing the terminal (SIGHUP) after the backup stops the shots and runs the same
 // restore; a second one during the restore is ignored. Closing the console on Windows leaves about 10s before Windows ends
@@ -243,6 +244,17 @@ try {
         await shot(`${theme}-${place}-next-${shortId(id)}`);
         await key('escape');
       }
+      if (place === 'window') await run('percolator.place');
+    }
+    // the Config tab over config.json: every pipeline, then narrowed to bugfix; config/off goes back to Active
+    for (const place of [...WIDTHS.map(String), 'window']) {
+      if (place === 'window') await run('percolator.place');
+      else await resize(Number(place));
+      await run('percolator.config');
+      await shot(`${theme}-${place}-config`, place === 'window' ? 1200 : 600);
+      await run('percolator.config/bugfix');
+      await shot(`${theme}-${place}-config-bugfix`);
+      await run('percolator.config/off');
       if (place === 'window') await run('percolator.place');
     }
   }

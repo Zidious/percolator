@@ -2484,7 +2484,7 @@ test('configGroups groups the values as perc config show does: per pipeline, the
   ]);
   assert.deepEqual(groups[0].sections[0].rows[0], {
     key: 'pipelines.feature.exit',
-    label: 'pipelines.feature.exit',
+    label: 'exit',
     summary: '"pr"',
     chip: 'core',
     locked: false,
@@ -2496,6 +2496,8 @@ test('configGroups groups the values as perc config show does: per pipeline, the
   assert.equal(groups[0].sections[2].rows[0].summary, '{"command":["echo","lint"],"after":"implement"}');
   assert.equal(groups[1].sections[1].rows[0].label, 'fix');
   assert.equal(groups[1].sections[1].rows[0].summary, 'claude');
+  assert.equal(groups[1].sections[2].rows[0].label, 'rules', 'a pipeline value is labelled without pipelines.<name>.');
+  assert.equal(groups[2].sections[0].rows[0].label, 'rules');
 });
 
 test('configGroups truncates a long value to 80 characters', () => {

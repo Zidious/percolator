@@ -920,3 +920,247 @@ test('the panel checks whether it is shown on a 250ms timer', () => {
     done();
   }
 });
+
+// ---- the Config tab
+
+const CONFIGTAB: string = '../../herdr/mods/percolator/configtab.js'; // untyped, as the view is
+const { ConfigTab } = await import(CONFIGTAB);
+const MODEL: string = '../../herdr/mods/percolator/model.js';
+const { configArgv, fileUrl } = await import(MODEL);
+
+const configJson = (o: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    schema: 1,
+    profile: 'work',
+    configFile: '/home/you/.percolator/config.yaml',
+    repo: 'C:/src/app',
+    default: 'feature',
+    profiles: ['base', 'work'],
+    pipelines: ['feature', 'bugfix'],
+    layers: [{ source: 'core', file: null }],
+    values: [
+      { key: 'bindings.review', value: { agent: 'claude' }, source: 'profile:work', file: '/home/you/.percolator/config.yaml', line: 9, locked: false, pipeline: 'feature' },
+      { key: 'pipelines.bugfix.stages', value: ['intake', 'fix', 'deliver'], source: 'profile:work', file: '/home/you/.percolator/config.yaml', line: 20, locked: false, pipeline: 'bugfix' },
+      { key: 'tracker', value: { kind: 'github' }, source: 'profile:work', file: '/home/you/.percolator/config.yaml', line: 5, locked: false },
+    ],
+    ...o,
+  });
+
+type Exec = { cmd: string; args: string[]; opts: { timeout?: number }; answer: (r: { code: number; stdout: string; stderr: string }) => void };
+
+/** A Config tab on a panel connected to perc, whose runs are on C:/src/app; perc calls wait until the test answers them. */
+function configTabOn(panel: Record<string, unknown> = {}) {
+  const calls: Exec[] = [];
+  fakes.exec = (cmd: string, args: string[], opts: { timeout?: number }) =>
+    new Promise((answer) => calls.push({ cmd, args, opts, answer }));
+  const { v } = pickerOn({
+    conn: 'perc',
+    perc: { node: 'node', cli: 'cli.ts' },
+    runs: [{ id: 'r1', repo: 'C:/src/app', createdAt: '2026-11-23T00:00:00Z' }],
+    openSpaces: () => [],
+    typing: false,
+    handle: { focus() {} },
+    filter: 'active',
+    ...panel,
+  });
+  const c = Object.assign(Object.create(ConfigTab.prototype), {
+    panel: v,
+    repo: null,
+    profile: null,
+    pipeline: null,
+    view: null,
+    names: [],
+    error: null,
+    loading: false,
+    seq: 0,
+  });
+  v.config = c;
+  const jobs: Promise<unknown>[] = [];
+  const cx = {
+    redraws: 0,
+    opened: [] as string[],
+    notify() {
+      this.redraws++;
+    },
+    spawn(fn: (cx: unknown) => Promise<unknown>) {
+      jobs.push(fn(this));
+    },
+    open_url(url: string) {
+      this.opened.push(url);
+    },
+  };
+  const settle = async () => {
+    while (jobs.length) await jobs.shift();
+  };
+  return { v, c, cx, calls, settle };
+}
+
+const showOk = (stdout: string) => ({ code: 0, stdout, stderr: '' });
+
+test('the Config tab runs perc config show --json for the preselected repo', async () => {
+  const { v, c, cx, calls, settle } = configTabOn();
+  try {
+    c.open(cx);
+    assert.equal(v.filter, 'config');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.cmd, 'node');
+    assert.deepEqual(calls[0]!.args, ['cli.ts', ...configArgv({ repo: 'C:/src/app', profile: null, pipeline: null })]);
+    assert.equal(calls[0]!.opts.timeout, 30000);
+    assert.equal(c.loading, true);
+    calls[0]!.answer(showOk(configJson()));
+    await settle();
+    assert.equal(c.loading, false);
+    assert.equal(c.view.profile, 'work');
+    assert.deepEqual(c.names, ['feature', 'bugfix']);
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('picking a profile and a pipeline passes --profile and --pipeline; All drops --pipeline', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    c.open(cx);
+    calls[0]!.answer(showOk(configJson()));
+    await settle();
+    c.pickProfile('base', cx);
+    calls[1]!.answer(showOk(configJson({ profile: 'base' })));
+    await settle();
+    c.pickPipeline('bugfix', cx);
+    assert.deepEqual(calls[2]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--profile', 'base', '--pipeline', 'bugfix', '--json']);
+    calls[2]!.answer(showOk(configJson({ profile: 'base', pipelines: ['bugfix'] })));
+    await settle();
+    assert.deepEqual(c.names, ['feature', 'bugfix'], 'a narrowed answer keeps the pipeline chips of the last full one');
+    c.pickPipeline(null, cx);
+    assert.deepEqual(calls[3]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--profile', 'base', '--json']);
+    c.pickProfile(null, cx);
+    assert.deepEqual(calls[4]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--json']);
+    c.pickRepo('C:/src/other', cx);
+    assert.deepEqual(calls[5]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--json']);
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('Reload re-runs show and redraws', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    c.open(cx);
+    calls[0]!.answer(showOk(configJson()));
+    await settle();
+    const before = cx.redraws;
+    c.reload(cx);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1]!.args, calls[0]!.args);
+    calls[1]!.answer(showOk(configJson({ profile: 'edited' })));
+    await settle();
+    assert.equal(c.view.profile, 'edited');
+    assert.ok(cx.redraws > before);
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('a failed show shows its first stderr line and keeps the last good view', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    c.open(cx);
+    calls[0]!.answer(showOk(configJson()));
+    await settle();
+    c.reload(cx);
+    calls[1]!.answer({ code: 1, stdout: '', stderr: '\n/home/you/.percolator/config.yaml:3: bad thing\nmore\n' });
+    await settle();
+    assert.equal(c.error, 'perc config show --json failed: /home/you/.percolator/config.yaml:3: bad thing');
+    assert.equal(c.view.profile, 'work');
+    c.reload(cx);
+    calls[2]!.answer(showOk('not json'));
+    await settle();
+    assert.equal(c.error, 'perc config show --json returned invalid JSON');
+    c.reload(cx);
+    calls[3]!.answer(showOk(configJson()));
+    await settle();
+    assert.equal(c.error, null, 'a good answer clears the error');
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('an answer for a repo or pick the owner has left is dropped', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    c.open(cx);
+    c.pickRepo('C:/src/other', cx);
+    calls[1]!.answer(showOk(configJson({ repo: 'C:/src/other' })));
+    calls[0]!.answer(showOk(configJson({ repo: 'C:/src/app' })));
+    await settle();
+    assert.equal(c.view.repo, 'C:/src/other');
+    assert.equal(c.loading, false);
+    c.pickPipeline('bugfix', cx);
+    c.pickPipeline(null, cx);
+    calls[3]!.answer(showOk(configJson()));
+    calls[2]!.answer({ code: 1, stdout: '', stderr: 'late failure' });
+    await settle();
+    assert.equal(c.error, null, 'a late failure of a left pick is dropped too');
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('onCommand config/bugfix opens the tab narrowed to bugfix; config/all, config/reload and config/off', async () => {
+  const { v, c, cx, calls, settle } = configTabOn();
+  try {
+    v.onCommand('config/bugfix', cx);
+    assert.equal(v.filter, 'config');
+    assert.equal(c.pipeline, 'bugfix');
+    assert.deepEqual(calls[0]!.args.slice(-3), ['--pipeline', 'bugfix', '--json']);
+    v.onCommand('config/all', cx);
+    assert.equal(c.pipeline, null);
+    v.onCommand('config/reload', cx);
+    assert.equal(calls.length, 3);
+    v.onCommand('config/off', cx);
+    assert.equal(v.filter, 'active');
+    v.onCommand('config', cx);
+    assert.equal(v.filter, 'config');
+    assert.equal(c.pipeline, null);
+    for (const call of calls) call.answer(showOk(configJson()));
+    await settle();
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('in fixtures mode the Config tab reads config.json beside the fixture and narrows it itself', async () => {
+  const read: string[] = [];
+  fakes.readTextFile = async (file: string) => {
+    read.push(file);
+    return configJson();
+  };
+  const { c, cx, calls, settle } = configTabOn({ conn: 'fixtures', fixture: 'C:/fx/status.json', perc: null });
+  try {
+    c.open(cx, 'bugfix');
+    await settle();
+    assert.deepEqual(read, ['C:/fx/config.json']);
+    assert.equal(calls.length, 0, 'fixtures never run perc');
+    assert.deepEqual(c.view.pipelines, ['bugfix']);
+    assert.deepEqual(
+      c.view.values.map((x: { key: string }) => x.key),
+      ['pipelines.bugfix.stages', 'tracker'],
+    );
+    fakes.readTextFile = async () => {
+      throw new Error('ENOENT');
+    };
+    c.reload(cx);
+    await settle();
+    assert.equal(c.error, 'C:/fx/config.json not found; put config.json beside the status fixture');
+  } finally {
+    delete fakes.readTextFile;
+    delete fakes.exec;
+  }
+});
+
+test('Open file opens the value\'s file', () => {
+  const { c, cx } = configTabOn();
+  c.openFile('C:\\Users\\you\\.percolator\\config.yaml', cx);
+  assert.deepEqual(cx.opened, [fileUrl('C:\\Users\\you\\.percolator\\config.yaml')]);
+  delete fakes.exec;
+});
