@@ -294,7 +294,7 @@ pipeline feature (default)
       ground:team/graph.yaml@3f2a9c1e04b7  ~/.percolator/grounds/team@3f2a9c1e04b7/graph.yaml:4  locked by ground:team/graph.yaml@3f2a9c1e04b7
 ```
 
-- **`<key>`** limits it to one value or a subtree: a path as you write it in a profile (`bindings.review`, `pipelines.bugfix`, `tracker.approvers`, `bindings.deliver.0.builtin`); `pipelines.feature.bindings.…` is the same as `bindings.…`. A key the schema does not have is refused (exit 2); one that is not set prints `<key>: not set`.
+- **`<key>`** limits it to one value or a subtree: a path as you write it in a profile (`bindings.review`, `pipelines.bugfix`, `tracker.approvers`, `bindings.deliver.0.builtin`); `pipelines.feature.bindings.…` is the same as `bindings.…`, and both include the stages feature adds itself; `pipelines` alone is every pipeline's values. A key the schema does not have is refused (exit 2); one that is not set prints `<key>: not set`.
 - **`--pipeline <name>`** shows that pipeline only (the profile's values stay); without it, every pipeline of the profile.
 - **`--repo <dir>`** reads the repo layer of that repo (default the current directory); outside a repo no profile matches, so pass `--profile`.
 - **`--json`** prints the same as a stable contract (`schema: 1`): `profile`, `configFile`, `repo`, `default`, `profiles`, `pipelines`, `layers` (each `{ source, file }`) and `values` (each `{ key, value, source, file, line?, locked, lockedBy?, pipeline?, help? }`, `help` being the schema's description of the key). The Herdr panel's Config tab reads it.

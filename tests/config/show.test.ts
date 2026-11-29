@@ -423,3 +423,40 @@ ${FEATURE_SIX}    pipelines:
     );
   }
 });
+
+const CUSTOM_FEATURE = `version: 1
+profiles:
+  work:
+    trust_repo_config: true
+    pipelines:
+      feature:
+        stages: [intake, triage, deliver]
+        bindings:
+          intake: { builtin: github.intake }
+          triage: { agent: claude, model: opus }
+          deliver: { builtin: github.open_pr }
+      bugfix:
+        stages: [intake, fix, deliver]
+        bindings:
+          fix: { agent: claude }
+          deliver: { builtin: github.open_pr }
+`;
+
+for (const key of ['pipelines.feature.bindings', 'bindings']) {
+  test(`key ${key} shows feature's own stages beside its core ones`, async () => {
+    const cfg = await writeConfig('own-stage.yaml', CUSTOM_FEATURE);
+    const j = await configShow({ repoDir: dir, configFile: cfg, home, git: showGit(), profile: 'work', key });
+    assert.deepEqual(
+      j.values.map((x) => x.key),
+      ['bindings.intake', 'pipelines.feature.bindings.triage', 'bindings.deliver'],
+    );
+  });
+}
+
+test('key pipelines shows every pipeline value, feature bindings included, and no profile value', async () => {
+  const cfg = await writeConfig('own-stage.yaml', CUSTOM_FEATURE);
+  const all = await configShow({ repoDir: dir, configFile: cfg, home, git: showGit(), profile: 'work' });
+  const j = await configShow({ repoDir: dir, configFile: cfg, home, git: showGit(), profile: 'work', key: 'pipelines' });
+  assert.deepEqual(j.values, all.values.filter((x) => x.pipeline !== undefined));
+  assert.ok(j.values.some((x) => x.key === 'bindings.intake'));
+});

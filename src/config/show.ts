@@ -173,9 +173,8 @@ export async function configShow(o: {
   home: string;
   git?: Git;
 }): Promise<ConfigShowJson> {
-  // checked as written (pipelines.feature.bindings.<own stage> has no top-level form), then matched normalised
+  // checked as written (pipelines.feature.bindings.<own stage> has no top-level form); narrow matches its other forms
   if (o.key !== undefined) checkConfigKey(o.key);
-  const key = o.key !== undefined ? normalizeKey(o.key) : undefined;
   const ins = await inspectConfig({
     configFile: o.configFile,
     cwd: o.repoDir,
@@ -205,20 +204,33 @@ export async function configShow(o: {
     profiles: ins.profiles,
     pipelines: ins.results.map((r) => r.pipeline.name),
     layers,
-    values: key === undefined ? entries.map((e) => e.value) : narrow(entries, key),
+    values: o.key === undefined ? entries.map((e) => e.value) : narrow(entries, o.key),
   };
 }
 
 /**
- * The values at `key`: a value of that key, every value under it, or the part of a value it points into
- * (located at the deeper path; a one-node binding reads a leading `0` as itself).
+ * The forms of `written` a value's key may take: as written, normalised (feature's core stages and nodes in their
+ * top-level form), and feature's form of a top-level bindings or nodes key (its own stages are keyed there).
  */
-function narrow(entries: Entry[], key: string): ConfigValue[] {
+function keyForms(written: string): string[] {
+  const key = normalizeKey(written);
+  const feature = /^(bindings|nodes)(\.|$)/.test(key) ? [`pipelines.feature.${key}`] : [];
+  return [...new Set([written, key, ...feature])];
+}
+
+/**
+ * The values at `written`: a value of that key, every value under it, or the part of a value it points into
+ * (located at the deeper path; a one-node binding reads a leading `0` as itself). `pipelines` alone is every pipeline's.
+ */
+function narrow(entries: Entry[], written: string): ConfigValue[] {
+  const forms = keyForms(written);
+  const key = normalizeKey(written);
   const pipeline = /^pipelines\.([^.]+)$/.exec(key)?.[1];
   const out: ConfigValue[] = [];
   for (const e of entries) {
     const own = e.value.key;
-    if (own === key || own.startsWith(`${key}.`) || (pipeline !== undefined && e.value.pipeline === pipeline)) {
+    const under = forms.some((k) => own === k || own.startsWith(`${k}.`));
+    if (under || (pipeline !== undefined && e.value.pipeline === pipeline) || (key === 'pipelines' && e.value.pipeline !== undefined)) {
       out.push(e.value);
       continue;
     }
