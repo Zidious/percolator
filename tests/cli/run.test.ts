@@ -230,7 +230,7 @@ test('status lists runs with details', async () => {
         `${live.runId}  running  implement  ${live.ticket}  driver ${live.driver}`,
         `${done.runId}  completed  -  ${done.ticket}  https://${REPO}/pull/3`,
         `${dead.runId}  running  plan  ${dead.ticket}  driver not running; perc resume ${dead.runId}`,
-        `${paused.runId}  paused  approve-groom  ${paused.ticket}  cap: approve-groom reached 3 rounds`,
+        `${paused.runId}  paused  approve-groom  ${paused.ticket}  cap: reached 3 rounds`,
         `${waiting.runId}  running  approve-groom  ${waiting.ticket}  waiting for approval: ${url}; driver not running; perc resume ${waiting.runId}`,
         `t9-broken  broken  -  -  error: Run metadata ${runFile} is missing or invalid: file not found`,
         '',

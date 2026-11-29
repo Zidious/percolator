@@ -313,7 +313,7 @@ steps:
 4. deliver: builtin github.open_pr
 
 back-edges:
-review → implement (max 3, continue)
+review → implement (max 3, ask)
 ```
 
 ## Agents, models and skills

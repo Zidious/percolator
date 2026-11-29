@@ -52,7 +52,7 @@ export const ATTENTION = {
   cap: { tag: 'PAUSED', row: (step) => `Paused · ${step} at cap` },
   paused: { tag: 'PAUSED', row: (step) => `Paused · ${step}` },
   questions: { tag: 'QUESTIONS', asks: true, row: (step, a) => `Your turn · ${a.asked?.step ?? step} has questions` },
-  findings: { tag: 'FINDINGS', asks: true, row: (step, a) => `Your turn · ${a.asked?.step ?? step} findings at cap` },
+  findings: { tag: 'FINDINGS', asks: true, row: (step, a) => `Your turn · ${a.asked?.stage ?? a.asked?.step ?? step} findings at cap` },
   failed: { tag: 'FAILED', driver: true, row: (step) => `Failed · ${step}` },
   stalled: { tag: 'STALLED', driver: true, row: () => 'Stalled · driver stopped' },
 };
@@ -556,7 +556,7 @@ export function timelineRows(run, now) {
             status: 'cap',
             started: clock(e.at),
             took: '',
-            note: `${e.from} → ${e.to} hit its cap of ${e.max} rounds`,
+            note: `${e.from} → ${e.to} hit its cap of ${e.max} round${e.max === 1 ? '' : 's'}`,
           }
         : {
             key: `${e.step}#${e.attempt}`,

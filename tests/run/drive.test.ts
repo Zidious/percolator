@@ -312,7 +312,7 @@ test('resume at a cap grants one round', async () => {
     const paused = await drive(meta.runId, e.deps);
     assert.equal(paused.status, 'paused');
     assert.deepEqual(e.out.slice(-2), [
-      `run ${meta.runId} paused at approve-groom: cap: approve-groom reached 3 rounds`,
+      `run ${meta.runId} paused at approve-groom: cap: reached 3 rounds`,
       `resume with: perc resume ${meta.runId}`,
     ]);
     // three rounds, one comment: rounds 2 and 3 edited it
@@ -1087,7 +1087,7 @@ test('drive fills in the findings items when review pauses at its cap', async ()
       items: ['## Missing test\n\nwhy', '## Typo\n\nwhere'],
     });
     assert.deepEqual(e.out.slice(-2), [
-      `run ${meta.runId} paused at review: findings: review reached 3 rounds`,
+      `run ${meta.runId} paused at review: findings: reached 3 rounds`,
       `answer with: perc answer ${meta.runId} (perc status ${meta.runId} lists them)`,
     ]);
   } finally {

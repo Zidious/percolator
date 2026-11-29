@@ -4,6 +4,7 @@ import { describeGuard, evaluateGuard, guardOf } from './guard.ts';
 import type { GuardFacts } from './guard.ts';
 import type { LoopRound, NodeOutcome, RunContext, Runtime, VerifyRound } from './runtime.ts';
 import type { FindingSource, RunState, StepRecord } from './state.ts';
+import { plural } from '../util/plural.ts';
 
 export type RunDeps = {
   runtime: Runtime;
@@ -310,7 +311,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
       // a stage loop at its cap asks the owner which findings to fix; the cursor stays on the step that decided
       state.cursor = i;
       state.status = 'paused';
-      state.pausedReason = `findings: ${edge.id} reached ${edge.maxRounds} rounds`;
+      state.pausedReason = `findings: ${edge.id} reached ${plural(edge.maxRounds, 'round')}`;
       const also = failedInRound(edge, i).filter((f) => f.stepId !== fromStep);
       state.asking = {
         kind: 'findings',
@@ -324,7 +325,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
       // cursor stays on the step: resume re-runs it
       state.cursor = i;
       state.status = 'paused';
-      state.pausedReason = `cap: ${edge.id} reached ${edge.maxRounds} rounds`;
+      state.pausedReason = `cap: ${edge.id} reached ${plural(edge.maxRounds, 'round')}`;
       state.pausedCap = edge.id;
     }
   }

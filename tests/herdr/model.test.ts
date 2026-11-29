@@ -256,7 +256,7 @@ test('rowState gives the tone and the board text for each kind of run', () => {
     ['t12', 'blocked', 'Paused · plan'],
     ['t25', 'blocked', 'Your turn · plan has questions'],
     ['t24', 'blocked', 'Your turn · review findings at cap'],
-    ['t26', 'blocked', 'Your turn · review.1 findings at cap'],
+    ['t26', 'blocked', 'Your turn · review findings at cap'], // two slots: the stage, not only the slot that decided
     ['t9', 'blocked', 'Failed · implement'],
     ['t11', 'blocked', 'Stalled · driver stopped'],
     ['t13', 'working', 'groom'],
@@ -666,6 +666,13 @@ test('timelineRows lists every attempt newest first, with round, start, duration
 test('timelineRows shows a cap as its own row', () => {
   const cap = timelineRows(readable('t4'), 0).find((r) => r.status === 'cap')!;
   assert.deepEqual([cap.mark, cap.tone, cap.step, cap.note], ['↺', 'blocked', 'review', 'review → implement hit its cap of 3 rounds']);
+});
+
+test('#41 timelineRows counts a cap of one round in the singular', () => {
+  const run = readable('t4');
+  const timeline = (run.timeline ?? []).map((e) => (e.kind === 'cap' ? { ...e, max: 1 } : e));
+  const cap = timelineRows({ ...run, timeline }, 0).find((r) => r.status === 'cap')!;
+  assert.equal(cap.note, 'review → implement hit its cap of 1 round');
 });
 
 test('timelineRows without a timeline lists the steps that ran, newest first', () => {

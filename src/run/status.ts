@@ -19,7 +19,7 @@ import { listRuns } from './meta.ts';
 import type { RunListing, RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { askedItems } from './answer.ts';
-import { pickDetail, runAgain, suggestion, yourTurn } from './next-steps.ts';
+import { pickDetail, runAgain, suggestion, unnamed, yourTurn } from './next-steps.ts';
 import type { YourTurnInput } from './next-steps.ts';
 import type { AttemptJson, AttentionJson, AttentionKind, ChildJson, ReviewItem, RunStatusJson, StatusJson, StepJson, TicketJson, TimelineJson } from './status-json.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
@@ -264,14 +264,19 @@ const asked: AttentionCheck = async (o) => {
     if (backTo !== undefined) findings.backTo = backTo;
     if (items.length === 0) findings.nothingToTick = true;
   }
+  // findings from more than one slot: name their stage, not only the slot that decided (slot ids are `<stage>.<i>`)
+  const stage =
+    asking.kind === 'findings' && (asking.also ?? []).length > 0
+      ? (o.steps.find((s) => s.id === asking.stepId)?.stage ?? asking.stepId.replace(/\.\d+$/, ''))
+      : undefined;
   return {
     kind: asking.kind,
     since: lastEnd,
-    ...turn(asking.kind, asking.stepId, findings),
+    ...turn(asking.kind, stage ?? asking.stepId, findings),
     // every step whose findings are numbered, the others first as the items are
     review: [...new Set([...(asking.kind === 'findings' ? (asking.also ?? []).map((s) => s.stepId) : []), asking.stepId])].flatMap(failing),
     actions: ['answer'],
-    asked: { step: asking.stepId, attempt: asking.attempt, items },
+    asked: { step: asking.stepId, ...(stage !== undefined ? { stage } : {}), attempt: asking.attempt, items },
   };
 };
 
@@ -279,9 +284,14 @@ const asked: AttentionCheck = async (o) => {
 const cap: AttentionCheck = async (o) => {
   const { state, current, lastEnd, turn, failing } = o;
   if (state.status !== 'paused' || state.pausedCap === undefined) return undefined;
-  const from = o.loops.find((l) => l.id === state.pausedCap)?.from ?? current;
-  const reason = (state.pausedReason ?? '').replace(/^cap: /, '');
-  return { kind: 'cap', since: lastEnd, ...turn('cap', current, { reason }), review: failing(from), actions: ['grant'] };
+  const loop = o.loops.find((l) => l.id === state.pausedCap);
+  const from = loop?.from ?? current;
+  // the message names the step: drop the edge id the engine's reason starts with
+  const reason = unnamed(state.pausedReason ?? '', current ?? '').replace(/^cap: /, '');
+  const backTo = o.steps.find((s) => s.id === loop?.to)?.stage;
+  const wroteFindings = from !== undefined && latest(state, from)?.outputs?.['findings'] !== undefined;
+  const x: Partial<YourTurnInput> = { reason, ...(backTo !== undefined ? { backTo } : {}), ...(wroteFindings ? {} : { nothingToTick: true }) };
+  return { kind: 'cap', since: lastEnd, ...turn('cap', current, x), review: failing(from), actions: ['grant'] };
 };
 
 /** Any other paused run. */

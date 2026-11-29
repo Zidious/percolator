@@ -338,7 +338,7 @@ function graphLines(g: Graph): string[] {
   lines.push('', 'back-edges:');
   for (const e of Object.values(g.backEdges)) {
     const target = g.steps[e.toStepIndex]!.stage;
-    lines.push(`${e.fromStepId} → ${target} (max ${e.maxRounds}, ${e.onCap})`);
+    lines.push(`${e.fromStepId} → ${target} (max ${e.maxRounds}, ${e.onCap === 'continue' ? 'ask' : e.onCap})`);
   }
   return lines;
 }

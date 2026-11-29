@@ -501,7 +501,7 @@ test('paused at cap', async () => {
         attention: {
           kind: 'cap',
           since: T2,
-          message: 'approve-groom hit its cap (approve-groom reached 3 rounds)',
+          message: 'approve-groom hit its cap (reached 3 rounds)',
           detail: 'Grant one more round and the run goes back with the open findings.',
           review: [{ step: 'approve-groom', key: 'findings', path: path.join(e.dir(m), findings) }],
           actions: ['grant'],
@@ -2038,4 +2038,124 @@ test('status --json marks a skipped step and says why', async () => {
   } finally {
     await e.cleanup();
   }
+});
+
+// ---- #41: wording of the cap, paused and findings messages ----
+
+test('#41 a cap whose step wrote no findings says where the run goes back, not "with the open findings"', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.status = 'paused';
+      s.currentStep = 'approve-groom';
+      s.pausedReason = 'cap: approve-groom reached 3 rounds';
+      s.pausedCap = 'approve-groom';
+      s.rounds['approve-groom'] = 3;
+      s.history.push(rec('intake', 1, 'pass'), rec('groom', 3, 'pass'), rec('approve-groom', 3, 'fail'));
+    });
+    const r = (await e.status(m)) as Readable;
+    assert.equal(r.attention?.kind, 'cap');
+    assert.equal(r.attention?.detail, 'Grant one more round and the run goes back to groom.');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('#41 the cap message names the step once', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    const findings = rel('approve-groom', 3, 'findings');
+    await e.edit(m, (s) => {
+      s.status = 'paused';
+      s.currentStep = 'approve-groom';
+      s.pausedReason = 'cap: approve-groom reached 3 rounds';
+      s.pausedCap = 'approve-groom';
+      s.rounds['approve-groom'] = 3;
+      s.history.push(rec('intake', 1, 'pass'), rec('groom', 3, 'pass'), rec('approve-groom', 3, 'fail', { findings }));
+    });
+    const r = (await e.status(m)) as Readable;
+    assert.equal(r.attention?.message, 'approve-groom hit its cap (reached 3 rounds)');
+    // the step wrote findings: the findings wording stays
+    assert.equal(r.attention?.detail, 'Grant one more round and the run goes back with the open findings.');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('#41 a contract pause names the step once', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.status = 'paused';
+      s.currentStep = 'review';
+      // as the engine writes it
+      s.pausedReason = 'contract: review missing findings';
+      s.history.push(rec('review', 1, 'contract_error'), rec('review', 2, 'contract_error'));
+    });
+    const r = (await e.status(m)) as Readable;
+    assert.equal(r.attention?.message, 'review paused');
+    assert.equal(r.attention?.detail, 'contract: missing findings');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('#41 two review slots at the cap: the message names the stage, not only the last slot', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    const f0 = rel('review.0', 3, 'findings');
+    const f1 = rel('review.1', 3, 'findings');
+    const posix = (p: string) => p.split(path.sep).join('/');
+    await e.edit(m, (s) => {
+      s.status = 'paused';
+      s.currentStep = 'review.1';
+      s.pausedReason = 'findings: review reached 3 rounds';
+      s.rounds['review'] = 3;
+      s.asking = {
+        kind: 'findings',
+        stepId: 'review.1',
+        attempt: 3,
+        edgeId: 'review',
+        findings: posix(f1),
+        also: [{ stepId: 'review.0', attempt: 3, findings: posix(f0) }],
+        items: ['## A0', '## A1'],
+      };
+      s.history.push(rec('review.0', 3, 'fail', { findings: f0 }), rec('review.1', 3, 'fail', { findings: f1 }));
+    });
+    const r = (await e.status(m)) as Readable;
+    assert.equal(r.attention?.message, 'review hit its cap with findings left');
+    // the panel's row names the stage too; the answer still goes to the slot that decided
+    assert.deepEqual(r.attention?.asked, { step: 'review.1', stage: 'review', attempt: 3, items: ['## A0', '## A1'] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('#41 yourTurn cap with no findings and no known stage to go back to does not mention findings', () => {
+  assert.equal(
+    yourTurn({ ...TURN, kind: 'cap', reason: 'reached 3 rounds', nothingToTick: true }).detail,
+    'Grant one more round and the run goes back.',
+  );
+});
+
+test('#41 a gate on the last round of a one-round loop says "1 round"', () => {
+  assert.equal(
+    yourTurn({ ...TURN, kind: 'gate', step: 'approve-plan', backTo: 'groom', capRounds: 1 }).detail,
+    'Rejecting pauses the run at its cap (1 round); perc resume grants one more.',
+  );
+  assert.equal(
+    yourTurn({ ...TURN, kind: 'gate', step: 'approve-plan', backTo: 'groom', capRounds: 1, capAsksFindings: true }).detail,
+    'Rejecting pauses the run at its cap (1 round) to ask which findings to fix.',
+  );
+});
+
+test('#41 runAgain quotes a profile with a blank', () => {
+  assert.equal(
+    runAgain({ ticket: 'o/r#1', pipeline: 'feature', repoRoot: '/repo', profile: 'work laptop' }),
+    'perc run o/r#1 --pipeline feature --repo /repo --profile "work laptop"',
+  );
 });
