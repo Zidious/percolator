@@ -140,7 +140,7 @@ test('splitListItems: after the list starts, a marker inside a bullet of the cur
   assert.deepEqual(splitListItems('1. a\n- note\n  1. sub\n2. b'), ['1. a\n- note\n  1. sub', '2. b']);
 });
 
-test("splitListItems: the first marker after a group heading is checked as a file's first marker is (#38)", () => {
+test('splitListItems: the first marker after a group heading stays in the group only inside a bullet (#38)', () => {
   assert.deepEqual(splitListItems('1. a\n### Nits\n- note\n  1. sub\n  2. sub2'), [
     '1. a',
     '### Nits\n- note\n  1. sub\n  2. sub2',
@@ -155,4 +155,14 @@ test('splitListItems: an indented list right under a heading splits (#38)', () =
 
 test('splitListItems: a group whose intro holds a nested list folds into its first top-level marker only (#38)', () => {
   assert.deepEqual(splitListItems('1. a\n### G\n- note\n  1. sub\n2. b\n3. c'), ['1. a', '### G\n- note\n  1. sub\n2. b', '3. c']);
+});
+
+test('splitListItems: an indented list right under a group intro folds its first marker only; the rest split (#38)', () => {
+  assert.deepEqual(splitListItems('1. a\n### G\nIntro\n  1. x\n  2. y\n  3. z\n  4. w'), [
+    '1. a',
+    '### G\nIntro\n  1. x',
+    '2. y',
+    '3. z',
+    '4. w',
+  ]);
 });

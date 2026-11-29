@@ -160,8 +160,8 @@ export function runAgainArgv(run) {
   ];
 }
 
-/** The first line outside fenced code that perc's findings split takes as a top-level ordered marker at the start of a
- *  list: not nested in a bullet's content, nor indented under the text before it (headings skipped); a copy of
+/** The first line of a group heading's finding, outside fenced code, that perc's findings split takes as the group's
+ *  top-level ordered marker: not nested in a bullet's content before it; a copy of
  *  `firstTopMarker` in src/util/sections.ts, which must change with it. */
 function firstTopMarker(lines) {
   const before = [];
@@ -183,8 +183,7 @@ function firstTopMarker(lines) {
         const b = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(l) ? null : /^(\s*)[-*+](?:[ \t]|$)/.exec(l);
         return b !== null && b[1].length + 2 <= indent;
       });
-      const prev = before.findLast((l) => !/^ {0,3}#{1,6}(?:[ \t]|$)/.test(l));
-      if (!nested && (prev === undefined || prev.trim() === '' || /^\s*/.exec(prev)[0].length >= indent)) return line;
+      if (!nested) return line;
     }
     before.push(line);
   }

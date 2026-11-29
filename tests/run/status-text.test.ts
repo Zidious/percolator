@@ -28,3 +28,7 @@ test("itemLine labels a folded group by its top-level numbered line, never a nes
   assert.equal(itemLine('### Nits\n- note\n  1. sub\n  2. sub2'), 'Nits');
   assert.equal(itemLine('### Context\n```\n1. code\n```\nIntro\n2. real'), 'real');
 });
+
+test('itemLine labels a group intro over an indented list by its first marker (#38)', () => {
+  assert.equal(itemLine('### G\nIntro\n  1. x'), 'x');
+});

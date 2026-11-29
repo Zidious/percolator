@@ -74,8 +74,8 @@ export function splitSections(md: string): Section[] {
  * left of the current item's content column (its indent + marker width + 1) is the top level, so a right-aligned list
  * splits and a list nested at the content column stays in its item; nor is a marker inside a bullet of the current
  * item. A first marker nested in a bullet or indented under the text right before it (headings skipped) is not a top
- * level: the whole text is one item; after the list started, the first marker under a group heading is checked the
- * same way against the group's lines, and stays in the group's item when it is not. A heading line left of the current
+ * level: the whole text is one item; after the list started, the first marker under a group heading is the top level
+ * unless it sits in a bullet of the group's lines, where it stays in the group's item. A heading line left of the current
  * item's content column ends the item before it (indented further, it is the item's content); once the list has
  * started, a heading with intro text folds into the next item, and an item of headings only is dropped. Lines inside
  * fenced code blocks are never markers or headings. No marker: the whole text as one item; blank: none. Lines are
@@ -102,10 +102,8 @@ export function splitListItems(md: string): string[] {
     if (!started && !at.code) before.push(line);
     const heading = !at.code && HEADING.test(line) && (!started || indentOf(line) < content);
     const indent = marker?.[1]!.length ?? 0;
-    const top =
-      marker !== null &&
-      marker !== undefined &&
-      (!started || (group ? isTopLevel(cur, indent) : indent < content && !inBullet(cur, indent)));
+    // a group heading's content column is past any marker, so its first marker outside a bullet is the top level
+    const top = marker !== null && marker !== undefined && (!started || (indent < content && !inBullet(cur, indent)));
     if (heading) {
       items.push([]);
       cur = [];
@@ -129,8 +127,8 @@ export function splitListItems(md: string): string[] {
 const onlyHeadings = (item: string[]) => item.every((l) => l.trim() === '' || HEADING.test(l));
 
 /**
- * The first line of `text` outside fenced code that `splitListItems` would take as a top-level ordered marker at the
- * start of a list: not nested in a bullet, nor indented under the text before it; undefined when there is none.
+ * The first line of `text` (a group heading's item) outside fenced code that `splitListItems` would take as the group's
+ * top-level ordered marker: not nested in a bullet before it; undefined when there is none.
  */
 export function firstTopMarker(text: string): string | undefined {
   const before: string[] = [];
@@ -140,7 +138,7 @@ export function firstTopMarker(text: string): string | undefined {
     fence = at.fence;
     if (at.code) continue;
     const marker = MARKER.exec(line);
-    if (marker && isTopLevel(before, marker[1]!.length)) return line;
+    if (marker && !inBullet(before, marker[1]!.length)) return line;
     before.push(line);
   }
   return undefined;

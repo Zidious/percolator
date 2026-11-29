@@ -2342,3 +2342,7 @@ test("itemLabel labels a folded group by its top-level numbered line, never a ne
 test('itemLabel keeps a question heading as its label, even over a numbered list (#38)', () => {
   assert.equal(itemLabel('### Database choice\n1. Postgres\n2. SQLite', 1, 'questions'), 'Database choice');
 });
+
+test('itemLabel labels a group intro over an indented list by its first marker (#38)', () => {
+  assert.equal(itemLabel('### G\nIntro\n  1. x', 2, 'findings'), 'x');
+});
