@@ -11,6 +11,11 @@ export function isWatcherTerminal(t: Terminal): boolean {
   return t.labels['percolator.role'] === WATCHER_LABELS['percolator.role'];
 }
 
+/** The watched repos in words: `/a (triage, nightly), /b`. */
+export function reposText(repos: string[], pick: Record<string, string[]> | undefined): string {
+  return repos.map((r) => (pick?.[r] !== undefined ? `${r} (${pick[r].join(', ')})` : r)).join(', ');
+}
+
 /** `perc watch --foreground`: watches in this terminal, unless another watcher is running. */
 export async function watchHere(o: WatchOptions, deps: DriverDeps): Promise<number> {
   const { repos, intervalS } = o;
@@ -20,7 +25,7 @@ export async function watchHere(o: WatchOptions, deps: DriverDeps): Promise<numb
   }
   const other = await otherWatcher(deps.home, (deps.now ?? (() => new Date()))(), deps.pidAlive ?? pidAlive, deps.pid ?? process.pid);
   if (other !== undefined) throw new Error(`perc watch is already running as pid ${other}; stop it first (perc watch stop, or end pid ${other})`);
-  deps.out(`watching ${repos.join(', ')} every ${intervalS}s`);
+  deps.out(`watching ${reposText(repos, o.pick)} every ${intervalS}s`);
   await watchLoop(o, deps);
   return 0;
 }
@@ -44,7 +49,7 @@ export async function startWatch(o: WatchOptions, deps: DriverDeps): Promise<num
       deps.entry,
       'watch',
       '--foreground',
-      ...repos.flatMap((r) => ['--repo', r]),
+      ...repos.flatMap((r) => ['--repo', r, ...(o.pick?.[r] ?? []).flatMap((p) => ['--pipeline', p])]),
       '--config',
       configFile,
       ...(o.profile !== undefined ? ['--profile', o.profile] : []),
@@ -55,7 +60,7 @@ export async function startWatch(o: WatchOptions, deps: DriverDeps): Promise<num
     outliveParent: true,
   });
   deps.out(`watcher started in terminal ${WATCH_TERMINAL}`);
-  deps.out(`  repos ${repos.join(', ')}`);
+  deps.out(`  repos ${reposText(repos, o.pick)}`);
   deps.out('  stop with: perc watch stop');
   return 0;
 }

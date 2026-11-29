@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 3,
   "runs": [
     {
       "id": "t8-20261121-091502-a41c",
@@ -3048,7 +3048,10 @@
       "terminals": {},
       "pr": null,
       "graph": "full",
-      "trigger": null,
+      "trigger": {
+        "kind": "label",
+        "detail": "triage"
+      },
       "comment": null
     },
     {
@@ -3212,7 +3215,10 @@
       },
       "pr": null,
       "graph": "full",
-      "trigger": null,
+      "trigger": {
+        "kind": "label",
+        "detail": "triage"
+      },
       "comment": null
     },
     {
@@ -4002,6 +4008,119 @@
       "comment": null
     },
     {
+      "id": "t31-triage-20261128-091500-b7e2",
+      "pipeline": "triage",
+      "inputs": {},
+      "profile": "default",
+      "config": null,
+      "ticket": {
+        "ref": "github.com/zidious/percolator#31",
+        "number": 31
+      },
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/t31-triage-20261128-091500-b7e2",
+      "worktree": "/home/me/src/percolator/.worktrees/t31-triage-20261128-091500-b7e2",
+      "createdAt": "2026-11-28T09:15:00.000Z",
+      "status": "running",
+      "currentStep": "groom",
+      "driver": {
+        "alive": true,
+        "terminal": "t31_driver_a0_bbc2",
+        "space": null,
+        "shown": false
+      },
+      "steps": [
+        {
+          "id": "intake",
+          "stage": "intake",
+          "role": "core",
+          "kind": "builtin",
+          "status": "done",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "groom",
+          "stage": "groom",
+          "role": "core",
+          "kind": "agent",
+          "status": "running",
+          "attempts": 0,
+          "outputs": {}
+        }
+      ],
+      "loops": [],
+      "terminals": {
+        "driver": "t31_driver_a0_bbc2"
+      },
+      "pr": null,
+      "graph": "history",
+      "trigger": {
+        "kind": "label",
+        "detail": "triage"
+      },
+      "comment": null
+    },
+    {
+      "id": "review-pr-20261128-100000-d3b1",
+      "pipeline": "review-pr",
+      "inputs": {
+        "pr": "91"
+      },
+      "profile": "default",
+      "config": null,
+      "ticket": null,
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/review-pr-20261128-100000-d3b1",
+      "worktree": "/home/me/src/percolator/.worktrees/review-pr-20261128-100000-d3b1",
+      "createdAt": "2026-11-28T10:00:00.000Z",
+      "status": "running",
+      "currentStep": "review",
+      "driver": {
+        "alive": true,
+        "terminal": "review-p_driver_a0_27a8",
+        "space": null,
+        "shown": false
+      },
+      "steps": [
+        {
+          "id": "intake",
+          "stage": "intake",
+          "role": "core",
+          "kind": "builtin",
+          "status": "done",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "review",
+          "stage": "review",
+          "role": "core",
+          "kind": "agent",
+          "status": "running",
+          "attempts": 0,
+          "outputs": {}
+        }
+      ],
+      "loops": [],
+      "terminals": {
+        "driver": "review-p_driver_a0_27a8"
+      },
+      "pr": null,
+      "graph": "history",
+      "trigger": {
+        "kind": "dependabot",
+        "detail": "#91"
+      },
+      "comment": null
+    },
+    {
       "id": "t5-20261119-120000-dead",
       "status": "unreadable",
       "error": "state.json: Unexpected end of JSON input"
@@ -4010,8 +4129,22 @@
   "watcher": {
     "alive": true,
     "since": "2026-11-21T05:00:00.000Z",
+    "intervalS": 60,
     "repos": [
-      "/home/me/src/percolator"
+      {
+        "dir": "/home/me/src/percolator",
+        "pipelines": [
+          "triage",
+          "nightly"
+        ],
+        "polledAt": "2026-11-28T10:14:00.000Z"
+      },
+      {
+        "dir": "/home/me/src/api",
+        "pipelines": null,
+        "polledAt": "2026-11-28T10:14:02.000Z",
+        "error": "config.yaml:31: pipelines.fix-ci.triggers.0: set ticket: none"
+      }
     ]
   }
 }

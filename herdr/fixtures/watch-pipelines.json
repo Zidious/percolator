@@ -1,0 +1,325 @@
+{
+  "/home/me/src/percolator": {
+    "schema": 2,
+    "repo": "/home/me/src/percolator",
+    "profile": "default",
+    "pipelines": [
+      {
+        "name": "triage",
+        "default": false,
+        "router": false,
+        "ticket": "required",
+        "inputs": [],
+        "exit": "pr",
+        "exits": [
+          "pr"
+        ],
+        "steps": [
+          {
+            "id": "intake",
+            "stage": "intake",
+            "role": "core",
+            "kind": "builtin"
+          },
+          {
+            "id": "reproduce",
+            "stage": "reproduce",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "fix",
+            "stage": "fix",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "review",
+            "stage": "review",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "deliver",
+            "stage": "deliver",
+            "role": "core",
+            "kind": "builtin",
+            "exit": true
+          }
+        ],
+        "loops": [
+          {
+            "id": "review",
+            "from": "review",
+            "to": "fix",
+            "max": 3,
+            "atCap": "continue"
+          }
+        ],
+        "triggers": [
+          {
+            "id": "label-1a2b3c4d",
+            "kind": "label",
+            "text": "issues labelled triage"
+          }
+        ]
+      },
+      {
+        "name": "nightly",
+        "default": false,
+        "router": false,
+        "ticket": "none",
+        "inputs": [],
+        "exit": "pr",
+        "exits": [
+          "pr"
+        ],
+        "steps": [
+          {
+            "id": "intake",
+            "stage": "intake",
+            "role": "core",
+            "kind": "builtin"
+          },
+          {
+            "id": "reproduce",
+            "stage": "reproduce",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "fix",
+            "stage": "fix",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "review",
+            "stage": "review",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "deliver",
+            "stage": "deliver",
+            "role": "core",
+            "kind": "builtin",
+            "exit": true
+          }
+        ],
+        "loops": [
+          {
+            "id": "review",
+            "from": "review",
+            "to": "fix",
+            "max": 3,
+            "atCap": "continue"
+          }
+        ],
+        "triggers": [
+          {
+            "id": "schedule-5e6f7a8b",
+            "kind": "schedule",
+            "text": "weekdays at 06:00 Europe/London",
+            "next": "2099-11-30T06:00:00.000Z",
+            "nextText": "Mon 30 Nov 06:00"
+          }
+        ]
+      },
+      {
+        "name": "review-pr",
+        "default": false,
+        "router": false,
+        "ticket": "none",
+        "inputs": [],
+        "exit": "pr",
+        "exits": [
+          "pr"
+        ],
+        "steps": [
+          {
+            "id": "intake",
+            "stage": "intake",
+            "role": "core",
+            "kind": "builtin"
+          },
+          {
+            "id": "reproduce",
+            "stage": "reproduce",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "fix",
+            "stage": "fix",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "review",
+            "stage": "review",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "deliver",
+            "stage": "deliver",
+            "role": "core",
+            "kind": "builtin",
+            "exit": true
+          }
+        ],
+        "loops": [
+          {
+            "id": "review",
+            "from": "review",
+            "to": "fix",
+            "max": 3,
+            "atCap": "continue"
+          }
+        ],
+        "triggers": [
+          {
+            "id": "dependabot-9c0d1e2f",
+            "kind": "dependabot",
+            "text": "Dependabot PRs"
+          }
+        ]
+      }
+    ]
+  },
+  "/home/me/src/api": {
+    "schema": 2,
+    "repo": "/home/me/src/api",
+    "profile": "default",
+    "pipelines": [
+      {
+        "name": "fix-ci",
+        "default": false,
+        "router": false,
+        "ticket": "none",
+        "inputs": [],
+        "exit": "pr",
+        "exits": [
+          "pr"
+        ],
+        "steps": [
+          {
+            "id": "intake",
+            "stage": "intake",
+            "role": "core",
+            "kind": "builtin"
+          },
+          {
+            "id": "reproduce",
+            "stage": "reproduce",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "fix",
+            "stage": "fix",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "review",
+            "stage": "review",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "deliver",
+            "stage": "deliver",
+            "role": "core",
+            "kind": "builtin",
+            "exit": true
+          }
+        ],
+        "loops": [
+          {
+            "id": "review",
+            "from": "review",
+            "to": "fix",
+            "max": 3,
+            "atCap": "continue"
+          }
+        ],
+        "triggers": [
+          {
+            "id": "check_failed-3a4b5c6d",
+            "kind": "check_failed",
+            "text": "failed checks on main (ci.yml)"
+          }
+        ]
+      }
+    ]
+  },
+  "/home/me/src/web": {
+    "schema": 2,
+    "repo": "/home/me/src/web",
+    "profile": "default",
+    "pipelines": [
+      {
+        "name": "review-pr",
+        "default": false,
+        "router": false,
+        "ticket": "none",
+        "inputs": [],
+        "exit": "pr",
+        "exits": [
+          "pr"
+        ],
+        "steps": [
+          {
+            "id": "intake",
+            "stage": "intake",
+            "role": "core",
+            "kind": "builtin"
+          },
+          {
+            "id": "reproduce",
+            "stage": "reproduce",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "fix",
+            "stage": "fix",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "review",
+            "stage": "review",
+            "role": "core",
+            "kind": "agent"
+          },
+          {
+            "id": "deliver",
+            "stage": "deliver",
+            "role": "core",
+            "kind": "builtin",
+            "exit": true
+          }
+        ],
+        "loops": [
+          {
+            "id": "review",
+            "from": "review",
+            "to": "fix",
+            "max": 3,
+            "atCap": "continue"
+          }
+        ],
+        "triggers": [
+          {
+            "id": "pr_opened-7e8f9a0b",
+            "kind": "pr_opened",
+            "text": "PRs opened (not alice)"
+          }
+        ]
+      }
+    ]
+  }
+}

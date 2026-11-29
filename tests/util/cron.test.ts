@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cronMatches, knownTimeZone, latestTick, parseCron, wallClock } from '../../src/util/cron.ts';
+import { cronMatches, knownTimeZone, latestTick, nextTick, parseCron, wallClock, wallText } from '../../src/util/cron.ts';
 
 const HINT = '; use five fields: minute hour day-of-month month day-of-week';
 
@@ -79,4 +79,45 @@ test('a fall-back duplicate hour fires once', () => {
 test('an unknown time zone is reported', () => {
   assert.equal(knownTimeZone('Mars/Base'), false);
   assert.equal(knownTimeZone('Europe/London'), true);
+});
+
+test('nextTick gives the next matching minute after `after`, in the zone', () => {
+  const n = nextTick(parseCron('0 6 * * 1-5'), new Date('2026-11-28T10:00:00Z'), 'Europe/London'); // Saturday
+  assert.equal(n?.at.toISOString(), '2026-11-30T06:00:00.000Z');
+  assert.equal(wallText(n!.wall), 'Mon 30 Nov 06:00');
+});
+
+test('nextTick is strictly after `after`', () => {
+  assert.equal(
+    nextTick(parseCron('0 6 * * *'), new Date('2026-11-30T06:00:00Z'), 'UTC')?.at.toISOString(),
+    '2026-12-01T06:00:00.000Z',
+  );
+});
+
+test('nextTick finds a 00:30 tick the night clocks go forward', () => {
+  // Europe/London goes 01:00 → 02:00 on 2027-03-28: 00:30 exists (UTC+0), 01:30 does not
+  const n = nextTick(parseCron('30 0 28 3 *'), new Date('2027-03-27T12:00:00Z'), 'Europe/London');
+  assert.equal(n?.at.toISOString(), '2027-03-28T00:30:00.000Z');
+  // a wall time the change skips has no tick that day: the next is the day after
+  assert.equal(
+    nextTick(parseCron('30 1 * 3 *'), new Date('2027-03-28T00:45:00Z'), 'Europe/London')?.wall.key,
+    '2027-03-29T01:30',
+  );
+});
+
+test('nextTick finds a yearly tick within a second', () => {
+  const t0 = Date.now();
+  assert.equal(
+    nextTick(parseCron('0 0 1 1 *'), new Date('2026-01-02T00:00:00Z'), 'UTC')?.at.toISOString(),
+    '2027-01-01T00:00:00.000Z',
+  );
+  assert.ok(Date.now() - t0 < 1000);
+});
+
+test('nextTick gives undefined for a cron that never matches within a year', () => {
+  assert.equal(nextTick(parseCron('0 0 31 2 *'), new Date('2026-01-01T00:00:00Z'), 'UTC'), undefined);
+});
+
+test('wallText pads the time and not the day', () => {
+  assert.equal(wallText(wallClock(new Date('2026-12-01T09:05:00Z'), 'UTC')), 'Tue 1 Dec 09:05');
 });

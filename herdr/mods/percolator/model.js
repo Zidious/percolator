@@ -916,20 +916,224 @@ export function keyHints(run, runs) {
 const STARTING_MS = 60_000;
 const WATCH_TERMINAL = 'percolator-watch';
 
-/** The header's watcher indicator and its one button: Stop while it watches; none while it starts (Start succeeded
- *  `o.startedAt` ms ago, under a minute, no heartbeat yet); Stop when its heartbeat is stale but its terminal is among
- *  the live ones (`o.live`); else Start over every repo earlier runs ran in (`argv` null, no button, when there is
- *  none). A perc that sends no `watcher` reads as not watching. */
+/** The watcher's state: `label` is the title-bar eye's tooltip, `line` the Watch tab's header and `button` its one
+ *  button. Watching: Stop. Starting (Start succeeded `o.startedAt` ms ago, under a minute, no heartbeat yet): none.
+ *  Not responding (a stale heartbeat while its terminal is among the live ones, `o.live`): Stop. Else Start. A perc
+ *  that sends no `watcher` reads as not watching. */
 export function watcherState(status, o = { startedAt: null, now: 0, live: [] }) {
   const w = status.watcher;
   if (w?.alive) {
     const n = w.repos.length;
-    return { alive: true, label: `Watching ${n} repo${n === 1 ? '' : 's'}`, argv: ['watch', 'stop'] };
+    const label = `Watching ${n} repo${n === 1 ? '' : 's'}`;
+    return { state: 'watching', label, line: `Watching since ${clock(w.since)} · every ${w.intervalS} s`, button: 'stop' };
   }
-  if (o.startedAt !== null && o.now - o.startedAt < STARTING_MS) return { alive: false, label: 'Starting…', argv: null };
-  if (o.live.some((t) => t.name === WATCH_TERMINAL)) return { alive: false, label: 'Watcher not responding', argv: ['watch', 'stop'] };
-  const repos = knownRepos(status.runs ?? []);
-  return { alive: false, label: 'Not watching', argv: repos.length === 0 ? null : ['watch', ...repos.flatMap((r) => ['--repo', r])] };
+  if (o.startedAt !== null && o.now - o.startedAt < STARTING_MS) return { state: 'starting', label: 'Starting…', line: 'Starting…', button: null };
+  if (o.live.some((t) => t.name === WATCH_TERMINAL)) {
+    return { state: 'stale', label: 'Watcher not responding', line: 'Watcher not responding', button: 'stop' };
+  }
+  return { state: 'off', label: 'Not watching', line: 'Not watching', button: 'start' };
+}
+
+// ── the Watch tab ──
+
+const strings = (x) => (Array.isArray(x) ? x.filter((v) => typeof v === 'string') : null);
+const isRecord = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+
+/** The Watch tab's memory (Herdr shared state `percolator.watch`): folders added, the ticks by repoKey (null: none
+ *  stored yet) and the repos offered when the panel last started the watcher. Anything malformed reads as nothing. */
+export function readWatchMemory(stored) {
+  const m = isRecord(stored) ? stored : {};
+  let ticked = null;
+  if (isRecord(m.ticked)) {
+    ticked = {};
+    for (const [k, v] of Object.entries(m.ticked)) {
+      const names = strings(v);
+      if (names) ticked[k] = names;
+    }
+  }
+  return { added: strings(m.added) ?? [], ticked, baseline: strings(m.baseline) };
+}
+
+/** The repos the Watch tab offers: the watcher's (in its order), the open spaces' and earlier runs', then the added
+ *  folders, each once by repoKey. */
+export function watchOffered(watcher, spaces, tops, runs, added) {
+  const seen = new Set();
+  const out = [];
+  const add = (repo) => {
+    const key = repoKey(repo);
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(repo);
+  };
+  for (const r of watcher?.repos ?? []) add(r.dir);
+  for (const r of startRepos(spaces, tops, runs)) add(r.repo);
+  for (const r of added) add(r);
+  return out;
+}
+
+/** Whether a repo's listing has come back ok (not loading, not failed). */
+const listed = (list) => Boolean(list && list !== 'loading' && list.ok);
+/** The pipelines of a listing that have triggers (a broken one included: its triggers parsed). */
+const triggered = (list) => (listed(list) ? list.data.pipelines.filter((p) => (p.triggers ?? []).length > 0) : []);
+const watchedRepo = (watcher, dir) => (watcher?.alive ? (watcher.repos.find((r) => sameRepo(r.dir, dir)) ?? null) : null);
+const watchesPipeline = (wr, name) => wr !== null && (wr.pipelines === null || wr.pipelines.includes(name));
+
+/** A repo's ticks while it is not listed and watched whole: every pipeline with triggers, whichever they turn out to
+ *  be (not a pipeline name, which starts with a letter). */
+const WHOLE = '*';
+
+/** The ticks by repoKey: the stored choice; with none stored, what the watcher watches (a repo it watches whole counts
+ *  as every listed pipeline with triggers), or nothing when it is not watching. A repo ticked whole (`['*']`) stays so
+ *  while it is not listed, and reads as its listed pipelines with triggers once it is. */
+export function effectiveTicks(memory, watcher, lists) {
+  const whole = (key) => (listed(lists[key]) ? triggered(lists[key]).map((p) => p.name) : [WHOLE]);
+  const out = {};
+  if (memory.ticked !== null) {
+    for (const [key, names] of Object.entries(memory.ticked)) {
+      const got = names.includes(WHOLE) ? whole(key) : names;
+      if (got.length > 0) out[key] = got;
+    }
+    return out;
+  }
+  if (!watcher?.alive) return out;
+  for (const r of watcher.repos) {
+    const key = repoKey(r.dir);
+    const names = r.pipelines ?? whole(key);
+    if (names.length > 0) out[key] = names;
+  }
+  return out;
+}
+
+/** The ticks after a click: on a repo tick (`pipeline` null), all its pipelines from none or some, none from all; on a
+ *  pipeline tick, that pipeline toggled. A repo left with none is dropped. A repo not listed (loading, or its listing
+ *  failed) keeps its ticks as they are: its pipelines are not known. */
+export function toggleTick(ticks, repo, pipeline, lists) {
+  const key = repoKey(repo);
+  if (!listed(lists[key])) return ticks;
+  const all = triggered(lists[key]).map((p) => p.name);
+  const cur = ticks[key] ?? [];
+  let next;
+  if (pipeline === null) next = all.length > 0 && all.every((n) => cur.includes(n)) ? [] : all;
+  else next = cur.includes(pipeline) ? cur.filter((n) => n !== pipeline) : all.filter((n) => n === pipeline || cur.includes(n));
+  const out = { ...ticks };
+  if (next.length > 0) out[key] = next;
+  else delete out[key];
+  return out;
+}
+
+const pipelineNote = (watching, ticked, watched) => {
+  if (!watching || (ticked && watched)) return '';
+  if (ticked) return 'after restart';
+  return watched ? 'stops after restart' : 'not watched';
+};
+
+/** A run's line under its pipeline: `#62 groom · needs you 10:02`. */
+const watchRunText = (r) => `${runLabel(r)}${r.currentStep ? ` ${r.currentStep}` : ''}${needsYou(r) ? ' · needs you' : ''} ${clock(r.createdAt)}`;
+
+/** The Watch tab's rows: each offered repo with pipelines with triggers (or that is watched or ticked: then a failed
+ *  listing shows its error), its tick, its poll while watching, and per pipeline its tick, notes, triggers in words
+ *  and the active runs its triggers started (only while the watcher polls it). */
+export function watchRows({ offered, lists, watcher, ticks, runs }) {
+  const watching = watcher?.alive === true;
+  const active = visibleRuns(runs, 'active').filter((r) => r.status !== 'unreadable' && r.trigger != null);
+  const seen = new Set();
+  const rows = [];
+  for (const repo of offered) {
+    const key = repoKey(repo);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const list = lists[key];
+    const wr = watchedRepo(watcher, repo);
+    const repoTicks = ticks[key] ?? [];
+    const keep = wr !== null || repoTicks.length > 0;
+    const pipes = triggered(list);
+    if (pipes.length === 0 && !keep) continue;
+    const pipelines = pipes.map((p) => {
+      const ticked = repoTicks.includes(p.name);
+      const watched = watchesPipeline(wr, p.name);
+      return {
+        name: p.name,
+        ticked,
+        watched,
+        note: pipelineNote(watching, ticked, watched),
+        error: 'error' in p ? p.error : null,
+        triggers: p.triggers.map((t) => (t.nextText ? `${t.text} · next ${t.nextText}` : t.text)),
+        runs: watched
+          ? active.filter((r) => sameRepo(r.repo, repo) && r.pipeline === p.name).map((r) => ({ id: r.id, text: watchRunText(r), needs: needsYou(r) }))
+          : null,
+      };
+    });
+    const n = pipelines.filter((p) => p.ticked).length;
+    let poll = null;
+    if (watching) poll = wr === null ? 'not watched' : wr.polledAt ? `polled ${clock(wr.polledAt)} · ${wr.error ? 'failed' : 'ok'}` : 'first poll…';
+    rows.push({
+      repo,
+      tick: n > 0 && n === pipelines.length ? 'on' : n > 0 ? 'part' : 'off',
+      watched: wr !== null,
+      poll,
+      pollError: wr?.error ?? null,
+      error: list && list !== 'loading' && !list.ok ? list.error : null,
+      // not listed (loading, or its listing failed): its ticks are kept as they are, so a Start or Restart does not
+      // drop a repo it cannot see the pipelines of
+      held: listed(list) ? null : repoTicks,
+      // watched by name but no longer listed with triggers (renamed, or its triggers removed): Restart drops them
+      gone: listed(list) ? (wr?.pipelines ?? []).filter((n) => !pipes.some((p) => p.name === n)) : [],
+      pipelines,
+    });
+  }
+  return repoChoices(rows).map(({ open: _o, ...r }) => r);
+}
+
+/** The ticked pipelines still listed (all ticked ones while the row is not listed), per row in row order. */
+const tickedNames = (row, ticks) =>
+  row.held !== null ? row.held : row.pipelines.filter((p) => (ticks[repoKey(row.repo)] ?? []).includes(p.name)).map((p) => p.name);
+
+/** `perc watch` over exactly the ticked pipelines still listed, each `--pipeline` after its `--repo` (a repo ticked
+ *  whole and not listed: its `--repo` alone); null with none. */
+export function watchArgv(rows, ticks) {
+  const args = rows.flatMap((row) => {
+    const names = tickedNames(row, ticks);
+    return names.length === 0 ? [] : ['--repo', row.repo, ...names.filter((n) => n !== WHOLE).flatMap((n) => ['--pipeline', n])];
+  });
+  return args.length === 0 ? null : ['watch', ...args];
+}
+
+/** How many ticked pipelines Start would watch (a repo ticked whole and not listed counts as one). */
+export function tickCount(rows, ticks) {
+  return rows.reduce((n, row) => n + tickedNames(row, ticks).length, 0);
+}
+
+/** The Start button's label. */
+export function startLabel(n) {
+  return n === 0 ? '▶ Start' : `▶ Start (${n} pipeline${n === 1 ? '' : 's'})`;
+}
+
+/** While watching, what Restart to apply would change: `+` ticked and not watched, `−` watched and unticked, in row
+ *  order (so is a watched pipeline no longer listed with triggers, and a watched repo whose listing failed with nothing
+ *  ticked kept, which is dropped whole); and a line per repo with triggers that is new since `baseline` (repoKeys), not watched and not ticked. */
+export function watchBanner(rows, watcher, baseline) {
+  if (!watcher?.alive) return { changes: null, fresh: [] };
+  const items = [];
+  for (const row of rows) {
+    for (const p of row.pipelines) {
+      if (p.ticked && !p.watched) items.push(`+${p.name} in ${row.name}`);
+      else if (p.watched && !p.ticked) items.push(`−${p.name} in ${row.name}`);
+    }
+    for (const n of row.gone) items.push(`−${n} in ${row.name} (not listed with triggers)`);
+    if (row.watched && row.error !== null && row.held?.length === 0) items.push(`−${row.name} (its pipelines could not be listed)`);
+  }
+  const fresh =
+    baseline === null
+      ? []
+      : rows
+          .filter((r) => !r.watched && r.tick === 'off' && r.pipelines.length > 0 && !baseline.includes(repoKey(r.repo)))
+          .map((r) => `${r.name} has triggers but is not watched · tick it to watch it`);
+  return { changes: items.length > 0 ? `Ticks changed: ${items.join(', ')}` : null, fresh };
+}
+
+/** Whether a schedule's next time shown in the tab has come: then the pipelines are listed again. */
+export function nextDue(lists, now) {
+  return Object.values(lists).some((l) => triggered(l).some((p) => p.triggers.some((t) => t.next !== undefined && Date.parse(t.next) <= now)));
 }
 
 // ── delete ──
@@ -1058,7 +1262,7 @@ export function selectAfterRefresh(rows, selId, pending) {
   return rows[0]?.id ?? null;
 }
 
-// ── starting a run (`perc pipelines --json`, schema 1) ──
+// ── starting a run (`perc pipelines --json`, schema 2) ──
 
 /** What the start dialog asks for a pipeline: its ticket field (hidden when it takes none) and its inputs. */
 export function startFields(pipeline) {

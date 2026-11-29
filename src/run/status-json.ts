@@ -95,6 +95,8 @@ export type RunStatusJson =
       comment: { url: string } | null;
     }
   | { id: string; status: 'unreadable'; error: string };
-/** Whether `perc watch` runs (same host, live pid, fresh heartbeat), since when, and the repos it watches. */
-export type WatcherJson = { alive: boolean; since?: string; repos: string[] };
-export type StatusJson = { schema: 2; runs: RunStatusJson[]; watcher: WatcherJson };
+/** A repo `perc watch` watches: the pipelines picked in it (null: every pipeline with triggers), and its last poll. */
+export type WatchedRepoJson = { dir: string; pipelines: string[] | null; polledAt?: string; error?: string };
+/** Whether `perc watch` runs (same host, live pid, fresh heartbeat), since when and how often (only while alive), and the repos it watches. */
+export type WatcherJson = { alive: boolean; since?: string; intervalS?: number; repos: WatchedRepoJson[] };
+export type StatusJson = { schema: 3; runs: RunStatusJson[]; watcher: WatcherJson };

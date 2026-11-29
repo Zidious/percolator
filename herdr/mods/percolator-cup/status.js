@@ -1,4 +1,4 @@
-// What `perc status --json` (schema 2) and `perc pipelines --json` (schema 1) mean for the cup and the panel alike:
+// What `perc status --json` (schema 3) and `perc pipelines --json` (schema 2) mean for the cup and the panel alike:
 // reading them, who needs you, the cup's label and notices, and where the panel lives. The cup carries a copy of this
 // file (tests/herdr/cup.test.ts keeps them equal); model.js re-exports it. No `herdr` imports; status.d.ts declares it.
 
@@ -41,7 +41,7 @@ export function runningCount(runs) {
 /** parseStatus, and refuses a schema this panel does not know. */
 export function readStatus(stdout) {
   const parsed = parseStatus(stdout);
-  if (parsed.ok && parsed.data.schema !== 2) {
+  if (parsed.ok && parsed.data.schema !== 3) {
     return { ok: false, error: `perc status --json returned schema ${parsed.data.schema}; update the Percolator panel` };
   }
   return parsed;
@@ -100,7 +100,7 @@ export function cupMoves(place, open, why) {
   return [place === 'window' ? 'open-window' : 'show-panel'];
 }
 
-// ── `perc pipelines --json` (schema 1) ──
+// ── `perc pipelines --json` (schema 2) ──
 
 const INVALID_PIPELINES = 'perc pipelines --json returned invalid JSON';
 
@@ -113,7 +113,7 @@ export function readPipelines(stdout) {
     return { ok: false, error: INVALID_PIPELINES };
   }
   if (data === null || typeof data !== 'object' || !Array.isArray(data.pipelines)) return { ok: false, error: INVALID_PIPELINES };
-  if (data.schema !== 1) return { ok: false, error: `perc pipelines --json returned schema ${data.schema}; update the Percolator panel` };
+  if (data.schema !== 2) return { ok: false, error: `perc pipelines --json returned schema ${data.schema}; update the Percolator panel` };
   return { ok: true, data };
 }
 

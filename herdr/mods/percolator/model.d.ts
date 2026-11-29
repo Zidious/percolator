@@ -51,10 +51,61 @@ export declare function keyHints(run: RunStatusJson | null, runs: RunStatusJson[
 export type SliceRow = { index: number; title: string; id: string; status: RunStatusJson['status'] | 'pending'; stepLabel: string; prUrl?: string };
 export declare function sliceRows(run: RunStatusJson, runs: RunStatusJson[]): SliceRow[];
 export declare function fanOutRow(rows: PipeRow[]): number;
+export type WatcherState = { state: 'watching' | 'starting' | 'stale' | 'off'; label: string; line: string; button: 'start' | 'stop' | null };
 export declare function watcherState(
   status: StatusJson,
   o?: { startedAt: number | null; now: number; live: { address: string; name?: string }[] },
-): { alive: boolean; label: string; argv: string[] | null };
+): WatcherState;
+/** ticked: per repoKey the ticked pipeline names, or `['*']` for a repo ticked whole while it was not listed. */
+export type WatchMemory = { added: string[]; ticked: Record<string, string[]> | null; baseline: string[] | null };
+export type Listing = { ok: true; data: PipelinesJson } | { ok: false; error: string } | 'loading';
+export type WatchPipeline = {
+  name: string;
+  ticked: boolean;
+  watched: boolean;
+  note: '' | 'not watched' | 'after restart' | 'stops after restart';
+  error: string | null;
+  triggers: string[];
+  runs: { id: string; text: string; needs: boolean }[] | null;
+};
+export type WatchRow = {
+  repo: string;
+  name: string;
+  under: string;
+  tick: 'on' | 'part' | 'off';
+  watched: boolean;
+  poll: string | null;
+  pollError: string | null;
+  error: string | null;
+  /** While not listed (loading or failed): its ticks, kept as they are; null once listed. */
+  held: string[] | null;
+  /** Watched by name, but no longer listed with triggers: Restart drops them. */
+  gone: string[];
+  pipelines: WatchPipeline[];
+};
+export declare function readWatchMemory(stored: unknown): WatchMemory;
+export declare function watchOffered(
+  watcher: StatusJson['watcher'] | undefined,
+  spaces: SpaceInfo[],
+  tops: Record<string, string>,
+  runs: RunStatusJson[],
+  added: string[],
+): string[];
+export declare function effectiveTicks(memory: WatchMemory, watcher: StatusJson['watcher'] | undefined, lists: Record<string, Listing>): Record<string, string[]>;
+export declare function toggleTick(ticks: Record<string, string[]>, repo: string, pipeline: string | null, lists: Record<string, Listing>): Record<string, string[]>;
+export declare function watchRows(o: {
+  offered: string[];
+  lists: Record<string, Listing>;
+  watcher: StatusJson['watcher'] | undefined;
+  ticks: Record<string, string[]>;
+  runs: RunStatusJson[];
+  now?: number;
+}): WatchRow[];
+export declare function watchArgv(rows: WatchRow[], ticks: Record<string, string[]>): string[] | null;
+export declare function tickCount(rows: WatchRow[], ticks: Record<string, string[]>): number;
+export declare function startLabel(n: number): string;
+export declare function watchBanner(rows: WatchRow[], watcher: StatusJson['watcher'] | undefined, baseline: string[] | null): { changes: string | null; fresh: string[] };
+export declare function nextDue(lists: Record<string, Listing>, now: number): boolean;
 export declare function nowTone(run: RunStatusJson): 'blocked' | 'working';
 export type Loop = Readable['loops'][number];
 export declare function duration(seconds: number): string;
@@ -178,7 +229,7 @@ export declare function detailParts(
   o: { cols: Columns; narrow: boolean; unfolded: string[]; stopSel: string | null },
 ): { under: boolean; side: ('box' | 'outcome' | 'strip')[] };
 
-// `perc pipelines --json` (schema 1): steps and loops as a run's, minus the per-run fields.
+// `perc pipelines --json` (schema 2): steps and loops as a run's, minus the per-run fields.
 export type PipelineInput = { name: string; required: boolean; description?: string };
 export type Pipeline = {
   name: string;
@@ -192,9 +243,18 @@ export type Pipeline = {
   description?: string;
   steps: { id: string; stage: string; role: 'core' | 'node'; kind: 'agent' | 'builtin' | 'script' | 'gate'; when?: string; exit?: true }[];
   loops: Omit<Loop, 'round'>[];
+  triggers: TriggerEntry[];
 };
-export type BrokenPipeline = { name: string; error: string };
-export type PipelinesJson = { schema: 1; repo: string; profile: string; pipelines: (Pipeline | BrokenPipeline)[] };
+/** A trigger in plain words; a schedule carries its next time (ISO) and that time on its zone's wall clock. */
+export type TriggerEntry = {
+  id: string;
+  kind: 'schedule' | 'label' | 'pr_opened' | 'dependabot' | 'check_failed';
+  text: string;
+  next?: string;
+  nextText?: string;
+};
+export type BrokenPipeline = { name: string; error: string; triggers: TriggerEntry[] };
+export type PipelinesJson = { schema: 2; repo: string; profile: string; pipelines: (Pipeline | BrokenPipeline)[] };
 export type StartChoice = { pipeline: Pipeline; ticket?: string; inputs: Record<string, string>; repo: string | null };
 export declare function startFields(pipeline: Pipeline): {
   ticket: 'required' | 'optional' | 'hidden';

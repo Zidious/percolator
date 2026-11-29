@@ -2,7 +2,7 @@
 // Docked in the layout block `percolator-panel`, or popped out into a window (`props().overlay` is set there).
 // Data: `perc status --json`, run as perc.json says (`perc herdr link` writes it); `"fixtures"` reads a file instead.
 
-import { View, div } from 'gpui-kit';
+import { View, div, svg } from 'gpui-kit';
 import { v_flex, h_flex, InputState, ScrollHandle, Scrollbar, TextareaState } from 'gpui-base';
 import {
   checking,
@@ -82,6 +82,8 @@ import { startDialog } from './start.js';
 import { StartPicker } from './startpicker.js';
 import { ConfigTab } from './configtab.js';
 import { configView } from './config.js';
+import { WatchTab } from './watchtab.js';
+import { watchView } from './watch.js';
 
 const LEFT = 330; // the left column of two: the board and the pipeline
 const BLOCK = 'percolator-panel';
@@ -89,6 +91,7 @@ const WINDOW = 'percolator.window'; // shared: the open window's overlay id, els
 const RATIO = 'percolator.boardRatio'; // shared: the board's height as a ratio of the area under the title bar
 const OLD_RATIO = 'board.ratio'; // localStorage, per copy: read when nothing is shared yet
 const MIN_BOARD = 106; // two rows of the board's compact cards, in design px
+const DIR = 'mods/percolator';
 const zoom = () => Number(settings()?.zoom) || 1;
 const folderOf = (file) => file.replace(/[\\/][^\\/]*$/, '');
 
@@ -98,8 +101,9 @@ export default class Percolator extends View {
     this.perc = null;
     this.fixture = null;
     this.runs = [];
-    this.watcher = null; // watcherState of the last status: the header's indicator and its Start/Stop
-    this.watchStartedAt = null; // when Start watcher succeeded, until the first heartbeat (starting… meanwhile)
+    this.watcher = null; // watcherState of the last status: the title-bar eye and the Watch tab's header
+    this.watcherJson = null; // the last status's `watcher`: what the Watch tab shows as watched
+    this.watchStartedAt = null; // when Start succeeded, until the first heartbeat (starting… meanwhile)
     this.loaded = false;
     this.error = null;
     this.filter = 'active';
@@ -155,6 +159,7 @@ export default class Percolator extends View {
     this.startedId = null; // the run Start started: selected once a refresh lists it
     this.picker = new StartPicker(this); // + New run, ▸ Run next…
     this.config = new ConfigTab(this); // the Config tab: perc config show --json, read only
+    this.watch = new WatchTab(this); // the Watch tab: what perc watch watches, and Start / Stop
     this.handle = cx.focus_handle();
     this.handle.focus();
 
@@ -227,8 +232,10 @@ export default class Percolator extends View {
       if (got.ok) {
         this.runs = sortRuns(got.data.runs);
         this.syncAsks();
+        this.watcherJson = got.data.watcher ?? { alive: false, repos: [] };
         this.watcher = watcherState(got.data, { startedAt: this.watchStartedAt, now: Date.now(), live: terminals() });
-        if (this.watcher.alive) this.watchStartedAt = null;
+        if (this.watcher.state === 'watching') this.watchStartedAt = null;
+        this.watch.onStatus(cx);
         this.notice = finishedNotice(this.notice, this.runs, false);
         this.error = null;
         this.loaded = true;
@@ -272,13 +279,14 @@ export default class Percolator extends View {
 
   /** Before a run is selected from elsewhere (the cup, its parent, a start): the board, on All when Active hides it. */
   reveal(id) {
-    if (this.filter === 'config') this.filter = 'active';
+    if (this.filter === 'config' || this.filter === 'watch') this.filter = 'active';
     if (!this.rows().some((r) => r.id === id)) this.filter = 'all';
   }
 
-  /** What the area shows in place of the board and the run: 'config', 'start' (the picker) or 'runs'. */
+  /** What the area shows in place of the board and the run: 'config', 'watch', 'start' (the picker) or 'runs'. */
   areaShows(ready) {
     if (this.filter === 'config') return 'config';
+    if (this.filter === 'watch') return 'watch';
     return ready && this.picker.start ? 'start' : 'runs';
   }
 
@@ -601,55 +609,6 @@ export default class Percolator extends View {
     return spacesWhere(spaces() ?? [], panes() ?? []);
   }
 
-  /** The header's Start watcher / Stop:`perc watch …` or `perc watch stop`; what it says goes beside the tabs. */
-  toggleWatcher(cx) {
-    const argv = this.watcher?.argv;
-    if (!argv || this.busy) return;
-    if (this.conn === 'fixtures') {
-      this.notice = `Fixtures: would run perc ${argv.join(' ')}`;
-      cx.notify();
-      return;
-    }
-    this.busy = 'watch';
-    this.notice = null;
-    cx.spawn(async (cx) => {
-      const res = await exec(this.perc.node, [this.perc.cli, ...argv], { timeout: 120000 }).catch((e) => ({
-        code: -1,
-        stdout: '',
-        stderr: String(e?.message ?? e),
-      }));
-      this.busy = null;
-      if (res.code !== 0) this.notice = firstLine(res.stderr) || `perc ${argv.join(' ')} exited ${res.code}`;
-      // a started watcher beats only after its first poll: until then the chip says Starting…, not Start again
-      this.watchStartedAt = res.code === 0 && argv[1] !== 'stop' ? Date.now() : null;
-      this.refresh(cx);
-      cx.notify();
-    });
-  }
-
-  /** The watcher in the title bar: a dot and its label, then Start watcher or Stop; narrow, the dot alone (it says both). */
-  watcherChip(t, narrow) {
-    const w = this.watcher;
-    if (!w) return null;
-    const action = w.argv === null ? '' : w.argv[1] === 'stop' ? 'Stop' : 'Start watcher';
-    const dot = div().flex_none().size(7).rounded(4).bg(w.alive ? t.working : t.dim);
-    const run = (_e, cx) => this.toggleWatcher(cx);
-    if (narrow) {
-      const tip = action ? `${w.label} · click: ${action}` : w.label;
-      const el = div().id('watcher').flex_none().px(5).py(4).rounded(4).tooltip(tip).child(dot);
-      return w.argv === null ? el : own(el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(run));
-    }
-    return h_flex()
-      .flex_none()
-      .gap(6)
-      .items_center()
-      .text_size(10.5)
-      .text_color(t.muted)
-      .child(dot)
-      .child(div().flex_none().child(w.label))
-      .when(Boolean(action), (el) => el.child(link(t, 'watcher', this.busy === 'watch' ? '…' : action, run)));
-  }
-
   sendReject(cx) {
     const r = this.current();
     if (!r || this.busy) return;
@@ -730,6 +689,15 @@ export default class Percolator extends View {
     else if (c === 'config/reload') this.config.reload(cx);
     else if (c === 'config/off') this.config.close(cx);
     else if (c.startsWith('config/')) this.config.open(cx, c.slice('config/'.length));
+    else if (c === 'watch') this.watch.open(cx);
+    else if (c === 'watch/off') this.watch.close(cx);
+    else if (c === 'watch/start') this.watch.start(cx);
+    else if (c === 'watch/stop') this.watch.stop(cx);
+    else if (c === 'watch/restart') this.watch.restart(cx);
+    else if (c.startsWith('watch/toggle/')) {
+      const [name, pipeline] = c.slice('watch/toggle/'.length).split('/');
+      this.watch.toggleNamed(name, pipeline ?? null, cx);
+    }
     else if (c === 'focus') this.handle.focus();
     else if (c === 'place' && this.inWindow()) this.dockBack();
     else if (c === 'place') this.popOut();
@@ -854,6 +822,7 @@ export default class Percolator extends View {
           .on_click((_e, cx) => {
             this.notice = null;
             if (id === 'config') return this.config.open(cx, this.config.pipeline);
+            if (id === 'watch') return this.watch.open(cx);
             this.filter = id;
             if (!this.rows().some((r) => r.id === this.sel)) this.select(this.rows()[0]?.id ?? null, cx);
             cx.notify();
@@ -888,6 +857,7 @@ export default class Percolator extends View {
       .child(tab('active', 'Active'))
       .child(tab('all', 'All'))
       .child(tab('config', 'Config'))
+      .child(tab('watch', 'Watch'))
       .when(this.filter === 'all', (el) => el.child(link(t, 'delete-finished', 'Delete Finished Runs ↗', (_e, cx) => this.deleteFinished(cx)).flex_shrink_1().min_w(0).truncate()))
       .when(Boolean(this.notice), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(this.notice)));
     const bar = h_flex()
@@ -910,7 +880,7 @@ export default class Percolator extends View {
             : link(t, 'new-run', '+ New run', (_e, cx) => this.picker.openStart(cx)),
         ),
       )
-      .when(Boolean(this.watcher), (el) => el.child(this.watcherChip(t, narrow)))
+      .when(this.conn === 'perc' || this.conn === 'fixtures', (el) => el.child(this.eye(t)))
       .when(this.conn === 'fixtures' && !narrow, (el) => el.child(div().flex_none().text_size(10).text_color(t.muted).child('Fixtures')))
       .child(
         icon('place', '⧉', window ? 'Dock in the side panel' : 'Pop out into a window', () =>
@@ -981,11 +951,13 @@ export default class Percolator extends View {
       );
     const shows = this.areaShows(ready);
     const configuring = shows === 'config'; // unlinked too: the tab says to link perc
+    const watching = shows === 'watch';
     const starting = shows === 'start';
+    const away = starting || configuring || watching;
     const leftColumn = v_flex()
       .id('left')
       .min_h(0)
-      .when(starting || configuring, (el) => el.hidden()) // kept, so its frames stay measured
+      .when(away, (el) => el.hidden()) // kept, so its frames stay measured
       .when(two, (el) => el.w(LEFT).flex_none().h_full())
       .when(!two, (el) => el.flex_1().min_w(0))
       .child(
@@ -1019,7 +991,7 @@ export default class Percolator extends View {
         .h_full()
         .border_l(1)
         .border_color(t.border)
-        .when(starting || configuring, (el) => el.hidden())
+        .when(away, (el) => el.hidden())
         .when(!ready, (el) => el.child(this.placeholder(t)))
         .when(Boolean(r), (el) =>
           el.child(div().flex_none().child(header(this, t, r, false))).child(turn(this, t, r, false, parts.side, true)),
@@ -1035,7 +1007,8 @@ export default class Percolator extends View {
       .child(leftColumn)
       .when(two, (el) => el.child(rightColumn()))
       .when(starting, (el) => el.child(this.startFrame(t, { narrow, cols, fold })))
-      .when(configuring, (el) => el.child(this.configFrame(t, { narrow, fold })));
+      .when(configuring, (el) => el.child(this.configFrame(t, { narrow, fold })))
+      .when(watching, (el) => el.child(this.watchFrame(t, { narrow, fold })));
   }
 
   /** The Config tab in place of the board and the run, scrolling on its own. */
@@ -1049,6 +1022,42 @@ export default class Percolator extends View {
       .relative()
       .child(v_flex().id('config').absolute().inset_0().overflow_y_scroll().child(view))
       .child(Scrollbar.vertical('config').absolute().inset_0());
+  }
+
+  /** The Watch tab in place of the board and the run, scrolling on its own. */
+  watchFrame(t, at) {
+    return div()
+      .id('watch-frame')
+      .flex_1()
+      .min_w(0)
+      .min_h(0)
+      .relative()
+      .child(v_flex().id('watch').absolute().inset_0().overflow_y_scroll().child(watchView(this, t, at.narrow)))
+      .child(Scrollbar.vertical('watch').absolute().inset_0());
+  }
+
+  /** The title-bar eye: green while watching, grey otherwise, its state in the tooltip; it opens the Watch tab and
+   *  starts or stops nothing. */
+  eye(t) {
+    const w = this.watcher;
+    const on = w?.state === 'watching';
+    return own(
+      div()
+        .id('watcher')
+        .flex_none()
+        .px(5)
+        .py(4)
+        .rounded(4)
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover))
+        .tooltip(w?.label ?? 'Not watching')
+        .on_click((_e, cx) => {
+          this.notice = null;
+          this.watch.open(cx);
+          cx.notify();
+        })
+        .child(svg(`${DIR}/eye.svg`).size(14).text_color(on ? t.done : t.dim)),
+    );
   }
 
   /** The start picker in place of the board and the run, scrolling on its own. */

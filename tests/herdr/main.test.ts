@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { deleteView } from '../../herdr/mods/percolator/model.js';
+import { deleteView, watchBanner } from '../../herdr/mods/percolator/model.js';
 
 // main.js imports Herdr's host modules, which only exist inside the app: stand them in with exports that call the
 // test's fake in `fakes` (by name, `InputState.new` for a static) when it set one, and do nothing otherwise.
@@ -187,7 +187,7 @@ test("Refresh lists the picked repo's pipelines again, so a fixed config shows",
   Object.assign(v, { conn: 'perc', perc: { node: 'node', cli: 'cli.js' } });
   p.openStart(cx);
   p.pipes['C:/src/old'] = { ok: false, error: 'no profile matches this repository' };
-  fakes.exec = async () => ({ code: 0, stdout: JSON.stringify({ schema: 1, pipelines: [{ name: 'feature', inputs: [] }] }), stderr: '' });
+  fakes.exec = async () => ({ code: 0, stdout: JSON.stringify({ schema: 2, pipelines: [{ name: 'feature', inputs: [] }] }), stderr: '' });
   try {
     p.refreshRepos(cx);
     await settle();
@@ -744,11 +744,11 @@ test('a delete of two runs that removes the selected one and fails on the other 
   const stderr = 'run r2: worktree w2 is still in use; close what holds it and run perc delete r2 again\n';
   const { p, cx, done } = panelDeleting('r1', async (_node: unknown, argv: unknown) =>
     (argv as string[]).includes('status')
-      ? { code: 0, stdout: JSON.stringify({ schema: 2, runs: [{ id: 'r2' }, { id: 'r3' }] }), stderr: '' }
+      ? { code: 0, stdout: JSON.stringify({ schema: 3, runs: [{ id: 'r2' }, { id: 'r3' }] }), stderr: '' }
       : { code: 1, stdout: 'deleted run r1: …\n', stderr },
   );
   fakes.terminals = () => [];
-  Object.assign(p, { refresh: Percolator.prototype.refresh, syncAsks() {}, syncReader() {}, revealRow() {}, openSpaces: () => [], notice: null, watchStartedAt: null, loading: false });
+  Object.assign(p, { refresh: Percolator.prototype.refresh, syncAsks() {}, syncReader() {}, revealRow() {}, openSpaces: () => [], notice: null, watchStartedAt: null, loading: false, watch: { onStatus() {} } });
   try {
     p.deleteRuns(['r1', 'r2'], cx);
     await done();
@@ -1261,4 +1261,454 @@ test('the Config tab is drawn when perc is not linked, and says to link it', asy
   await settle();
   assert.equal(v.areaShows(false), 'config');
   assert.equal(c.error, 'Run perc herdr link once to connect');
+});
+
+// ---- the Watch tab
+
+const WATCHTAB: string = '../../herdr/mods/percolator/watchtab.js'; // untyped, as the view is
+const { WatchTab } = await import(WATCHTAB);
+const WATCHVIEW: string = '../../herdr/mods/percolator/watch.js'; // untyped too
+const { watchView } = await import(WATCHVIEW);
+
+const listingOf = (repo: string, pipes: [string, string[]][]) =>
+  JSON.stringify({
+    schema: 2,
+    repo,
+    profile: 'default',
+    pipelines: pipes.map(([name, texts]) => ({
+      name,
+      default: false,
+      router: false,
+      ticket: 'required',
+      inputs: [],
+      exit: 'pr',
+      exits: ['pr'],
+      steps: [],
+      loops: [],
+      triggers: texts.map((text, i) => ({ id: `t${i}`, kind: 'label', text, ...(text.startsWith('every') ? { next: '2026-11-30T06:00:00.000Z', nextText: 'Mon 30 Nov 06:00' } : {}) })),
+    })),
+  });
+
+/** A Watch tab on a panel connected to perc with one run on /a; `perc pipelines` answers from `listings` by --repo, any
+ *  other perc call from `answers` in order (default: ok). Shared state lives in `store`. */
+function watchTabOn(o: { panel?: Record<string, unknown>; listings?: Record<string, string>; answers?: { code: number; stdout: string; stderr: string }[]; store?: Record<string, unknown> } = {}) {
+  const calls: string[][] = [];
+  const store: Record<string, unknown> = o.store ?? {};
+  const writes: [string, unknown][] = [];
+  const listings = o.listings ?? { '/a': listingOf('/a', [['triage', ['issues labelled triage']], ['nightly', ['every day at 06:00']]]) };
+  const answers = [...(o.answers ?? [])];
+  fakes.exec = async (_cmd: string, args: string[]) => {
+    calls.push(args);
+    if (args[1] === 'pipelines') {
+      const repo = args[args.indexOf('--repo') + 1]!;
+      return repo in listings ? { code: 0, stdout: listings[repo], stderr: '' } : { code: 1, stdout: '', stderr: `no config in ${repo}` };
+    }
+    return answers.shift() ?? { code: 0, stdout: '', stderr: '' };
+  };
+  fakes.shared = (k: string) => store[k];
+  fakes.setShared = (k: string, v: unknown) => {
+    writes.push([k, v]);
+    store[k] = v;
+  };
+  const { v } = pickerOn({
+    conn: 'perc',
+    perc: { node: 'node', cli: 'cli.ts' },
+    runs: [{ id: 'r1', repo: '/a', createdAt: '2026-11-23T00:00:00Z', status: 'completed', pipeline: 'feature', ticket: null, trigger: null }],
+    openSpaces: () => [],
+    typing: false,
+    handle: { focus() {} },
+    filter: 'active',
+    watcher: { state: 'off', label: 'Not watching', line: 'Not watching', button: 'start' },
+    watcherJson: { alive: false, repos: [] },
+    watchStartedAt: null,
+    refresh() {},
+    ...o.panel,
+  });
+  const w = new WatchTab(v);
+  v.watch = w;
+  const jobs: Promise<unknown>[] = [];
+  const cx = {
+    redraws: 0,
+    notify() {
+      this.redraws++;
+    },
+    spawn(fn: (cx: unknown) => Promise<unknown>) {
+      jobs.push(fn(this));
+    },
+  };
+  const settle = async () => {
+    while (jobs.length) await jobs.shift();
+  };
+  const done = () => {
+    delete fakes.exec;
+    delete fakes.shared;
+    delete fakes.setShared;
+    delete fakes.pickFolder;
+  };
+  return { v, w, cx, calls, store, writes, settle, done };
+}
+
+test('the title-bar eye opens the Watch tab and starts nothing', async () => {
+  const { v, cx, calls, settle, done } = watchTabOn();
+  try {
+    v.onCommand('watch', cx);
+    await settle();
+    assert.equal(v.filter, 'watch');
+    assert.deepEqual(calls.filter((a) => a[1] === 'watch'), []);
+  } finally {
+    done();
+  }
+});
+
+test('Start runs perc watch with the ticked pipelines and says Starting… until the heartbeat', async () => {
+  const { v, w, cx, calls, store, settle, done } = watchTabOn();
+  try {
+    w.open(cx);
+    await settle();
+    w.toggle('/a', 'triage', cx);
+    w.start(cx);
+    await settle();
+    assert.deepEqual(calls.find((a) => a[1] === 'watch'), ['cli.ts', 'watch', '--repo', '/a', '--pipeline', 'triage']);
+    assert.equal(typeof v.watchStartedAt, 'number');
+    assert.deepEqual(store['percolator.watch'], { added: [], ticked: { '/a': ['triage'] }, baseline: ['/a'] });
+  } finally {
+    done();
+  }
+});
+
+test('Start is refused while nothing is ticked', async () => {
+  const { w, cx, calls, settle, done } = watchTabOn();
+  try {
+    w.open(cx);
+    await settle();
+    w.start(cx);
+    await settle();
+    assert.deepEqual(calls.filter((a) => a[1] === 'watch'), []);
+  } finally {
+    done();
+  }
+});
+
+const ALIVE = { alive: true, since: '2026-11-28T09:00:00.000Z', intervalS: 60, repos: [{ dir: '/a', pipelines: ['triage'] }] };
+
+test('a tick clicked while a repo watched whole is not listed yet keeps that repo watched whole', async () => {
+  const watcherJson = { alive: true, since: '2026-11-28T09:00:00.000Z', intervalS: 60, repos: [{ dir: '/a', pipelines: null }, { dir: '/b', pipelines: null }] };
+  const listings: Record<string, string> = { '/a': listingOf('/a', [['triage', ['issues labelled triage']], ['nightly', ['every day at 06:00']]]) };
+  const { w, cx, calls, settle, done } = watchTabOn({ panel: { watcherJson }, listings });
+  try {
+    w.open(cx);
+    await settle();
+    w.toggle('/a', 'triage', cx);
+    // while /b is still not listed, Restart keeps watching it whole
+    w.restart(cx);
+    await settle();
+    assert.deepEqual(calls.filter((a) => a[1] === 'watch').at(-1), ['cli.ts', 'watch', '--repo', '/a', '--pipeline', 'nightly', '--repo', '/b']);
+    listings['/b'] = listingOf('/b', [['fix-ci', ['failed checks on main']]]);
+    await w.load(cx);
+    const b = w.rows().find((r: { repo: string }) => r.repo === '/b');
+    assert.deepEqual(b.pipelines.map((p: { name: string; ticked: boolean }) => [p.name, p.ticked]), [['fix-ci', true]]);
+    assert.deepEqual(watchBanner(w.rows(), watcherJson, ['/a', '/b']), { changes: 'Ticks changed: −triage in a', fresh: [] });
+  } finally {
+    done();
+  }
+});
+
+test('Restart stops the watcher, then starts it with the new ticks, and stores the baseline', async () => {
+  const { w, cx, calls, store, settle, done } = watchTabOn({ panel: { watcherJson: ALIVE } });
+  try {
+    w.open(cx);
+    await settle();
+    w.toggle('/a', 'nightly', cx);
+    w.restart(cx);
+    await settle();
+    assert.deepEqual(calls.filter((a) => a[1] === 'watch'), [
+      ['cli.ts', 'watch', 'stop'],
+      ['cli.ts', 'watch', '--repo', '/a', '--pipeline', 'triage', '--pipeline', 'nightly'],
+    ]);
+    assert.deepEqual((store['percolator.watch'] as { baseline: string[] }).baseline, ['/a']);
+  } finally {
+    done();
+  }
+});
+
+test('a failed stop on Restart shows its first stderr line and starts nothing', async () => {
+  const { w, cx, calls, settle, done } = watchTabOn({
+    panel: { watcherJson: ALIVE },
+    answers: [{ code: 1, stdout: '', stderr: 'the watcher (pid 9) did not stop within 30s; end pid 9\nmore' }],
+  });
+  try {
+    w.open(cx);
+    await settle();
+    w.toggle('/a', 'nightly', cx);
+    w.restart(cx);
+    await settle();
+    assert.deepEqual(calls.filter((a) => a[1] === 'watch'), [['cli.ts', 'watch', 'stop']]);
+    assert.equal(w.error, 'the watcher (pid 9) did not stop within 30s; end pid 9');
+  } finally {
+    done();
+  }
+});
+
+test('ticking stores the choice in shared state percolator.watch', async () => {
+  const { w, cx, writes, settle, done } = watchTabOn();
+  try {
+    w.open(cx);
+    await settle();
+    w.toggle('/a', null, cx);
+    assert.deepEqual(writes.at(-1), ['percolator.watch', { added: [], ticked: { '/a': ['triage', 'nightly'] }, baseline: null }]);
+    w.toggle('/a', 'nightly', cx);
+    assert.deepEqual(writes.at(-1), ['percolator.watch', { added: [], ticked: { '/a': ['triage'] }, baseline: null }]);
+  } finally {
+    done();
+  }
+});
+
+test('the tab reads the choice it stored', async () => {
+  const { w, cx, settle, done } = watchTabOn({ store: { 'percolator.watch': { added: [], ticked: { '/a': ['nightly'] }, baseline: null } } });
+  try {
+    w.open(cx);
+    await settle();
+    assert.deepEqual(w.rows().map((r: { tick: string }) => r.tick), ['part']);
+  } finally {
+    done();
+  }
+});
+
+test('fixtures mode keeps ticks on the view, never writes shared state, and says what Start would run', async () => {
+  const { v, w, cx, calls, writes, settle, done } = watchTabOn({ panel: { conn: 'fixtures', fixture: 'C:/fx/status.json' } });
+  fakes.readTextFile = async (file: string) => {
+    assert.equal(file, 'C:/fx/watch-pipelines.json');
+    return JSON.stringify({ '/a': JSON.parse(listingOf('/a', [['triage', ['issues labelled triage']]])) });
+  };
+  try {
+    w.open(cx);
+    await settle();
+    w.toggle('/a', null, cx);
+    w.start(cx);
+    await settle();
+    assert.deepEqual(writes, []);
+    assert.deepEqual(calls, []);
+    assert.equal(v.notice, 'Fixtures: would run perc watch --repo /a --pipeline triage');
+  } finally {
+    delete fakes.readTextFile;
+    done();
+  }
+});
+
+test('+ Add folder… adds the folder once and lists it', async () => {
+  const { w, cx, calls, store, settle, done } = watchTabOn({ listings: { '/a': listingOf('/a', [['triage', ['x']]]), 'C:/src/web': listingOf('C:/src/web', [['review-pr', ['PRs opened']]]) } });
+  fakes.pickFolder = async (o: { prompt: string }) => {
+    assert.equal(o.prompt, 'Repo to watch');
+    return 'C:/src/web';
+  };
+  try {
+    w.open(cx);
+    await settle();
+    w.addFolder(cx);
+    await settle();
+    w.addFolder(cx);
+    await settle();
+    assert.deepEqual((store['percolator.watch'] as { added: string[] }).added, ['C:/src/web']);
+    assert.ok(calls.some((a) => a[1] === 'pipelines' && a.includes('C:/src/web')));
+    assert.deepEqual(w.rows().map((r: { name: string }) => r.name), ['a', 'web']);
+    assert.equal(w.error, null);
+  } finally {
+    done();
+  }
+});
+
+test('a folder with no triggers says "<name> has no pipelines with triggers"', async () => {
+  const { w, cx, settle, done } = watchTabOn({ listings: { '/a': listingOf('/a', [['triage', ['x']]]), '/plain': listingOf('/plain', [['feature', []]]) } });
+  fakes.pickFolder = async () => '/plain';
+  try {
+    w.open(cx);
+    await settle();
+    w.addFolder(cx);
+    await settle();
+    assert.equal(w.error, 'plain has no pipelines with triggers');
+  } finally {
+    done();
+  }
+});
+
+test('clicking a run in the Watch tab selects it on Active as a board row does', () => {
+  const { v, w, cx, done } = watchTabOn();
+  const seen: string[] = [];
+  Object.assign(v, {
+    filter: 'watch',
+    rows() {
+      return [{ id: 'r9' }];
+    },
+    select(id: string) {
+      seen.push(`select ${id}`);
+    },
+    revealRow() {
+      seen.push('revealRow');
+    },
+  });
+  try {
+    w.openRun('r9', cx);
+    assert.equal(v.filter, 'active');
+    assert.deepEqual(seen, ['select r9', 'revealRow']);
+  } finally {
+    done();
+  }
+});
+
+test('a status refresh lists the pipelines again once a shown next time has passed', async () => {
+  const { w, cx, calls, settle, done } = watchTabOn();
+  try {
+    w.open(cx);
+    await settle();
+    const listed = () => calls.filter((a) => a[1] === 'pipelines').length;
+    const before = listed();
+    w.onStatus(cx, Date.parse('2026-11-30T05:00:00Z'));
+    await settle();
+    assert.equal(listed(), before);
+    w.onStatus(cx, Date.parse('2026-11-30T06:00:00Z'));
+    await settle();
+    assert.equal(listed(), before + 1);
+  } finally {
+    done();
+  }
+});
+
+test('the first status that shows a live watcher started elsewhere stores the offered repos as the baseline', async () => {
+  const { v, w, cx, store, settle, done } = watchTabOn();
+  try {
+    w.open(cx);
+    await settle();
+    v.watcherJson = ALIVE;
+    w.onStatus(cx, Date.parse('2026-11-28T10:00:00Z'));
+    assert.deepEqual((store['percolator.watch'] as { baseline: string[] }).baseline, ['/a']);
+  } finally {
+    done();
+  }
+});
+
+test('the watch/toggle/<repo>/<pipeline> command clicks that tick', async () => {
+  const { v, w, cx, settle, done } = watchTabOn();
+  try {
+    v.onCommand('watch', cx);
+    await settle();
+    v.onCommand('watch/toggle/a/nightly', cx);
+    assert.deepEqual(w.ticks(), { '/a': ['nightly'] });
+    v.onCommand('watch/toggle/a', cx);
+    assert.deepEqual(w.ticks(), { '/a': ['triage', 'nightly'] });
+    v.onCommand('watch/off', cx);
+    assert.equal(v.filter, 'active');
+  } finally {
+    done();
+  }
+});
+
+// ---- drawing
+
+/** Stands in Herdr's element builders with one chainable element whose `when` runs its branch, and a theme whose every
+ *  colour is a string, so a view's drawing code runs end to end. */
+async function drawable() {
+  const base = (await import('gpui-base' as string)) as { Scrollbar: Record<string, unknown> };
+  const ids: unknown[] = [];
+  const texts: string[] = [];
+  const el: any = new Proxy(function () {}, {
+    get: (_t, k) => {
+      if (k === 'when') return (c: unknown, f: (e: unknown) => unknown) => (c ? f(el) : el);
+      if (k === 'id') return (id: unknown) => (ids.push(id), el);
+      if (k === 'child') return (c: unknown) => (typeof c === 'string' && texts.push(c), el);
+      return () => el;
+    },
+  });
+  for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) fakes[n] = () => el;
+  base.Scrollbar.vertical = () => el;
+  const t = new Proxy({}, { get: () => '#888' });
+  return {
+    t,
+    ids,
+    texts,
+    done() {
+      for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) delete fakes[n];
+      delete base.Scrollbar.vertical;
+    },
+  };
+}
+
+for (const shows of ['runs', 'start', 'config', 'watch'] as const) {
+  test(`the panel's body draws the ${shows} area without throwing`, async () => {
+    const { v, cx, settle, done } = watchTabOn();
+    const d = await drawable();
+    try {
+      v.loaded = true;
+      v.area = { height: 600 };
+      Object.assign(v, { drag: true, ratio: 0.4 }); // the board ratio of a drag: no localStorage outside Herdr
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const fixture = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'status.json');
+      v.runs = [...JSON.parse(fs.readFileSync(fixture, 'utf8')).runs, ...v.runs]; // r1 (on /a) stays for the picker
+      v.sel = HOTFIX;
+      Object.assign(v, { files: {}, stopSel: null, unfolded: [], rejecting: false, width: 900 });
+      if (shows === 'watch') {
+        v.watch.open(cx);
+        await settle();
+      }
+      v.config = new ConfigTab(v);
+      if (shows === 'config') v.filter = 'config';
+      if (shows === 'start') v.picker.start = { repo: '/a' };
+      assert.equal(v.areaShows(true), shows);
+      for (const cols of ['one', 'two']) assert.ok(v.body(d.t, { narrow: false, cols, fold: false }));
+    } finally {
+      d.done();
+      done();
+    }
+  });
+}
+
+test('two statuses in a row while a next time is due start one listing, not one each', async () => {
+  const { w, cx, calls, settle, done } = watchTabOn();
+  try {
+    w.open(cx);
+    await settle();
+    const listed = () => calls.filter((a) => a[1] === 'pipelines').length;
+    const before = listed();
+    w.onStatus(cx, Date.parse('2026-11-30T06:00:00Z'));
+    w.onStatus(cx, Date.parse('2026-11-30T06:00:01Z'));
+    await settle();
+    assert.equal(listed(), before + 1);
+    assert.notEqual(w.lists['/a'], 'loading');
+  } finally {
+    done();
+  }
+});
+
+test('a stored baseline survives a fresh Watch tab seeing the watcher alive', async () => {
+  const stored = { added: [], ticked: { '/a': ['triage'] }, baseline: ['/old'] };
+  const { v, w, cx, store, settle, done } = watchTabOn({ store: { 'percolator.watch': stored } });
+  try {
+    w.open(cx);
+    await settle();
+    v.watcherJson = ALIVE;
+    w.onStatus(cx, Date.parse('2026-11-28T10:00:00Z'));
+    assert.deepEqual((store['percolator.watch'] as { baseline: string[] }).baseline, ['/old']);
+  } finally {
+    done();
+  }
+});
+
+test('the Watch tab offers Restart to apply only when the ticks differ from what is watched, not for the new-repo note alone', async () => {
+  const b = listingOf('/b', [['triage', ['issues labelled triage']]]);
+  for (const [ticked, restart] of [[['triage'], false], [['triage', 'nightly'], true]] as const) {
+    const store = { 'percolator.watch': { added: ['/b'], ticked: { '/a': ticked }, baseline: ['/a'] } };
+    const { v, w, cx, settle, done } = watchTabOn({ store, listings: { '/a': listingOf('/a', [['triage', ['issues labelled triage']], ['nightly', ['every day at 06:00']]]), '/b': b } });
+    const d = await drawable();
+    try {
+      w.open(cx);
+      await settle();
+      v.watcherJson = ALIVE;
+      watchView(v, d.t, false);
+      assert.ok(d.texts.includes('b has triggers but is not watched · tick it to watch it'), d.texts.join(' | '));
+      assert.equal(d.ids.includes('watch-restart'), restart, `ticked ${ticked.join(', ')}`);
+    } finally {
+      d.done();
+      done();
+    }
+  }
 });

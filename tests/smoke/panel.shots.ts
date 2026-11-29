@@ -8,7 +8,8 @@
 // Needs Herdr open. It takes over the panel while it runs: it backs up the installed percolator and percolator-cup
 // mods (perc.json included) and settings.json, mirrors herdr/mods/* into the app home with perc.json pointing at the
 // fixtures, and drives the panel with `herdr-app do`: layout.switch, layout.resize, percolator-cup.open/<id>,
-// percolator.key/<key>, percolator.place, percolator.new/<pipeline>, percolator.config[/<pipeline>|/off], app.theme,
+// percolator.key/<key>, percolator.place, percolator.new/<pipeline>, percolator.config[/<pipeline>|/off],
+// percolator.watch[/toggle/<repo>[/<pipeline>]|/off], app.theme,
 // app.zoom_in/out. In `finally` it puts back the mods, settings.json, the
 // zoom, the panel's width and shown/hidden state and the layout, and prints whether every backed-up file hashes equal.
 // Ctrl-C (SIGINT, SIGTERM, SIGBREAK) or closing the terminal (SIGHUP) after the backup stops the shots and runs the same
@@ -257,6 +258,20 @@ try {
       await run('percolator.config/off');
       if (place === 'window') await run('percolator.place');
     }
+    // the Watch tab over watch-pipelines.json: watching (a failed poll, active runs under triggers), then a tick
+    // changed (the Restart to apply banner), ticked back; watch/off goes back to Active
+    for (const place of [...WIDTHS.map(String), 'window']) {
+      if (place === 'window') await run('percolator.place');
+      else await resize(Number(place));
+      await run('percolator.watch');
+      await sleep(500); // the listings arrive on a later frame
+      await shot(`${theme}-${place}-watch`, place === 'window' ? 1200 : 600);
+      await run('percolator.watch/toggle/percolator/review-pr');
+      await shot(`${theme}-${place}-watch-ticks-changed`);
+      await run('percolator.watch/toggle/percolator/review-pr');
+      await run('percolator.watch/off');
+      if (place === 'window') await run('percolator.place');
+    }
   }
 
   for (const z of (values.zooms ?? '').split(',').filter(Boolean).map(Number)) {
@@ -271,6 +286,23 @@ try {
     await run('percolator.place');
   }
   await zoomTo(was.zoom);
+
+  // the Watch tab not watching, with ticks: a fresh panel (re-synced, so no ticks are kept) reading watch-off.json
+  await useFixture('watch-off.json');
+  await sync();
+  await sleep(1500);
+  await run('layout.show', { id: BLOCK });
+  for (const place of [...WIDTHS.map(String), 'window']) {
+    if (place === 'window') await run('percolator.place');
+    else await resize(Number(place));
+    await run('percolator.watch');
+    await sleep(500);
+    await run('percolator.watch/toggle/percolator');
+    await shot(`${place}-watch-off`, place === 'window' ? 1200 : 600);
+    await run('percolator.watch/toggle/percolator'); // ticks are kept on the view: untick for the next place
+    await run('percolator.watch/off');
+    if (place === 'window') await run('percolator.place');
+  }
 
   // the empty state, on the Active tab: a fresh panel (re-synced) reading empty.json; no command picks the All tab
   await useFixture('empty.json');

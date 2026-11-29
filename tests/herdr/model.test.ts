@@ -138,6 +138,16 @@ import {
   sliceRows,
   fanOutRow,
   watcherState,
+  readWatchMemory,
+  watchOffered,
+  effectiveTicks,
+  toggleTick,
+  watchRows,
+  watchArgv,
+  tickCount,
+  startLabel,
+  watchBanner,
+  nextDue,
   wouldStart,
   previewRun,
   previewSide,
@@ -146,7 +156,7 @@ import {
   startFields,
   ticketRepo,
 } from '../../herdr/mods/percolator/model.js';
-import type { Pipeline, SpaceInfo } from '../../herdr/mods/percolator/model.d.ts';
+import type { Pipeline, PipelinesJson, SpaceInfo } from '../../herdr/mods/percolator/model.d.ts';
 
 const FIXTURE = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'status.json');
 const RAW = fs.readFileSync(FIXTURE, 'utf8');
@@ -236,7 +246,7 @@ test('parseStatus refuses JSON without a runs list', () => {
 test('sortRuns puts attention first, then running, then the rest, each newest first; unreadable last', () => {
   const input = runs();
   const before = ids(input);
-  assert.deepEqual(ids(sortRuns(input)), ['nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
+  assert.deepEqual(ids(sortRuns(input)), ['nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 'review', 't31', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
   assert.deepEqual(ids(input), before, 'sortRuns does not mutate its input');
 });
 
@@ -244,7 +254,7 @@ test('visibleRuns "active" hides completed and failed runs unless they need atte
   const rs = runs();
   const failedQuiet = { ...readable('t9'), id: 't99-quiet' } as Readable;
   delete failedQuiet.attention;
-  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't24', 't26', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't5']);
+  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't24', 't26', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't31', 'review', 't5']);
 });
 
 test('visibleRuns "all" keeps everything in order', () => {
@@ -366,26 +376,26 @@ test('actionArgv refuses a reject without feedback', () => {
 
 test('needsCount counts runs with attention; runningCount counts running runs that need nothing', () => {
   assert.equal(needsCount(runs()), 12);
-  assert.equal(runningCount(runs()), 8);
+  assert.equal(runningCount(runs()), 10);
   assert.equal(needsCount([]), 0);
   assert.equal(runningCount([]), 0);
 });
 
-test('readStatus accepts schema 2', () => {
+test('readStatus accepts schema 3', () => {
   assert.deepEqual(readStatus(RAW), { ok: true, data: load() });
 });
 
-test('readStatus refuses schema 1', () => {
-  assert.deepEqual(readStatus('{"schema":1,"runs":[]}'), {
+test('readStatus refuses schema 2', () => {
+  assert.deepEqual(readStatus('{"schema":2,"runs":[]}'), {
     ok: false,
-    error: 'perc status --json returned schema 1; update the Percolator panel',
+    error: 'perc status --json returned schema 2; update the Percolator panel',
   });
 });
 
 test('readStatus refuses another schema and says to update the panel', () => {
-  assert.deepEqual(readStatus('{"schema":3,"runs":[]}'), {
+  assert.deepEqual(readStatus('{"schema":4,"runs":[]}'), {
     ok: false,
-    error: 'perc status --json returned schema 3; update the Percolator panel',
+    error: 'perc status --json returned schema 4; update the Percolator panel',
   });
 });
 
@@ -1375,9 +1385,13 @@ test('readPipelines reads perc pipelines --json and refuses what it does not kno
   assert.equal(read.data.pipelines.length, 5);
   assert.deepEqual(readPipelines('nope'), { ok: false, error: 'perc pipelines --json returned invalid JSON' });
   assert.deepEqual(readPipelines('{"schema":1}'), { ok: false, error: 'perc pipelines --json returned invalid JSON' });
-  assert.deepEqual(readPipelines('{"schema":2,"pipelines":[]}'), {
+  assert.deepEqual(readPipelines('{"schema":1,"pipelines":[]}'), {
     ok: false,
-    error: 'perc pipelines --json returned schema 2; update the Percolator panel',
+    error: 'perc pipelines --json returned schema 1; update the Percolator panel',
+  });
+  assert.deepEqual(readPipelines('{"schema":3,"pipelines":[]}'), {
+    ok: false,
+    error: 'perc pipelines --json returned schema 3; update the Percolator panel',
   });
 });
 
@@ -1606,7 +1620,7 @@ test('startPick keeps the wanted pipeline while it is listed and pickable, else 
   assert.equal(startPick(all, null), 'feature');
   const noDefault = all.map((p) => ('error' in p ? p : { ...p, default: false }));
   assert.equal(startPick(noDefault.slice(1), null), 'hotfix');
-  assert.equal(startPick([{ name: 'broken', error: 'x' }], null), null);
+  assert.equal(startPick([{ name: 'broken', error: 'x', triggers: [] }], null), null);
   // run next: only the names it offers
   assert.equal(startPick(all, null, ['hotfix', 'spike']), 'hotfix');
   assert.equal(startPick(all, 'spike', ['hotfix', 'spike']), 'spike');
@@ -1622,7 +1636,7 @@ test('pipelineOption gives a picker row its tags and its note: the description, 
   });
   assert.deepEqual(pipelineOption(pipe('dd-alert')).tags, ['No ticket']);
   assert.deepEqual(pipelineOption(pipe('spike')), { name: 'spike', tags: ['Ticket optional'], note: 'Ends with none', error: false });
-  assert.deepEqual(pipelineOption({ name: 'broken', error: 'pipelines.broken: no exit' }), {
+  assert.deepEqual(pipelineOption({ name: 'broken', error: 'pipelines.broken: no exit', triggers: [] }), {
     name: 'broken',
     tags: [],
     note: 'pipelines.broken: no exit',
@@ -1643,11 +1657,11 @@ test('wouldStart says what a fixture-mode Start would run', () => {
   );
 });
 
-const ALL_PIPES_START = () => [...(JSON.parse(PIPES_RAW).pipelines as Pipeline[]), { name: 'broken', error: 'pipelines.broken: no exit' }];
+const ALL_PIPES_START = () => [...(JSON.parse(PIPES_RAW).pipelines as Pipeline[]), { name: 'broken', error: 'pipelines.broken: no exit', triggers: [] }];
 
 // ── run next and the pipeline preview ──
 
-const ALL_PIPES = () => [...(JSON.parse(PIPES_RAW).pipelines as Pipeline[]), { name: 'broken', error: 'pipelines.broken: no exit' }];
+const ALL_PIPES = () => [...(JSON.parse(PIPES_RAW).pipelines as Pipeline[]), { name: 'broken', error: 'pipelines.broken: no exit', triggers: [] }];
 const T3 = 'github.com/zidious/percolator#3';
 
 test('run next is hidden while the ticket has a live run', () => {
@@ -1877,37 +1891,35 @@ test('fanOutRow is the row of the last stage, where the fan-out step sits; -1 wi
   assert.equal(fanOutRow([]), -1);
 });
 
-test('watcherState labels and argv', () => {
+test('watcherState gives each state its label, header line and button', () => {
   const st = load();
-  assert.deepEqual(watcherState(st), { alive: true, label: 'Watching 1 repo', argv: ['watch', 'stop'] });
-  const two = { ...st, watcher: { alive: true, since: 'x', repos: ['/a', '/b'] } };
-  assert.equal(watcherState(two).label, 'Watching 2 repos');
+  assert.deepEqual(watcherState(st), {
+    state: 'watching',
+    label: 'Watching 2 repos',
+    line: `Watching since ${clock('2026-11-21T05:00:00.000Z')} · every 60 s`,
+    button: 'stop',
+  });
+  const one = { ...st, watcher: { alive: true, since: '2026-11-21T05:00:00.000Z', intervalS: 30, repos: [{ dir: '/a', pipelines: null }] } };
+  assert.equal(watcherState(one).label, 'Watching 1 repo');
+  assert.equal(watcherState(one).line, `Watching since ${clock('2026-11-21T05:00:00.000Z')} · every 30 s`);
   const off = { ...st, watcher: { alive: false, repos: [] } };
-  assert.deepEqual(watcherState(off), { alive: false, label: 'Not watching', argv: ['watch', '--repo', '/home/me/src/percolator'] });
-  // with no earlier runs there is no repo to watch: no Start button
-  assert.deepEqual(watcherState({ schema: 2, runs: [], watcher: { alive: false, repos: [] } }), { alive: false, label: 'Not watching', argv: null });
+  assert.deepEqual(watcherState(off), { state: 'off', label: 'Not watching', line: 'Not watching', button: 'start' });
   // a perc without the watcher field reads as not watching
   const { watcher: _w, ...older } = st;
-  assert.equal(watcherState(older as StatusJson).label, 'Not watching');
-});
-
-test('watcherState says starting… after Start until the heartbeat appears, and offers nothing meanwhile', () => {
-  const off = { ...load(), watcher: { alive: false, repos: [] } };
+  assert.equal(watcherState(older as StatusJson).state, 'off');
   const now = Date.parse('2026-11-21T10:00:00.000Z');
   const live = [{ address: 'w:1', name: 'percolator-watch' }];
-  assert.deepEqual(watcherState(off, { startedAt: now - 5_000, now, live }), { alive: false, label: 'Starting…', argv: null });
-  assert.deepEqual(watcherState(off, { startedAt: now - 5_000, now, live: [] }), { alive: false, label: 'Starting…', argv: null });
+  assert.deepEqual(watcherState(off, { startedAt: now - 5_000, now, live }), { state: 'starting', label: 'Starting…', line: 'Starting…', button: null });
   // the heartbeat came: watching
-  assert.equal(watcherState(load(), { startedAt: now - 5_000, now, live }).label, 'Watching 1 repo');
-  // a minute without a heartbeat: starting is over
-  assert.equal(watcherState(off, { startedAt: now - 61_000, now, live: [] }).label, 'Not watching');
-});
-
-test('watcherState offers Stop when the heartbeat is stale but the percolator-watch terminal is live', () => {
-  const off = { ...load(), watcher: { alive: false, repos: ['/r'] } };
-  const live = [{ address: 'w:1', name: 'percolator-watch' }];
-  assert.deepEqual(watcherState(off, { startedAt: null, now: 0, live }), { alive: false, label: 'Watcher not responding', argv: ['watch', 'stop'] });
-  assert.equal(watcherState(off, { startedAt: null, now: 0, live: [{ address: 'x', name: 'other' }] }).label, 'Not watching');
+  assert.equal(watcherState(st, { startedAt: now - 5_000, now, live }).state, 'watching');
+  // a minute without a heartbeat: starting is over, and a live watcher terminal is not responding
+  assert.deepEqual(watcherState(off, { startedAt: now - 61_000, now, live }), {
+    state: 'stale',
+    label: 'Watcher not responding',
+    line: 'Watcher not responding',
+    button: 'stop',
+  });
+  assert.equal(watcherState(off, { startedAt: null, now: 0, live: [{ address: 'x', name: 'other' }] }).state, 'off');
 });
 
 test('attentionTag names questions and findings', () => {
@@ -2292,6 +2304,7 @@ test('the preview marks guarded steps and lists the exits as alternatives', () =
       { id: 'done', stage: 'done', role: 'core', kind: 'builtin', exit: true },
     ],
     loops: [],
+    triggers: [],
   };
   const run = previewRun(pl);
   const rows = pipelineRows(run, { narrow: false, unfolded: [] });
@@ -2325,6 +2338,7 @@ test('the preview of a fan-out pipeline with two exits keeps its steps: it ends 
       { id: 'implement', stage: 'implement', role: 'core', kind: 'builtin' },
     ],
     loops: [],
+    triggers: [],
   };
   const rows = pipelineRows(previewRun(pl), { narrow: false, unfolded: [] });
   assert.deepEqual(rows.map((r) => stageName(r.step)), ['intake', 'plan', 'implement']);
@@ -2509,4 +2523,294 @@ test('configGroups truncates a long value to 80 characters', () => {
   const summary = configGroups(long)[0].sections[0].rows[0].summary;
   assert.equal(summary.length, 80);
   assert.ok(summary.endsWith('…'));
+});
+
+// ── the Watch tab ──
+
+type Listed = { ok: true; data: PipelinesJson } | { ok: false; error: string } | 'loading';
+const trig = (text: string, o: { next?: string; nextText?: string } = {}) => ({ id: `x-${text}`, kind: 'label' as const, text, ...o });
+const listing = (repo: string, pipes: [string, ReturnType<typeof trig>[]][]): Listed => ({
+  ok: true,
+  data: {
+    schema: 2,
+    repo,
+    profile: 'default',
+    pipelines: pipes.map(([name, triggers]) => ({ ...pipe('feature'), name, default: false, triggers })),
+  },
+});
+const PERC = '/home/me/src/percolator';
+const API = '/home/me/src/api';
+const WEB = '/home/me/src/web';
+const LISTS: Record<string, Listed> = {
+  [repoKey(PERC)]: listing(PERC, [
+    ['feature', []],
+    ['triage', [trig('issues labelled triage')]],
+    ['nightly', [trig('weekdays at 06:00 Europe/London', { next: '2026-11-30T06:00:00.000Z', nextText: 'Mon 30 Nov 06:00' })]],
+    ['review-pr', [trig('Dependabot PRs')]],
+  ]),
+  [repoKey(API)]: listing(API, [['fix-ci', [trig('failed checks on main (ci.yml)')]]]),
+  [repoKey(WEB)]: listing(WEB, [['review-pr', [trig('PRs opened (not alice)')]]]),
+};
+const watching = (repos: { dir: string; pipelines: string[] | null; polledAt?: string; error?: string }[]) => ({
+  alive: true,
+  since: '2026-11-21T05:00:00.000Z',
+  intervalS: 60,
+  repos,
+});
+const NOT_WATCHING = { alive: false, repos: [] };
+const rowsOf = (o: { offered?: string[]; lists?: Record<string, Listed>; watcher?: any; ticks?: Record<string, string[]>; runs?: RunStatusJson[] }) =>
+  watchRows({
+    offered: o.offered ?? [PERC, API, WEB],
+    lists: o.lists ?? LISTS,
+    watcher: o.watcher ?? NOT_WATCHING,
+    ticks: o.ticks ?? {},
+    runs: o.runs ?? [],
+    now: Date.parse('2026-11-28T10:15:00Z'),
+  });
+
+test('readWatchMemory reads malformed shared state as nothing stored', () => {
+  const empty = { added: [], ticked: null, baseline: null };
+  for (const bad of [undefined, null, 3, 'x', [], { added: 'x', ticked: [], baseline: {} }]) assert.deepEqual(readWatchMemory(bad), empty);
+  assert.deepEqual(readWatchMemory({ added: ['/a', 3], ticked: { '/a': ['x', 1], '/b': 'y' }, baseline: ['/a', null] }), {
+    added: ['/a'],
+    ticked: { '/a': ['x'] },
+    baseline: ['/a'],
+  });
+});
+
+test('watchOffered: the watcher\'s repos, then the open spaces\' and earlier runs\', then the added folders, each once', () => {
+  const space = { id: 's1', index: 0, name: 'web', named: true, folder: '/w', machine: null, branch: null, active: true, status: null, tabs: [] };
+  const offered = watchOffered(
+    watching([{ dir: 'C:\\src\\api', pipelines: null }]),
+    [space],
+    { '/w': '/home/me/src/web' },
+    [started({ id: 'r1', repo: PERC, createdAt: '2026-11-28T10:00:00Z' })],
+    ['c:/src/api/', '/extra', PERC],
+  );
+  assert.deepEqual(offered, ['C:\\src\\api', '/home/me/src/web', PERC, '/extra']);
+});
+
+test('watchRows dedupes repos by repoKey and matches watcher dirs spelled differently', () => {
+  const lists = { [repoKey('C:\\src\\api')]: listing('C:\\src\\api', [['fix-ci', [trig('failed checks on main')]]]) };
+  const rows = rowsOf({
+    offered: ['C:\\src\\api', 'c:/src/api/'],
+    lists,
+    watcher: watching([{ dir: 'c:/src/api/', pipelines: null, polledAt: '2026-11-28T10:14:00.000Z' }]),
+    ticks: { [repoKey('C:\\src\\api')]: ['fix-ci'] },
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.watched, true);
+  assert.equal(rows[0]!.tick, 'on');
+  assert.deepEqual(rows[0]!.pipelines.map((p) => [p.name, p.watched, p.note]), [['fix-ci', true, '']]);
+});
+
+test('watchRows hides repos without triggers, and a failed listing unless watched or ticked', () => {
+  const lists = {
+    ...LISTS,
+    [repoKey('/plain')]: listing('/plain', [['feature', []]]),
+    [repoKey('/broken')]: { ok: false as const, error: 'config.yaml:3: nope' },
+    [repoKey('/ticked')]: { ok: false as const, error: 'config.yaml:4: nope' },
+  };
+  const rows = rowsOf({ offered: [PERC, '/plain', '/broken', '/ticked', '/loading'], lists, ticks: { [repoKey('/ticked')]: ['x'] } });
+  assert.deepEqual(rows.map((r) => [r.name, r.error]), [
+    ['percolator', null],
+    ['ticked', 'config.yaml:4: nope'],
+  ]);
+  // only the pipelines with triggers are listed
+  assert.deepEqual(rows[0]!.pipelines.map((p) => p.name), ['triage', 'nightly', 'review-pr']);
+});
+
+test('a watched repo whose listing fails is listed with its error', () => {
+  const rows = rowsOf({
+    offered: [API],
+    lists: { [repoKey(API)]: { ok: false, error: 'config.yaml:31: pipelines.fix-ci.triggers.0: set ticket: none' } },
+    watcher: watching([{ dir: API, pipelines: null, polledAt: '2026-11-28T10:14:02.000Z', error: 'config.yaml:31: pipelines.fix-ci.triggers.0: set ticket: none' }]),
+  });
+  assert.deepEqual(rows.map((r) => [r.name, r.watched, r.poll, r.pollError, r.error, r.pipelines]), [
+    [
+      'api',
+      true,
+      `polled ${clock('2026-11-28T10:14:02.000Z')} · failed`,
+      'config.yaml:31: pipelines.fix-ci.triggers.0: set ticket: none',
+      'config.yaml:31: pipelines.fix-ci.triggers.0: set ticket: none',
+      [],
+    ],
+  ]);
+});
+
+test('effectiveTicks: nothing stored and not watching ticks nothing', () => {
+  assert.deepEqual(effectiveTicks({ added: [], ticked: null, baseline: null }, NOT_WATCHING, LISTS), {});
+});
+
+test('effectiveTicks reads a null pick as every listed pipeline with triggers', () => {
+  const w = watching([
+    { dir: PERC, pipelines: null },
+    { dir: API, pipelines: ['fix-ci'] },
+  ]);
+  assert.deepEqual(effectiveTicks({ added: [], ticked: null, baseline: null }, w, LISTS), {
+    [repoKey(PERC)]: ['triage', 'nightly', 'review-pr'],
+    [repoKey(API)]: ['fix-ci'],
+  });
+  // and so shows no banner
+  const ticks = effectiveTicks({ added: [], ticked: null, baseline: null }, w, LISTS);
+  assert.deepEqual(watchBanner(rowsOf({ offered: [PERC, API], watcher: w, ticks }), w, [repoKey(PERC), repoKey(API)]), { changes: null, fresh: [] });
+});
+
+test('effectiveTicks: a stored choice wins over the watcher\'s', () => {
+  const stored = { [repoKey(PERC)]: ['triage'] };
+  assert.deepEqual(effectiveTicks({ added: [], ticked: stored, baseline: null }, watching([{ dir: API, pipelines: null }]), LISTS), stored);
+});
+
+test('toggleTick: a repo tick ticks all from empty or partial, unticks all from full; a pipeline tick toggles it', () => {
+  const k = repoKey(PERC);
+  const all = ['triage', 'nightly', 'review-pr'];
+  assert.deepEqual(toggleTick({}, PERC, null, LISTS), { [k]: all });
+  assert.deepEqual(toggleTick({ [k]: ['nightly'] }, PERC, null, LISTS), { [k]: all });
+  assert.deepEqual(toggleTick({ [k]: all }, PERC, null, LISTS), {});
+  assert.deepEqual(toggleTick({ [k]: ['triage'] }, PERC, 'nightly', LISTS), { [k]: ['triage', 'nightly'] });
+  assert.deepEqual(toggleTick({ [k]: ['triage'] }, PERC, 'triage', LISTS), {});
+  const other = { [repoKey(API)]: ['fix-ci'] };
+  assert.deepEqual(toggleTick(other, PERC, 'triage', LISTS), { ...other, [k]: ['triage'] });
+  // the repo tick shows ✓, ■ or nothing
+  assert.deepEqual(rowsOf({ offered: [PERC], ticks: { [k]: all } }).map((r) => r.tick), ['on']);
+  assert.deepEqual(rowsOf({ offered: [PERC], ticks: { [k]: ['triage'] } }).map((r) => r.tick), ['part']);
+  assert.deepEqual(rowsOf({ offered: [PERC] }).map((r) => r.tick), ['off']);
+});
+
+for (const api of [{ ok: false, error: 'no config in api' }, 'loading'] as const) {
+  test(`toggleTick leaves the ticks of a repo whose listing ${api === 'loading' ? 'is loading' : 'failed'} as they are`, () => {
+    const lists = { ...LISTS, [repoKey(API)]: api };
+    const ticks = { [repoKey(API)]: ['nightly'] };
+    assert.deepEqual(toggleTick(ticks, API, null, lists), ticks);
+    assert.deepEqual(toggleTick(ticks, API, 'nightly', lists), ticks);
+    const rows = rowsOf({ offered: [API], lists, ticks: toggleTick(ticks, API, null, lists) });
+    assert.deepEqual(watchArgv(rows, ticks), ['watch', '--repo', API, '--pipeline', 'nightly']);
+  });
+}
+
+test('watchRows marks pipeline notes while watching: not watched, after restart, stops after restart', () => {
+  const w = watching([{ dir: PERC, pipelines: ['triage', 'nightly'], polledAt: '2026-11-28T10:14:00.000Z' }]);
+  const rows = rowsOf({ offered: [PERC, API], watcher: w, ticks: { [repoKey(PERC)]: ['triage', 'review-pr'] } });
+  assert.deepEqual(rows[0]!.pipelines.map((p) => [p.name, p.ticked, p.watched, p.note, p.runs === null]), [
+    ['triage', true, true, '', false],
+    ['nightly', false, true, 'stops after restart', false],
+    ['review-pr', true, false, 'after restart', true],
+  ]);
+  assert.equal(rows[0]!.poll, `polled ${clock('2026-11-28T10:14:00.000Z')} · ok`);
+  assert.deepEqual([rows[1]!.watched, rows[1]!.poll, rows[1]!.pipelines[0]!.note], [false, 'not watched', 'not watched']);
+  // before its first poll
+  assert.equal(rowsOf({ offered: [PERC], watcher: watching([{ dir: PERC, pipelines: null }]) })[0]!.poll, 'first poll…');
+  // not watching: no notes and no poll line
+  const off = rowsOf({ offered: [PERC] })[0]!;
+  assert.deepEqual([off.poll, off.pipelines.map((p) => p.note)], [null, ['', '', '']]);
+});
+
+test('watchRows puts each active run under its trigger\'s pipeline and repo, finished and manual runs left out', () => {
+  const base = readable('t22');
+  const run = (id: string, o: Partial<Readable>) => ({ ...base, id, ...o }) as RunStatusJson;
+  const createdAt = '2026-11-28T10:02:00.000Z';
+  const rs = [
+    run('t62-a', { ticket: { ref: 'o/r#62', number: 62 }, pipeline: 'triage', repo: PERC, trigger: { kind: 'label', detail: 'triage' }, createdAt, currentStep: 'groom' }),
+    run('t63-done', { pipeline: 'triage', repo: PERC, trigger: { kind: 'label', detail: 'triage' }, status: 'completed', attention: undefined }),
+    run('t64-manual', { pipeline: 'triage', repo: PERC, trigger: null }),
+    run('t65-api', { pipeline: 'triage', repo: API, trigger: { kind: 'label', detail: 'triage' } }),
+    run('t66-nostep', { ticket: { ref: 'o/r#66', number: 66 }, pipeline: 'nightly', repo: PERC, trigger: { kind: 'schedule', detail: '0 6 * * 1-5' }, createdAt, currentStep: undefined, attention: undefined }),
+  ];
+  const w = watching([{ dir: PERC, pipelines: null }]);
+  const rows = rowsOf({ offered: [PERC], watcher: w, ticks: { [repoKey(PERC)]: ['triage', 'nightly', 'review-pr'] }, runs: rs });
+  assert.equal(needsYou(rs[0]!), true);
+  assert.deepEqual(rows[0]!.pipelines[0]!.runs, [{ id: 't62-a', text: `#62 groom · needs you ${clock(createdAt)}`, needs: true }]);
+  assert.deepEqual(rows[0]!.pipelines[1]!.runs, [{ id: 't66-nostep', text: `#66 ${clock(createdAt)}`, needs: false }]);
+  assert.deepEqual(rows[0]!.pipelines[2]!.runs, []);
+});
+
+test('watchRows shows a schedule with its next time', () => {
+  assert.deepEqual(rowsOf({ offered: [PERC] })[0]!.pipelines[1]!.triggers, ['weekdays at 06:00 Europe/London · next Mon 30 Nov 06:00']);
+});
+
+test('watchArgv drops remembered ticks of pipelines no longer listed, and returns null with nothing ticked', () => {
+  const rows = rowsOf({});
+  const ticks = { [repoKey(PERC)]: ['gone', 'triage', 'nightly'], [repoKey(API)]: ['fix-ci'], [repoKey('/elsewhere')]: ['x'] };
+  assert.deepEqual(watchArgv(rows, ticks), ['watch', '--repo', PERC, '--pipeline', 'triage', '--pipeline', 'nightly', '--repo', API, '--pipeline', 'fix-ci']);
+  assert.equal(tickCount(rows, ticks), 3);
+  assert.equal(watchArgv(rows, {}), null);
+  assert.equal(watchArgv(rows, { [repoKey(PERC)]: ['gone'] }), null);
+});
+
+test('startLabel counts in the singular and plural', () => {
+  assert.equal(startLabel(3), '▶ Start (3 pipelines)');
+  assert.equal(startLabel(1), '▶ Start (1 pipeline)');
+  assert.equal(startLabel(0), '▶ Start');
+});
+
+test('watchBanner lists tick changes in row order', () => {
+  const w = watching([
+    { dir: PERC, pipelines: ['triage'] },
+    { dir: API, pipelines: null },
+  ]);
+  const ticks = { [repoKey(PERC)]: ['triage', 'review-pr'] };
+  const rows = rowsOf({ offered: [PERC, API], watcher: w, ticks });
+  assert.deepEqual(watchBanner(rows, w, [repoKey(PERC), repoKey(API)]), {
+    changes: 'Ticks changed: +review-pr in percolator, −fix-ci in api',
+    fresh: [],
+  });
+  assert.deepEqual(watchBanner(rows, NOT_WATCHING, null), { changes: null, fresh: [] });
+});
+
+test('watchBanner names a new unwatched, unticked repo outside the baseline', () => {
+  const w = watching([{ dir: PERC, pipelines: null }]);
+  const all = { [repoKey(PERC)]: ['triage', 'nightly', 'review-pr'] };
+  const base = [repoKey(PERC), repoKey(API)];
+  const rows = rowsOf({ offered: [PERC, API, WEB], watcher: w, ticks: all });
+  assert.deepEqual(watchBanner(rows, w, base), { changes: null, fresh: ['web has triggers but is not watched · tick it to watch it'] });
+  const ticked = rowsOf({ offered: [PERC, API, WEB], watcher: w, ticks: { ...all, [repoKey(WEB)]: ['review-pr'] } });
+  assert.deepEqual(watchBanner(ticked, w, base), { changes: 'Ticks changed: +review-pr in web', fresh: [] });
+  assert.deepEqual(watchBanner(rows, w, [...base, repoKey(WEB)]), { changes: null, fresh: [] });
+});
+
+for (const api of [{ ok: false, error: 'no config in api' }, 'loading'] as const) {
+  test(`a watched repo whose listing is ${api === 'loading' ? 'still loading' : 'one that failed'} keeps its ticked pipelines in Start and Restart`, () => {
+    const w = watching([
+      { dir: PERC, pipelines: ['triage'] },
+      { dir: API, pipelines: ['fix-ci'] },
+    ]);
+    const ticks = { [repoKey(PERC)]: ['triage', 'review-pr'], [repoKey(API)]: ['fix-ci'] };
+    const rows = rowsOf({ offered: [PERC, API], lists: { ...LISTS, [repoKey(API)]: api }, watcher: w, ticks });
+    assert.deepEqual(watchArgv(rows, ticks), ['watch', '--repo', PERC, '--pipeline', 'triage', '--pipeline', 'review-pr', '--repo', API, '--pipeline', 'fix-ci']);
+    assert.equal(tickCount(rows, ticks), 3);
+    assert.deepEqual(watchBanner(rows, w, [repoKey(PERC), repoKey(API)]), { changes: 'Ticks changed: +review-pr in percolator', fresh: [] });
+  });
+}
+
+test('a watched repo whose listing failed and has no ticks is named in the banner, as Restart drops it', () => {
+  const w = watching([
+    { dir: PERC, pipelines: ['triage'] },
+    { dir: API, pipelines: null },
+  ]);
+  const ticks = { [repoKey(PERC)]: ['triage', 'review-pr'] };
+  const rows = rowsOf({ offered: [PERC, API], lists: { ...LISTS, [repoKey(API)]: { ok: false, error: 'no config in api' } }, watcher: w, ticks });
+  assert.deepEqual(watchArgv(rows, ticks), ['watch', '--repo', PERC, '--pipeline', 'triage', '--pipeline', 'review-pr']);
+  assert.deepEqual(watchBanner(rows, w, [repoKey(PERC), repoKey(API)]), {
+    changes: 'Ticks changed: +review-pr in percolator, −api (its pipelines could not be listed)',
+    fresh: [],
+  });
+});
+
+test('watchBanner names a watched pipeline the listing no longer has with triggers, as Restart drops it', () => {
+  const w = watching([{ dir: PERC, pipelines: ['triage', 'old'] }]);
+  const ticks = { [repoKey(PERC)]: ['triage', 'old'] };
+  const rows = rowsOf({ offered: [PERC], watcher: w, ticks });
+  assert.deepEqual(rows[0]!.gone, ['old']);
+  assert.deepEqual(watchArgv(rows, ticks), ['watch', '--repo', PERC, '--pipeline', 'triage']);
+  assert.deepEqual(watchBanner(rows, w, [repoKey(PERC)]), { changes: 'Ticks changed: −old in percolator (not listed with triggers)', fresh: [] });
+  // a repo that is not listed keeps its ticks, so nothing is gone
+  const loading = rowsOf({ offered: [PERC], lists: { [repoKey(PERC)]: 'loading' }, watcher: w, ticks });
+  assert.deepEqual(loading[0]!.gone, []);
+  assert.deepEqual(watchBanner(loading, w, [repoKey(PERC)]), { changes: null, fresh: [] });
+});
+
+test('nextDue is true once a shown next time has passed', () => {
+  assert.equal(nextDue(LISTS, Date.parse('2026-11-30T05:59:59Z')), false);
+  assert.equal(nextDue(LISTS, Date.parse('2026-11-30T06:00:00Z')), true);
+  assert.equal(nextDue({ x: 'loading', y: { ok: false, error: 'e' } }, Date.parse('2030-01-01T00:00:00Z')), false);
 });

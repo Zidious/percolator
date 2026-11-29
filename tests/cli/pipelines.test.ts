@@ -5,6 +5,9 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { main } from '../../src/cli.ts';
 import { readPipelines } from '../../herdr/mods/percolator/status.js';
+import type { Trigger } from '../../src/config/schema.ts';
+import { pipelinesJson } from '../../src/run/pipelines-json.ts';
+import { triggerId } from '../../src/watch/poll.ts';
 
 const fixture = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'pipelines.json');
 
@@ -66,7 +69,7 @@ test('perc pipelines --json lists the repo\'s pipelines', async () => {
   assert.equal(r.code, 0, r.err);
   assert.equal(r.err, '');
   const data = JSON.parse(r.out);
-  assert.equal(data.schema, 1);
+  assert.equal(data.schema, 2);
   assert.equal(data.repo, path.resolve(tmp));
   assert.equal(data.profile, 'default');
   assert.deepEqual(
@@ -92,6 +95,7 @@ test('perc pipelines --json lists the repo\'s pipelines', async () => {
       { id: 'deliver', stage: 'deliver', role: 'core', kind: 'builtin', exit: true },
     ],
     loops: [],
+    triggers: [],
   });
   assert.equal(feature.default, false);
   assert.equal(feature.ticket, 'required');
@@ -123,8 +127,88 @@ test('a broken pipeline is listed with its error', async () => {
   assert.deepEqual(data.pipelines[2], {
     name: 'broken',
     error: `${cfg}:17: pipeline "broken" in profile "default" leaves stages unbound: work; bind each under pipelines.broken.bindings:`,
+    triggers: [],
   });
 });
+
+const WATCHED = [
+  '      triage:',
+  '        stages: [intake, fix, deliver]',
+  '        exit: pr',
+  '        triggers:',
+  '          - { label: triage }',
+  '          - { schedule: "0 6 * * 1-5", timezone: Europe/London }',
+  '        bindings:',
+  '          fix: { agent: claude }',
+];
+
+test('perc pipelines --json lists each pipeline\'s triggers in words', async () => {
+  const cfg = await config('triggers', WATCHED);
+  const r = await run(['pipelines', '--json', '--repo', tmp, '--config', cfg, '--profile', 'default']);
+  assert.equal(r.code, 0, r.err);
+  const data = JSON.parse(r.out);
+  const triage = data.pipelines.find((p: { name: string }) => p.name === 'triage');
+  assert.deepEqual(
+    triage.triggers.map((t: { kind: string; text: string }) => [t.kind, t.text]),
+    [
+      ['label', 'issues labelled triage'],
+      ['schedule', 'weekdays at 06:00 Europe/London'],
+    ],
+  );
+  assert.equal(typeof triage.triggers[1].next, 'string');
+  assert.equal('next' in triage.triggers[0], false);
+});
+
+test('pipelinesJson works out a schedule\'s next time from now', async () => {
+  const cfg = await config('triggers-now', WATCHED);
+  const j = await pipelinesJson({ repoDir: tmp, configFile: cfg, profile: 'default', home: tmp, now: new Date('2026-11-28T10:00:00Z') });
+  const triage = j.pipelines.find((p) => p.name === 'triage')!;
+  const label: Trigger = { label: 'triage' };
+  const schedule: Trigger = { schedule: '0 6 * * 1-5', timezone: 'Europe/London' };
+  assert.deepEqual(triage.triggers, [
+    { id: triggerId(label), kind: 'label', text: 'issues labelled triage' },
+    { id: triggerId(schedule), kind: 'schedule', text: 'weekdays at 06:00 Europe/London', next: '2026-11-30T06:00:00.000Z', nextText: 'Mon 30 Nov 06:00' },
+  ]);
+});
+
+test('a broken pipeline is listed with its error and its triggers', async () => {
+  const cfg = await config('broken-triggers', [
+    '      broken:',
+    '        stages: [intake, work, deliver]',
+    '        exit: pr',
+    '        triggers:',
+    '          - { label: triage }',
+  ]);
+  const j = await pipelinesJson({ repoDir: tmp, configFile: cfg, profile: 'default', home: tmp });
+  const broken = j.pipelines.find((p) => p.name === 'broken')!;
+  assert.ok('error' in broken);
+  assert.deepEqual(broken.triggers, [{ id: triggerId({ label: 'triage' }), kind: 'label', text: 'issues labelled triage' }]);
+});
+
+for (const [what, trigger, text] of [
+  ['an out-of-range schedule', '{ schedule: "61 * * * *" }', 'schedule 61 * * * *'],
+  ['an unknown time zone', '{ schedule: "0 6 * * *", timezone: Mars/Base }', 'every day at 06:00 Mars/Base'],
+] as const) {
+  test(`a pipeline with ${what} is listed with its error and its trigger, with the other pipelines`, async () => {
+    const cfg = await config(`bad-schedule-${what.length}`, [
+      ...HOTFIX,
+      '      nightly:',
+      '        stages: [intake, fix, deliver]',
+      '        exit: pr',
+      '        triggers:',
+      `          - ${trigger}`,
+      '        bindings:',
+      '          fix: { agent: claude }',
+    ]);
+    const r = await run(['pipelines', '--json', '--repo', tmp, '--config', cfg, '--profile', 'default']);
+    assert.equal(r.code, 0, r.err);
+    const ps = JSON.parse(r.out).pipelines as { name: string; error?: string; triggers: { kind: string; text: string; next?: string }[] }[];
+    const nightly = ps.find((p) => p.name === 'nightly')!;
+    assert.equal(typeof nightly.error, 'string');
+    assert.deepEqual(nightly.triggers.map((t) => [t.kind, t.text, t.next]), [['schedule', text, undefined]]);
+    assert.ok(ps.some((p) => p.name === 'hotfix'));
+  });
+}
 
 test('a pipeline with several rule violations is listed with the first only', async () => {
   const cfg = path.join(tmp, 'rules.yaml');
@@ -149,6 +233,7 @@ test('a pipeline with several rule violations is listed with the first only', as
   assert.deepEqual(JSON.parse(r.out).pipelines[1], {
     name: 'hotfix',
     error: `${cfg}:19: profiles.default.pipelines.hotfix.rules.require_skills.0.stage: names stage "nope", which pipeline "hotfix" does not have (stages: intake, fix, deliver); use one of those or *`,
+    triggers: [],
   });
 });
 
