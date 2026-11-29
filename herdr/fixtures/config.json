@@ -1,0 +1,392 @@
+{
+  "schema": 1,
+  "profile": "work",
+  "configFile": "/home/you/.percolator/config.yaml",
+  "repo": "/home/you/src/app",
+  "default": "feature",
+  "profiles": [
+    "base",
+    "work"
+  ],
+  "pipelines": [
+    "feature",
+    "bugfix"
+  ],
+  "layers": [
+    {
+      "source": "core",
+      "file": null
+    },
+    {
+      "source": "profile:base",
+      "file": "/home/you/.percolator/config.yaml"
+    },
+    {
+      "source": "ground:policy/graph.yaml@local",
+      "file": "/home/you/.percolator/policy/graph.yaml"
+    },
+    {
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml"
+    },
+    {
+      "source": "repo:.percolator/percolator.yaml",
+      "file": "/home/you/src/app/.percolator/percolator.yaml"
+    }
+  ],
+  "values": [
+    {
+      "key": "pipelines.feature.stages",
+      "value": [
+        "intake",
+        "groom",
+        "plan",
+        "implement",
+        "review",
+        "deliver"
+      ],
+      "source": "core",
+      "file": null,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "Ordered stage names; the first must be intake and the last is the exit stage; only feature may leave it out."
+    },
+    {
+      "key": "pipelines.feature.exit",
+      "value": "pr",
+      "source": "core",
+      "file": null,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "How the pipeline ends: pr, comment, issue, none, release, pr_review, private_fork_pr; runs the matching builtin on the last stage when it is unbound."
+    },
+    {
+      "key": "pipelines.feature.ticket",
+      "value": "required",
+      "source": "core",
+      "file": null,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "Whether a run needs a ticket (an issue): required, optional or none; default required."
+    },
+    {
+      "key": "pipelines.feature.inputs",
+      "value": {},
+      "source": "core",
+      "file": null,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "Named values a run takes (perc run --input key=value), available to prompts as {{input_<name>}}."
+    },
+    {
+      "key": "bindings.intake",
+      "value": {
+        "builtin": "github.intake"
+      },
+      "source": "profile:base",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 8,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "bindings.groom",
+      "value": {
+        "agent": "claude",
+        "model": "opus",
+        "prompt": "Groom the ticket into acceptance criteria."
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 17,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "bindings.plan",
+      "value": {
+        "agent": "claude",
+        "model": "opus",
+        "effort": "high"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 18,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "bindings.implement",
+      "value": {
+        "agent": "codex",
+        "prompt": {
+          "from": "policy",
+          "file": "graph.yaml"
+        }
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 19,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "bindings.review",
+      "value": {
+        "agent": "claude",
+        "max_rounds": 3,
+        "required": true
+      },
+      "source": "ground:policy/graph.yaml@local",
+      "file": "/home/you/.percolator/policy/graph.yaml",
+      "line": 2,
+      "locked": true,
+      "lockedBy": "ground:policy/graph.yaml@local",
+      "pipeline": "feature",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "bindings.deliver",
+      "value": {
+        "builtin": "github.open_pr"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 20,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "nodes.approve-groom",
+      "value": {
+        "kind": "gate",
+        "after": "groom",
+        "required": true,
+        "on_fail": {
+          "back_to": "groom",
+          "max_rounds": 3
+        }
+      },
+      "source": "core",
+      "file": null,
+      "locked": true,
+      "lockedBy": "core",
+      "pipeline": "feature",
+      "help": "One named node: a hook (with before/after), a gate or a node rules require."
+    },
+    {
+      "key": "nodes.lint",
+      "value": {
+        "command": [
+          "pnpm",
+          "lint"
+        ],
+        "after": "implement"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 23,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "One named node: a hook (with before/after), a gate or a node rules require."
+    },
+    {
+      "key": "nodes.repo-check",
+      "value": {
+        "command": [
+          "pnpm",
+          "test"
+        ],
+        "after": "implement"
+      },
+      "source": "repo:.percolator/percolator.yaml",
+      "file": "/home/you/src/app/.percolator/percolator.yaml",
+      "line": 2,
+      "locked": false,
+      "pipeline": "feature",
+      "help": "One named node: a hook (with before/after), a gate or a node rules require."
+    },
+    {
+      "key": "pipelines.bugfix.description",
+      "value": "Fix a bug without grooming",
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 28,
+      "locked": false,
+      "pipeline": "bugfix",
+      "help": "What the pipeline is for; shown when picking a pipeline."
+    },
+    {
+      "key": "pipelines.bugfix.stages",
+      "value": [
+        "intake",
+        "fix",
+        "deliver"
+      ],
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 29,
+      "locked": false,
+      "pipeline": "bugfix",
+      "help": "Ordered stage names; the first must be intake and the last is the exit stage; only feature may leave it out."
+    },
+    {
+      "key": "pipelines.bugfix.exit",
+      "value": "pr",
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 30,
+      "locked": false,
+      "pipeline": "bugfix",
+      "help": "How the pipeline ends: pr, comment, issue, none, release, pr_review, private_fork_pr; runs the matching builtin on the last stage when it is unbound."
+    },
+    {
+      "key": "pipelines.bugfix.ticket",
+      "value": "optional",
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 31,
+      "locked": false,
+      "pipeline": "bugfix",
+      "help": "Whether a run needs a ticket (an issue): required, optional or none; default required."
+    },
+    {
+      "key": "pipelines.bugfix.bindings.intake",
+      "value": {
+        "builtin": "github.intake"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 33,
+      "locked": false,
+      "pipeline": "bugfix",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.bugfix.bindings.fix",
+      "value": {
+        "agent": "claude",
+        "prompt": "Fix the bug the ticket describes, test first."
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 34,
+      "locked": false,
+      "pipeline": "bugfix",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.bugfix.rules",
+      "value": {
+        "max_rounds_ceiling": 2
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 35,
+      "locked": false,
+      "pipeline": "bugfix",
+      "help": "Checks on this pipeline only; top-level rules apply to every pipeline."
+    },
+    {
+      "key": "rules",
+      "value": {
+        "allowed_agents": [
+          "claude",
+          "codex"
+        ]
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 24,
+      "locked": false,
+      "help": "Checks on the merged graph; rules from every layer all apply, to every pipeline."
+    },
+    {
+      "key": "use.0",
+      "value": {
+        "from": "policy",
+        "file": "graph.yaml",
+        "as": "graph",
+        "applies_to": [
+          "*"
+        ],
+        "required": false
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 14,
+      "locked": false
+    },
+    {
+      "key": "grounds.policy",
+      "value": {
+        "path": "/home/you/.percolator/policy",
+        "version": "local"
+      },
+      "source": "config",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 3,
+      "locked": false,
+      "help": "One ground: a git repo at a ref ({ git, ref }) or a local path ({ path })."
+    },
+    {
+      "key": "extends",
+      "value": "base",
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 10,
+      "locked": false,
+      "help": "Another profile this one starts from: its bindings, nodes, rules and use come first as their own layer, and its tracker and runtime apply unless this profile sets them; match and trust_repo_config are never inherited; one level only."
+    },
+    {
+      "key": "match",
+      "value": {
+        "path": "~/src/**"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 12,
+      "locked": false,
+      "help": "Which repos use this profile; the first matching profile wins; without it, only --profile picks it."
+    },
+    {
+      "key": "trust_repo_config",
+      "value": true,
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 11,
+      "locked": false,
+      "help": "Load the repo's own config file as the last layer; default false (refused)."
+    },
+    {
+      "key": "tracker",
+      "value": {
+        "kind": "github",
+        "approvers": [
+          "alice"
+        ]
+      },
+      "source": "profile:base",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 6,
+      "locked": false,
+      "help": "Issue tracker used for tickets, gates and pull requests."
+    },
+    {
+      "key": "runtime",
+      "value": {
+        "base": "main"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 15,
+      "locked": false,
+      "help": "How runs are set up: worktrees, base branch, terminals and the Herdr space."
+    }
+  ]
+}

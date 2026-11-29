@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { keyHelp } from '../../src/config/keys.ts';
 import { configShow, configShowText } from '../../src/config/show.ts';
+import { configGroups, readConfig } from '../../herdr/mods/percolator/model.js';
 import type { ConfigShowJson, ConfigValue } from '../../src/config/show.ts';
 import { UsageError } from '../../src/util/errors.ts';
 import { validate, validateAll } from '../../src/validate.ts';
@@ -325,4 +326,13 @@ test('configShowText marks the default pipeline, core values and locks', async (
   assert.ok(text.includes(`      ${GROUND}  ${groundFile()}:2  locked by ${GROUND}\n`), text);
   const nodes = configShowText(await show({ key: 'nodes.approve-groom' }));
   assert.ok(nodes.includes('\n      core  locked by core\n'), nodes);
+});
+
+test("the panel reads configShow's JSON: readConfig takes it and configGroups groups it by pipeline", async () => {
+  const read = readConfig(JSON.stringify(await show()));
+  assert.ok(read.ok);
+  assert.deepEqual(
+    configGroups(read.data).map((g) => g.title),
+    ['feature (default)', 'bugfix', 'Profile'],
+  );
 });

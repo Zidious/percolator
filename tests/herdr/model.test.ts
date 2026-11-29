@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { configArgv, configFixture, configGroups, narrowConfig, readConfig, sourceChip, stageSummary } from '../../herdr/mods/percolator/model.js';
+import type { ConfigShowJson } from '../../src/config/show.ts';
 import {
   STAGES,
   ACTIONS,
@@ -2352,4 +2354,157 @@ test('itemLabel keeps a question heading as its label, even over a numbered list
 
 test('itemLabel labels a group intro over an indented list by its first marker (#38)', () => {
   assert.equal(itemLabel('### G\nIntro\n  1. x', 2, 'findings'), 'x');
+});
+
+// ---- the Config tab (perc config show --json)
+
+const cfgValue = (o: Record<string, unknown>) => ({ file: '/home/you/.percolator/config.yaml', locked: false, ...o }) as any;
+const CONFIG: ConfigShowJson = {
+  schema: 1,
+  profile: 'work',
+  configFile: '/home/you/.percolator/config.yaml',
+  repo: '/home/you/src/app',
+  default: 'feature',
+  profiles: ['base', 'work'],
+  pipelines: ['feature', 'bugfix'],
+  layers: [
+    { source: 'core', file: null },
+    { source: 'profile:work', file: '/home/you/.percolator/config.yaml' },
+  ],
+  values: [
+    cfgValue({ key: 'pipelines.feature.exit', value: 'pr', source: 'core', file: null, pipeline: 'feature' }),
+    cfgValue({
+      key: 'bindings.review',
+      value: { agent: 'claude', model: 'opus', prompt: 'Review the diff against the plan', max_rounds: 3 },
+      source: 'ground:policy/graph.yaml@c0123456789a',
+      file: '/home/you/.percolator/grounds/policy@c0123456789a/graph.yaml',
+      line: 2,
+      locked: true,
+      lockedBy: 'ground:policy/graph.yaml@c0123456789a',
+      pipeline: 'feature',
+    }),
+    cfgValue({ key: 'nodes.lint', value: { command: ['echo', 'lint'], after: 'implement' }, source: 'profile:work', line: 21, pipeline: 'feature' }),
+    cfgValue({ key: 'pipelines.bugfix.stages', value: ['intake', 'fix', 'deliver'], source: 'profile:work', line: 26, pipeline: 'bugfix' }),
+    cfgValue({ key: 'pipelines.bugfix.bindings.fix', value: { agent: 'claude' }, source: 'profile:work', line: 30, pipeline: 'bugfix' }),
+    cfgValue({ key: 'pipelines.bugfix.rules', value: { allowed_agents: ['claude'] }, source: 'profile:work', line: 31, pipeline: 'bugfix' }),
+    cfgValue({ key: 'rules', value: { allowed_agents: ['claude'] }, source: 'profile:work', line: 22 }),
+    cfgValue({ key: 'use.0', value: { from: 'policy', file: 'graph.yaml', as: 'graph' }, source: 'profile:work', line: 14 }),
+    cfgValue({ key: 'grounds.policy', value: { path: '/home/you/policy', version: 'local' }, source: 'config', line: 3 }),
+    cfgValue({ key: 'tracker', value: { kind: 'github', approvers: ['alice'] }, source: 'profile:base', line: 6 }),
+  ],
+};
+
+test('configArgv runs perc config show --json for the repo, with --profile and --pipeline when picked', () => {
+  assert.deepEqual(configArgv({ repo: '/r', profile: null, pipeline: null }), ['config', 'show', '--repo', '/r', '--json']);
+  assert.deepEqual(configArgv({ repo: '/r', profile: 'work', pipeline: 'bugfix' }), [
+    'config',
+    'show',
+    '--repo',
+    '/r',
+    '--profile',
+    'work',
+    '--pipeline',
+    'bugfix',
+    '--json',
+  ]);
+});
+
+test('readConfig reads schema 1 and refuses anything else', () => {
+  assert.deepEqual(readConfig(JSON.stringify(CONFIG)), { ok: true, data: CONFIG });
+  assert.deepEqual(readConfig('nope'), { ok: false, error: 'perc config show --json returned invalid JSON' });
+  assert.deepEqual(readConfig('{"schema":1}'), { ok: false, error: 'perc config show --json returned invalid JSON' });
+  assert.deepEqual(readConfig('null'), { ok: false, error: 'perc config show --json returned invalid JSON' });
+  assert.deepEqual(readConfig('{"schema":2,"values":[]}'), {
+    ok: false,
+    error: 'perc config show --json returned schema 2; update the Percolator panel',
+  });
+});
+
+test('configFixture is config.json beside the status fixture', () => {
+  assert.equal(configFixture('/home/me/fx/status.json'), '/home/me/fx/config.json');
+  assert.equal(configFixture('C:\\fx\\status.json'), 'C:\\fx/config.json');
+  assert.equal(configFixture('status.json'), 'config.json');
+});
+
+test('narrowConfig keeps one pipeline and the profile values', () => {
+  const n = narrowConfig(CONFIG, 'bugfix');
+  assert.deepEqual(n.pipelines, ['bugfix']);
+  assert.deepEqual(
+    n.values.map((v: any) => v.key),
+    ['pipelines.bugfix.stages', 'pipelines.bugfix.bindings.fix', 'pipelines.bugfix.rules', 'rules', 'use.0', 'grounds.policy', 'tracker'],
+  );
+  assert.equal(CONFIG.pipelines.length, 2, 'the data it narrows is left alone');
+});
+
+test('sourceChip shortens a source to its layer', () => {
+  assert.equal(sourceChip('core'), 'core');
+  assert.equal(sourceChip('ground:policy/graph.yaml@c0123456789a'), 'ground:policy');
+  assert.equal(sourceChip('profile:work'), 'profile:work');
+  assert.equal(sourceChip('repo:.percolator/percolator.yaml'), 'repo');
+  assert.equal(sourceChip('config'), 'config');
+});
+
+test('stageSummary says what runs a stage: agent, model, prompt, round cap', () => {
+  assert.equal(
+    stageSummary({ agent: 'claude', model: 'opus', prompt: 'Review the diff against the plan', max_rounds: 3 }),
+    'claude · opus · "Review the diff against…" · max 3',
+  );
+  assert.equal(stageSummary({ agent: 'claude', prompt: 'Short prompt' }), 'claude · "Short prompt"');
+  assert.equal(stageSummary({ agent: 'claude', prompt: { file: 'prompts/review.md' } }), 'claude · review.md');
+  assert.equal(stageSummary({ agent: 'codex', prompt: { from: 'team', file: 'prompts\\fix.md' } }), 'codex · fix.md');
+  assert.equal(stageSummary({ builtin: 'github.intake' }), 'builtin github.intake');
+  assert.equal(stageSummary({ command: ['echo', 'lint'] }), 'command echo lint');
+  assert.equal(stageSummary({ kind: 'gate', after: 'groom' }), 'gate');
+  assert.equal(stageSummary([{ agent: 'claude' }, { builtin: 'github.open_pr' }]), 'claude → builtin github.open_pr');
+  assert.equal(stageSummary({}), '');
+  assert.equal(stageSummary(null), '');
+});
+
+test('configGroups groups the values as perc config show does: per pipeline, then the profile', () => {
+  const groups = configGroups(CONFIG);
+  assert.deepEqual(
+    groups.map((g: any) => [g.title, g.pipeline, g.sections.map((s: any) => s.title)]),
+    [
+      ['feature (default)', 'feature', ['Settings', 'Stages', 'Nodes']],
+      ['bugfix', 'bugfix', ['Settings', 'Stages', 'Rules']],
+      ['Profile', null, ['Rules (every pipeline)', 'Mappings', 'Grounds', 'Profile']],
+    ],
+  );
+  assert.deepEqual(groups[0].sections[1].rows, [
+    {
+      key: 'bindings.review',
+      label: 'review',
+      summary: 'claude · opus · "Review the diff against…" · max 3',
+      chip: 'ground:policy',
+      locked: true,
+      lockTip: 'Locked by ground:policy/graph.yaml@c0123456789a',
+      file: '/home/you/.percolator/grounds/policy@c0123456789a/graph.yaml',
+      place: '/home/you/.percolator/grounds/policy@c0123456789a/graph.yaml:2',
+    },
+  ]);
+  assert.deepEqual(groups[0].sections[0].rows[0], {
+    key: 'pipelines.feature.exit',
+    label: 'pipelines.feature.exit',
+    summary: '"pr"',
+    chip: 'core',
+    locked: false,
+    lockTip: null,
+    file: null,
+    place: null,
+  });
+  assert.equal(groups[0].sections[2].rows[0].label, 'lint');
+  assert.equal(groups[0].sections[2].rows[0].summary, '{"command":["echo","lint"],"after":"implement"}');
+  assert.equal(groups[1].sections[1].rows[0].label, 'fix');
+  assert.equal(groups[1].sections[1].rows[0].summary, 'claude');
+});
+
+test('configGroups truncates a long value to 80 characters', () => {
+  const long = {
+    ...CONFIG,
+    pipelines: [],
+    values: [cfgValue({ key: 'tracker', value: { approvers: Array.from({ length: 30 }, (_, i) => `user${i}`) }, source: 'profile:work' })],
+  };
+  const summary = configGroups(long)[0].sections[0].rows[0].summary;
+  assert.equal(summary.length, 80);
+  assert.ok(summary.endsWith('…'));
 });
