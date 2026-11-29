@@ -206,3 +206,21 @@ test('the config fixture is what perc config show --json writes: two pipelines, 
     ['feature (default)', 'bugfix', 'Profile'],
   );
 });
+
+test('watch-pipelines.json is schema 2 and each listed repo has a pipeline with triggers', () => {
+  const listings = readFixture('watch-pipelines.json') as Record<string, unknown>;
+  assert.deepEqual(Object.keys(listings), ['/home/me/src/percolator', '/home/me/src/api', '/home/me/src/web']);
+  for (const [repo, listing] of Object.entries(listings)) {
+    const read = readPipelines(JSON.stringify(listing));
+    assert.ok(read.ok, `${repo}: ${read.ok ? '' : read.error}`);
+    assert.equal(read.data.repo, repo);
+    assert.ok(read.data.pipelines.some((p: any) => p.triggers.length > 0), repo);
+  }
+});
+
+test('watch-off.json is a status with no watcher and runs started by triggers', () => {
+  const j = readFixture('watch-off.json');
+  assert.equal(j.schema, 3);
+  assert.deepEqual(j.watcher, { alive: false, repos: [] });
+  assert.ok(j.runs.some((r: any) => r.trigger !== null && r.pipeline === 'triage'));
+});

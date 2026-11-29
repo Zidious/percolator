@@ -65,6 +65,33 @@ export async function fetchPipelines(src, repo) {
   return readPipelines(res.stdout);
 }
 
+/** watch-pipelines.json beside the status fixture: `{ "<dir>": <perc pipelines --json> }`, or null. */
+async function watchFixture(src) {
+  const file = pipelinesFixture(src.fixture).replace(/pipelines\.json$/, 'watch-pipelines.json');
+  const text = await readTextFile(file).catch(() => null);
+  if (text === null) return { file, data: null };
+  try {
+    const data = JSON.parse(text);
+    return { file, data: data !== null && typeof data === 'object' && !Array.isArray(data) ? data : null };
+  } catch {
+    return { file, data: null };
+  }
+}
+
+/** In fixtures mode, the repos the Watch tab offers: the keys of watch-pipelines.json. */
+export async function watchFixtureRepos(src) {
+  return Object.keys((await watchFixture(src)).data ?? {});
+}
+
+/** A repo's pipelines for the Watch tab: in fixtures mode its entry in watch-pipelines.json, else fetchPipelines. */
+export async function fetchWatchPipelines(src, repo) {
+  if (src.conn !== 'fixtures') return fetchPipelines(src, repo);
+  const { file, data } = await watchFixture(src);
+  if (data === null) return { ok: false, error: `${file} not found; put watch-pipelines.json beside the status fixture` };
+  if (!(repo in data)) return { ok: false, error: `${repo} is not in ${file}` };
+  return readPipelines(JSON.stringify(data[repo]));
+}
+
 /** Calls `refresh(cx)` every 10s and ~300ms after a burst of changes under ~/.percolator/runs. */
 export function watchRuns(cx, refresh) {
   let pending = null;

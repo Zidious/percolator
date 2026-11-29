@@ -114,9 +114,9 @@ export class StartPicker {
     this.loadPipelines(cx);
   }
 
-  // the picker is drawn in place of the runs, which the Config tab hides
+  // the picker is drawn in place of the runs, which the Config and Watch tabs hide
   leaveConfig() {
-    if (this.panel.filter === 'config') this.panel.filter = 'active';
+    if (this.panel.filter === 'config' || this.panel.filter === 'watch') this.panel.filter = 'active';
   }
 
   closeStart(cx) {
