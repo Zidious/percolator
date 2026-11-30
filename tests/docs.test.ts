@@ -100,3 +100,20 @@ test('#41 the docs say before: all / after: all hooks run once, and a gate in a 
   const pipelines = await fs.readFile(path.join(ROOT, 'docs', 'pipelines.md'), 'utf8');
   assert.match(pipelines, /gate inside a review loop asks again on every review round/i);
 });
+
+test('README images on raw.githubusercontent.com name files in the repo', async () => {
+  const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
+  const urls = [...readme.matchAll(/\b(?:src|srcset)="(https:\/\/raw\.githubusercontent\.com\/Zidious\/percolator\/main\/([^"]+))"/g)];
+  assert.ok(urls.length > 0, 'README.md has at least one raw.githubusercontent.com image');
+  for (const m of urls) {
+    const exists = await fs.stat(path.join(ROOT, m[2]!)).then(() => true, () => false);
+    assert.ok(exists, `README.md: ${m[1]} names a file that is not in the repo`);
+  }
+  assert.doesNotMatch(readme, /\b(?:src|srcset)="assets\//, 'README.md images must be absolute URLs so npmjs.com shows them');
+});
+
+test('the README says how to install from npm', async () => {
+  const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
+  assert.match(readme, /@zidious\/percolator/);
+  assert.doesNotMatch(readme, /isn't on npm yet/);
+});

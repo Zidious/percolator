@@ -25,11 +25,15 @@ node src/cli.ts config path [--layer user|repo]  # the file of a layer
 node src/cli.ts delete <id>...|--finished [--yes]  # remove runs; keeps branches
 node src/cli.ts watch [--repo <dir> [--pipeline <name>]...]... [--interval <s>] [--foreground]  # start runs from triggers (hc terminal percolator-watch); --pipeline picks a repo's pipelines; `watch stop` ends it
 pnpm herdr:sync                       # mirror herdr/mods/* into the Herdr app (reloads live; removes stale files, keeps perc.json); after any panel/cup change
+pnpm pack:check                       # pack, install the tarball in a temp project, run perc --help (network; CI runs it)
+node scripts/release.ts prepare|notes <v>  # used by the release workflows; never run prepare in the repo by hand
 node tests/smoke/hc.smoke.ts          # manual smoke tests against the real hc / gh (gh.smoke.ts); flags in each file's header; never in pnpm test
 node tests/smoke/panel.shots.ts [--out dir]   # screenshots of every fixture state at 280/380/720 and in the window; needs Herdr open
 node tests/smoke/dry-run.ts [--out dir]       # dry-run config: every agent is the scripted tests/smoke/fake-agent.ts (questions, gate, findings at cap, back-edge cap, comment exit); prints the perc run lines; never in pnpm test
 node tests/smoke/skill.smoke.ts       # sandboxed agent scenarios for skills/percolator-config; --verify <root> afterwards; never in pnpm test
 ```
+
+Releases: run the release-pr workflow (admins), merge its release/next PR; release.yml tags, publishes (@zidious/percolator, beta) and releases.
 
 ## Hard rules
 
@@ -69,7 +73,8 @@ Read the module before changing it.
 | `src/validate.ts` | config → graph validation pipeline |
 | `templates/` | recommended config written by `perc init` |
 | `skills/` | agent-agnostic skills shipped in the package |
-| `scripts/` | repo tooling run by package scripts (`herdr-sync.ts`); typechecked, tested under `tests/scripts/` |
+| `scripts/` | repo tooling run by package scripts (`herdr-sync.ts`; `release.ts`: version + changelog; `pack-check.ts`); typechecked, tested under `tests/scripts/` |
+| `.github/workflows/` | `ci.yml`, `release-pr.yml`, `release.yml` |
 | `herdr/` | Herdr panel (`mods/percolator/`, plain JS, pure logic in `model.js` with its `ATTENTION` and `ACTIONS` tables (a new attention kind or action is one entry), what the cup needs too in `status.js` (`model.js` re-exports it), the start picker drawn in `start.js` over its state and handlers in `startpicker.js`, the Config tab drawn in `config.js` over its state and handlers in `configtab.js`, the Watch tab drawn in `watch.js` over its state and handlers in `watchtab.js`) and status-bar cup (`mods/percolator-cup/`), layout, fixtures |
 | `docs/` | user-facing topic pages linked from `README.md` (how it works, configuration, pipelines, steering, integrations, development); `docs/superpowers/` is local scratch, never committed |
 

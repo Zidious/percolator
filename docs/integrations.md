@@ -36,7 +36,7 @@ The Herdr app adds a space per run, and the Percolator panel adds a live board o
 
 To set it up:
 
-1. Copy `herdr/layouts/percolator.json` and the two folders in `herdr/mods/` into `~/.config/herdr-app`.
-2. Run `perc herdr link` once, so the panel knows which `node` and CLI to run.
+1. Copy `herdr/layouts/percolator.json` and the two folders in `herdr/mods/` into `~/.config/herdr-app`. The `herdr/` folders come from a checkout of the repo; the npm package does not ship the mod.
+2. Run `perc herdr link` once, so the panel knows which `node` and CLI to run. It works the same from the installed package.
 
 For the full steps, keys and checks, see [`herdr/RECIPE.md`](../herdr/RECIPE.md).

@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/mark-on-dark.svg">
-    <img alt="Percolator" src="assets/mark-on-light.svg" width="96">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Zidious/percolator/main/assets/mark-on-dark.svg">
+    <img alt="Percolator" src="https://raw.githubusercontent.com/Zidious/percolator/main/assets/mark-on-light.svg" width="96">
   </picture>
 </p>
 
@@ -24,7 +24,7 @@ Percolator is a deterministic software factory. Point `perc` at a GitHub issue a
 
 - **The [Herdr](https://herdr.dev) app**, for a Herdr space per run and the Percolator panel. Runs create a space by default, so without the app, set `runtime: { space: false }` in your profile. See [Integrations](docs/integrations.md).
 
-Percolator isn't on npm yet: install it from a checkout as in [Local development](docs/development.md), and use `node <checkout>/src/cli.ts` wherever these docs say `perc`.
+Install the `perc` command with `npm install -g @zidious/percolator@beta` (or `pnpm add -g @zidious/percolator@beta`). Percolator is in beta. To run it from a checkout instead, see [Local development](docs/development.md) and use `node <checkout>/src/cli.ts` wherever these docs say `perc`.
 
 ## Quick start
 
@@ -44,8 +44,8 @@ Percolator isn't on npm yet: install it from a checkout as in [Local development
 A run walks the stages of its pipeline in order. You choose what runs at each stage, but a run cannot skip or reorder them. This section follows the `feature` pipeline, the one `perc init` sets up; [Pipelines](docs/pipelines.md) shows how to add others. One gate is built into `feature`: after groom, the run waits for you.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/diagram-run-dark.svg">
-  <img alt="The feature pipeline's run train (other pipelines run their own stages, from intake to an exit): intake, groom, the approve-groom gate, plan, implement, an optional hook, review looping back to implement up to three times, the pr-description hook, then deliver opens a pull request." src="assets/diagram-run-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Zidious/percolator/main/assets/diagram-run-dark.svg">
+  <img alt="The feature pipeline's run train (other pipelines run their own stages, from intake to an exit): intake, groom, the approve-groom gate, plan, implement, an optional hook, review looping back to implement up to three times, the pr-description hook, then deliver opens a pull request." src="https://raw.githubusercontent.com/Zidious/percolator/main/assets/diagram-run-light.svg" width="100%">
 </picture>
 
 The diagram shows the [example config](docs/configuration.md#example-config) mid-run: intake and groom are done, and the run waits at the `approve-groom` gate. Rejecting with feedback re-runs groom. Review can send work back to implement for up to 3 rounds; after the third, the run pauses and lists the findings left; you tick the ones to fix, and it goes back for one more round with only those, or delivers when you tick none. Hooks, like the one after implement, are optional nodes you add `before` or `after` any stage, or `all`. The `pr-description` hook before deliver writes the pull request text.
