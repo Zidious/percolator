@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { test } from 'node:test';
+import { git, makeRepo } from '../helpers/git-repo.ts';
 import {
   changelogEntry,
   isReleasable,
@@ -8,6 +11,7 @@ import {
   parseCommit,
   prependEntry,
   releaseNotes,
+  runRelease,
 } from '../../scripts/release.ts';
 import type { Change } from '../../scripts/release.ts';
 
@@ -154,4 +158,74 @@ test('releaseNotes throws when the version has no entry', () => {
     () => releaseNotes(HEADER, '0.1.0-beta.1'),
     { message: 'release: CHANGELOG.md has no entry for 0.1.0-beta.1' },
   );
+});
+
+const USAGE = 'release: usage: release.ts prepare | notes <version>\n';
+
+test('runRelease prepares beta releases from commits since the last tag and writes nothing when none is releasable', async () => {
+  const { root, cleanup } = await makeRepo();
+  try {
+    const pkgPath = path.join(root, 'package.json');
+    const logPath = path.join(root, 'CHANGELOG.md');
+    await fs.writeFile(pkgPath, '{"name":"x","version":"0.1.0"}\n');
+    await fs.writeFile(logPath, HEADER);
+    await git(root, 'add', '.');
+    await git(root, 'commit', '--quiet', '-m', 'chore: setup');
+    for (const m of ['feat: a', 'docs: b', 'fix(cli): c']) await git(root, 'commit', '--quiet', '--allow-empty', '-m', m);
+
+    const first = await runRelease(['prepare'], { cwd: root, date: '2026-12-01' });
+    assert.deepEqual(first, { code: 0, stdout: '0.1.0-beta.0\n', stderr: '' });
+    assert.equal(JSON.parse(await fs.readFile(pkgPath, 'utf8')).version, '0.1.0-beta.0');
+    const log1 = await fs.readFile(logPath, 'utf8');
+    assert.match(log1, /## \[0\.1\.0-beta\.0\] - 2026-12-01/);
+    assert.match(log1, /^- a$/m);
+    assert.match(log1, /^- \*\*cli:\*\* c$/m);
+    assert.doesNotMatch(log1, /^- b$/m);
+
+    await git(root, 'commit', '--quiet', '-am', 'chore: release');
+    await git(root, 'tag', 'v0.1.0-beta.0');
+    await git(root, 'commit', '--quiet', '--allow-empty', '-m', 'perf: d');
+    const second = await runRelease(['prepare'], { cwd: root, date: '2026-12-02' });
+    assert.equal(second.stdout, '0.1.0-beta.1\n');
+    const log2 = await fs.readFile(logPath, 'utf8');
+    assert.ok(log2.indexOf('[0.1.0-beta.1]') < log2.indexOf('[0.1.0-beta.0]'));
+    assert.equal(log2.split('## [0.1.0-beta.1]')[1]!.split('## [')[0]!.match(/^- /gm)!.length, 1);
+    assert.match(log2, /^- d$/m);
+
+    await git(root, 'commit', '--quiet', '-am', 'chore: release');
+    await git(root, 'tag', 'v0.1.0-beta.1');
+    await git(root, 'commit', '--quiet', '--allow-empty', '-m', 'docs: e');
+    const before = [await fs.readFile(pkgPath, 'utf8'), await fs.readFile(logPath, 'utf8')];
+    const none = await runRelease(['prepare'], { cwd: root, date: '2026-12-03' });
+    assert.deepEqual(none, {
+      code: 0,
+      stdout: '',
+      stderr: 'release: no releasable commits since v0.1.0-beta.1; no release PR\n',
+    });
+    assert.deepEqual([await fs.readFile(pkgPath, 'utf8'), await fs.readFile(logPath, 'utf8')], before);
+
+    const notes = await runRelease(['notes', '0.1.0-beta.0'], { cwd: root, date: '2026-12-03' });
+    assert.equal(notes.code, 0);
+    assert.match(notes.stdout, /^### Added\n\n- a\n/);
+    assert.ok(notes.stdout.endsWith('\n'));
+    assert.deepEqual(await runRelease(['notes', '9.9.9'], { cwd: root, date: 'x' }), {
+      code: 1,
+      stdout: '',
+      stderr: 'release: CHANGELOG.md has no entry for 9.9.9\n',
+    });
+    assert.deepEqual(await runRelease(['bogus'], { cwd: root, date: 'x' }), { code: 2, stdout: '', stderr: USAGE });
+  } finally {
+    await cleanup();
+  }
+});
+
+test('runRelease says so when there is no tag and nothing releasable', async () => {
+  const { root, cleanup } = await makeRepo();
+  try {
+    await fs.writeFile(path.join(root, 'package.json'), '{"name":"x","version":"0.1.0"}\n');
+    const r = await runRelease(['prepare'], { cwd: root, date: '2026-12-01' });
+    assert.equal(r.stderr, 'release: no releasable commits since the start of history; no release PR\n');
+  } finally {
+    await cleanup();
+  }
 });

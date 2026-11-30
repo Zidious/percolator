@@ -1,5 +1,9 @@
-// Pure release logic: versions and CHANGELOG entries from Conventional Commits.
-// No git and no fs here; the commands that use these live further down.
+// Release logic: versions and CHANGELOG entries from Conventional Commits (pure functions), and the `prepare` and
+// `notes` commands over git and the repo's package.json / CHANGELOG.md that the release workflows call.
+import fs from 'node:fs';
+import path from 'node:path';
+import { nodeExec } from '../src/util/exec.ts';
+import type { Exec } from '../src/util/exec.ts';
 
 export type Commit = { subject: string; body: string };
 export type Change = { type: string; scope: string | null; breaking: boolean; description: string };
@@ -90,4 +94,76 @@ export function releaseNotes(changelog: string, version: string): string {
   let end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
   if (end === -1) end = lines.length;
   return lines.slice(start + 1, end).join('\n').trim();
+}
+
+const USAGE = 'release: usage: release.ts prepare | notes <version>\n';
+
+class NoRelease extends Error {}
+
+async function git(exec: Exec, cwd: string, args: string[]): Promise<string> {
+  const r = await exec('git', args, { cwd });
+  if (r.code !== 0) throw new Error(`release: git ${args[0]} failed: ${r.stderr.trim().split('\n')[0]}`);
+  return r.stdout;
+}
+
+async function prepare(cwd: string, date: string, exec: Exec): Promise<string> {
+  const tags = (await git(exec, cwd, ['tag', '--list', 'v*', '--merged', 'HEAD'])).split('\n').filter((t) => t !== '');
+  const last = lastRelease(tags);
+  const log = await git(exec, cwd, [
+    'log',
+    '--no-merges',
+    '--format=%s%x1f%b%x1e',
+    ...(last === null ? ['HEAD'] : [`v${last}..HEAD`]),
+  ]);
+  const changes = log
+    .split('\x1e')
+    .map((rec) => rec.replace(/^\n/, ''))
+    .filter((rec) => rec !== '')
+    .map((rec) => {
+      const [subject = '', body = ''] = rec.split('\x1f');
+      return parseCommit({ subject, body });
+    })
+    .filter((c): c is Change => c !== null && isReleasable(c));
+  if (changes.length === 0) {
+    const since = last === null ? 'the start of history' : `v${last}`;
+    throw new NoRelease(`release: no releasable commits since ${since}; no release PR\n`);
+  }
+
+  const pkgPath = path.join(cwd, 'package.json');
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version: string };
+  const version = nextVersion(last, pkg.version);
+  const logPath = path.join(cwd, 'CHANGELOG.md');
+  const existing = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : null;
+  pkg.version = version;
+  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+  fs.writeFileSync(logPath, prependEntry(existing, changelogEntry(version, date, changes)));
+  return version;
+}
+
+export async function runRelease(
+  args: string[],
+  opts: { cwd: string; date: string; exec?: Exec },
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const exec = opts.exec ?? nodeExec;
+  const [cmd, version] = args;
+  try {
+    if (cmd === 'prepare' && args.length === 1) {
+      return { code: 0, stdout: `${await prepare(opts.cwd, opts.date, exec)}\n`, stderr: '' };
+    }
+    if (cmd === 'notes' && args.length === 2 && version !== undefined) {
+      const changelog = fs.readFileSync(path.join(opts.cwd, 'CHANGELOG.md'), 'utf8');
+      return { code: 0, stdout: `${releaseNotes(changelog, version)}\n`, stderr: '' };
+    }
+    return { code: 2, stdout: '', stderr: USAGE };
+  } catch (err) {
+    if (err instanceof NoRelease) return { code: 0, stdout: '', stderr: err.message };
+    return { code: 1, stdout: '', stderr: `${(err as Error).message}\n` };
+  }
+}
+
+if (import.meta.main) {
+  const r = await runRelease(process.argv.slice(2), { cwd: process.cwd(), date: new Date().toISOString().slice(0, 10) });
+  process.stdout.write(r.stdout);
+  process.stderr.write(r.stderr);
+  process.exitCode = r.code;
 }
