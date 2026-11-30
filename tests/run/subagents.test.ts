@@ -148,3 +148,51 @@ test('renderSubagent: an unreadable log renders the header and empty sections', 
   const out = await renderSubagent(log, info('gone', { status: 'running', endedAt: undefined, startedAt: undefined }));
   assert.equal(out, ['# Review the diff', '', 'general-purpose · running', '', '## Task', '', '## Tool calls', '', 'None.', '', '## Answer', '', 'Still running.', '', `Raw log: ${log}`, ''].join('\n'));
 });
+
+/** A temp sub-agent log of `lines` (objects, one JSON per line); returns its path. */
+async function logOf(lines: object[]): Promise<string> {
+  const log = path.join(await tmp(), 'agent-y.jsonl');
+  await fs.writeFile(log, lines.map((l) => JSON.stringify(l)).join('\n'));
+  return log;
+}
+
+const asst = (id: string, block: object) => ({ type: 'assistant', message: { id, role: 'assistant', content: [block] } });
+const answerOf = (out: string) => out.split('\n## Answer\n\n')[1]!.split('\n\nRaw log: ')[0];
+const PROMPT = { type: 'user', message: { content: 'Go' } };
+
+test('renderSubagent: the answer is every text block of the last message, which Claude splits over lines sharing its id', async () => {
+  const log = await logOf([
+    PROMPT,
+    asst('m1', { type: 'text', text: 'Earlier.' }),
+    asst('m1', { type: 'tool_use', name: 'Bash', input: { command: 'ls' } }),
+    { type: 'user', message: { content: [{ type: 'tool_result', content: 'x' }] } },
+    asst('m2', { type: 'thinking', thinking: 'hmm' }),
+    asst('m2', { type: 'text', text: 'A' }),
+    asst('m2', { type: 'text', text: 'B' }),
+  ]);
+  assert.equal(answerOf(await renderSubagent(log, info('y'))), 'A\n\nB');
+});
+
+test('renderSubagent: a done sub-agent whose last message calls a tool has no answer', async () => {
+  const log = await logOf([
+    PROMPT,
+    asst('m1', { type: 'text', text: 'Looking.' }),
+    asst('m2', { type: 'thinking', thinking: 'hmm' }),
+    asst('m2', { type: 'tool_use', name: 'Read', input: { file_path: 'a' } }),
+  ]);
+  assert.equal(answerOf(await renderSubagent(log, info('y'))), 'None.');
+});
+
+test('renderSubagent: a running sub-agent is still running, whatever it last said', async () => {
+  const log = await logOf([PROMPT, asst('m1', { type: 'text', text: 'Partial.' })]);
+  assert.equal(answerOf(await renderSubagent(log, info('y', { status: 'running', endedAt: undefined }))), 'Still running.');
+});
+
+test('renderSubagent: assistant lines without an id are each their own message', async () => {
+  const log = await logOf([
+    PROMPT,
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'One.' }] } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Two.' }] } },
+  ]);
+  assert.equal(answerOf(await renderSubagent(log, info('y'))), 'Two.');
+});

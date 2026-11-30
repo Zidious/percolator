@@ -59,7 +59,7 @@ export async function listSubagents(sessionLog: string): Promise<SubagentJson[]>
 }
 
 type Block = { type?: unknown; text?: unknown; name?: unknown; input?: unknown };
-type Line = { type?: unknown; message?: { content?: unknown } };
+type Line = { type?: unknown; message?: { id?: unknown; content?: unknown } };
 
 /** The lines of a sub-agent log that parse as objects; a line that does not (a cut-off last line) is skipped. */
 function parseLines(text: string): Line[] {
@@ -97,6 +97,15 @@ const toolLine = (b: Block): string => {
   return arg === undefined ? `- ${name}` : `- ${name}: ${oneLine(arg)}`;
 };
 
+/** The lines of the last assistant message: Claude writes one message as consecutive lines sharing its `message.id`; a line without an id is a message of its own. */
+const lastMessage = (assistant: Line[]): Line[] => {
+  const id = assistant.at(-1)?.message?.id;
+  if (typeof id !== 'string') return assistant.slice(-1);
+  let i = assistant.length - 1;
+  while (i > 0 && assistant[i - 1]!.message?.id === id) i -= 1;
+  return assistant.slice(i);
+};
+
 const took = (from: string, to: string): string => {
   const s = Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 1000));
   return `${Math.floor(s / 60)}m ${s % 60}s`;
@@ -104,7 +113,7 @@ const took = (from: string, to: string): string => {
 
 /**
  * A short Markdown view of a sub-agent from its log: its task (the first user message's text), each tool call with
- * its main argument, its answer (the last assistant message's text, when that message calls no tool) and the raw
+ * its main argument, its answer once done (the last assistant message's text, when that message calls no tool) and the raw
  * log's path. Lines that do not parse are skipped; an unreadable log renders empty sections. Never throws.
  */
 export async function renderSubagent(log: string, info: SubagentJson): Promise<string> {
@@ -116,9 +125,9 @@ export async function renderSubagent(log: string, info: SubagentJson): Promise<s
   }
   const lines = parseLines(text);
   const task = textsOf(blocksOf(lines.find((l) => l.type === 'user') ?? {}));
-  const assistant = lines.filter((l) => l.type === 'assistant').map(blocksOf);
-  const calls = assistant.flatMap((bs) => bs.filter((b) => b.type === 'tool_use').map(toolLine));
-  const last = assistant.at(-1) ?? [];
+  const assistant = lines.filter((l) => l.type === 'assistant');
+  const calls = assistant.flatMap((l) => blocksOf(l).filter((b) => b.type === 'tool_use').map(toolLine));
+  const last = lastMessage(assistant).flatMap(blocksOf);
   const answer = last.some((b) => b.type === 'tool_use') ? [] : textsOf(last);
   const head = [
     ...(info.type !== '' ? [info.type] : []),
@@ -140,7 +149,7 @@ export async function renderSubagent(log: string, info: SubagentJson): Promise<s
     '',
     '## Answer',
     '',
-    ...(answer.length > 0 ? [answer.join('\n\n')] : ['Still running.']),
+    info.status === 'running' ? 'Still running.' : answer.length > 0 ? answer.join('\n\n') : 'None.',
     '',
     `Raw log: ${log}`,
     '',

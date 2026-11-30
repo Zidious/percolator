@@ -124,3 +124,18 @@ test('perc subagent: needs a run id and an agent id, exit 2', async () => {
   assert.ok(r.err.startsWith('invalid run id "../x"\n'), r.err);
 });
 
+
+test('runSubagent: replaces the view in one step, never writing into the file it replaces', async () => {
+  const e = await setup();
+  const dir = path.join(e.attempt('groom', 2), 'subagents');
+  await fs.mkdir(dir, { recursive: true });
+  // the old view is a hard link of `kept`: writing in place would change kept too, a rename over it does not
+  const kept = path.join(dir, 'kept');
+  await fs.writeFile(kept, 'old view');
+  await fs.utimes(kept, PAST, PAST);
+  await fs.link(kept, path.join(dir, 'a1.md'));
+  await runSubagent([RUN, 'a1'], e.deps);
+  assert.equal(await fs.readFile(kept, 'utf8'), 'old view');
+  assert.ok((await fs.readFile(path.join(dir, 'a1.md'), 'utf8')).startsWith('# Review the diff\n'));
+  assert.deepEqual((await fs.readdir(dir)).sort(), ['a1.md', 'kept']);
+});

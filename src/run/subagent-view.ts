@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { UsageError } from '../util/errors.ts';
+import { writeFileAtomic } from '../util/fs.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { runIdArg } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
@@ -61,7 +62,7 @@ export async function runSubagent(args: string[], deps: DriverDeps): Promise<num
   const source = Math.max(await mtimeOf(sub.log), await mtimeOf(meta));
   if ((await mtimeOf(file)) <= source) {
     await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, await renderSubagent(sub.log, sub));
+    await writeFileAtomic(file, await renderSubagent(sub.log, sub));
   }
   deps.out(file);
   return 0;
