@@ -10,7 +10,10 @@
   ],
   "pipelines": [
     "feature",
-    "bugfix"
+    "bugfix",
+    "release-notes",
+    "triage",
+    "epic"
   ],
   "layers": [
     {
@@ -302,6 +305,298 @@
       "locked": false,
       "pipeline": "bugfix",
       "help": "Checks on this pipeline only; top-level rules apply to every pipeline."
+    },
+    {
+      "key": "pipelines.release-notes.description",
+      "value": "Draft release notes and open a PR, or comment when it is not a PR run",
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 40,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "What the pipeline is for; shown when picking a pipeline."
+    },
+    {
+      "key": "pipelines.release-notes.stages",
+      "value": [
+        "intake",
+        "draft",
+        "security",
+        "pr",
+        "comment"
+      ],
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 41,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "Ordered stage names; the first must be intake and the last is the exit stage; only feature may leave it out."
+    },
+    {
+      "key": "pipelines.release-notes.inputs",
+      "value": {
+        "mode": {
+          "required": true,
+          "description": "pr to open a pull request, anything else to comment"
+        }
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 42,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "Named values a run takes (perc run --input key=value), available to prompts as {{input_<name>}}."
+    },
+    {
+      "key": "pipelines.release-notes.bindings.intake",
+      "value": {
+        "builtin": "github.intake"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 43,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.release-notes.bindings.draft",
+      "value": {
+        "agent": "claude",
+        "prompt": "Draft release notes from the merged pull requests."
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 44,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.release-notes.bindings.security",
+      "value": {
+        "agent": "codex",
+        "when": {
+          "output": "risk",
+          "is": "high"
+        }
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 45,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.release-notes.bindings.pr",
+      "value": {
+        "builtin": "github.open_pr",
+        "when": {
+          "input": "mode",
+          "is": "pr"
+        }
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 46,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.release-notes.bindings.comment",
+      "value": {
+        "builtin": "github.comment"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 47,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.release-notes.nodes.setup",
+      "value": {
+        "command": [
+          "pnpm",
+          "install"
+        ],
+        "before": "all"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 48,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "One named node: a hook (with before/after), a gate or a node rules require."
+    },
+    {
+      "key": "pipelines.release-notes.nodes.notify",
+      "value": {
+        "command": [
+          "pnpm",
+          "notify"
+        ],
+        "after": "all"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 49,
+      "locked": false,
+      "pipeline": "release-notes",
+      "help": "One named node: a hook (with before/after), a gate or a node rules require."
+    },
+    {
+      "key": "pipelines.triage.description",
+      "value": "Pick the pipeline for a new ticket",
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 50,
+      "locked": false,
+      "pipeline": "triage",
+      "help": "What the pipeline is for; shown when picking a pipeline."
+    },
+    {
+      "key": "pipelines.triage.router",
+      "value": true,
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 51,
+      "locked": false,
+      "pipeline": "triage",
+      "help": "This pipeline is a triage router: its last stage, route, hands the ticket to another pipeline; default false."
+    },
+    {
+      "key": "pipelines.triage.stages",
+      "value": [
+        "intake",
+        "route"
+      ],
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 52,
+      "locked": false,
+      "pipeline": "triage",
+      "help": "Ordered stage names; the first must be intake and the last is the exit stage; only feature may leave it out."
+    },
+    {
+      "key": "pipelines.triage.routes",
+      "value": [
+        {
+          "label": "bug",
+          "to": "bugfix"
+        }
+      ],
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 53,
+      "locked": false,
+      "pipeline": "triage",
+      "help": "Router only: label rules tried in order before the choose agent; the first match wins."
+    },
+    {
+      "key": "pipelines.triage.bindings.intake",
+      "value": {
+        "builtin": "github.intake"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 54,
+      "locked": false,
+      "pipeline": "triage",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.epic.description",
+      "value": "Split an epic into slices and build each in its own run",
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 55,
+      "locked": false,
+      "pipeline": "epic",
+      "help": "What the pipeline is for; shown when picking a pipeline."
+    },
+    {
+      "key": "pipelines.epic.stages",
+      "value": [
+        "intake",
+        "split",
+        "build",
+        "deliver"
+      ],
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 56,
+      "locked": false,
+      "pipeline": "epic",
+      "help": "Ordered stage names; the first must be intake and the last is the exit stage; only feature may leave it out."
+    },
+    {
+      "key": "pipelines.epic.fan_out",
+      "value": {
+        "stage": "build",
+        "slices": {
+          "from": "split",
+          "output": "slices"
+        }
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 57,
+      "locked": false,
+      "pipeline": "epic",
+      "help": "Run one stage, and every stage after it, once per slice in parallel linked runs; the run waits for them all."
+    },
+    {
+      "key": "pipelines.epic.bindings.intake",
+      "value": {
+        "builtin": "github.intake"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 58,
+      "locked": false,
+      "pipeline": "epic",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.epic.bindings.split",
+      "value": {
+        "agent": "claude",
+        "prompt": "Split the epic into slices, one \"## <title>\" section each."
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 59,
+      "locked": false,
+      "pipeline": "epic",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.epic.bindings.build",
+      "value": {
+        "agent": "claude"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 60,
+      "locked": false,
+      "pipeline": "epic",
+      "help": "The node that runs this stage, or a list of nodes run in order."
+    },
+    {
+      "key": "pipelines.epic.bindings.deliver",
+      "value": {
+        "builtin": "github.open_pr"
+      },
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 61,
+      "locked": false,
+      "pipeline": "epic",
+      "help": "The node that runs this stage, or a list of nodes run in order."
     },
     {
       "key": "rules",

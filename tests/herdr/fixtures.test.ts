@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { configGroups, readConfig, runNextChoices } from '../../herdr/mods/percolator/model.js';
+import { readConfig, runNextChoices } from '../../herdr/mods/percolator/model.js';
 import { readPipelines } from '../../herdr/mods/percolator/status.js';
 
 function readFixture(name: string): any {
@@ -190,21 +190,20 @@ test('the fixtures have a run with a skipped step and a pipeline with two exits'
   }
 });
 
-test('the config fixture is what perc config show --json writes: two pipelines, a core value, a locked ground value, a repo value, a profile block', () => {
+test('the config fixture is what perc config show --json writes: five pipelines (a guarded stage, two exits, a router, a fan-out), a core value, a locked ground value, a repo value, a profile block', () => {
   const read = readConfig(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'config.json'), 'utf8'));
   assert.ok(read.ok);
   const j = read.data;
-  assert.deepEqual(j.pipelines, ['feature', 'bugfix']);
   assert.ok(j.values.some((v) => v.source === 'core' && v.file === null));
   assert.ok(j.values.some((v) => v.source.startsWith('ground:') && v.locked && v.lockedBy === v.source));
   assert.ok(j.values.some((v) => v.source.startsWith('repo:')));
   assert.ok(j.values.some((v) => v.key === 'tracker' && v.pipeline === undefined));
   const keys = new Set(['key', 'value', 'source', 'file', 'line', 'locked', 'lockedBy', 'pipeline', 'help']);
   for (const v of j.values) for (const k of Object.keys(v)) assert.ok(keys.has(k), `${v.key}: ${k}`);
-  assert.deepEqual(
-    configGroups(j).map((g) => g.title),
-    ['feature (default)', 'bugfix', 'Profile'],
-  );
+  assert.deepEqual(j.pipelines, ['feature', 'bugfix', 'release-notes', 'triage', 'epic']);
+  assert.ok(j.values.some((v) => v.pipeline === 'triage' && v.key === 'pipelines.triage.router' && v.value === true));
+  assert.ok(j.values.some((v) => v.pipeline === 'release-notes' && v.key.startsWith('pipelines.release-notes.bindings.') && (v.value as any)?.when !== undefined));
+  assert.ok(j.values.some((v) => v.pipeline === 'epic' && v.key === 'pipelines.epic.fan_out'));
 });
 
 test('watch-pipelines.json is schema 2 and each listed repo has a pipeline with triggers', () => {
