@@ -48,9 +48,10 @@ const duration = (seconds: number): string => {
 /** A sub-agent's line: done with how long it took, or running; two more spaces per depth above 1. */
 const subagentLine = (s: SubagentJson): string => {
   const indent = ' '.repeat(6 + 2 * Math.max(0, s.depth - 1));
-  if (s.status === 'running') return `${indent}● ${s.name} (running)`;
+  // the id is what `perc subagent <run-id> <agent-id>` opens
+  if (s.status === 'running') return `${indent}● ${s.name} (running) · ${s.id}`;
   const took = s.startedAt !== undefined && s.endedAt !== undefined ? duration((Date.parse(s.endedAt) - Date.parse(s.startedAt)) / 1000) : 'done';
-  return `${indent}✓ ${s.name} (${took})`;
+  return `${indent}✓ ${s.name} (${took}) · ${s.id}`;
 };
 
 /** The live claude attempt (the timeline's last entry, never ended) when Claude wrote its log: its line, its session log, its sub-agents. */

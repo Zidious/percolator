@@ -88,7 +88,7 @@ const sub = (id: string, name: string, depth: number, endedAt?: string): Subagen
   log: path.join('home', '.claude', 'projects', 'p', 'u-1', 'subagents', `agent-${id}.jsonl`),
 });
 
-test("historyLines ends with the live claude attempt, its session log and its sub-agents, deeper ones indented", () => {
+test("historyLines ends with the live claude attempt, its session log and its sub-agents with their ids, deeper ones indented", () => {
   const log = path.join('home', '.claude', 'projects', 'p', 'u-1.jsonl');
   const subagents = [
     sub('a1', 'Review the diff', 1, '2026-11-30T10:03:00.000Z'),
@@ -102,10 +102,10 @@ test("historyLines ends with the live claude attempt, its session log and its su
     '  groom a2 running',
     `    session log: ${log}`,
     '    sub-agents: 2 of 4 done',
-    '      ✓ Review the diff (3m)',
-    '      ● a2 (running)',
-    '        ● digger (running)',
-    '          ✓ deepest (12s)',
+    '      ✓ Review the diff (3m) · a1',
+    '      ● a2 (running) · a2',
+    '        ● digger (running) · a3',
+    '          ✓ deepest (12s) · a4',
   ]);
 });
 
