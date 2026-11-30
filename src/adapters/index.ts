@@ -8,10 +8,12 @@ export const ADAPTERS: Readonly<Record<'claude' | 'codex' | 'command', AgentAdap
     nativeSkills: true,
     plugins: true,
     effort: true,
+    sessions: true,
     argv: (s) => [
       'claude',
       ...(s.model ? ['--model', s.model] : []),
       ...(s.effort ? ['--effort', s.effort] : []),
+      ...(s.sessionId ? ['--session-id', s.sessionId] : []),
       ...s.pluginDirs.flatMap((d) => ['--plugin-dir', d]),
       ...s.addDirs.flatMap((d) => ['--add-dir', d]),
       '--',
@@ -23,6 +25,7 @@ export const ADAPTERS: Readonly<Record<'claude' | 'codex' | 'command', AgentAdap
     nativeSkills: false,
     plugins: false,
     effort: false,
+    sessions: false,
     // Unverified, because codex is not installed on the dev machine (Task 22 `--codex` smoke, 2026-11-20):
     // whether `--add-dir` exists, and whether hc can launch the Windows `.cmd` shim. If hc reports
     // `spawn_failed ... not found on PATH`, codex is missing or hc cannot run its shim.
@@ -40,6 +43,7 @@ export const ADAPTERS: Readonly<Record<'claude' | 'codex' | 'command', AgentAdap
     nativeSkills: false,
     plugins: false,
     effort: false,
+    sessions: false,
     // No `--`: the generic CLI's argument parsing is unknown.
     argv: (s) => [...(s.command ?? []), s.message],
     check: (def) => {
