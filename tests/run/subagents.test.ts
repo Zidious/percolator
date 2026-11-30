@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { listSubagents } from '../../src/run/subagents.ts';
+import { listSubagents, renderSubagent } from '../../src/run/subagents.ts';
+import type { SubagentJson } from '../../src/run/status-json.ts';
 
 const FIXTURE = path.join(import.meta.dirname, '..', 'fixtures', 'claude', 'projects', 'p');
 
@@ -61,4 +62,89 @@ test('listSubagents: a session folder that is a file gives an empty list', async
   const root = await tmp();
   await fs.writeFile(path.join(root, 'u-1'), 'x');
   assert.deepEqual(await listSubagents(path.join(root, 'u-1.jsonl')), []);
+});
+
+const SUB = path.join(FIXTURE, 'u-1', 'subagents');
+
+const info = (id: string, more: Partial<SubagentJson> = {}): SubagentJson => ({
+  id,
+  name: 'Review the diff',
+  type: 'general-purpose',
+  depth: 1,
+  status: 'done',
+  startedAt: '2026-11-30T10:01:00.000Z',
+  endedAt: '2026-11-30T10:03:05.000Z',
+  log: path.join(SUB, `agent-${id}.jsonl`),
+  ...more,
+});
+
+test('renderSubagent: the task, each tool call with its argument, the answer and the raw log', async () => {
+  const log = path.join(SUB, 'agent-a1.jsonl');
+  assert.equal(
+    await renderSubagent(log, info('a1')),
+    [
+      '# Review the diff',
+      '',
+      'general-purpose · done · started 2026-11-30T10:01:00.000Z · took 2m 5s',
+      '',
+      '## Task',
+      '',
+      'Review the diff',
+      '',
+      'Report every finding.',
+      '',
+      '## Tool calls',
+      '',
+      '- Bash: git diff main',
+      '- Read: src/a.ts',
+      '',
+      '## Answer',
+      '',
+      'Done.',
+      '',
+      'No findings.',
+      '',
+      `Raw log: ${log}`,
+      '',
+    ].join('\n'),
+  );
+});
+
+test('renderSubagent: no tool calls and no answer yet, from a log whose last line is cut off', async () => {
+  const log = path.join(SUB, 'agent-a2.jsonl');
+  assert.equal(
+    await renderSubagent(log, info('a2', { name: 'a2', type: '', status: 'running', endedAt: undefined })),
+    ['# a2', '', 'running · started 2026-11-30T10:01:00.000Z', '', '## Task', '', 'Look around', '', '## Tool calls', '', 'None.', '', '## Answer', '', 'Still running.', '', `Raw log: ${log}`, ''].join('\n'),
+  );
+});
+
+test('renderSubagent: a tool call shows the first argument it has, on one line of at most 120 characters', async () => {
+  const root = await tmp();
+  const log = path.join(root, 'agent-x.jsonl');
+  const call = (name: string, input: Record<string, unknown>) =>
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } });
+  await fs.writeFile(
+    log,
+    [
+      JSON.stringify({ type: 'user', message: { content: 'Go' } }),
+      call('Glob', { pattern: '**/*.ts', path: 'src' }),
+      call('Grep', { pattern: 'x' }),
+      call('WebFetch', { url: 'https://example.com', prompt: 'read' }),
+      call('Agent', { description: 'dig', prompt: 'p' }),
+      call('TodoWrite', { todos: [] }),
+      call('Bash', { command: `echo one\n  echo ${'a'.repeat(200)}` }),
+    ].join('\n'),
+  );
+  const out = await renderSubagent(log, info('x', { status: 'running', endedAt: undefined }));
+  const calls = out.split('\n').filter((l) => l.startsWith('- '));
+  assert.deepEqual(calls.slice(0, 5), ['- Glob: src', '- Grep: x', '- WebFetch: https://example.com', '- Agent: dig', '- TodoWrite']);
+  assert.equal(calls[5], `- Bash: ${`echo one echo ${'a'.repeat(200)}`.slice(0, 119)}…`);
+  assert.equal(calls[5]!.length, '- Bash: '.length + 120);
+});
+
+test('renderSubagent: an unreadable log renders the header and empty sections', async () => {
+  const root = await tmp();
+  const log = path.join(root, 'agent-gone.jsonl');
+  const out = await renderSubagent(log, info('gone', { status: 'running', endedAt: undefined, startedAt: undefined }));
+  assert.equal(out, ['# Review the diff', '', 'general-purpose · running', '', '## Task', '', '## Tool calls', '', 'None.', '', '## Answer', '', 'Still running.', '', `Raw log: ${log}`, ''].join('\n'));
 });

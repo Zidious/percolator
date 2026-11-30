@@ -1,0 +1,68 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { UsageError } from '../util/errors.ts';
+import { runDir } from '../workspace/run-dir.ts';
+import { runIdArg } from './meta.ts';
+import type { DriverDeps } from './prepare.ts';
+import { readSessions, sessionLogFinder } from './session.ts';
+import type { SubagentJson } from './status-json.ts';
+import { listSubagents, renderSubagent } from './subagents.ts';
+
+const AGENT_ID = /^[A-Za-z0-9]+$/;
+
+const dirsIn = async (dir: string): Promise<string[]> => {
+  try {
+    return (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+};
+
+const mtimeOf = (file: string): Promise<number> => fs.stat(file).then((s) => s.mtimeMs, () => -1);
+
+/** The attempt dir whose sessions recorded sub-agent `agentId`, with the sub-agent; `undefined` when none did. */
+async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Promise<{ attemptDir: string; sub: SubagentJson } | undefined> {
+  const findLog = sessionLogFinder(path.join(deps.home, '.claude'));
+  const steps = path.join(dir, 'steps');
+  for (const step of await dirsIn(steps)) {
+    for (const attempt of await dirsIn(path.join(steps, step))) {
+      const attemptDir = path.join(steps, step, attempt);
+      for (const { id } of await readSessions(attemptDir)) {
+        const log = await findLog(id);
+        const sub = log !== null ? (await listSubagents(log)).find((s) => s.id === agentId) : undefined;
+        if (sub !== undefined) return { attemptDir, sub };
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `perc subagent <run-id> <agent-id>`: writes `<attempt dir>/subagents/<agent-id>.md`, the readable view of a
+ * sub-agent of one of the run's claude sessions, unless it is newer than the sub-agent's log and meta, and prints its path.
+ */
+export async function runSubagent(args: string[], deps: DriverDeps): Promise<number> {
+  let positionals: string[];
+  try {
+    ({ positionals } = parseArgs({ args, options: {}, allowPositionals: true }));
+  } catch (err) {
+    throw new UsageError((err as Error).message);
+  }
+  if (positionals.length !== 2) throw new UsageError('subagent needs <run-id> and <agent-id>');
+  const runId = runIdArg(positionals[0]!);
+  const agentId = positionals[1]!;
+  if (!AGENT_ID.test(agentId)) throw new UsageError(`invalid agent id "${agentId}"`);
+  const found = await findSubagent(runDir(deps.home, runId), agentId, deps);
+  if (found === undefined) throw new Error(`run ${runId} has no sub-agent ${agentId}; perc status ${runId} lists them`);
+  const { attemptDir, sub } = found;
+  const file = path.resolve(attemptDir, 'subagents', `${agentId}.md`);
+  const meta = path.join(path.dirname(sub.log), `agent-${agentId}.meta.json`);
+  const source = Math.max(await mtimeOf(sub.log), await mtimeOf(meta));
+  if ((await mtimeOf(file)) <= source) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, await renderSubagent(sub.log, sub));
+  }
+  deps.out(file);
+  return 0;
+}

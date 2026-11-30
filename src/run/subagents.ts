@@ -57,3 +57,92 @@ export async function listSubagents(sessionLog: string): Promise<SubagentJson[]>
     .sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? -1 : 1))
     .map(({ at: _at, ...s }) => s);
 }
+
+type Block = { type?: unknown; text?: unknown; name?: unknown; input?: unknown };
+type Line = { type?: unknown; message?: { content?: unknown } };
+
+/** The lines of a sub-agent log that parse as objects; a line that does not (a cut-off last line) is skipped. */
+function parseLines(text: string): Line[] {
+  return text.split('\n').flatMap((l) => {
+    try {
+      const v: unknown = JSON.parse(l);
+      return typeof v === 'object' && v !== null && !Array.isArray(v) ? [v as Line] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+const blocksOf = (line: Line): Block[] => {
+  const c = line.message?.content;
+  if (typeof c === 'string') return [{ type: 'text', text: c }];
+  return Array.isArray(c) ? c.filter((b): b is Block => typeof b === 'object' && b !== null) : [];
+};
+
+const textsOf = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.type === 'text' && typeof b.text === 'string' && b.text.trim() !== '' ? [b.text.trim()] : []));
+
+/** The keys whose value a tool call is shown with, the first present one. */
+const ARG_KEYS = ['command', 'file_path', 'path', 'pattern', 'url', 'description'];
+
+/** One line, at most 120 characters (cut to 119 and `…`). */
+const oneLine = (s: string): string => {
+  const chars = [...s.replace(/\s+/g, ' ').trim()];
+  return chars.length > 120 ? `${chars.slice(0, 119).join('')}…` : chars.join('');
+};
+
+const toolLine = (b: Block): string => {
+  const name = typeof b.name === 'string' && b.name !== '' ? b.name : 'tool';
+  const input = typeof b.input === 'object' && b.input !== null ? (b.input as Record<string, unknown>) : {};
+  const arg = ARG_KEYS.map((k) => input[k]).find((v): v is string => typeof v === 'string' && v.trim() !== '');
+  return arg === undefined ? `- ${name}` : `- ${name}: ${oneLine(arg)}`;
+};
+
+const took = (from: string, to: string): string => {
+  const s = Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 1000));
+  return `${Math.floor(s / 60)}m ${s % 60}s`;
+};
+
+/**
+ * A short Markdown view of a sub-agent from its log: its task (the first user message's text), each tool call with
+ * its main argument, its answer (the last assistant message's text, when that message calls no tool) and the raw
+ * log's path. Lines that do not parse are skipped; an unreadable log renders empty sections. Never throws.
+ */
+export async function renderSubagent(log: string, info: SubagentJson): Promise<string> {
+  let text = '';
+  try {
+    text = await fs.readFile(log, 'utf8');
+  } catch {
+    // an unreadable log renders empty sections
+  }
+  const lines = parseLines(text);
+  const task = textsOf(blocksOf(lines.find((l) => l.type === 'user') ?? {}));
+  const assistant = lines.filter((l) => l.type === 'assistant').map(blocksOf);
+  const calls = assistant.flatMap((bs) => bs.filter((b) => b.type === 'tool_use').map(toolLine));
+  const last = assistant.at(-1) ?? [];
+  const answer = last.some((b) => b.type === 'tool_use') ? [] : textsOf(last);
+  const head = [
+    ...(info.type !== '' ? [info.type] : []),
+    info.status,
+    ...(info.startedAt !== undefined ? [`started ${info.startedAt}`] : []),
+    ...(info.status === 'done' && info.startedAt !== undefined && info.endedAt !== undefined ? [`took ${took(info.startedAt, info.endedAt)}`] : []),
+  ];
+  return [
+    `# ${info.name}`,
+    '',
+    head.join(' · '),
+    '',
+    '## Task',
+    '',
+    ...task.flatMap((t) => [t, '']),
+    '## Tool calls',
+    '',
+    ...(calls.length > 0 ? calls : ['None.']),
+    '',
+    '## Answer',
+    '',
+    ...(answer.length > 0 ? [answer.join('\n\n')] : ['Still running.']),
+    '',
+    `Raw log: ${log}`,
+    '',
+  ].join('\n');
+}

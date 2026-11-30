@@ -15,13 +15,14 @@ import { cleanRun, deleteFinished, deleteIds } from './run/delete.ts';
 import { capture, captureArgs } from './run/capture.ts';
 import { drive } from './run/drive.ts';
 import { checkResumable } from './run/resumable.ts';
-import { listRuns, readRunMeta, spaceName } from './run/meta.ts';
+import { listRuns, readRunMeta, runIdArg, spaceName } from './run/meta.ts';
 import { pipelinesJson, pipelinesText } from './run/pipelines-json.ts';
 import { applyAnswer, askedItems, checkAnswer } from './run/answer.ts';
 import { launchDriver, prepareRun } from './run/prepare.ts';
 import { parseInputs } from './run/request.ts';
 import type { DriverDeps } from './run/prepare.ts';
 import { runStatusJson, statusJson } from './run/status.ts';
+import { runSubagent } from './run/subagent-view.ts';
 import { historyLines, itemLine, questionLines, runDetail } from './run/status-text.ts';
 import { attentionNext } from './run/next-steps.ts';
 import { deciderLogin } from './tracker/gate.ts';
@@ -126,6 +127,11 @@ export const COMMANDS: readonly Command[] = [
     run: (args, c) => runStatus(args, c.driver()),
   },
   {
+    name: 'subagent',
+    usage: ['subagent <run-id> <agent-id>', "write a readable view of one of a run's sub-agents and print its path"],
+    run: (args, c) => runSubagent(args, c.driver()),
+  },
+  {
     name: 'approve',
     usage: [
       'approve <run-id> [--pipeline <name>] | reject <run-id> <feedback>',
@@ -191,14 +197,6 @@ function parse<T extends Options>(args: string[], options: T, allowPositionals =
 
 /** `parse`, with positionals allowed. */
 const parseWith = <T extends Options>(args: string[], options: T) => parse(args, options, true);
-
-const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-
-/** A run id from the command line: a plain name, so it never points outside the runs dir. */
-function runIdArg(id: string): string {
-  if (!RUN_ID.test(id)) throw new UsageError(`invalid run id "${id}"`);
-  return id;
-}
 
 /** The single `<run-id>` positional of `command`. */
 function onlyRunId(command: string, positionals: string[]): string {
