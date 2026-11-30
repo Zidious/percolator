@@ -1758,7 +1758,7 @@ export function yamlish(value) {
 
 const EXIT_BUILTINS = ['github.open_pr', 'github.comment', 'github.open_issues', 'percolator.report', 'github.release', 'github.pr_review', 'github.private_fork_pr'];
 const PIPELINE_PILLS = ['exit', 'ticket', 'inputs'];
-const PIPELINE_FLOW_KEYS = ['description', 'stages', 'bindings', 'nodes', 'rules', 'use', ...PIPELINE_PILLS];
+const PIPELINE_FLOW_KEYS = ['description', 'bindings', 'nodes', 'rules', 'use', ...PIPELINE_PILLS];
 
 /** `only if …` / `unless …` for a guard (a top-level `not` reads `unless`); `if` is the word of an exit. */
 function whenWords(when, positive) {
@@ -1792,12 +1792,16 @@ export function configFlow(view, pipeline, { changedOnly }) {
   });
   const nodeRow = (v, name, positive) => {
     const { who, detail } = nodeWho(v.value);
-    return row(v, name, who, detail, v.value !== null && typeof v.value === 'object' ? whenWords(v.value.when, positive) : null);
+    const o = v.value !== null && typeof v.value === 'object' ? v.value : {};
+    const when = o.when_output !== undefined ? `only if output ${o.when_output} was written` : whenWords(o.when, positive);
+    return row(v, name, who, detail, when);
   };
+  // the key show.ts writes: feature's core stages top-level, any other under pipelines.<p>.
+  const unboundKey = (name) => (pipeline === 'feature' && STAGES.includes(name) ? `bindings.${name}` : `${prefix}bindings.${name}`);
   const stageRow = (name, v, positive = 'only if') => ({
     ...(v !== undefined
       ? nodeRow(v, name, positive)
-      : { key: `bindings.${name}`, name, who: 'not bound', detail: null, when: null, source: 'core', chip: 'core', color: 'dim', locked: false, lockTip: null, file: null, place: null, yaml: '', hollow: false }),
+      : { key: unboundKey(name), name, who: 'not bound', detail: null, when: null, source: 'core', chip: 'core', color: 'dim', locked: false, lockTip: null, file: null, place: null, yaml: '', hollow: false }),
     before: [],
     after: [],
     note: null,
@@ -1813,6 +1817,7 @@ export function configFlow(view, pipeline, { changedOnly }) {
   if (router && route !== undefined) {
     route.note = 'picks a pipeline and starts it';
     if (!bindings.has('route')) {
+      // the router value itself, which Settings lists too
       const router = valueOf('router');
       Object.assign(route, row(router, 'route', builtinWords('percolator.route'), null, null), { before: [], after: [], note: route.note });
     }
@@ -1852,7 +1857,7 @@ export function configFlow(view, pipeline, { changedOnly }) {
   }
 
   const shown = (v) => !changedOnly || v.source !== 'core';
-  const compactRow = (v) => row(v, rest(v), JSON.stringify(v.value) ?? '', null, null);
+  const compactRow = (v) => row(v, rest(v), rest(v) === 'stages' && Array.isArray(v.value) ? v.value.join(' → ') : (JSON.stringify(v.value) ?? ''), null, null);
   const fold = (title, values) => ({ title, rows: values.filter(shown).map(compactRow) });
   const globals = view.values.filter((v) => v.pipeline === undefined);
   const isRules = (v) => rest(v) === 'rules';
@@ -1861,7 +1866,7 @@ export function configFlow(view, pipeline, { changedOnly }) {
     fold('Settings', own.filter((v) => !PIPELINE_FLOW_KEYS.includes(rest(v).split('.')[0]) && !rest(v).startsWith('bindings.') && !rest(v).startsWith('nodes.'))),
     fold('Rules', [...own.filter(isRules), ...globals.filter(isRules)]),
     fold('Mappings', [...own.filter(isUse), ...globals.filter(isUse)]),
-    { title: 'Nodes', rows: unplaced },
+    { title: 'Nodes', rows: unplaced.filter((r) => !changedOnly || r.source !== 'core') },
     fold(`Profile ${view.profile}`, globals.filter((v) => !isRules(v) && !isUse(v))),
   ].filter((f) => f.rows.length > 0);
 

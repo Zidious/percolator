@@ -3028,17 +3028,17 @@ test('configFlow marks the fan-out stage', () => {
   assert.equal(flow.stages.find((s) => s.name === 'slice')!.note, 'fans out into slices; each runs on to the end');
   assert.equal(flow.stages[0].note, null);
   const settings = flow.folds.find((f) => f.title === 'Settings')!;
-  assert.deepEqual(settings.rows.map((r) => [r.name, r.who]), [['fan_out', '{"stage":"slice","from":"slices"}']]);
+  assert.deepEqual(settings.rows.map((r) => [r.name, r.who]), [['stages', 'intake → slice → deliver'], ['fan_out', '{"stage":"slice","from":"slices"}']]);
 });
 
 test('configFlow puts settings, rules, mappings and the profile in folds', () => {
   const flow = configFlow(CONFIG_FIXTURE, 'bugfix', SHOW_ALL);
   assert.equal(flow.description, 'Fix a bug without grooming');
   assert.equal(flow.isDefault, false);
-  assert.deepEqual(flow.folds.map((f) => f.title), ['Rules', 'Mappings', 'Profile work']);
-  assert.deepEqual(flow.folds[0].rows.map((r) => r.key), ['pipelines.bugfix.rules', 'rules']);
-  assert.deepEqual(flow.folds[2].rows.map((r) => r.key), ['grounds.policy', 'extends', 'match', 'trust_repo_config', 'tracker', 'runtime']);
-  assert.equal(flow.folds[2].rows[0].color, 'dim');
+  assert.deepEqual(flow.folds.map((f) => f.title), ['Settings', 'Rules', 'Mappings', 'Profile work']);
+  assert.deepEqual(flow.folds[1].rows.map((r) => r.key), ['pipelines.bugfix.rules', 'rules']);
+  assert.deepEqual(flow.folds[3].rows.map((r) => r.key), ['grounds.policy', 'extends', 'match', 'trust_repo_config', 'tracker', 'runtime']);
+  assert.equal(flow.folds[3].rows[0].color, 'dim');
 });
 
 test('configFlow hides core values when changedOnly', () => {
@@ -3060,4 +3060,40 @@ test('configFlow legend colours the layers', () => {
   assert.deepEqual(legend.map((l) => [l.chip, l.color]), [['core', 'dim'], ['profile:base', 'ansi4'], ['ground:policy', 'ansi6'], ['profile:work', 'ansi5'], ['repo', 'ansi3']]);
   assert.equal(legend[0].file, null);
   assert.equal(legend[2].source, 'ground:policy/graph.yaml@local');
+});
+
+test('configFlow keeps the stages value reachable as a Settings row', () => {
+  const settings = configFlow(CONFIG_FIXTURE, 'bugfix', SHOW_ALL).folds.find((f) => f.title === 'Settings')!;
+  const stages = settings.rows.find((r) => r.key === 'pipelines.bugfix.stages')!;
+  assert.equal(stages.name, 'stages');
+  assert.equal(stages.who, 'intake → fix → deliver');
+  assert.equal(stages.place, '/home/you/.percolator/config.yaml:29');
+});
+
+test('configFlow hides core rows of the Nodes fold when changedOnly', () => {
+  const view = flowView('p', [
+    { key: 'nodes.mine', value: { command: ['echo', 'a'] } },
+    { key: 'nodes.builtin', value: { command: ['echo', 'b'] }, source: 'core', file: null },
+  ]);
+  const names = (changedOnly: boolean) => configFlow(view, 'p', { changedOnly }).folds.find((f) => f.title === 'Nodes')!.rows.map((r) => r.name);
+  assert.deepEqual(names(false), ['mine', 'builtin']);
+  assert.deepEqual(names(true), ['mine']);
+});
+
+test('configFlow keys an unbound stage as show.ts writes it', () => {
+  const unbound = (pipeline: string, stages: string[]) =>
+    configFlow(flowView(pipeline, [{ key: `pipelines.${pipeline}.stages`, value: stages }]), pipeline, SHOW_ALL).stages.map((s) => s.key);
+  assert.deepEqual(unbound('p', ['intake', 'work']), ['pipelines.p.bindings.intake', 'pipelines.p.bindings.work']);
+  assert.deepEqual(unbound('feature', ['intake', 'work']), ['bindings.intake', 'pipelines.feature.bindings.work']);
+});
+
+test('configFlow reads a gate with when_output as conditional', () => {
+  const view = flowView('feature', [
+    { key: 'pipelines.feature.stages', value: ['intake', 'plan'] },
+    { key: 'nodes.ask', value: { kind: 'gate', after: 'plan', when_output: 'questions' } },
+  ]);
+  const gate = configFlow(view, 'feature', SHOW_ALL).stages[1].after[0];
+  assert.equal(gate.who, 'Approval gate');
+  assert.equal(gate.when, 'only if output questions was written');
+  assert.equal(gate.hollow, true);
 });
