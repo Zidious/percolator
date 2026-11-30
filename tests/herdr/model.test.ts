@@ -2,7 +2,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { configArgv, configFixture, configGroups, narrowConfig, readConfig, sourceChip, stageSummary } from '../../herdr/mods/percolator/model.js';
+import {
+  builtinWords,
+  configArgv,
+  configFlow,
+  configFixture,
+  guardWords,
+  layerColor,
+  nodeWho,
+  readConfig,
+  settingWords,
+  sourceChip,
+  yamlish,
+} from '../../herdr/mods/percolator/model.js';
 import type { ConfigShowJson } from '../../src/config/show.ts';
 import {
   STAGES,
@@ -2440,89 +2452,12 @@ test('configFixture is config.json beside the status fixture', () => {
   assert.equal(configFixture('status.json'), 'config.json');
 });
 
-test('narrowConfig keeps one pipeline and the profile values', () => {
-  const n = narrowConfig(CONFIG, 'bugfix');
-  assert.deepEqual(n.pipelines, ['bugfix']);
-  assert.deepEqual(
-    n.values.map((v: any) => v.key),
-    ['pipelines.bugfix.stages', 'pipelines.bugfix.bindings.fix', 'pipelines.bugfix.rules', 'rules', 'use.0', 'grounds.policy', 'tracker'],
-  );
-  assert.equal(CONFIG.pipelines.length, 2, 'the data it narrows is left alone');
-});
-
 test('sourceChip shortens a source to its layer', () => {
   assert.equal(sourceChip('core'), 'core');
   assert.equal(sourceChip('ground:policy/graph.yaml@c0123456789a'), 'ground:policy');
   assert.equal(sourceChip('profile:work'), 'profile:work');
   assert.equal(sourceChip('repo:.percolator/percolator.yaml'), 'repo');
   assert.equal(sourceChip('config'), 'config');
-});
-
-test('stageSummary says what runs a stage: agent, model, prompt, round cap', () => {
-  assert.equal(
-    stageSummary({ agent: 'claude', model: 'opus', prompt: 'Review the diff against the plan', max_rounds: 3 }),
-    'claude · opus · "Review the diff against…" · max 3',
-  );
-  assert.equal(stageSummary({ agent: 'claude', prompt: 'Short prompt' }), 'claude · "Short prompt"');
-  assert.equal(stageSummary({ agent: 'claude', prompt: { file: 'prompts/review.md' } }), 'claude · review.md');
-  assert.equal(stageSummary({ agent: 'codex', prompt: { from: 'team', file: 'prompts\\fix.md' } }), 'codex · fix.md');
-  assert.equal(stageSummary({ builtin: 'github.intake' }), 'builtin github.intake');
-  assert.equal(stageSummary({ command: ['echo', 'lint'] }), 'command echo lint');
-  assert.equal(stageSummary({ kind: 'gate', after: 'groom' }), 'gate');
-  assert.equal(stageSummary([{ agent: 'claude' }, { builtin: 'github.open_pr' }]), 'claude → builtin github.open_pr');
-  assert.equal(stageSummary({}), '');
-  assert.equal(stageSummary(null), '');
-});
-
-test('configGroups groups the values as perc config show does: per pipeline, then the profile', () => {
-  const groups = configGroups(CONFIG);
-  assert.deepEqual(
-    groups.map((g: any) => [g.title, g.pipeline, g.sections.map((s: any) => s.title)]),
-    [
-      ['feature (default)', 'feature', ['Settings', 'Stages', 'Nodes']],
-      ['bugfix', 'bugfix', ['Settings', 'Stages', 'Rules']],
-      ['Profile', null, ['Rules (every pipeline)', 'Mappings', 'Grounds', 'Profile']],
-    ],
-  );
-  assert.deepEqual(groups[0].sections[1].rows, [
-    {
-      key: 'bindings.review',
-      label: 'review',
-      summary: 'claude · opus · "Review the diff against…" · max 3',
-      chip: 'ground:policy',
-      locked: true,
-      lockTip: 'Locked by ground:policy/graph.yaml@c0123456789a',
-      file: '/home/you/.percolator/grounds/policy@c0123456789a/graph.yaml',
-      place: '/home/you/.percolator/grounds/policy@c0123456789a/graph.yaml:2',
-    },
-  ]);
-  assert.deepEqual(groups[0].sections[0].rows[0], {
-    key: 'pipelines.feature.exit',
-    label: 'exit',
-    summary: '"pr"',
-    chip: 'core',
-    locked: false,
-    lockTip: null,
-    file: null,
-    place: null,
-  });
-  assert.equal(groups[0].sections[2].rows[0].label, 'lint');
-  assert.equal(groups[0].sections[2].rows[0].summary, '{"command":["echo","lint"],"after":"implement"}');
-  assert.equal(groups[1].sections[1].rows[0].label, 'fix');
-  assert.equal(groups[1].sections[1].rows[0].summary, 'claude');
-  assert.equal(groups[1].sections[2].rows[0].label, 'rules', 'a pipeline value is labelled without pipelines.<name>.');
-  assert.equal(groups[2].sections[0].rows[0].label, 'rules');
-});
-
-test('configGroups truncates a long value to 80 characters', () => {
-  const long = {
-    ...CONFIG,
-    pipelines: [],
-    values: [cfgValue({ key: 'tracker', value: { approvers: Array.from({ length: 30 }, (_, i) => `user${i}`) }, source: 'profile:work' })],
-  };
-  const summary = configGroups(long)[0].sections[0].rows[0].summary;
-  assert.equal(summary.length, 80);
-  assert.ok(summary.endsWith('…'));
 });
 
 // ── the Watch tab ──
@@ -2813,4 +2748,302 @@ test('nextDue is true once a shown next time has passed', () => {
   assert.equal(nextDue(LISTS, Date.parse('2026-11-30T05:59:59Z')), false);
   assert.equal(nextDue(LISTS, Date.parse('2026-11-30T06:00:00Z')), true);
   assert.equal(nextDue({ x: 'loading', y: { ok: false, error: 'e' } }, Date.parse('2030-01-01T00:00:00Z')), false);
+});
+
+// ---- the Config tab's plain words
+
+test('layerColor colours layers in order, core and unknown sources dim', () => {
+  const layers = [{ source: 'core' }, { source: 'profile:base' }, { source: 'ground:policy/graph.yaml@local' }, { source: 'profile:work' }, { source: 'repo:.percolator/percolator.yaml' }];
+  assert.deepEqual(
+    layers.map((l) => layerColor(layers, l.source)),
+    ['dim', 'ansi4', 'ansi6', 'ansi5', 'ansi3'],
+  );
+  assert.equal(layerColor(layers, 'config'), 'dim');
+  const six = [...layers, { source: 'a' }, { source: 'b' }];
+  assert.deepEqual([layerColor(six, 'a'), layerColor(six, 'b')], ['ansi2', 'ansi4']);
+});
+
+test('builtinWords names every builtin in plain words', () => {
+  const words: Record<string, string> = {
+    'github.intake': 'GitHub intake',
+    'github.open_pr': 'Open a pull request',
+    'github.comment': 'Post a comment',
+    'github.open_issues': 'Open issues',
+    'percolator.report': 'Write a report',
+    'github.release': 'Publish a release',
+    'github.pr_review': 'Review the pull request',
+    'github.private_fork_pr': 'Open a private fork pull request',
+    'percolator.route_rules': 'Route by label',
+    'percolator.route': 'Hand off to the picked pipeline',
+    'percolator.fan_out': 'Fan out into slices',
+    'percolator.seed': 'Seed the slices',
+  };
+  for (const [name, text] of Object.entries(words)) assert.equal(builtinWords(name), text);
+  assert.equal(builtinWords('x.y'), 'builtin x.y');
+});
+
+test('nodeWho says who runs a node in plain words', () => {
+  assert.deepEqual(nodeWho({ agent: 'claude', model: 'opus', effort: 'high' }), { who: 'Claude · opus · high effort', detail: null });
+  assert.deepEqual(nodeWho({ agent: 'claude', max_rounds: 3 }), { who: 'Claude · up to 3 rounds', detail: null });
+  assert.deepEqual(nodeWho({ agent: 'codex', prompt: { from: 'policy', file: 'graph.yaml' } }), { who: 'Codex', detail: 'prompt from policy · graph.yaml' });
+  assert.deepEqual(nodeWho({ agent: 'claude', prompt: { file: 'prompts/groom.md' } }), { who: 'Claude', detail: 'prompt groom.md' });
+  assert.deepEqual(nodeWho({ agent: 'claude', prompt: 'Groom it.' }), { who: 'Claude', detail: 'Groom it.' });
+  assert.deepEqual(nodeWho({ command: ['pnpm', 'lint'], after: 'implement' }), { who: 'pnpm lint', detail: null });
+  assert.deepEqual(nodeWho({ kind: 'gate', after: 'groom' }), { who: 'Approval gate', detail: null });
+  assert.deepEqual(nodeWho({ builtin: 'github.open_pr' }), { who: 'Open a pull request', detail: null });
+  assert.deepEqual(nodeWho([{ builtin: 'github.intake' }, { agent: 'claude' }]), { who: 'GitHub intake → Claude', detail: null });
+});
+
+test('guardWords reads a guard aloud', () => {
+  assert.equal(guardWords({ output: 'risk', is: 'high' }), 'output risk is high');
+  assert.equal(guardWords({ input: 'mode', is: 'pr' }), 'input mode is pr');
+  assert.equal(guardWords({ output: 'k', in: ['a', 'b', 'c'] }), 'output k is a, b or c');
+  assert.equal(guardWords({ output: 'n', lt: 3 }), 'output n is under 3');
+  assert.equal(guardWords({ output: 'n', lte: 3 }), 'output n is at most 3');
+  assert.equal(guardWords({ output: 'n', gt: 3 }), 'output n is over 3');
+  assert.equal(guardWords({ output: 'n', gte: 3 }), 'output n is at least 3');
+  assert.equal(guardWords({ not: { output: 'risk', is: 'high' } }), 'not (output risk is high)');
+});
+
+test('settingWords says exit, ticket and inputs plainly', () => {
+  const exits: Record<string, string> = {
+    pr: 'ends with a pull request',
+    comment: 'ends with a comment',
+    issue: 'ends with issues',
+    none: 'ends without output',
+    release: 'ends with a release',
+    pr_review: 'ends with a pull request review',
+    private_fork_pr: 'ends with a private fork pull request',
+  };
+  for (const [k, text] of Object.entries(exits)) assert.equal(settingWords('exit', k), text);
+  assert.equal(settingWords('ticket', 'required'), 'needs a ticket');
+  assert.equal(settingWords('ticket', 'optional'), 'ticket optional');
+  assert.equal(settingWords('ticket', 'none'), 'no ticket');
+  assert.equal(settingWords('inputs', {}), 'no inputs');
+  assert.equal(settingWords('inputs', undefined), 'no inputs');
+  assert.equal(settingWords('inputs', { mode: { default: 'pr' }, scope: {} }), 'inputs: mode, scope');
+});
+
+test('yamlish writes nested values as indented lines', () => {
+  assert.equal(yamlish({ agent: 'codex', prompt: { from: 'policy', file: 'graph.yaml' } }), 'agent: codex\nprompt:\n  from: policy\n  file: graph.yaml');
+  assert.equal(yamlish({ command: ['pnpm', 'lint'], n: 3 }), 'command:\n  - pnpm\n  - lint\nn: 3');
+  assert.equal(yamlish(['a', 'b']), '- a\n- b');
+  assert.equal(yamlish({}), '{}');
+  assert.equal(yamlish(true), 'true');
+});
+
+// ---- the Config tab's flow (configFlow)
+
+const CONFIG_FIXTURE = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../herdr/fixtures/config.json'), 'utf8')) as ConfigShowJson;
+const flowView = (pipeline: string, values: unknown[]) =>
+  ({ ...CONFIG_FIXTURE, pipelines: [pipeline], values: values.map((v) => cfgValue({ pipeline, source: 'profile:work', line: 1, ...(v as object) })) }) as ConfigShowJson;
+const SHOW_ALL = { changedOnly: false };
+
+test('configFlow draws feature as six stages with the gate and hooks after the stage they follow', () => {
+  const flow = configFlow(CONFIG_FIXTURE, 'feature', SHOW_ALL);
+  assert.equal(flow.pipeline, 'feature');
+  assert.equal(flow.description, null);
+  assert.deepEqual(flow.stages.map((s) => s.name), ['intake', 'groom', 'plan', 'implement', 'review', 'deliver']);
+  assert.deepEqual(flow.exits, []);
+  const [intake, groom, , implement, review] = flow.stages;
+  assert.equal(intake.who, 'GitHub intake');
+  assert.equal(groom.who, 'Claude · opus');
+  assert.equal(groom.detail, 'Groom the ticket into acceptance criteria.');
+  assert.equal(groom.after[0].who, 'Approval gate');
+  assert.equal(groom.after[0].locked, true);
+  assert.deepEqual(implement.after.map((h) => h.name), ['lint', 'repo-check']);
+  assert.deepEqual(implement.after.map((h) => h.color), ['ansi5', 'ansi3']);
+  assert.equal(implement.after[0].who, 'pnpm lint');
+  assert.equal(review.locked, true);
+  assert.equal(review.lockTip, 'Locked by ground:policy');
+  assert.equal(review.chip, 'ground:policy');
+  assert.equal(review.color, 'ansi6');
+  assert.equal(review.place, '/home/you/.percolator/policy/graph.yaml:2');
+  assert.equal(review.yaml, 'agent: claude\nmax_rounds: 3\nrequired: true');
+  assert.equal(review.hollow, false);
+  assert.equal(review.when, null);
+});
+
+test('configFlow places hooks where they run', () => {
+  const view = flowView('feature', [
+    { key: 'pipelines.feature.stages', value: ['intake', 'plan', 'deliver'] },
+    { key: 'bindings.plan', value: { agent: 'claude' } },
+    { key: 'nodes.pre', value: { command: ['echo', 'a'], before: 'plan' } },
+    { key: 'nodes.first', value: { command: ['echo', 'b'], before: 'all' } },
+    { key: 'nodes.last', value: { command: ['echo', 'c'], after: 'all' } },
+    { key: 'nodes.loose', value: { command: ['echo', 'd'] } },
+    { key: 'nodes.guarded', value: { command: ['echo', 'e'], after: 'plan', when: { output: 'risk', is: 'high' } } },
+    { key: 'nodes.unless', value: { command: ['echo', 'f'], after: 'plan', when: { not: { input: 'mode', is: 'pr' } } } },
+  ]);
+  const flow = configFlow(view, 'feature', SHOW_ALL);
+  const plan = flow.stages.find((s) => s.name === 'plan')!;
+  assert.deepEqual(plan.before.map((h) => h.name), ['pre']);
+  assert.deepEqual(plan.after.map((h) => h.name), ['guarded', 'unless']);
+  assert.equal(plan.after[0].when, 'only if output risk is high');
+  assert.equal(plan.after[0].hollow, true);
+  assert.equal(plan.after[1].when, 'unless input mode is pr');
+  assert.deepEqual(flow.start.map((h) => h.name), ['first']);
+  assert.deepEqual(flow.end.map((h) => h.name), ['last']);
+  const nodes = flow.folds.find((f) => f.title === 'Nodes')!;
+  assert.deepEqual(nodes.rows.map((r) => r.name), ['loose']);
+});
+
+test('configFlow falls back to binding order', () => {
+  const view = flowView('p', [
+    { key: 'pipelines.p.bindings.intake', value: { builtin: 'github.intake' } },
+    { key: 'pipelines.p.bindings.work', value: { agent: 'claude' } },
+    { key: 'pipelines.p.bindings.deliver', value: { builtin: 'github.open_pr' } },
+  ]);
+  assert.deepEqual(configFlow(view, 'p', SHOW_ALL).stages.map((s) => s.name), ['intake', 'work', 'deliver']);
+});
+
+test('configFlow shows an unbound stage as not bound', () => {
+  const view = flowView('p', [{ key: 'pipelines.p.stages', value: ['intake', 'work'] }, { key: 'pipelines.p.bindings.intake', value: { builtin: 'github.intake' } }]);
+  const work = configFlow(view, 'p', SHOW_ALL).stages[1];
+  assert.equal(work.name, 'work');
+  assert.equal(work.who, 'not bound');
+  assert.equal(work.color, 'dim');
+  assert.equal(work.locked, false);
+});
+
+test('configFlow branches guarded exits', () => {
+  const view = flowView('p', [
+    { key: 'pipelines.p.stages', value: ['intake', 'work', 'ship-pr', 'ship-comment'] },
+    { key: 'pipelines.p.bindings.intake', value: { builtin: 'github.intake' } },
+    { key: 'pipelines.p.bindings.work', value: { agent: 'claude' } },
+    { key: 'pipelines.p.bindings.ship-pr', value: { builtin: 'github.open_pr', when: { input: 'mode', is: 'pr' } } },
+    { key: 'pipelines.p.bindings.ship-comment', value: { builtin: 'github.comment' } },
+  ]);
+  const flow = configFlow(view, 'p', SHOW_ALL);
+  assert.deepEqual(flow.stages.map((s) => s.name), ['intake', 'work']);
+  assert.deepEqual(flow.exits.map((s) => s.name), ['ship-pr', 'ship-comment']);
+  assert.equal(flow.exits[0].when, 'if input mode is pr');
+  assert.equal(flow.exits[0].hollow, true);
+  assert.equal(flow.exits[0].who, 'Open a pull request');
+  assert.equal(flow.exits[1].when, 'otherwise');
+  assert.equal(flow.exits[1].hollow, false);
+});
+
+test('configFlow ends a router with route', () => {
+  const view = flowView('triage', [
+    { key: 'pipelines.triage.router', value: true },
+    { key: 'pipelines.triage.stages', value: ['intake'] },
+    { key: 'pipelines.triage.bindings.intake', value: { builtin: 'github.intake' } },
+  ]);
+  const flow = configFlow(view, 'triage', SHOW_ALL);
+  assert.deepEqual(flow.stages.map((s) => s.name), ['intake', 'route']);
+  assert.equal(flow.stages[1].who, 'Hand off to the picked pipeline');
+  assert.equal(flow.stages[1].note, 'picks a pipeline and starts it');
+  assert.equal(flow.folds.find((f) => f.title === 'Settings')!.rows[0].who, 'true');
+});
+
+test('configFlow marks the fan-out stage', () => {
+  const view = flowView('big', [
+    { key: 'pipelines.big.stages', value: ['intake', 'slice', 'deliver'] },
+    { key: 'pipelines.big.fan_out', value: { stage: 'slice', from: 'slices' } },
+    { key: 'pipelines.big.bindings.slice', value: { agent: 'claude' } },
+  ]);
+  const flow = configFlow(view, 'big', SHOW_ALL);
+  assert.equal(flow.stages.find((s) => s.name === 'slice')!.note, 'fans out into slices; each runs on to the end');
+  assert.equal(flow.stages[0].note, null);
+  const settings = flow.folds.find((f) => f.title === 'Settings')!;
+  assert.deepEqual(settings.rows.map((r) => [r.name, r.who]), [['stages', 'intake → slice → deliver'], ['fan_out', '{"stage":"slice","from":"slices"}']]);
+});
+
+test('configFlow puts settings, rules, mappings and the profile in folds', () => {
+  const flow = configFlow(CONFIG_FIXTURE, 'bugfix', SHOW_ALL);
+  assert.equal(flow.description, 'Fix a bug without grooming');
+  assert.deepEqual(flow.folds.map((f) => f.title), ['Settings', 'Rules', 'Mappings', 'Profile work']);
+  assert.deepEqual(flow.folds[1].rows.map((r) => r.key), ['pipelines.bugfix.rules', 'rules']);
+  assert.deepEqual(flow.folds[3].rows.map((r) => r.key), ['grounds.policy', 'extends', 'match', 'trust_repo_config', 'tracker', 'runtime']);
+  assert.equal(flow.folds[3].rows[0].color, 'dim');
+});
+
+test('configFlow hides core values when changedOnly', () => {
+  assert.deepEqual(configFlow(CONFIG_FIXTURE, 'feature', SHOW_ALL).pills.map((p) => p.text), ['ends with a pull request', 'needs a ticket', 'no inputs']);
+  assert.deepEqual(configFlow(CONFIG_FIXTURE, 'feature', { changedOnly: true }).pills, []);
+  const bug = configFlow(CONFIG_FIXTURE, 'bugfix', { changedOnly: true });
+  assert.deepEqual(bug.pills.map((p) => [p.text, p.key, p.source, p.color]), [
+    ['ends with a pull request', 'exit', 'profile:work', 'ansi5'],
+    ['ticket optional', 'ticket', 'profile:work', 'ansi5'],
+  ]);
+  const core = bug.stages.find((s) => s.name === 'deliver')!;
+  assert.equal(core.color, 'dim', 'stages show whatever changedOnly says');
+  const folded = configFlow(CONFIG_FIXTURE, 'bugfix', { changedOnly: true }).folds.find((f) => f.title === 'Rules')!;
+  assert.equal(folded.rows.length, 2);
+});
+
+test('configFlow legend colours the layers', () => {
+  const legend = configFlow(CONFIG_FIXTURE, 'feature', SHOW_ALL).legend;
+  assert.deepEqual(legend.map((l) => [l.chip, l.color]), [['core', 'dim'], ['profile:base', 'ansi4'], ['ground:policy', 'ansi6'], ['profile:work', 'ansi5'], ['repo', 'ansi3']]);
+  assert.equal(legend[0].file, null);
+  assert.equal(legend[2].source, 'ground:policy/graph.yaml@local');
+});
+
+test('configFlow keeps the stages value reachable as a Settings row', () => {
+  const settings = configFlow(CONFIG_FIXTURE, 'bugfix', SHOW_ALL).folds.find((f) => f.title === 'Settings')!;
+  const stages = settings.rows.find((r) => r.key === 'pipelines.bugfix.stages')!;
+  assert.equal(stages.name, 'stages');
+  assert.equal(stages.who, 'intake → fix → deliver');
+  assert.equal(stages.place, '/home/you/.percolator/config.yaml:29');
+});
+
+test('configFlow hides core rows of the Nodes fold when changedOnly', () => {
+  const view = flowView('p', [
+    { key: 'nodes.mine', value: { command: ['echo', 'a'] } },
+    { key: 'nodes.builtin', value: { command: ['echo', 'b'] }, source: 'core', file: null },
+  ]);
+  const names = (changedOnly: boolean) => configFlow(view, 'p', { changedOnly }).folds.find((f) => f.title === 'Nodes')!.rows.map((r) => r.name);
+  assert.deepEqual(names(false), ['mine', 'builtin']);
+  assert.deepEqual(names(true), ['mine']);
+});
+
+test('configFlow keys an unbound stage as show.ts writes it', () => {
+  const unbound = (pipeline: string, stages: string[]) =>
+    configFlow(flowView(pipeline, [{ key: `pipelines.${pipeline}.stages`, value: stages }]), pipeline, SHOW_ALL).stages.map((s) => s.key);
+  assert.deepEqual(unbound('p', ['intake', 'work']), ['pipelines.p.bindings.intake', 'pipelines.p.bindings.work']);
+  assert.deepEqual(unbound('feature', ['intake', 'work']), ['bindings.intake', 'pipelines.feature.bindings.work']);
+});
+
+test('configFlow reads a gate with when_output as conditional', () => {
+  const view = flowView('feature', [
+    { key: 'pipelines.feature.stages', value: ['intake', 'plan'] },
+    { key: 'nodes.ask', value: { kind: 'gate', after: 'plan', when_output: 'questions' } },
+  ]);
+  const gate = configFlow(view, 'feature', SHOW_ALL).stages[1].after[0];
+  assert.equal(gate.who, 'Approval gate');
+  assert.equal(gate.when, 'only if output questions was written');
+  assert.equal(gate.hollow, true);
+});
+
+test('configFlow gives every row its own id: one rules value per layer, and the route stage and its Settings row', () => {
+  const rules = configFlow(
+    flowView('p', [
+      { key: 'rules', value: [{ a: 1 }], pipeline: undefined, source: 'profile:base', line: 3 },
+      { key: 'rules', value: [{ b: 1 }], pipeline: undefined, source: 'repo:.percolator/percolator.yaml', line: 4 },
+    ]),
+    'p',
+    SHOW_ALL,
+  ).folds.find((f) => f.title === 'Rules')!;
+  assert.equal(rules.rows.length, 2);
+  assert.deepEqual(rules.rows.map((r) => r.key), ['rules', 'rules']);
+  assert.equal(new Set(rules.rows.map((r) => r.id)).size, 2);
+  const router = configFlow(
+    flowView('triage', [
+      { key: 'pipelines.triage.router', value: true },
+      { key: 'pipelines.triage.stages', value: ['intake'] },
+      { key: 'pipelines.triage.bindings.intake', value: { builtin: 'github.intake' } },
+    ]),
+    'triage',
+    SHOW_ALL,
+  );
+  const settingsRouter = router.folds.find((f) => f.title === 'Settings')!.rows.find((r) => r.key === 'pipelines.triage.router')!;
+  assert.notEqual(router.stages[1].id, settingsRouter.id);
+});
+
+test('configFlow lists the pipeline description in Settings too, so its layer and file are reachable', () => {
+  const settings = configFlow(CONFIG_FIXTURE, 'bugfix', SHOW_ALL).folds.find((f) => f.title === 'Settings')!;
+  const d = settings.rows.find((r) => r.name === 'description')!;
+  assert.equal(d.who, '"Fix a bug without grooming"');
+  assert.ok(d.place !== null);
 });

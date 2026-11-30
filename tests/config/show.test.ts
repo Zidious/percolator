@@ -5,7 +5,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { keyHelp } from '../../src/config/keys.ts';
 import { configShow, configShowText } from '../../src/config/show.ts';
-import { configGroups, readConfig } from '../../herdr/mods/percolator/model.js';
+import { configFlow, readConfig } from '../../herdr/mods/percolator/model.js';
 import type { ConfigShowJson, ConfigValue } from '../../src/config/show.ts';
 import { UsageError } from '../../src/util/errors.ts';
 import { validate, validateAll } from '../../src/validate.ts';
@@ -331,13 +331,13 @@ test('configShowText marks the default pipeline, core values and locks', async (
   assert.ok(nodes.includes('\n      core  locked by core\n'), nodes);
 });
 
-test("the panel reads configShow's JSON: readConfig takes it and configGroups groups it by pipeline", async () => {
+test("the panel reads configShow's JSON: readConfig takes it and configFlow draws each pipeline's stages", async () => {
   const read = readConfig(JSON.stringify(await show()));
   assert.ok(read.ok);
-  assert.deepEqual(
-    configGroups(read.data).map((g) => g.title),
-    ['feature (default)', 'bugfix', 'Profile'],
-  );
+  assert.deepEqual(read.data.pipelines, ['feature', 'bugfix']);
+  const names = (p: string) => configFlow(read.data, p, { changedOnly: false }).stages.map((s) => s.name);
+  assert.deepEqual(names('feature'), ['intake', 'groom', 'plan', 'implement', 'review', 'deliver']);
+  assert.deepEqual(names('bugfix'), ['intake', 'fix', 'deliver']);
 });
 
 // ---- review fixes

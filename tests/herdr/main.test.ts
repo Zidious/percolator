@@ -9,7 +9,7 @@ const fakes: Record<string, (...a: any[]) => any> = {};
 (globalThis as any).hostFakes = fakes;
 const HOST: Record<string, string[]> = {
   'gpui-kit': ['div', 'View', 'svg'],
-  'gpui-base': ['v_flex', 'h_flex', 'InputState', 'ScrollHandle', 'Scrollbar', 'TextareaState', 'Input', 'Textarea', 'TextView'],
+  'gpui-base': ['v_flex', 'h_flex', 'InputState', 'ScrollHandle', 'Scrollbar', 'TextareaState', 'Input', 'Textarea', 'TextView', 'Popover', 'Collapsible'],
   herdr: [
     'checking', 'closeOverlay', 'exec', 'layout', 'nextCommand', 'openOverlay', 'pickFolder', 'props', 'readTextFile', 'run',
     'setShared', 'settings', 'shared', 'spaces', 'terminals', 'theme', 'appHome', 'home', 'watchFolder', 'agents', 'panes',
@@ -926,7 +926,7 @@ test('the panel checks whether it is shown on a 250ms timer', () => {
 const CONFIGTAB: string = '../../herdr/mods/percolator/configtab.js'; // untyped, as the view is
 const { ConfigTab } = await import(CONFIGTAB);
 const MODEL: string = '../../herdr/mods/percolator/model.js';
-const { configArgv, fileUrl } = await import(MODEL);
+const { configArgv, configFlow, fileUrl } = await import(MODEL);
 
 const configJson = (o: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -968,8 +968,11 @@ function configTabOn(panel: Record<string, unknown> = {}) {
     repo: null,
     profile: null,
     pipeline: null,
+    changedOnly: true,
+    expanded: null,
+    menu: null,
+    folds: [],
     view: null,
-    names: [],
     error: null,
     loading: false,
     seq: 0,
@@ -1011,13 +1014,112 @@ test('the Config tab runs perc config show --json for the preselected repo', asy
     await settle();
     assert.equal(c.loading, false);
     assert.equal(c.view.profile, 'work');
-    assert.deepEqual(c.names, ['feature', 'bugfix']);
+    assert.deepEqual(c.view.pipelines, ['feature', 'bugfix']);
   } finally {
     delete fakes.exec;
   }
 });
 
-test('picking a profile and a pipeline passes --profile and --pipeline; All drops --pipeline', async () => {
+test('picking a pipeline in the Config tab does not run perc again', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    c.open(cx);
+    calls[0]!.answer(showOk(configJson()));
+    await settle();
+    c.expanded = 'x';
+    c.pickPipeline('bugfix', cx);
+    assert.equal(calls.length, 1);
+    assert.equal(c.shown(), 'bugfix');
+    assert.equal(c.expanded, null);
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('the Config tab shows the default pipeline until one is picked, and falls back when the picked one is gone', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    assert.equal(c.shown(), null, 'no view, nothing shown');
+    c.open(cx);
+    calls[0]!.answer(showOk(configJson()));
+    await settle();
+    assert.equal(c.shown(), 'feature');
+    c.pickPipeline('gone', cx);
+    assert.equal(c.shown(), 'feature');
+    c.pickPipeline('bugfix', cx);
+    assert.equal(c.shown(), 'bugfix');
+    c.view = { ...c.view, default: null };
+    c.pipeline = null;
+    assert.equal(c.shown(), 'feature', 'no default: the first pipeline');
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('toggleChanged and expand flip the tab state', () => {
+  const { c, cx } = configTabOn();
+  const before = cx.redraws;
+  assert.equal(c.changedOnly, true);
+  c.toggleChanged(cx);
+  assert.equal(c.changedOnly, false);
+  c.toggleChanged(cx);
+  assert.equal(c.changedOnly, true);
+  c.expand('bindings.review', cx);
+  assert.equal(c.expanded, 'bindings.review');
+  c.expand('tracker', cx);
+  assert.equal(c.expanded, 'tracker');
+  c.expand('tracker', cx);
+  assert.equal(c.expanded, null);
+  assert.equal(cx.redraws, before + 5);
+  delete fakes.exec;
+});
+
+test('one breadcrumb menu is open at a time, and a pick closes it', () => {
+  const { c, cx } = configTabOn();
+  try {
+    const before = cx.redraws;
+    c.setMenu('repo', true, cx);
+    assert.equal(c.menu, 'repo');
+    c.setMenu('pipeline', true, cx);
+    assert.equal(c.menu, 'pipeline');
+    c.setMenu('repo', false, cx);
+    assert.equal(c.menu, 'pipeline', 'closing another menu leaves the open one');
+    c.setMenu('pipeline', false, cx);
+    assert.equal(c.menu, null);
+    assert.equal(cx.redraws, before + 4);
+    c.menu = 'pipeline';
+    c.pickPipeline('bugfix', cx);
+    assert.equal(c.menu, null);
+    c.menu = 'profile';
+    c.pickProfile('base', cx);
+    assert.equal(c.menu, null);
+    c.menu = 'repo';
+    c.pickRepo('C:/src/other', cx);
+    assert.equal(c.menu, null);
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('a folded section opens and closes on its own, closed until clicked', () => {
+  const { c, cx } = configTabOn();
+  try {
+    const before = cx.redraws;
+    assert.equal(c.isOpen('Rules'), false);
+    c.toggleFold('Rules', cx);
+    c.toggleFold('Mappings', cx);
+    assert.equal(c.isOpen('Rules'), true);
+    assert.equal(c.isOpen('Mappings'), true);
+    c.toggleFold('Rules', cx);
+    assert.equal(c.isOpen('Rules'), false);
+    assert.equal(c.isOpen('Mappings'), true);
+    assert.equal(cx.redraws, before + 3);
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('picking a profile and a pipeline passes --profile only; the pipeline is picked client-side', async () => {
   const { c, cx, calls, settle } = configTabOn();
   try {
     c.open(cx);
@@ -1026,17 +1128,13 @@ test('picking a profile and a pipeline passes --profile and --pipeline; All drop
     c.pickProfile('base', cx);
     calls[1]!.answer(showOk(configJson({ profile: 'base' })));
     await settle();
+    assert.deepEqual(calls[1]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--profile', 'base', '--json']);
     c.pickPipeline('bugfix', cx);
-    assert.deepEqual(calls[2]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--profile', 'base', '--pipeline', 'bugfix', '--json']);
-    calls[2]!.answer(showOk(configJson({ profile: 'base', pipelines: ['bugfix'] })));
-    await settle();
-    assert.deepEqual(c.names, ['feature', 'bugfix'], 'a narrowed answer keeps the pipeline chips of the last full one');
-    c.pickPipeline(null, cx);
-    assert.deepEqual(calls[3]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--profile', 'base', '--json']);
+    assert.equal(calls.length, 2);
     c.pickProfile(null, cx);
-    assert.deepEqual(calls[4]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--json']);
+    assert.deepEqual(calls[2]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--json']);
     c.pickRepo('C:/src/other', cx);
-    assert.deepEqual(calls[5]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--json']);
+    assert.deepEqual(calls[3]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--json']);
   } finally {
     delete fakes.exec;
   }
@@ -1095,8 +1193,8 @@ test('an answer for a repo or pick the owner has left is dropped', async () => {
     await settle();
     assert.equal(c.view.repo, 'C:/src/other');
     assert.equal(c.loading, false);
-    c.pickPipeline('bugfix', cx);
-    c.pickPipeline(null, cx);
+    c.reload(cx);
+    c.reload(cx);
     calls[3]!.answer(showOk(configJson()));
     calls[2]!.answer({ code: 1, stdout: '', stderr: 'late failure' });
     await settle();
@@ -1106,13 +1204,13 @@ test('an answer for a repo or pick the owner has left is dropped', async () => {
   }
 });
 
-test('onCommand config/bugfix opens the tab narrowed to bugfix; config/all, config/reload and config/off', async () => {
+test('onCommand config/bugfix opens the tab on bugfix; config/all, config/reload and config/off', async () => {
   const { v, c, cx, calls, settle } = configTabOn();
   try {
     v.onCommand('config/bugfix', cx);
     assert.equal(v.filter, 'config');
     assert.equal(c.pipeline, 'bugfix');
-    assert.deepEqual(calls[0]!.args.slice(-3), ['--pipeline', 'bugfix', '--json']);
+    assert.deepEqual(calls[0]!.args.slice(-2), ['C:/src/app', '--json']);
     v.onCommand('config/all', cx);
     assert.equal(c.pipeline, null);
     v.onCommand('config/reload', cx);
@@ -1129,7 +1227,7 @@ test('onCommand config/bugfix opens the tab narrowed to bugfix; config/all, conf
   }
 });
 
-test('in fixtures mode the Config tab reads config.json beside the fixture and narrows it itself', async () => {
+test('in fixtures mode the Config tab reads config.json beside the fixture and keeps every pipeline', async () => {
   const read: string[] = [];
   fakes.readTextFile = async (file: string) => {
     read.push(file);
@@ -1141,10 +1239,10 @@ test('in fixtures mode the Config tab reads config.json beside the fixture and n
     await settle();
     assert.deepEqual(read, ['C:/fx/config.json']);
     assert.equal(calls.length, 0, 'fixtures never run perc');
-    assert.deepEqual(c.view.pipelines, ['bugfix']);
+    assert.deepEqual(c.view.pipelines, ['feature', 'bugfix']);
     assert.deepEqual(
       c.view.values.map((x: { key: string }) => x.key),
-      ['pipelines.bugfix.stages', 'tracker'],
+      ['bindings.review', 'pipelines.bugfix.stages', 'tracker'],
     );
     fakes.readTextFile = async () => {
       throw new Error('ENOENT');
@@ -1165,33 +1263,20 @@ test('Open file opens the value\'s file', () => {
   delete fakes.exec;
 });
 
-test('opened narrowed, the Config tab offers the pipeline it shows as a chip', async () => {
-  const { c, cx, calls, settle } = configTabOn();
-  try {
-    c.open(cx, 'bugfix');
-    calls[0]!.answer(showOk(configJson({ pipelines: ['bugfix'] })));
-    await settle();
-    assert.deepEqual(c.names, ['bugfix']);
-    c.pickPipeline(null, cx);
-    calls[1]!.answer(showOk(configJson()));
-    await settle();
-    assert.deepEqual(c.names, ['feature', 'bugfix']);
-  } finally {
-    delete fakes.exec;
-  }
-});
-
-test('picking another repo or profile while narrowed goes back to All, whose answer lists that config’s pipelines', async () => {
+test('picking another repo or profile while narrowed clears the picked pipeline and the open row', async () => {
   const { c, cx, calls, settle } = configTabOn();
   try {
     c.open(cx, 'bugfix');
     c.pickRepo('C:/src/other', cx);
     assert.equal(c.pipeline, null);
+    assert.equal(c.expanded, null);
     assert.deepEqual(calls[1]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--json']);
     c.pickPipeline('bugfix', cx);
+    c.expanded = 'tracker';
     c.pickProfile('base', cx);
     assert.equal(c.pipeline, null);
-    assert.deepEqual(calls[3]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--profile', 'base', '--json']);
+    assert.equal(c.expanded, null);
+    assert.deepEqual(calls[2]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--profile', 'base', '--json']);
     for (const call of calls) call.answer(showOk(configJson()));
     await settle();
   } finally {
@@ -1620,7 +1705,7 @@ async function drawable() {
       return () => el;
     },
   });
-  for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) fakes[n] = () => el;
+  for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new', 'Popover.new', 'Collapsible.new']) fakes[n] = () => el;
   base.Scrollbar.vertical = () => el;
   const t = new Proxy({}, { get: () => '#888' });
   return {
@@ -1629,7 +1714,7 @@ async function drawable() {
     texts,
     clicks,
     done() {
-      for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) delete fakes[n];
+      for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new', 'Popover.new', 'Collapsible.new']) delete fakes[n];
       delete base.Scrollbar.vertical;
     },
   };
@@ -1686,6 +1771,83 @@ for (const shows of ['runs', 'start', 'config', 'watch'] as const) {
     }
   });
 }
+
+const CONFIGVIEW: string = '../../herdr/mods/percolator/config.js'; // untyped too
+const { configView } = await import(CONFIGVIEW);
+
+test('the Config tab draws each fixture pipeline as a flow, and a clicked stage opens its details and file', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const view = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'config.json'), 'utf8'));
+  const { c, cx } = configTabOn();
+  try {
+    c.view = view;
+    c.repo = view.repo;
+    for (const pipeline of view.pipelines) {
+      for (const changedOnly of [true, false]) {
+        for (const at of [{ narrow: false, fold: false }, { narrow: true, fold: true }]) {
+          const d = await drawable();
+          try {
+            Object.assign(c, { pipeline, changedOnly, expanded: null, folds: ['Rules', 'Profile work'] });
+            configView(c, d.t, at, []);
+            assert.ok(d.texts.includes(pipeline === view.default ? `${pipeline} (default)` : pipeline), d.texts.join(' | '));
+            assert.ok(d.texts.includes('INTAKE'), `${pipeline}: ${d.texts.join(' | ')}`);
+            assert.equal(d.texts.includes('ENDS WITH ONE OF (first that matches)'), pipeline === 'release-notes', pipeline);
+            assert.ok(!d.texts.includes('Open ↗'), 'Open ↗ only on the expanded row');
+          } finally {
+            d.done();
+          }
+        }
+      }
+    }
+    const d = await drawable();
+    try {
+      Object.assign(c, { pipeline: 'feature', changedOnly: true, expanded: null });
+      configView(c, d.t, { narrow: false, fold: false }, []);
+      const implementId = configFlow(view, 'feature', { changedOnly: true }).stages.find((s: { name: string }) => s.name === 'implement')!.id;
+      d.clicks[`cfg-row-${implementId}`](null, cx);
+      assert.equal(c.expanded, implementId);
+    } finally {
+      d.done();
+    }
+    const e = await drawable();
+    try {
+      configView(c, e.t, { narrow: false, fold: false }, []);
+      assert.ok(e.texts.includes('bindings.implement'), e.texts.join(' | '));
+      assert.ok(e.texts.includes('Open ↗'), e.texts.join(' | '));
+      assert.ok(e.texts.some((x) => x.startsWith('set in profile:work · ')), e.texts.join(' | '));
+      e.clicks[`cfg-open-${c.expanded}`](null, cx);
+      const implement = view.values.find((v: { key: string }) => v.key === 'bindings.implement');
+      assert.deepEqual(cx.opened, [fileUrl(implement.file)]);
+    } finally {
+      e.done();
+    }
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('the Config tab shows a stage prompt in the docked panel (narrow) and hides it only when folded', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const view = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'config.json'), 'utf8'));
+  const { c } = configTabOn();
+  const prompt = 'Groom the ticket into acceptance criteria.';
+  try {
+    Object.assign(c, { view, repo: view.repo, pipeline: 'feature', changedOnly: true, expanded: null });
+    for (const [at, shown] of [[{ narrow: true, fold: false }, true], [{ narrow: true, fold: true }, false]] as const) {
+      const d = await drawable();
+      try {
+        configView(c, d.t, at, []);
+        assert.equal(d.texts.includes(prompt), shown, JSON.stringify(at));
+      } finally {
+        d.done();
+      }
+    }
+  } finally {
+    delete fakes.exec;
+  }
+});
 
 test('two statuses in a row while a next time is due start one listing, not one each', async () => {
   const { w, cx, calls, settle, done } = watchTabOn();

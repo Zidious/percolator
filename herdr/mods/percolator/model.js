@@ -1558,11 +1558,6 @@ export function configFixture(statusFixture) {
   return `${statusFixture.replace(/[\\/][^\\/]*$/, '')}/config.json`;
 }
 
-/** `data` with only `pipeline` and the profile's values, as `--pipeline` gives (for fixtures, which cannot run perc). */
-export function narrowConfig(data, pipeline) {
-  return { ...data, pipelines: [pipeline], values: data.values.filter((v) => v.pipeline === undefined || v.pipeline === pipeline) };
-}
-
 /** A source in a chip: `core`, `ground:<name>`, `profile:<name>`, `repo` or `config`. */
 export function sourceChip(source) {
   if (source.startsWith('ground:')) return source.replace(/\/.*$/, '').replace(/@.*$/, '');
@@ -1572,74 +1567,248 @@ export function sourceChip(source) {
 
 const baseName = (p) => String(p).split(/[\\/]/).pop();
 
-function nodeSummary(n) {
-  if (n === null || typeof n !== 'object') return '';
-  if (n.kind === 'gate') return 'gate';
-  if (n.builtin !== undefined) return `builtin ${n.builtin}`;
-  if (n.command !== undefined && n.agent === undefined) return `command ${[].concat(n.command).join(' ')}`;
-  const parts = [];
-  if (n.agent !== undefined) parts.push(n.agent);
-  if (n.model !== undefined) parts.push(n.model);
-  if (typeof n.prompt === 'string') parts.push(`"${n.prompt.length > 24 ? `${n.prompt.slice(0, 24).trimEnd()}…` : n.prompt}"`);
-  else if (n.prompt && typeof n.prompt.file === 'string') parts.push(baseName(n.prompt.file));
-  if (n.max_rounds !== undefined) parts.push(`max ${n.max_rounds}`);
-  return parts.join(' · ');
+// ---- the Config tab as a flow: plain words for what the config says
+
+const LAYER_COLORS = ['ansi4', 'ansi6', 'ansi5', 'ansi3', 'ansi2'];
+
+/** The theme key of a layer: `core` and sources that are no layer are `dim`, the rest take colours in order, cycling. */
+export function layerColor(layers, source) {
+  const rest = layers.filter((l) => l.source !== 'core');
+  const i = rest.findIndex((l) => l.source === source);
+  return i < 0 ? 'dim' : LAYER_COLORS[i % LAYER_COLORS.length];
 }
 
-/** What runs a stage, in one line: `agent · model · "prompt…" · max N`, a builtin, a command or a gate; a list joined by →. */
-export function stageSummary(value) {
-  return Array.isArray(value) ? value.map(nodeSummary).join(' → ') : nodeSummary(value);
-}
-
-const PIPELINE_SECTIONS = ['Settings', 'Stages', 'Nodes', 'Rules', 'Mappings'];
-const PROFILE_SECTIONS = ['Rules (every pipeline)', 'Mappings', 'Grounds', 'Profile'];
-
-/** The section of a value, and whether it is a whole binding or node (labelled by its name). */
-function sectionOf(v) {
-  const rest = v.pipeline !== undefined && v.key.startsWith(`pipelines.${v.pipeline}.`) ? v.key.slice(`pipelines.${v.pipeline}.`.length) : v.key;
-  const parts = rest.split('.');
-  if (v.pipeline === undefined) {
-    const section = parts[0] === 'rules' ? 'Rules (every pipeline)' : parts[0] === 'use' ? 'Mappings' : parts[0] === 'grounds' ? 'Grounds' : 'Profile';
-    return { section, named: false };
-  }
-  const section = { bindings: 'Stages', nodes: 'Nodes', rules: 'Rules', use: 'Mappings' }[parts[0]] ?? 'Settings';
-  return { section, named: (section === 'Stages' || section === 'Nodes') && parts.length === 2, binding: section === 'Stages' && parts.length === 2 };
-}
-
-const compact = (value) => {
-  const s = JSON.stringify(value) ?? '';
-  return s.length > 80 ? `${s.slice(0, 79)}…` : s;
+const BUILTIN_WORDS = {
+  'github.intake': 'GitHub intake',
+  'github.open_pr': 'Open a pull request',
+  'github.comment': 'Post a comment',
+  'github.open_issues': 'Open issues',
+  'percolator.report': 'Write a report',
+  'github.release': 'Publish a release',
+  'github.pr_review': 'Review the pull request',
+  'github.private_fork_pr': 'Open a private fork pull request',
+  'percolator.route_rules': 'Route by label',
+  'percolator.route': 'Hand off to the picked pipeline',
+  'percolator.fan_out': 'Fan out into slices',
+  'percolator.seed': 'Seed the slices',
 };
 
-function configRow(v) {
-  const { named, binding } = sectionOf(v);
-  const scope = v.pipeline !== undefined ? `pipelines.${v.pipeline}.` : null;
-  return {
+/** A builtin node in plain words. */
+export function builtinWords(name) {
+  return BUILTIN_WORDS[name] ?? `builtin ${name}`;
+}
+
+function oneNodeWho(n) {
+  if (n === null || typeof n !== 'object') return { who: '', detail: null };
+  let detail = null;
+  if (typeof n.prompt === 'string') detail = n.prompt;
+  else if (n.prompt && typeof n.prompt.file === 'string') detail = n.prompt.from !== undefined ? `prompt from ${n.prompt.from} · ${n.prompt.file}` : `prompt ${baseName(n.prompt.file)}`;
+  if (n.kind === 'gate') return { who: 'Approval gate', detail };
+  if (n.builtin !== undefined) return { who: builtinWords(n.builtin), detail };
+  if (n.command !== undefined && n.agent === undefined) return { who: [].concat(n.command).join(' '), detail };
+  const parts = [];
+  if (n.agent !== undefined) parts.push(String(n.agent).charAt(0).toUpperCase() + String(n.agent).slice(1));
+  if (n.model !== undefined) parts.push(n.model);
+  if (n.effort !== undefined) parts.push(`${n.effort} effort`);
+  if (n.max_rounds !== undefined) parts.push(`up to ${n.max_rounds} rounds`);
+  return { who: parts.join(' · '), detail };
+}
+
+/** Who runs a node, in plain words, and its prompt as detail; a list reads as its nodes joined by →. */
+export function nodeWho(node) {
+  if (Array.isArray(node)) return { who: node.map((n) => oneNodeWho(n).who).join(' → '), detail: null };
+  return oneNodeWho(node);
+}
+
+const COMPARES = [
+  ['lt', 'is under'],
+  ['lte', 'is at most'],
+  ['gt', 'is over'],
+  ['gte', 'is at least'],
+];
+
+/** A `when` guard read aloud: `output risk is high`, `input n is at least 3`, `not (…)`. */
+export function guardWords(when) {
+  if (when.not !== undefined) return `not (${guardWords(when.not)})`;
+  const subject = when.output !== undefined ? `output ${when.output}` : `input ${when.input}`;
+  if (when.is !== undefined) return `${subject} is ${when.is}`;
+  if (Array.isArray(when.in)) {
+    const [last, ...first] = [...when.in].reverse();
+    return `${subject} is ${first.length > 0 ? `${first.reverse().join(', ')} or ${last}` : last}`;
+  }
+  for (const [key, words] of COMPARES) if (when[key] !== undefined) return `${subject} ${words} ${when[key]}`;
+  return subject;
+}
+
+const EXIT_WORDS = {
+  pr: 'ends with a pull request',
+  comment: 'ends with a comment',
+  issue: 'ends with issues',
+  none: 'ends without output',
+  release: 'ends with a release',
+  pr_review: 'ends with a pull request review',
+  private_fork_pr: 'ends with a private fork pull request',
+};
+const TICKET_WORDS = { required: 'needs a ticket', optional: 'ticket optional', none: 'no ticket' };
+
+/** A pipeline's `exit`, `ticket` or `inputs` setting in plain words. */
+export function settingWords(key, value) {
+  if (key === 'exit') return EXIT_WORDS[value] ?? `ends with ${value}`;
+  if (key === 'ticket') return TICKET_WORDS[value] ?? String(value);
+  const names = Array.isArray(value) ? value : value && typeof value === 'object' ? Object.keys(value) : [];
+  return names.length === 0 ? 'no inputs' : `inputs: ${names.join(', ')}`;
+}
+
+/** A value as indented YAML-like lines: `key: value`, nested two spaces in, arrays as `- item`. */
+export function yamlish(value) {
+  const lines = (v, pad) => {
+    if (Array.isArray(v)) {
+      return v.flatMap((item) => {
+        if (item === null || typeof item !== 'object' || (Array.isArray(item) ? item.length === 0 : Object.keys(item).length === 0)) return [`${pad}- ${scalar(item)}`];
+        const [first, ...rest] = lines(item, `${pad}  `);
+        return [`${pad}- ${first.slice(pad.length + 2)}`, ...rest];
+      });
+    }
+    return Object.entries(v).flatMap(([k, x]) => {
+      if (x !== null && typeof x === 'object' && (Array.isArray(x) ? x.length > 0 : Object.keys(x).length > 0)) return [`${pad}${k}:`, ...lines(x, `${pad}  `)];
+      return [`${pad}${k}: ${scalar(x)}`];
+    });
+  };
+  const scalar = (x) => (Array.isArray(x) ? '[]' : x !== null && typeof x === 'object' ? '{}' : String(x));
+  if (value === null || typeof value !== 'object' || (Array.isArray(value) ? value.length === 0 : Object.keys(value).length === 0)) return scalar(value);
+  return lines(value, '').join('\n');
+}
+
+const EXIT_BUILTINS = ['github.open_pr', 'github.comment', 'github.open_issues', 'percolator.report', 'github.release', 'github.pr_review', 'github.private_fork_pr'];
+const PIPELINE_PILLS = ['exit', 'ticket', 'inputs'];
+const PIPELINE_FLOW_KEYS = ['bindings', 'nodes', 'rules', 'use', ...PIPELINE_PILLS];
+
+/** `only if …` / `unless …` for a guard (a top-level `not` reads `unless`); `if` is the word of an exit. */
+function whenWords(when, positive) {
+  if (when === null || typeof when !== 'object') return null;
+  return when.not !== undefined ? `unless ${guardWords(when.not)}` : `${positive} ${guardWords(when)}`;
+}
+
+/** The pipeline `p`'s view of its config as a flow: stages with their hooks, the exits, and the folded rest. */
+export function configFlow(view, pipeline, { changedOnly }) {
+  const layers = view.layers;
+  const own = view.values.filter((v) => v.pipeline === pipeline);
+  const prefix = `pipelines.${pipeline}.`;
+  const rest = (v) => (v.key.startsWith(prefix) ? v.key.slice(prefix.length) : v.key);
+  const named = (head) => own.filter((v) => rest(v).startsWith(`${head}.`) && rest(v).split('.').length === 2);
+  const valueOf = (key) => own.find((v) => rest(v) === key);
+  const row = (v, name, who, detail, when) => ({
+    id: `${v.key}|${v.source}|${v.line ?? ''}`,
     key: v.key,
-    // a pipeline's group names it already: its values read without pipelines.<name>.
-    label: named ? v.key.split('.').pop() : scope !== null && v.key.startsWith(scope) ? v.key.slice(scope.length) : v.key,
-    summary: binding ? stageSummary(v.value) : compact(v.value),
+    name,
+    who,
+    detail,
+    when,
+    source: v.source,
     chip: sourceChip(v.source),
+    color: layerColor(layers, v.source),
     locked: v.locked === true,
-    lockTip: v.locked ? `Locked by ${v.lockedBy ?? v.source}` : null,
+    lockTip: v.locked ? `Locked by ${sourceChip(v.lockedBy ?? v.source)}` : null,
     file: v.file ?? null,
     place: v.file ? (v.line !== undefined ? `${v.file}:${v.line}` : v.file) : null,
+    yaml: yamlish(v.value),
+    hollow: when !== null,
+  });
+  const nodeRow = (v, name, positive) => {
+    const { who, detail } = nodeWho(v.value);
+    const o = v.value !== null && typeof v.value === 'object' ? v.value : {};
+    const when = o.when_output !== undefined ? `only if output ${o.when_output} was written` : whenWords(o.when, positive);
+    return row(v, name, who, detail, when);
   };
-}
+  // the key show.ts writes: feature's core stages top-level, any other under pipelines.<p>.
+  const unboundKey = (name) => (pipeline === 'feature' && STAGES.includes(name) ? `bindings.${name}` : `${prefix}bindings.${name}`);
+  const stageRow = (name, v, positive = 'only if') => ({
+    ...(v !== undefined
+      ? nodeRow(v, name, positive)
+      : { id: `${unboundKey(name)}|core|`, key: unboundKey(name), name, who: 'not bound', detail: null, when: null, source: 'core', chip: 'core', color: 'dim', locked: false, lockTip: null, file: null, place: null, yaml: '', hollow: false }),
+    before: [],
+    after: [],
+    note: null,
+  });
 
-function sections(values, titles) {
-  return titles
-    .map((title) => ({ title, rows: values.filter((v) => sectionOf(v).section === title).map(configRow) }))
-    .filter((s) => s.rows.length > 0);
-}
+  const bindings = new Map(named('bindings').map((v) => [v.key.split('.').pop(), v]));
+  const listed = valueOf('stages')?.value;
+  const names = Array.isArray(listed) ? [...listed] : [...bindings.keys()];
+  const router = valueOf('router')?.value === true;
+  if (router && !names.includes('route')) names.push('route');
+  let stages = names.map((name) => stageRow(name, bindings.get(name)));
+  const route = stages.find((s) => s.name === 'route');
+  if (router && route !== undefined) {
+    route.note = 'picks a pipeline and starts it';
+    if (!bindings.has('route')) {
+      // the router value itself, which Settings lists too
+      const router = valueOf('router');
+      const r = row(router, 'route', builtinWords('percolator.route'), null, null);
+      Object.assign(route, r, { id: `${r.id}|route`, before: [], after: [], note: route.note });
+    }
+  }
+  const fanOut = valueOf('fan_out')?.value?.stage;
+  for (const s of stages) if (s.name === fanOut) s.note = 'fans out into slices; each runs on to the end';
 
-/** The view of `perc config show --json`: a group per pipeline, then the profile's; each in sections of rows. */
-export function configGroups(data) {
-  const groups = data.pipelines.map((p) => ({
-    title: `${p}${p === data.default ? ' (default)' : ''}`,
-    pipeline: p,
-    sections: sections(data.values.filter((v) => v.pipeline === p), PIPELINE_SECTIONS),
-  }));
-  groups.push({ title: 'Profile', pipeline: null, sections: sections(data.values.filter((v) => v.pipeline === undefined), PROFILE_SECTIONS) });
-  return groups.filter((g) => g.sections.length > 0);
+  let exits = [];
+  let tail = stages.length;
+  while (tail > 0 && EXIT_BUILTINS.includes(bindings.get(stages[tail - 1].name)?.value?.builtin)) tail--;
+  if (stages.length - tail >= 2) {
+    exits = stages.slice(tail).map((s, i, all) => {
+      const v = bindings.get(s.name);
+      const e = { ...stageRow(s.name, v, 'if') };
+      if (e.when === null && i === all.length - 1) e.when = 'otherwise';
+      return e;
+    });
+    stages = stages.slice(0, tail);
+  }
+
+  const start = [];
+  const end = [];
+  const unplaced = [];
+  const everyStage = [...stages, ...exits];
+  for (const v of named('nodes')) {
+    const name = v.key.split('.').pop();
+    const r = nodeRow(v, name, 'only if');
+    const after = v.value?.after;
+    const before = v.value?.before;
+    if (before === 'all') start.push(r);
+    else if (after === 'all') end.push(r);
+    else {
+      const target = everyStage.find((s) => s.name === (after ?? before));
+      if (target !== undefined) (after !== undefined ? target.after : target.before).push(r);
+      else unplaced.push(r);
+    }
+  }
+
+  const shown = (v) => !changedOnly || v.source !== 'core';
+  const compactRow = (v) => row(v, rest(v), rest(v) === 'stages' && Array.isArray(v.value) ? v.value.join(' → ') : (JSON.stringify(v.value) ?? ''), null, null);
+  const fold = (title, values) => ({ title, rows: values.filter(shown).map(compactRow) });
+  const globals = view.values.filter((v) => v.pipeline === undefined);
+  const isRules = (v) => rest(v) === 'rules';
+  const isUse = (v) => /^use(\.|$)/.test(rest(v));
+  const folds = [
+    fold('Settings', own.filter((v) => !PIPELINE_FLOW_KEYS.includes(rest(v).split('.')[0]) && !rest(v).startsWith('bindings.') && !rest(v).startsWith('nodes.'))),
+    fold('Rules', [...own.filter(isRules), ...globals.filter(isRules)]),
+    fold('Mappings', [...own.filter(isUse), ...globals.filter(isUse)]),
+    { title: 'Nodes', rows: unplaced.filter((r) => !changedOnly || r.source !== 'core') },
+    fold(`Profile ${view.profile}`, globals.filter((v) => !isRules(v) && !isUse(v))),
+  ].filter((f) => f.rows.length > 0);
+
+  const pills = PIPELINE_PILLS.map((key) => ({ key, v: valueOf(key) }))
+    .filter(({ v }) => v !== undefined && shown(v))
+    .map(({ key, v }) => ({ text: settingWords(key, v.value), key, source: v.source, color: layerColor(layers, v.source) }));
+
+  const description = valueOf('description')?.value;
+  return {
+    pipeline,
+    description: typeof description === 'string' ? description : null,
+    pills,
+    start,
+    stages,
+    exits,
+    end,
+    folds,
+    legend: layers.map((l) => ({ source: l.source, chip: sourceChip(l.source), color: layerColor(layers, l.source), file: l.file })),
+  };
 }
