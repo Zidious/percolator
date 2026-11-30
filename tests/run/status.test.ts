@@ -472,6 +472,60 @@ test('a missing log is null', async () => {
   }
 });
 
+const CLAUDE_FIXTURE = path.join(import.meta.dirname, '..', 'fixtures', 'claude', 'projects', 'p');
+
+/** The C1 fixture session (three sub-agents) as session `id` under the test's home, copied oldest first; returns its log. */
+async function claudeFixture(e: Env, id: string): Promise<string> {
+  const project = path.join(e.home, '.claude', 'projects', 'p');
+  const sub = path.join(project, id, 'subagents');
+  await fs.mkdir(sub, { recursive: true });
+  await fs.copyFile(path.join(CLAUDE_FIXTURE, 'u-1.jsonl'), path.join(project, `${id}.jsonl`));
+  for (const f of (await fs.readdir(path.join(CLAUDE_FIXTURE, 'u-1', 'subagents'))).sort()) {
+    await fs.copyFile(path.join(CLAUDE_FIXTURE, 'u-1', 'subagents', f), path.join(sub, f));
+  }
+  return path.join(project, `${id}.jsonl`);
+}
+
+const subagentsOf = (x: { session?: unknown } | undefined) => (x?.session as { subagents: { id: string; name: string; status: string; depth: number; log: string }[] } | undefined)?.subagents;
+
+test("the live attempt lists its session's sub-agents", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.currentStep = 'groom';
+      s.executed = { intake: 1 };
+      s.history.push(rec('intake', 1, 'pass'));
+    });
+    await asAgents(e, m, 'groom');
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    await claudeFixture(e, U1);
+    const sub = path.join(e.home, '.claude', 'projects', 'p', U1, 'subagents');
+    assert.deepEqual(
+      subagentsOf((await timelineOf(e, m)).at(-1) as { session?: unknown })?.map(({ id, name, status, depth, log }) => ({ id, name, status, depth, log })),
+      [
+        { id: 'a1', name: 'Review the diff', status: 'done', depth: 1, log: path.join(sub, 'agent-a1.jsonl') },
+        { id: 'a2', name: 'a2', status: 'running', depth: 1, log: path.join(sub, 'agent-a2.jsonl') },
+        { id: 'a3', name: 'digger', status: 'running', depth: 2, log: path.join(sub, 'agent-a3.jsonl') },
+      ],
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("a finished claude attempt lists its session's sub-agents", async () => {
+  const e = await setup();
+  try {
+    const m = await pausedAfterGroom(e);
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    await claudeFixture(e, U1);
+    assert.deepEqual(subagentsOf(attemptOf(await timelineOf(e, m), 'groom', 1))?.map((s) => s.id), ['a1', 'a2', 'a3']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("status json lists Claude's projects once for every run and attempt", async () => {
   const e = await setup();
   try {

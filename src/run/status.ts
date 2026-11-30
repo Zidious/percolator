@@ -23,6 +23,7 @@ import { pickDetail, runAgain, suggestion, unnamed, yourTurn } from './next-step
 import type { YourTurnInput } from './next-steps.ts';
 import type { AttemptJson, AttentionJson, AttentionKind, ChildJson, ReviewItem, RunStatusJson, SessionJson, StatusJson, StepJson, TicketJson, TimelineJson } from './status-json.ts';
 import { readSessions, sessionLogFinder } from './session.ts';
+import { listSubagents } from './subagents.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
 import { samePath } from '../util/paths.ts';
 
@@ -420,7 +421,8 @@ async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, a
   const ids = (await readSessions(path.join(dir, 'steps', step, String(attempt)))).map((r) => r.id);
   const id = ids.at(-1) ?? live;
   if (id === undefined) return undefined;
-  return { id, log: await findLog(id), earlier: ids.slice(0, -1), subagents: [] };
+  const log = await findLog(id);
+  return { id, log, earlier: ids.slice(0, -1), subagents: log !== null ? await listSubagents(log) : [] };
 }
 
 /** One entry per history record (plus a cap entry after the attempt that hit a loop's cap), then the live attempt: the waiting gate, else the running current step. */

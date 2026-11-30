@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import type { StepRecord } from '../../src/engine/state.ts';
-import type { AttemptJson } from '../../src/run/status-json.ts';
+import type { AttemptJson, SubagentJson } from '../../src/run/status-json.ts';
 import { historyLines, itemLine, questionLines } from '../../src/run/status-text.ts';
 
 test('itemLine is the first non-empty line without heading, list number, bold or backticks', () => {
@@ -66,4 +66,56 @@ test("historyLines follows a claude attempt's line with its session log", () => 
 test('historyLines gives no session log line when the log is not found', () => {
   const timeline = [entry('groom', 1, { id: 'u-1', log: null, earlier: [], subagents: [] })];
   assert.deepEqual(historyLines([rec('groom', 1, 'pass')], timeline), ['  groom a1 pass']);
+});
+
+const live = (step: string, attempt: number, session?: AttemptJson['session']): AttemptJson => ({
+  kind: 'attempt',
+  step,
+  attempt,
+  status: 'running',
+  startedAt: 'T1',
+  outputs: {},
+  ...(session !== undefined ? { session } : {}),
+});
+const sub = (id: string, name: string, depth: number, endedAt?: string): SubagentJson => ({
+  id,
+  name,
+  type: '',
+  depth,
+  status: endedAt !== undefined ? 'done' : 'running',
+  startedAt: '2026-11-30T10:00:00.000Z',
+  ...(endedAt !== undefined ? { endedAt } : {}),
+  log: path.join('home', '.claude', 'projects', 'p', 'u-1', 'subagents', `agent-${id}.jsonl`),
+});
+
+test("historyLines ends with the live claude attempt, its session log and its sub-agents, deeper ones indented", () => {
+  const log = path.join('home', '.claude', 'projects', 'p', 'u-1.jsonl');
+  const subagents = [
+    sub('a1', 'Review the diff', 1, '2026-11-30T10:03:00.000Z'),
+    sub('a2', 'a2', 1),
+    sub('a3', 'digger', 2),
+    sub('a4', 'deepest', 3, '2026-11-30T10:00:12.000Z'),
+  ];
+  const timeline = [entry('groom', 1), live('groom', 2, { id: 'u-1', log, earlier: [], subagents })];
+  assert.deepEqual(historyLines([rec('groom', 1, 'fail')], timeline), [
+    '  groom a1 fail',
+    '  groom a2 running',
+    `    session log: ${log}`,
+    '    sub-agents: 2 of 4 done',
+    '      ✓ Review the diff (3m)',
+    '      ● a2 (running)',
+    '        ● digger (running)',
+    '          ✓ deepest (12s)',
+  ]);
+});
+
+test('historyLines gives the live attempt its session log alone when it has no sub-agents', () => {
+  const log = path.join('home', '.claude', 'projects', 'p', 'u-1.jsonl');
+  const timeline = [live('groom', 1, { id: 'u-1', log, earlier: [], subagents: [] })];
+  assert.deepEqual(historyLines([], timeline), ['  groom a1 running', `    session log: ${log}`]);
+});
+
+test('historyLines adds no live attempt without a session log', () => {
+  assert.deepEqual(historyLines([], [live('groom', 1, { id: 'u-1', log: null, earlier: [], subagents: [] })]), []);
+  assert.deepEqual(historyLines([], [live('plan', 1)]), []);
 });
