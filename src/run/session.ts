@@ -71,3 +71,6 @@ export function sessionLogFinder(
     return (await index).get(id) ?? null;
   };
 }
+
+/** A session log finder that finds nothing and reads nothing, for callers that never show sessions. */
+export const noSessionLogs = async (_id: string): Promise<string | null> => null;
