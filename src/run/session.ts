@@ -32,21 +32,30 @@ export async function appendSession(stepDir: string, rec: SessionRecord): Promis
 
 /** The path of the Claude log of session `id` under `claudeHome`, or `null`; never throws. */
 export async function findSessionLog(claudeHome: string, id: string): Promise<string | null> {
-  if (!/^[0-9a-f-]{8,}$/i.test(id)) return null;
+  return sessionLogFinder(claudeHome)(id);
+}
+
+/**
+ * `findSessionLog` for many ids: lists `claudeHome`'s projects dir once, on the first lookup that needs it (with
+ * `list`), and every lookup reuses that listing; never throws.
+ */
+export function sessionLogFinder(
+  claudeHome: string,
+  list: (dir: string) => Promise<string[]> = (dir) => fs.readdir(dir),
+): (id: string) => Promise<string | null> {
   const projects = path.join(claudeHome, 'projects');
-  let dirs: string[];
-  try {
-    dirs = await fs.readdir(projects);
-  } catch {
-    return null;
-  }
-  for (const dir of dirs) {
-    const file = path.join(projects, dir, `${id}.jsonl`);
-    try {
-      if ((await fs.stat(file)).isFile()) return file;
-    } catch {
-      // not in this project dir
+  let dirs: Promise<string[]> | undefined;
+  return async (id) => {
+    if (!/^[0-9a-f-]{8,}$/i.test(id)) return null;
+    dirs ??= list(projects).catch(() => []);
+    for (const dir of await dirs) {
+      const file = path.join(projects, dir, `${id}.jsonl`);
+      try {
+        if ((await fs.stat(file)).isFile()) return file;
+      } catch {
+        // not in this project dir
+      }
     }
-  }
-  return null;
+    return null;
+  };
 }

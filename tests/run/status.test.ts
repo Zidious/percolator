@@ -9,6 +9,7 @@ import { listRuns, writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
+import { sessionLogFinder } from '../../src/run/session.ts';
 import { driverAlive, runStatusJson, statusJson, transcriptIn } from '../../src/run/status.ts';
 import { attentionNext, runAgain, yourTurn } from '../../src/run/next-steps.ts';
 import type { AttentionJson, RunStatusJson, TimelineJson } from '../../src/run/status-json.ts';
@@ -305,9 +306,9 @@ async function claudeLog(e: Env, id: string): Promise<string> {
 const attemptOf = (tl: TimelineJson[], step: string, attempt: number) =>
   tl.find((x) => x.kind === 'attempt' && x.step === step && x.attempt === attempt) as { session?: unknown } | undefined;
 
-/** A paused run whose history is intake 1 and groom 1. */
-async function pausedAfterGroom(e: Env): Promise<RunMeta> {
-  const m = await e.prepare();
+/** A paused run on `ticket` (default #5) whose history is intake 1 and groom 1. */
+async function pausedAfterGroom(e: Env, ticket?: string): Promise<RunMeta> {
+  const m = await e.prepare(ticket);
   await e.edit(m, (s) => {
     s.status = 'paused';
     s.currentStep = 'plan';
@@ -408,6 +409,30 @@ test('a missing log is null', async () => {
     const m = await pausedAfterGroom(e);
     await sessionsAt(e, m, 'groom', 1, [U1]);
     assert.deepEqual(attemptOf(await timelineOf(e, m), 'groom', 1)?.session, { id: U1, log: null, earlier: [], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("status json lists Claude's projects once for every run and attempt", async () => {
+  const e = await setup();
+  try {
+    const a = await pausedAfterGroom(e);
+    e.clock.t += 1000;
+    const b = await pausedAfterGroom(e, '#6');
+    await sessionsAt(e, a, 'intake', 1, [U1]);
+    await sessionsAt(e, a, 'groom', 1, [U2]);
+    await sessionsAt(e, b, 'groom', 1, [U9]);
+    const log = await claudeLog(e, U9);
+    let lists = 0;
+    const find = sessionLogFinder(path.join(e.home, '.claude'), async (dir) => {
+      lists++;
+      return fs.readdir(dir);
+    });
+    const j = await statusJson(e.deps, find);
+    const runB = j.runs.find((r) => r.id === b.runId) as Readable;
+    assert.deepEqual(attemptOf(runB.timeline, 'groom', 1)?.session, { id: U9, log, earlier: [], subagents: [] });
+    assert.equal(lists, 1);
   } finally {
     await e.cleanup();
   }

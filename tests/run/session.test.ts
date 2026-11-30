@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'node:test';
-import { SESSIONS_FILE, appendSession, findSessionLog, readSessions } from '../../src/run/session.ts';
+import { SESSIONS_FILE, appendSession, findSessionLog, readSessions, sessionLogFinder } from '../../src/run/session.ts';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -84,4 +84,32 @@ test('findSessionLog refuses an id that is not uuid-shaped', async () => {
   assert.equal(await findSessionLog(home, '../x'), null);
   assert.equal(await findSessionLog(home, ['..', '..', 'x'].join(path.sep)), null);
   assert.equal(await findSessionLog(home, ''), null);
+});
+
+test('sessionLogFinder lists the projects dir once for every lookup', async () => {
+  const home = await tmp();
+  const file = path.join(home, 'projects', 'p', `${SID}.jsonl`);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, '{}\n');
+  const listed: string[] = [];
+  const find = sessionLogFinder(home, async (dir) => {
+    listed.push(dir);
+    return fs.readdir(dir);
+  });
+  assert.equal(await find(SID), file);
+  assert.equal(await find('00000000-0000-4000-8000-00000000000f'), null);
+  assert.equal(await find(SID), file);
+  assert.deepEqual(listed, [path.join(home, 'projects')]);
+});
+
+test('sessionLogFinder reads a missing projects dir once', async () => {
+  const home = await tmp();
+  let calls = 0;
+  const find = sessionLogFinder(home, async (dir) => {
+    calls++;
+    return fs.readdir(dir);
+  });
+  assert.equal(await find(SID), null);
+  assert.equal(await find(SID), null);
+  assert.equal(calls, 1);
 });

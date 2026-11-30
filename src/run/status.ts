@@ -21,8 +21,8 @@ import type { DriverDeps } from './prepare.ts';
 import { askedItems } from './answer.ts';
 import { pickDetail, runAgain, suggestion, unnamed, yourTurn } from './next-steps.ts';
 import type { YourTurnInput } from './next-steps.ts';
-import type { AttemptJson, SessionJson, AttentionJson, AttentionKind, ChildJson, ReviewItem, RunStatusJson, StatusJson, StepJson, TicketJson, TimelineJson } from './status-json.ts';
-import { findSessionLog, readSessions } from './session.ts';
+import type { AttemptJson, AttentionJson, AttentionKind, ChildJson, ReviewItem, RunStatusJson, SessionJson, StatusJson, StepJson, TicketJson, TimelineJson } from './status-json.ts';
+import { readSessions, sessionLogFinder } from './session.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
 import { samePath } from '../util/paths.ts';
 
@@ -159,6 +159,7 @@ async function liveTerminals(meta: RunMeta, deps: DriverDeps): Promise<LiveTermi
         driverSpace = labels['herdr.space'];
       } else if (step !== undefined) {
         out[step] = n;
+        // as with `names`, the last listed live terminal of a step wins its session
         const session = labels['percolator.session'];
         if (session !== undefined) sessions[step] = session;
       }
@@ -409,13 +410,18 @@ async function deciderOf(dir: string, h: StepRecord, decision: 'approve' | 'reje
  * The Claude session of attempt `attempt` of `step`: `live` (the label of its live terminal, which may be of an earlier
  * attempt it adopted) else the latest in its `sessions.json`; none when neither names one.
  */
-async function sessionOf(dir: string, claudeHome: string, step: string, attempt: number, live?: string): Promise<SessionJson | undefined> {
+async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, attempt: number, live?: string): Promise<SessionJson | undefined> {
   const ids = (await readSessions(path.join(dir, 'steps', step, String(attempt)))).map((r) => r.id);
   const id = live ?? ids.at(-1);
   if (id === undefined) return undefined;
   const earlier = live !== undefined ? ids.filter((x) => x !== live) : ids.slice(0, -1);
-  return { id, log: await findSessionLog(claudeHome, id), earlier, subagents: [] };
+  return { id, log: await findLog(id), earlier, subagents: [] };
 }
+
+type SessionLogFinder = ReturnType<typeof sessionLogFinder>;
+
+/** A session log finder over the user's Claude home (`~/.claude`). */
+const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(path.join(deps.home, '.claude'));
 
 /** One entry per history record (plus a cap entry after the attempt that hit a loop's cap), then the live attempt: the waiting gate, else the running current step. */
 async function timelineOf(o: {
@@ -427,8 +433,7 @@ async function timelineOf(o: {
   loops: RunGraphLoop[];
   /** the step the run is at (its first step before any has run) */
   current: string | undefined;
-  /** where Claude keeps its sessions (`~/.claude`) */
-  claudeHome: string;
+  findLog: SessionLogFinder;
   /** by step, the session label of its live terminal */
   liveSessions: Record<string, string>;
 }): Promise<TimelineJson[]> {
@@ -450,7 +455,7 @@ async function timelineOf(o: {
       const by = await deciderOf(dir, h, decision);
       entry.decision = { decision, ...(by !== undefined ? { by } : {}) };
     }
-    const session = await sessionOf(dir, o.claudeHome, h.stepId, h.attempt);
+    const session = await sessionOf(dir, o.findLog, h.stepId, h.attempt);
     if (session !== undefined) entry.session = session;
     out.push(entry);
   }
@@ -470,7 +475,7 @@ async function timelineOf(o: {
   const cur = live ?? running;
   if (cur !== undefined) {
     const attempt = (state.executed[cur.step] ?? 0) + 1;
-    const session = await sessionOf(dir, o.claudeHome, cur.step, attempt, o.liveSessions[cur.step]);
+    const session = await sessionOf(dir, o.findLog, cur.step, attempt, o.liveSessions[cur.step]);
     out.push({ kind: 'attempt', ...cur, attempt, outputs: {}, ...(session !== undefined ? { session } : {}) });
   }
   return out;
@@ -529,7 +534,7 @@ async function commentOf(dir: string, state: RunState): Promise<{ url: string } 
   return url === undefined ? null : { url };
 }
 
-async function readRun(l: RunListing & { meta: RunMeta }, deps: DriverDeps, listed: RunListing[]): Promise<RunStatusJson> {
+async function readRun(l: RunListing & { meta: RunMeta }, deps: DriverDeps, listed: RunListing[], findLog: SessionLogFinder): Promise<RunStatusJson> {
   const { dir, meta } = l;
   const state = l.state ?? (await loadState(dir));
   const graph = await readRunGraph(dir);
@@ -596,7 +601,7 @@ async function readRun(l: RunListing & { meta: RunMeta }, deps: DriverDeps, list
       steps: stepDefs,
       loops: loopDefs,
       current,
-      claudeHome: path.join(deps.home, '.claude'),
+      findLog,
       liveSessions: liveT.sessions,
     }),
     terminals: liveT.names,
@@ -609,13 +614,19 @@ async function readRun(l: RunListing & { meta: RunMeta }, deps: DriverDeps, list
 
 /**
  * One run as the `perc status --json` contract describes it; a run that can't be read is `unreadable`, never thrown.
- * `listed` (default: every run under `deps.home`) is where its children are looked for.
+ * `listed` (default: every run under `deps.home`) is where its children are looked for; `findLog` (default: one for
+ * this call) finds its sessions' Claude logs.
  */
-export async function runStatusJson(l: RunListing, deps: DriverDeps, listed?: RunListing[]): Promise<RunStatusJson> {
+export async function runStatusJson(
+  l: RunListing,
+  deps: DriverDeps,
+  listed?: RunListing[],
+  findLog: SessionLogFinder = claudeLogs(deps),
+): Promise<RunStatusJson> {
   const id = l.meta?.runId ?? path.basename(l.dir);
   if (l.error !== undefined || l.meta === undefined) return { id, status: 'unreadable', error: l.error ?? 'run.json missing' };
   try {
-    return await readRun({ ...l, meta: l.meta }, deps, listed ?? (await listRuns(deps.home)));
+    return await readRun({ ...l, meta: l.meta }, deps, listed ?? (await listRuns(deps.home)), findLog);
   } catch (err) {
     return { id, status: 'unreadable', error: (err as Error).message.split('\n')[0]! };
   }
@@ -623,15 +634,18 @@ export async function runStatusJson(l: RunListing, deps: DriverDeps, listed?: Ru
 
 const READ_AT_ONCE = 4;
 
-/** Every run under `deps.home`, in `listRuns` order, read a few at a time. Reads run dirs only, never the config. */
-export async function statusJson(deps: DriverDeps): Promise<StatusJson> {
+/**
+ * Every run under `deps.home`, in `listRuns` order, read a few at a time. Reads run dirs only, never the config.
+ * `findLog` (default: one for this call, so Claude's projects dir is listed once) finds the sessions' Claude logs.
+ */
+export async function statusJson(deps: DriverDeps, findLog: SessionLogFinder = claudeLogs(deps)): Promise<StatusJson> {
   const listed = await listRuns(deps.home);
   const runs: RunStatusJson[] = new Array(listed.length);
   let next = 0;
   const worker = async () => {
     while (next < listed.length) {
       const i = next++;
-      runs[i] = await runStatusJson(listed[i]!, deps, listed);
+      runs[i] = await runStatusJson(listed[i]!, deps, listed, findLog);
     }
   };
   await Promise.all(Array.from({ length: Math.min(READ_AT_ONCE, listed.length) }, worker));
