@@ -119,3 +119,17 @@ test('historyLines adds no live attempt without a session log', () => {
   assert.deepEqual(historyLines([], [live('groom', 1, { id: 'u-1', log: null, earlier: [], subagents: [] })]), []);
   assert.deepEqual(historyLines([], [live('plan', 1)]), []);
 });
+
+test("historyLines lists a finished claude attempt's sub-agents after its session log, as the live attempt's", () => {
+  const log = path.join('home', '.claude', 'projects', 'p', 'u-1.jsonl');
+  const subagents = [sub('a1', 'Review the diff', 1, '2026-11-30T10:03:00.000Z'), sub('a4', 'deepest', 2, '2026-11-30T10:00:12.000Z')];
+  const timeline = [entry('groom', 1, { id: 'u-1', log, earlier: [], subagents }), entry('plan', 1)];
+  assert.deepEqual(historyLines([rec('groom', 1, 'pass'), rec('plan', 1, 'pass')], timeline), [
+    '  groom a1 pass',
+    `    session log: ${log}`,
+    '    sub-agents: 2 of 2 done',
+    '      ✓ Review the diff (3m) · a1',
+    '        ✓ deepest (12s) · a4',
+    '  plan a1 pass',
+  ]);
+});

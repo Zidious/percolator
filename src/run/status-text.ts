@@ -5,7 +5,7 @@ import type { RunMeta } from './meta.ts';
 import { failedText, unnamed } from './next-steps.ts';
 import { prUrl } from './outputs.ts';
 import type { DriverDeps } from './prepare.ts';
-import type { SubagentJson, TimelineJson } from './status-json.ts';
+import type { AttemptJson, SubagentJson, TimelineJson } from './status-json.ts';
 import { driverLiveness, readAttention } from './status.ts';
 
 /**
@@ -54,29 +54,33 @@ const subagentLine = (s: SubagentJson): string => {
   return `${indent}✓ ${s.name} (${took}) · ${s.id}`;
 };
 
-/** The live claude attempt (the timeline's last entry, never ended) when Claude wrote its log: its line, its session log, its sub-agents. */
-const liveLines = (timeline: TimelineJson[]): string[] => {
-  const t = timeline.at(-1);
-  if (t?.kind !== 'attempt' || t.endedAt !== undefined || !t.session?.log) return [];
-  const subs = t.session.subagents;
+/** An attempt's session log line and its sub-agents (a header, then a line each); none without a session log. */
+const sessionLines = (session: AttemptJson['session']): string[] => {
+  if (!session?.log) return [];
+  const subs = session.subagents;
   const done = subs.filter((s) => s.status === 'done').length;
   return [
-    `  ${t.step} a${t.attempt} ${t.status}`,
-    `    session log: ${t.session.log}`,
+    `    session log: ${session.log}`,
     ...(subs.length > 0 ? [`    sub-agents: ${done} of ${subs.length} done`, ...subs.map(subagentLine)] : []),
   ];
 };
 
+/** The live claude attempt (the timeline's last entry, never ended) when Claude wrote its log: its line, its session log, its sub-agents. */
+const liveLines = (timeline: TimelineJson[]): string[] => {
+  const t = timeline.at(-1);
+  if (t?.kind !== 'attempt' || t.endedAt !== undefined || !t.session?.log) return [];
+  return [`  ${t.step} a${t.attempt} ${t.status}`, ...sessionLines(t.session)];
+};
+
 /**
- * One line per history record, a claude attempt's followed by its session log when Claude wrote one (from `timeline`),
- * then the live claude attempt with its session log and sub-agents.
+ * One line per history record, a claude attempt's followed by its session log and sub-agents when Claude wrote a log
+ * (from `timeline`), then the live claude attempt with its session log and sub-agents.
  */
 export const historyLines = (history: StepRecord[], timeline: TimelineJson[]): string[] => [
   ...history.flatMap((h) => {
     if (h.status === 'skipped') return [`  ${h.stepId}  skipped${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}`];
     const t = timeline.find((x) => x.kind === 'attempt' && x.step === h.stepId && x.attempt === h.attempt && x.endedAt !== undefined);
-    const log = t?.kind === 'attempt' ? t.session?.log : undefined;
-    return [`  ${h.stepId} a${h.attempt} ${h.status}`, ...(log ? [`    session log: ${log}`] : [])];
+    return [`  ${h.stepId} a${h.attempt} ${h.status}`, ...(t?.kind === 'attempt' ? sessionLines(t.session) : [])];
   }),
   ...liveLines(timeline),
 ];
