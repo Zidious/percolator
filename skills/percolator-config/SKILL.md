@@ -138,7 +138,7 @@ profiles:
     bindings:
       implement:                     # replaces default's implement binding whole: restate what should stay
         agent: codex
-        skills: [superpowers:subagent-driven-development]
+        skills: [superpowers:executing-plans]
   default: …
 ```
 
