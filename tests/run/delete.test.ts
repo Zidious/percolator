@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import fsp from 'node:fs/promises';
 import { test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunState } from '../../src/engine/state.ts';
@@ -478,6 +479,36 @@ test('planDelete reports ticket, status and dirty worktree', async () => {
     assert.equal((await planDelete(m.runId, e.deps)).worktree?.state, 'dirty');
     await removeWorktree({ repoRoot: m.repoRoot, dir: m.worktree, force: true });
     assert.equal((await planDelete(m.runId, e.deps)).worktree?.state, 'gone');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("planDelete never lists Claude's session logs", async (t) => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.status = 'completed';
+      s.history.push({ stepId: 'intake', attempt: 1, startedAt: NOW.toISOString(), endedAt: NOW.toISOString(), status: 'pass', outputs: {} });
+    });
+    // intake as a claude agent step that recorded a session
+    const graph = path.join(e.dir(m), 'graph.json');
+    const g = JSON.parse(await fs.readFile(graph, 'utf8')) as { steps: { id: string; kind: string }[] };
+    for (const st of g.steps) if (st.id === 'intake') st.kind = 'agent';
+    await fs.writeFile(graph, JSON.stringify(g));
+    const attempt = path.join(e.dir(m), 'steps', 'intake', '1');
+    await fs.mkdir(attempt, { recursive: true });
+    await fs.writeFile(path.join(attempt, 'sessions.json'), JSON.stringify([{ id: '00000000-0000-4000-8000-000000000001', at: '' }]));
+    await fs.mkdir(path.join(e.home, '.claude', 'projects', 'p'), { recursive: true });
+    const claude = path.join(e.home, '.claude');
+    const readdir = t.mock.method(fsp, 'readdir');
+    const plan = await planDelete(m.runId, e.deps);
+    assert.equal(plan.status, 'completed');
+    assert.deepEqual(
+      readdir.mock.calls.map((c) => String(c.arguments[0])).filter((d) => d.startsWith(claude)),
+      [],
+    );
   } finally {
     await e.cleanup();
   }

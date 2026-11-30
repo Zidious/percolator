@@ -1,0 +1,76 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { writeFileAtomic } from '../util/fs.ts';
+
+/** One agent launch's Claude session: the id perc chose and when it launched (ISO). */
+export type SessionRecord = { id: string; at: string };
+
+/** In an attempt dir: every session launched there, oldest first. */
+export const SESSIONS_FILE = 'sessions.json';
+
+/** The sessions launched in `stepDir`; `[]` when the file is absent or unreadable. */
+export async function readSessions(stepDir: string): Promise<SessionRecord[]> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await fs.readFile(path.join(stepDir, SESSIONS_FILE), 'utf8'));
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((r: unknown) => {
+    if (typeof r !== 'object' || r === null) return [];
+    const { id, at } = r as { id?: unknown; at?: unknown };
+    return typeof id === 'string' ? [{ id, at: typeof at === 'string' ? at : '' }] : [];
+  });
+}
+
+/** Add `rec` to the sessions of `stepDir`. */
+export async function appendSession(stepDir: string, rec: SessionRecord): Promise<void> {
+  const all = [...(await readSessions(stepDir)), rec];
+  await writeFileAtomic(path.join(stepDir, SESSIONS_FILE), `${JSON.stringify(all, null, 2)}\n`);
+}
+
+/** The path of the Claude log of session `id` under `claudeHome`, or `null`; never throws. */
+export async function findSessionLog(claudeHome: string, id: string): Promise<string | null> {
+  return sessionLogFinder(claudeHome)(id);
+}
+
+/** A directory entry as `fs.readdir(dir, { withFileTypes: true })` gives it. */
+export type DirEntry = { name: string; isFile(): boolean; isDirectory(): boolean };
+
+/**
+ * `findSessionLog` for many ids. On the first lookup of a uuid-shaped id it lists `claudeHome`'s projects dir and each
+ * project dir in it once (with `list`), indexing every `<id>.jsonl` file; every lookup is then an index hit, with no
+ * other filesystem work. Never throws: a dir that cannot be listed contributes nothing.
+ */
+export function sessionLogFinder(
+  claudeHome: string,
+  list: (dir: string) => Promise<DirEntry[]> = (dir) => fs.readdir(dir, { withFileTypes: true }),
+): (id: string) => Promise<string | null> {
+  const projects = path.join(claudeHome, 'projects');
+  // a lister that throws at once is caught like one that rejects
+  const entries = (dir: string): Promise<DirEntry[]> => Promise.resolve(dir).then(list).catch(() => []);
+  let index: Promise<Map<string, string>> | undefined;
+  const build = async (): Promise<Map<string, string>> => {
+    const logs = new Map<string, string>();
+    for (const p of await entries(projects)) {
+      if (!p.isDirectory()) continue;
+      const dir = path.join(projects, p.name);
+      for (const f of await entries(dir)) {
+        if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+        const id = f.name.slice(0, -'.jsonl'.length);
+        // the first project dir listed that holds it, as a search would find it
+        if (!logs.has(id)) logs.set(id, path.join(dir, f.name));
+      }
+    }
+    return logs;
+  };
+  return async (id) => {
+    if (!/^[0-9a-f-]{8,}$/i.test(id)) return null;
+    index ??= build();
+    return (await index).get(id) ?? null;
+  };
+}
+
+/** A session log finder that finds nothing and reads nothing, for callers that never show sessions. */
+export const noSessionLogs = async (_id: string): Promise<string | null> => null;

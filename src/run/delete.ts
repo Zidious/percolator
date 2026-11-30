@@ -18,6 +18,7 @@ import type { DriverLock } from './lock.ts';
 import { listRuns, readRunMeta } from './meta.ts';
 import type { RunListing, RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
+import { noSessionLogs } from './session.ts';
 import { runStatusJson } from './status.ts';
 import type { RunStatusJson } from './status-json.ts';
 
@@ -75,7 +76,8 @@ export async function planDelete(runId: string, deps: DriverDeps): Promise<Delet
   } catch (err) {
     listing = { dir, error: (err as Error).message };
   }
-  const run = await runStatusJson(listing, deps);
+  // a plan never shows sessions: never look for their logs
+  const run = await runStatusJson(listing, deps, undefined, noSessionLogs);
   // a ticketless run has none: the summary names its pipeline instead
   const ticket =
     run.status !== 'unreadable'

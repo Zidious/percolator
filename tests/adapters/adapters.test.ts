@@ -68,3 +68,18 @@ test('the command adapter checks its own config: a command, whose program does n
 test('only the command adapter has config of its own to check', () => {
   assert.deepEqual(Object.values(ADAPTERS).filter((a) => a.check !== undefined).map((a) => a.name), ['command']);
 });
+
+test('claude argv passes --session-id before --, only when given', () => {
+  const argv = ADAPTERS.claude.argv({ pluginDirs: [], addDirs: [], sessionId: 'u-1', message: 'm' });
+  assert.ok(argv.indexOf('--session-id') >= 0);
+  assert.equal(argv[argv.indexOf('--session-id') + 1], 'u-1');
+  assert.ok(argv.indexOf('--session-id') + 1 < argv.indexOf('--'));
+  assert.ok(!ADAPTERS.claude.argv({ pluginDirs: [], addDirs: [], message: 'm' }).includes('--session-id'));
+});
+
+test('only claude chooses its session id; codex ignores one', () => {
+  assert.equal(ADAPTERS.claude.sessions, true);
+  assert.equal(ADAPTERS.codex.sessions, false);
+  assert.equal(ADAPTERS.command.sessions, false);
+  assert.ok(!ADAPTERS.codex.argv({ pluginDirs: [], addDirs: [], sessionId: 'u-1', message: 'm' }).includes('u-1'));
+});

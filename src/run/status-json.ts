@@ -35,6 +35,19 @@ export type StepJson = RunGraphStep & {
   outputs: Record<string, string>;
 };
 export type DecisionJson = { decision: 'approve' | 'reject'; by?: string };
+/** A sub-agent of a Claude session (none listed yet). */
+export type SubagentJson = {
+  id: string;
+  name: string;
+  type: string;
+  depth: number;
+  status: 'running' | 'done';
+  startedAt?: string;
+  endedAt?: string;
+  log: string;
+};
+/** The Claude session of an attempt: its latest launch, its log (null when Claude wrote none), the ids launched before it there, oldest first. */
+export type SessionJson = { id: string; log: string | null; earlier: string[]; subagents: SubagentJson[] };
 export type AttemptJson = {
   kind: 'attempt';
   step: string;
@@ -47,6 +60,8 @@ export type AttemptJson = {
   outputs: Record<string, string>;
   /** gate attempts only: pass is approve, fail is reject */
   decision?: DecisionJson;
+  /** an attempt that launched a claude agent only (its `sessions.json`; the live entry's from its terminal's `percolator.session` label) */
+  session?: SessionJson;
 };
 export type CapJson = { kind: 'cap'; loop: string; from: string; to: string; max: number; at: string };
 export type TimelineJson = AttemptJson | CapJson;

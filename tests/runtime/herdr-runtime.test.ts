@@ -145,7 +145,7 @@ test('agent step: launches claude in the worktree with space label, collects out
   const e = await env(async (t, n) => {
     if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: '# Plan' });
   });
-  const out = await runtime(e).executeStep(step(), ctx());
+  const out = await runtime(e, { newSessionId: () => 'u-1' }).executeStep(step(), ctx());
   assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
 
   const name = terminalName(RUN_ID, '#123', 'plan', 1);
@@ -161,6 +161,7 @@ test('agent step: launches claude in the worktree with space label, collects out
     'percolator.step': 'plan',
     'percolator.worktree': e.worktree,
     'herdr.space': 'space-1',
+    'percolator.session': 'u-1',
   });
   assert.match(await fs.readFile(path.join(stepDir, 'task.md'), 'utf8'), /^# Percolator task: plan/);
   assert.equal(await fs.readFile(path.join(stepDir, 'transcript.txt'), 'utf8'), `screen of ${name}`);
@@ -1050,4 +1051,92 @@ test('#58: an agent step gets an artifacts dir in its step dir', async () => {
   await runtime(e).executeStep(step(), ctx());
   const stat = await fs.stat(path.join(e.runDir, 'steps', 'plan', '1', 'artifacts')).catch(() => undefined);
   assert.ok(stat?.isDirectory(), 'steps/plan/1/artifacts is missing');
+});
+
+const NOW = Date.parse('2026-11-30T01:02:03.000Z');
+const sessionsOf = async (e: Env, attempt = 1): Promise<unknown> => {
+  const file = path.join(e.runDir, 'steps', 'plan', String(attempt), 'sessions.json');
+  return JSON.parse(await fs.readFile(file, 'utf8'));
+};
+
+test('a claude step launch records its session and labels its terminal', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p' });
+  });
+  await runtime(e, { newSessionId: () => 'u-1', now: () => NOW }).executeStep(step(), ctx());
+  assert.deepEqual(await sessionsOf(e), [{ id: 'u-1', at: '2026-11-30T01:02:03.000Z' }]);
+  const run = e.hc.calls.find((c) => c[0] === 'run')![1] as { argv: string[]; labels: Record<string, string> };
+  assert.equal(run.argv[run.argv.indexOf('--session-id') + 1], 'u-1');
+  assert.equal(run.labels['percolator.session'], 'u-1');
+});
+
+test('a relaunch in the same attempt dir appends a second session', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) {
+      t.state = 'finished';
+      t.exitCode = 1;
+    }
+    if (n === 2) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p' });
+  });
+  const first = await runtime(e, { newSessionId: () => 'u-1', now: () => NOW }).executeStep(step(), ctx());
+  assert.equal(first.status, 'escalate');
+  const out = await runtime(e, { newSessionId: () => 'u-2', now: () => NOW }).executeStep(step(), ctx());
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(((await sessionsOf(e)) as { id: string }[]).map((s) => s.id), ['u-1', 'u-2']);
+  const runs = e.hc.calls.filter((c) => c[0] === 'run').map((c) => (c[1] as { labels: Record<string, string> }).labels['percolator.session']);
+  assert.deepEqual(runs, ['u-1', 'u-2']);
+});
+
+test('a finished terminal without done.json is relaunched with a new session', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p' });
+  });
+  const name = terminalName(RUN_ID, '#123', 'plan', 1);
+  e.hc.add({ name, labels: { ...ours, 'percolator.session': 'u-1' }, state: 'finished', exitCode: 1 });
+  const stepDir = path.join(e.runDir, 'steps', 'plan', '1');
+  await fs.mkdir(stepDir, { recursive: true });
+  await fs.writeFile(path.join(stepDir, 'sessions.json'), JSON.stringify([{ id: 'u-1', at: 'earlier' }]));
+  await runtime(e, { newSessionId: () => 'u-2', now: () => NOW }).executeStep(step(), ctx());
+  assert.deepEqual(await sessionsOf(e), [{ id: 'u-1', at: 'earlier' }, { id: 'u-2', at: '2026-11-30T01:02:03.000Z' }]);
+});
+
+test('re-attaching a live terminal records no session', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p' });
+  });
+  const stepDir = path.join(e.runDir, 'steps', 'plan', '1');
+  await fs.mkdir(stepDir, { recursive: true });
+  const before = JSON.stringify([{ id: 'u-1', at: 'earlier' }]);
+  await fs.writeFile(path.join(stepDir, 'sessions.json'), before);
+  e.hc.add({ name: terminalName(RUN_ID, '#123', 'plan', 1), labels: { ...ours, 'percolator.session': 'u-1' }, argv: ['claude', '--', `Your task is in ${path.join(stepDir, 'task.md')}. Read it and follow it exactly.`] });
+  const out = await runtime(e, { newSessionId: () => 'u-2', now: () => NOW }).executeStep(step(), ctx());
+  assert.equal(out.status, 'pass');
+  assert.ok(!subs(e.hc).includes('run'));
+  assert.equal(await fs.readFile(path.join(stepDir, 'sessions.json'), 'utf8'), before);
+});
+
+test('adopting a live terminal of an earlier attempt records no session', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p' });
+  });
+  const stepDir = path.join(e.runDir, 'steps', 'plan', '1');
+  await fs.mkdir(stepDir, { recursive: true });
+  e.hc.add({ name: terminalName(RUN_ID, '#123', 'plan', 1), labels: ours, argv: ['claude', '--', `Your task is in ${path.join(stepDir, 'task.md')}. Read it and follow it exactly.`] });
+  const out = await runtime(e, { newSessionId: () => 'u-2', now: () => NOW }).executeStep(step(), ctx({ plan: 1 }));
+  assert.equal(out.status, 'pass');
+  assert.ok(!subs(e.hc).includes('run'));
+  for (const attempt of ['1', '2']) {
+    assert.equal(await fs.stat(path.join(e.runDir, 'steps', 'plan', attempt, 'sessions.json')).catch(() => undefined), undefined);
+  }
+});
+
+test('a codex step records no session', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p' });
+  });
+  await runtime(e, { newSessionId: () => 'u-1', now: () => NOW }).executeStep(step({ def: { agent: 'codex' } as Step['def'] }), ctx());
+  const run = e.hc.calls.find((c) => c[0] === 'run')![1] as { argv: string[]; labels: Record<string, string> };
+  assert.ok(!run.argv.includes('--session-id'));
+  assert.equal(run.labels['percolator.session'], undefined);
+  assert.equal(await fs.stat(path.join(e.runDir, 'steps', 'plan', '1', 'sessions.json')).catch(() => undefined), undefined);
 });

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,6 +11,7 @@ import { mappingsFor, resolveInGround } from '../grounds/mappings.ts';
 import type { ResolvedGround } from '../grounds/resolve.ts';
 import { HcError } from '../herdr/hc.ts';
 import type { Hc, Terminal } from '../herdr/hc.ts';
+import { appendSession } from '../run/session.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
 import { buildSkillPlugins, findSkill, stepDir } from '../workspace/run-dir.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
@@ -59,9 +60,14 @@ export type HerdrRuntimeOptions = {
   onAttentionCleared?: (a: { stepId: string; terminal: string }) => void;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** the Claude session id of each agent launch (adapters with `sessions`); default crypto.randomUUID */
+  newSessionId?: () => string;
 };
 
 const NAME_MAX = 32;
+
+/** What a step's terminal launches: its argv and, for an adapter with sessions, the session id in it. */
+type Launch = { argv: string[]; sessionId?: string };
 
 
 const slug = (s: string): string =>
@@ -163,18 +169,18 @@ export class HerdrRuntime implements Runtime {
     }
     if (kind === 'gate') return o.gate ? o.gate(step, ctx, io) : escalate(`gate ${step.id} needs approval`);
 
-    let argv: string[];
+    let launch: Launch;
     try {
       const prepared = kind === 'agent' ? await this.#prepareAgent(step, ctx, io) : this.#scriptArgv(step, io);
       if ('fail' in prepared) return { status: 'fail', outputs: {}, reason: prepared.fail };
-      argv = prepared;
+      launch = Array.isArray(prepared) ? { argv: prepared } : prepared;
     } catch (err) {
       return escalate((err as Error).message);
     }
-    return this.#runTerminal(step, kind === 'agent', argv, io, terminalName(o.runId, o.ticket, step.id, attempt));
+    return this.#runTerminal(step, kind === 'agent', launch, io, terminalName(o.runId, o.ticket, step.id, attempt));
   }
 
-  async #prepareAgent(step: Step, ctx: RunContext, io: StepIo): Promise<string[]> {
+  async #prepareAgent(step: Step, ctx: RunContext, io: StepIo): Promise<Launch> {
     const o = this.#o;
     const def = step.def;
     const adapter = ADAPTERS[def.agent as keyof typeof ADAPTERS];
@@ -222,7 +228,9 @@ export class HerdrRuntime implements Runtime {
       await writeFileAtomic(taskFile, text);
     }
 
-    return adapter.argv({
+    const sessionId = adapter.sessions ? (o.newSessionId ?? randomUUID)() : undefined;
+    const argv = adapter.argv({
+      ...(sessionId !== undefined ? { sessionId } : {}),
       ...(def.model !== undefined ? { model: def.model } : {}),
       ...(def.effort !== undefined ? { effort: def.effort } : {}),
       pluginDirs: adapter.plugins ? await buildSkillPlugins(io.stepDir, mappings, o.grounds) : [],
@@ -230,6 +238,7 @@ export class HerdrRuntime implements Runtime {
       ...(def.command !== undefined ? { command: def.command } : {}),
       message: `Your task is in ${taskFile}. Read it and follow it exactly.`,
     });
+    return sessionId !== undefined ? { argv, sessionId } : { argv };
   }
 
   async #prompt(step: Step): Promise<{ prompt?: string }> {
@@ -273,7 +282,7 @@ export class HerdrRuntime implements Runtime {
     return [process.execPath, o.entry, 'capture', path.join(io.outputsDir, `${key}.md`), '--', ...argv];
   }
 
-  async #runTerminal(step: Step, isAgent: boolean, argv: string[], io: StepIo, n: string): Promise<NodeOutcome> {
+  async #runTerminal(step: Step, isAgent: boolean, { argv, sessionId }: Launch, io: StepIo, n: string): Promise<NodeOutcome> {
     const o = this.#o;
     const hc = o.hc;
     const doneFile = path.join(io.stepDir, 'done.json');
@@ -299,7 +308,9 @@ export class HerdrRuntime implements Runtime {
         'percolator.step': step.id,
         'percolator.worktree': o.worktree,
         ...(o.space !== undefined ? { 'herdr.space': o.space } : {}),
+        ...(sessionId !== undefined ? { 'percolator.session': sessionId } : {}),
       };
+      if (sessionId !== undefined) await appendSession(io.stepDir, { id: sessionId, at: new Date(this.#now()).toISOString() });
       const launched = await hc.run({ name: n, cwd: o.worktree, argv, labels, outliveParent: o.outliveParent ?? true });
       if (launched.firstMessageSent === false) {
         const transcript = await this.#saveTranscript(n, io);

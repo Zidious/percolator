@@ -1,10 +1,11 @@
-import type { RunState } from '../engine/state.ts';
+import type { RunState, StepRecord } from '../engine/state.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
 import { firstTopMarker } from '../util/sections.ts';
 import type { RunMeta } from './meta.ts';
 import { failedText, unnamed } from './next-steps.ts';
 import { prUrl } from './outputs.ts';
 import type { DriverDeps } from './prepare.ts';
+import type { TimelineJson } from './status-json.ts';
 import { driverLiveness, readAttention } from './status.ts';
 
 /**
@@ -34,6 +35,15 @@ export const questionLines = (n: number, text: string): string[] => {
   const [first = '', ...rest] = text.trim().split(/\r?\n/);
   return [`${prefix}${first}`, ...rest.map((l) => (l.trim() === '' ? '' : `${' '.repeat(prefix.length)}${l}`))];
 };
+
+/** One line per history record, a claude attempt's followed by its session log when Claude wrote one (from `timeline`). */
+export const historyLines = (history: StepRecord[], timeline: TimelineJson[]): string[] =>
+  history.flatMap((h) => {
+    if (h.status === 'skipped') return [`  ${h.stepId}  skipped${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}`];
+    const t = timeline.find((x) => x.kind === 'attempt' && x.step === h.stepId && x.attempt === h.attempt && x.endedAt !== undefined);
+    const log = t?.kind === 'attempt' ? t.session?.log : undefined;
+    return [`  ${h.stepId} a${h.attempt} ${h.status}`, ...(log ? [`    session log: ${log}`] : [])];
+  });
 
 /** What a run is doing or waiting for, in one line; an hc failure is reported, never thrown. */
 export async function runDetail(dir: string, meta: RunMeta, state: RunState, deps: DriverDeps): Promise<string> {
