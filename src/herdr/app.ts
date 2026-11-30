@@ -1,8 +1,12 @@
 import { nodeExec } from '../util/exec.ts';
 import type { Exec } from '../util/exec.ts';
 
+/** What asking Herdr to show a layout did: shown, no Herdr window open, or Herdr answered but kept its layout. */
+export type LayoutSwitch = 'switched' | 'not-running' | 'not-shown';
+
 export interface HerdrApp {
   newSpace(name: string, folder: string): Promise<string>;
+  switchLayout(name: string): Promise<LayoutSwitch>;
 }
 
 function errorText(j: Record<string, unknown> | undefined, stderr: string): string {
@@ -40,6 +44,17 @@ export function cliHerdrApp(o: { exec?: Exec; bin?: string } = {}): HerdrApp {
         throw new Error(`herdr-app space.new returned no space id: ${r.stdout.trim()}`);
       }
       return space;
+    },
+    async switchLayout(name) {
+      const r = await exec(bin, ['do', 'layout.switch', JSON.stringify({ name })]);
+      if (r.code !== 0 && r.stderr.includes('no Herdr window')) return 'not-running';
+      const j = tryParse(r.stdout) ?? tryParse(r.stderr);
+      if (r.code !== 0 || (j && j['error'] !== undefined)) {
+        throw new Error(`herdr-app layout.switch failed: ${errorText(j, r.stderr)}`);
+      }
+      // Herdr answers ok even for a layout it does not know: its status says what it shows.
+      const status = await exec(bin, ['status']);
+      return tryParse(status.stdout)?.['layout'] === name ? 'switched' : 'not-shown';
     },
   };
 }
