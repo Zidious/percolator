@@ -968,8 +968,9 @@ function configTabOn(panel: Record<string, unknown> = {}) {
     repo: null,
     profile: null,
     pipeline: null,
+    changedOnly: true,
+    expanded: null,
     view: null,
-    names: [],
     error: null,
     loading: false,
     seq: 0,
@@ -1011,13 +1012,68 @@ test('the Config tab runs perc config show --json for the preselected repo', asy
     await settle();
     assert.equal(c.loading, false);
     assert.equal(c.view.profile, 'work');
+    assert.deepEqual(c.view.pipelines, ['feature', 'bugfix']);
     assert.deepEqual(c.names, ['feature', 'bugfix']);
   } finally {
     delete fakes.exec;
   }
 });
 
-test('picking a profile and a pipeline passes --profile and --pipeline; All drops --pipeline', async () => {
+test('picking a pipeline in the Config tab does not run perc again', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    c.open(cx);
+    calls[0]!.answer(showOk(configJson()));
+    await settle();
+    c.expanded = 'x';
+    c.pickPipeline('bugfix', cx);
+    assert.equal(calls.length, 1);
+    assert.equal(c.shown(), 'bugfix');
+    assert.equal(c.expanded, null);
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('the Config tab shows the default pipeline until one is picked, and falls back when the picked one is gone', async () => {
+  const { c, cx, calls, settle } = configTabOn();
+  try {
+    assert.equal(c.shown(), null, 'no view, nothing shown');
+    c.open(cx);
+    calls[0]!.answer(showOk(configJson()));
+    await settle();
+    assert.equal(c.shown(), 'feature');
+    c.pickPipeline('gone', cx);
+    assert.equal(c.shown(), 'feature');
+    c.pickPipeline('bugfix', cx);
+    assert.equal(c.shown(), 'bugfix');
+    c.view = { ...c.view, default: null };
+    c.pipeline = null;
+    assert.equal(c.shown(), 'feature', 'no default: the first pipeline');
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('toggleChanged and expand flip the tab state', () => {
+  const { c, cx } = configTabOn();
+  const before = cx.redraws;
+  assert.equal(c.changedOnly, true);
+  c.toggleChanged(cx);
+  assert.equal(c.changedOnly, false);
+  c.toggleChanged(cx);
+  assert.equal(c.changedOnly, true);
+  c.expand('bindings.review', cx);
+  assert.equal(c.expanded, 'bindings.review');
+  c.expand('tracker', cx);
+  assert.equal(c.expanded, 'tracker');
+  c.expand('tracker', cx);
+  assert.equal(c.expanded, null);
+  assert.equal(cx.redraws, before + 5);
+  delete fakes.exec;
+});
+
+test('picking a profile and a pipeline passes --profile only; the pipeline is picked client-side', async () => {
   const { c, cx, calls, settle } = configTabOn();
   try {
     c.open(cx);
@@ -1026,17 +1082,13 @@ test('picking a profile and a pipeline passes --profile and --pipeline; All drop
     c.pickProfile('base', cx);
     calls[1]!.answer(showOk(configJson({ profile: 'base' })));
     await settle();
+    assert.deepEqual(calls[1]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--profile', 'base', '--json']);
     c.pickPipeline('bugfix', cx);
-    assert.deepEqual(calls[2]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--profile', 'base', '--pipeline', 'bugfix', '--json']);
-    calls[2]!.answer(showOk(configJson({ profile: 'base', pipelines: ['bugfix'] })));
-    await settle();
-    assert.deepEqual(c.names, ['feature', 'bugfix'], 'a narrowed answer keeps the pipeline chips of the last full one');
-    c.pickPipeline(null, cx);
-    assert.deepEqual(calls[3]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--profile', 'base', '--json']);
+    assert.equal(calls.length, 2);
     c.pickProfile(null, cx);
-    assert.deepEqual(calls[4]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--json']);
+    assert.deepEqual(calls[2]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/app', '--json']);
     c.pickRepo('C:/src/other', cx);
-    assert.deepEqual(calls[5]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--json']);
+    assert.deepEqual(calls[3]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--json']);
   } finally {
     delete fakes.exec;
   }
@@ -1095,8 +1147,8 @@ test('an answer for a repo or pick the owner has left is dropped', async () => {
     await settle();
     assert.equal(c.view.repo, 'C:/src/other');
     assert.equal(c.loading, false);
-    c.pickPipeline('bugfix', cx);
-    c.pickPipeline(null, cx);
+    c.reload(cx);
+    c.reload(cx);
     calls[3]!.answer(showOk(configJson()));
     calls[2]!.answer({ code: 1, stdout: '', stderr: 'late failure' });
     await settle();
@@ -1106,13 +1158,13 @@ test('an answer for a repo or pick the owner has left is dropped', async () => {
   }
 });
 
-test('onCommand config/bugfix opens the tab narrowed to bugfix; config/all, config/reload and config/off', async () => {
+test('onCommand config/bugfix opens the tab on bugfix; config/all, config/reload and config/off', async () => {
   const { v, c, cx, calls, settle } = configTabOn();
   try {
     v.onCommand('config/bugfix', cx);
     assert.equal(v.filter, 'config');
     assert.equal(c.pipeline, 'bugfix');
-    assert.deepEqual(calls[0]!.args.slice(-3), ['--pipeline', 'bugfix', '--json']);
+    assert.deepEqual(calls[0]!.args.slice(-2), ['C:/src/app', '--json']);
     v.onCommand('config/all', cx);
     assert.equal(c.pipeline, null);
     v.onCommand('config/reload', cx);
@@ -1129,7 +1181,7 @@ test('onCommand config/bugfix opens the tab narrowed to bugfix; config/all, conf
   }
 });
 
-test('in fixtures mode the Config tab reads config.json beside the fixture and narrows it itself', async () => {
+test('in fixtures mode the Config tab reads config.json beside the fixture and keeps every pipeline', async () => {
   const read: string[] = [];
   fakes.readTextFile = async (file: string) => {
     read.push(file);
@@ -1141,10 +1193,10 @@ test('in fixtures mode the Config tab reads config.json beside the fixture and n
     await settle();
     assert.deepEqual(read, ['C:/fx/config.json']);
     assert.equal(calls.length, 0, 'fixtures never run perc');
-    assert.deepEqual(c.view.pipelines, ['bugfix']);
+    assert.deepEqual(c.view.pipelines, ['feature', 'bugfix']);
     assert.deepEqual(
       c.view.values.map((x: { key: string }) => x.key),
-      ['pipelines.bugfix.stages', 'tracker'],
+      ['bindings.review', 'pipelines.bugfix.stages', 'tracker'],
     );
     fakes.readTextFile = async () => {
       throw new Error('ENOENT');
@@ -1165,33 +1217,20 @@ test('Open file opens the value\'s file', () => {
   delete fakes.exec;
 });
 
-test('opened narrowed, the Config tab offers the pipeline it shows as a chip', async () => {
-  const { c, cx, calls, settle } = configTabOn();
-  try {
-    c.open(cx, 'bugfix');
-    calls[0]!.answer(showOk(configJson({ pipelines: ['bugfix'] })));
-    await settle();
-    assert.deepEqual(c.names, ['bugfix']);
-    c.pickPipeline(null, cx);
-    calls[1]!.answer(showOk(configJson()));
-    await settle();
-    assert.deepEqual(c.names, ['feature', 'bugfix']);
-  } finally {
-    delete fakes.exec;
-  }
-});
-
-test('picking another repo or profile while narrowed goes back to All, whose answer lists that config’s pipelines', async () => {
+test('picking another repo or profile while narrowed clears the picked pipeline and the open row', async () => {
   const { c, cx, calls, settle } = configTabOn();
   try {
     c.open(cx, 'bugfix');
     c.pickRepo('C:/src/other', cx);
     assert.equal(c.pipeline, null);
+    assert.equal(c.expanded, null);
     assert.deepEqual(calls[1]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--json']);
     c.pickPipeline('bugfix', cx);
+    c.expanded = 'tracker';
     c.pickProfile('base', cx);
     assert.equal(c.pipeline, null);
-    assert.deepEqual(calls[3]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--profile', 'base', '--json']);
+    assert.equal(c.expanded, null);
+    assert.deepEqual(calls[2]!.args, ['cli.ts', 'config', 'show', '--repo', 'C:/src/other', '--profile', 'base', '--json']);
     for (const call of calls) call.answer(showOk(configJson()));
     await settle();
   } finally {
