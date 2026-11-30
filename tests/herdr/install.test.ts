@@ -79,6 +79,19 @@ test('installHerdr from a source without the panel says to reinstall perc and wr
   assert.deepEqual(fs.readdirSync(appHome), []);
 });
 
+test('installHerdr from a source missing the cup or the layout says to reinstall perc and writes nothing', async () => {
+  const parts = [path.join('mods', 'percolator-cup'), path.join('layouts', 'percolator.json')];
+  for (const part of parts) {
+    const appHome = tmp();
+    const src = source();
+    fs.rmSync(path.join(src, part), { recursive: true, force: true });
+    await assert.rejects(installHerdr(args(appHome, src, new FakeHerdrApp())), {
+      message: `perc herdr install: ${path.join(src, part)} not found; reinstall perc`,
+    });
+    assert.deepEqual(fs.readdirSync(appHome), []);
+  }
+});
+
 test('installHerdr into an empty app home copies both mods and the layout, writes perc.json and switches', async () => {
   const appHome = tmp();
   const src = source();

@@ -51,18 +51,22 @@ export async function installHerdr(o: {
   const appHome = path.resolve(o.appHome);
   if (!(await exists(appHome))) throw new Error(`perc herdr install: no Herdr config at ${appHome}; install Herdr first`);
   const panel = path.join(o.source, 'mods', 'percolator');
-  if (!(await exists(panel))) throw new Error(`perc herdr install: ${panel} not found; reinstall perc`);
+  const cup = path.join(o.source, 'mods', 'percolator-cup');
+  const layoutFrom = path.join(o.source, 'layouts', `${LAYOUT}.json`);
+  for (const p of [panel, cup, layoutFrom]) {
+    if (!(await exists(p))) throw new Error(`perc herdr install: ${p} not found; reinstall perc`);
+  }
   await sweepLeftovers(appHome);
   const lines: string[] = [];
   const percJson = `${JSON.stringify({ node: o.node, cli: o.cli }, null, 2)}\n`;
   const p = await replaceMod({ from: panel, appHome, name: 'percolator', files: { 'perc.json': percJson } });
   lines.push(installed('percolator', p.dir, p.removed));
-  const c = await replaceMod({ from: path.join(o.source, 'mods', 'percolator-cup'), appHome, name: 'percolator-cup' });
+  const c = await replaceMod({ from: cup, appHome, name: 'percolator-cup' });
   lines.push(installed('percolator-cup', c.dir, c.removed));
   const layouts = path.join(appHome, 'layouts');
   await fs.mkdir(layouts, { recursive: true });
   const layout = path.join(layouts, `${LAYOUT}.json`);
-  await writeFileAtomic(layout, await fs.readFile(path.join(o.source, 'layouts', `${LAYOUT}.json`), 'utf8'));
+  await writeFileAtomic(layout, await fs.readFile(layoutFrom, 'utf8'));
   lines.push(`installed layout -> ${layout}`, `wrote ${path.join(p.dir, 'perc.json')}`);
   lines.push(await switchLine(o.app));
   return lines;
