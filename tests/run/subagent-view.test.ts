@@ -159,3 +159,31 @@ test('runSubagent: replaces the view in one step, never writing into the file it
   assert.ok((await fs.readFile(path.join(dir, 'a1.md'), 'utf8')).startsWith('# Review the diff\n'));
   assert.deepEqual((await fs.readdir(dir)).sort(), ['a1.md', 'kept']);
 });
+
+/** Ends attempt `n` of `step` in the run's state at `endedAt`. */
+async function ended(e: Env, step: string, n: number, endedAt: string): Promise<void> {
+  const history = [{ stepId: step, attempt: n, startedAt: '2026-01-01T00:00:00.000Z', endedAt, status: 'fail', outputs: {} }];
+  const state = { version: 1, runId: RUN, profile: 'default', groundVersions: {}, cursor: 0, rounds: {}, executed: { [step]: n }, history, status: 'failed' };
+  await fs.writeFile(path.join(e.home, '.percolator', 'runs', RUN, 'state.json'), JSON.stringify(state));
+}
+
+test('runSubagent: a sub-agent of an ended attempt that never finished is unfinished, with no answer', async () => {
+  const e = await setup();
+  await ended(e, 'groom', 2, '2026-01-02T00:00:00.000Z');
+  await runSubagent([RUN, 'a3'], e.deps);
+  const text = await fs.readFile(path.join(e.attempt('groom', 2), 'subagents', 'a3.md'), 'utf8');
+  assert.ok(text.startsWith('# digger\n\nExplore · unfinished'), text);
+  assert.ok(text.includes('\n## Answer\n\nNone.\n'), text);
+});
+
+test('runSubagent: a view written while its attempt ran is rendered again once the attempt has ended', async () => {
+  const e = await setup();
+  await runSubagent([RUN, 'a3'], e.deps);
+  const file = path.join(e.attempt('groom', 2), 'subagents', 'a3.md');
+  assert.ok((await fs.readFile(file, 'utf8')).startsWith('# digger\n\nExplore · running'));
+  const rendered = new Date('2026-03-01T00:00:00Z');
+  await fs.utimes(file, rendered, rendered);
+  await ended(e, 'groom', 2, '2026-04-01T00:00:00.000Z');
+  await runSubagent([RUN, 'a3'], e.deps);
+  assert.ok((await fs.readFile(file, 'utf8')).startsWith('# digger\n\nExplore · unfinished'));
+});

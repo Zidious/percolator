@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { listSubagents, renderSubagent } from '../../src/run/subagents.ts';
+import { endedSubagents, listSubagents, renderSubagent } from '../../src/run/subagents.ts';
 import type { SubagentJson } from '../../src/run/status-json.ts';
 
 const FIXTURE = path.join(import.meta.dirname, '..', 'fixtures', 'claude', 'projects', 'p');
@@ -235,4 +235,21 @@ test('renderSubagent: assistant lines without an id are each their own message',
     { type: 'assistant', message: { content: [{ type: 'text', text: 'Two.' }] } },
   ]);
   assert.equal(answerOf(await renderSubagent(log, info('y'))), 'Two.');
+});
+
+test('endedSubagents: in an ended attempt a sub-agent its session never finished is unfinished; a done one stays done', () => {
+  const subs = [info('a1'), info('a2', { status: 'running', endedAt: undefined })];
+  assert.deepEqual(endedSubagents(subs), [info('a1'), info('a2', { status: 'unfinished', endedAt: undefined })]);
+});
+
+test('renderSubagent: an unfinished sub-agent says so in its header and gives the answer it last wrote', async () => {
+  const log = await logOf([PROMPT, asst('m1', { type: 'text', text: 'Partial.' })]);
+  const text = await renderSubagent(log, info('y', { name: 'y', type: '', status: 'unfinished', endedAt: undefined }));
+  assert.ok(text.startsWith('# y\n\nunfinished · started 2026-11-30T10:01:00.000Z\n'), text);
+  assert.equal(answerOf(text), 'Partial.');
+});
+
+test('renderSubagent: an unfinished sub-agent without an answer has none', async () => {
+  const log = await logOf([PROMPT, asst('m1', { type: 'tool_use', name: 'Read', input: { file_path: 'a' } })]);
+  assert.equal(answerOf(await renderSubagent(log, info('y', { status: 'unfinished', endedAt: undefined }))), 'None.');
 });

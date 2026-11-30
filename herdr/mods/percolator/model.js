@@ -600,6 +600,8 @@ export function subagentBox(run, now, open) {
     label: `Sub-agents · ${done} of ${subs.length} done`,
     log: live.session.log,
     rows: shown.map((s) => {
+      // an attempt that ended before its session finished a sub-agent leaves it unfinished
+      if (s.status === 'unfinished') return { id: s.id, mark: '○', tone: 'dim', name: s.name, depth: s.depth, time: 'unfinished' };
       const status = s.status === 'done' ? 'pass' : 'running';
       return {
         id: s.id,

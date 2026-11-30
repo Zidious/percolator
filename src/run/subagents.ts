@@ -15,6 +15,10 @@ async function readMeta(file: string): Promise<Meta> {
   }
 }
 
+/** The sub-agents of an attempt that has ended: one its session never marked finished (a killed session's) is `unfinished`. */
+export const endedSubagents = (subs: SubagentJson[]): SubagentJson[] =>
+  subs.map((s) => (s.status === 'running' ? { ...s, status: 'unfinished' } : s));
+
 /** The sub-agents Claude recorded for a session: `<session log without .jsonl>/subagents/agent-<id>.jsonl` with its `.meta.json`. Reads meta files and stats only; never throws. */
 export async function listSubagents(sessionLog: string): Promise<SubagentJson[]> {
   const dir = path.join(path.dirname(sessionLog), path.basename(sessionLog, '.jsonl'), 'subagents');

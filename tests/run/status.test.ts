@@ -529,6 +529,21 @@ test("a finished claude attempt lists its session's sub-agents", async () => {
   }
 });
 
+test('a sub-agent its session never finished reads unfinished once its attempt has ended', async () => {
+  const e = await setup();
+  try {
+    const m = await pausedAfterGroom(e);
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    await claudeFixture(e, U1);
+    assert.deepEqual(
+      subagentsOf(attemptOf(await timelineOf(e, m), 'groom', 1))?.map((s) => `${s.id} ${s.status}`),
+      ['a1 done', 'a2 unfinished', 'a3 unfinished', 'a4 done', 'a5 unfinished', 'actl-e-pr-ef356ba2d64788ce done'],
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("status json lists Claude's projects once for every run and attempt", async () => {
   const e = await setup();
   try {

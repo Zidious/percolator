@@ -35,13 +35,13 @@ export type StepJson = RunGraphStep & {
   outputs: Record<string, string>;
 };
 export type DecisionJson = { decision: 'approve' | 'reject'; by?: string };
-/** A sub-agent of a Claude session (none listed yet). */
+/** A sub-agent of a Claude session (none listed yet); `unfinished` when its attempt ended before its session marked it finished. */
 export type SubagentJson = {
   id: string;
   name: string;
   type: string;
   depth: number;
-  status: 'running' | 'done';
+  status: 'running' | 'done' | 'unfinished';
   startedAt?: string;
   endedAt?: string;
   log: string;

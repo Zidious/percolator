@@ -45,11 +45,12 @@ const duration = (seconds: number): string => {
   return `${Math.round(s / 86400)}d`;
 };
 
-/** A sub-agent's line: done with how long it took, or running; two more spaces per depth above 1. */
+/** A sub-agent's line: done with how long it took, running or unfinished; two more spaces per depth above 1. */
 const subagentLine = (s: SubagentJson): string => {
   const indent = ' '.repeat(6 + 2 * Math.max(0, s.depth - 1));
   // the id is what `perc subagent <run-id> <agent-id>` opens
   if (s.status === 'running') return `${indent}● ${s.name} (running) · ${s.id}`;
+  if (s.status === 'unfinished') return `${indent}○ ${s.name} (unfinished) · ${s.id}`;
   const took = s.startedAt !== undefined && s.endedAt !== undefined ? duration((Date.parse(s.endedAt) - Date.parse(s.startedAt)) / 1000) : 'done';
   return `${indent}✓ ${s.name} (${took}) · ${s.id}`;
 };

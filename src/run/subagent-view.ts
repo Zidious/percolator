@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { loadState } from '../engine/state.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { runDir } from '../workspace/run-dir.ts';
@@ -8,7 +9,7 @@ import { runIdArg } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { readSessions, sessionLogFinder } from './session.ts';
 import type { SubagentJson } from './status-json.ts';
-import { listSubagents, renderSubagent } from './subagents.ts';
+import { endedSubagents, listSubagents, renderSubagent } from './subagents.ts';
 
 const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
@@ -22,17 +23,25 @@ const dirsIn = async (dir: string): Promise<string[]> => {
 
 const mtimeOf = (file: string): Promise<number> => fs.stat(file).then((s) => s.mtimeMs, () => -1);
 
-/** The attempt dir whose sessions recorded sub-agent `agentId`, with the sub-agent; `undefined` when none did. */
-async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Promise<{ attemptDir: string; sub: SubagentJson } | undefined> {
+/**
+ * The attempt dir whose sessions recorded sub-agent `agentId`, with the sub-agent and when the attempt ended (its
+ * history record's `endedAt`, as `perc status` reads it: a sub-agent of an ended attempt is never running); `undefined`
+ * when none did.
+ */
+async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Promise<{ attemptDir: string; sub: SubagentJson; endedAt?: string } | undefined> {
   const findLog = sessionLogFinder(path.join(deps.home, '.claude'));
+  // a run without a readable state has ended no attempt
+  const history = await loadState(dir).then((s) => s.history, () => []);
   const steps = path.join(dir, 'steps');
   for (const step of await dirsIn(steps)) {
     for (const attempt of await dirsIn(path.join(steps, step))) {
       const attemptDir = path.join(steps, step, attempt);
+      const endedAt = history.find((h) => h.stepId === step && String(h.attempt) === attempt)?.endedAt;
       for (const { id } of await readSessions(attemptDir)) {
         const log = await findLog(id);
-        const sub = log !== null ? (await listSubagents(log)).find((s) => s.id === agentId) : undefined;
-        if (sub !== undefined) return { attemptDir, sub };
+        const subs = log !== null ? await listSubagents(log) : [];
+        const sub = (endedAt !== undefined ? endedSubagents(subs) : subs).find((s) => s.id === agentId);
+        if (sub !== undefined) return { attemptDir, sub, ...(endedAt !== undefined ? { endedAt } : {}) };
       }
     }
   }
@@ -53,7 +62,8 @@ async function savedView(dir: string, agentId: string): Promise<string | undefin
 
 /**
  * `perc subagent <run-id> <agent-id>`: writes `<attempt dir>/subagents/<agent-id>.md`, the readable view of a
- * sub-agent of one of the run's claude sessions, unless it is newer than the sub-agent's log and meta, and prints its path.
+ * sub-agent of one of the run's claude sessions, unless it is newer than the sub-agent's log and meta and the end of
+ * its attempt, and prints its path.
  * Once Claude has pruned the sub-agent's logs, a view written earlier is printed as it is.
  */
 export async function runSubagent(args: string[], deps: DriverDeps): Promise<number> {
@@ -74,10 +84,11 @@ export async function runSubagent(args: string[], deps: DriverDeps): Promise<num
     deps.out(saved);
     return 0;
   }
-  const { attemptDir, sub } = found;
+  const { attemptDir, sub, endedAt } = found;
   const file = path.resolve(attemptDir, 'subagents', `${agentId}.md`);
   const meta = path.join(path.dirname(sub.log), `agent-${agentId}.meta.json`);
-  const source = Math.max(await mtimeOf(sub.log), await mtimeOf(meta));
+  // a view written while its attempt ran says running; once the attempt has ended it is rendered again
+  const source = Math.max(await mtimeOf(sub.log), await mtimeOf(meta), endedAt !== undefined ? Date.parse(endedAt) || -1 : -1);
   if ((await mtimeOf(file)) <= source) {
     await fs.mkdir(path.dirname(file), { recursive: true });
     await writeFileAtomic(file, await renderSubagent(sub.log, sub));

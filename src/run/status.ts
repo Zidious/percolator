@@ -23,7 +23,7 @@ import { pickDetail, runAgain, suggestion, unnamed, yourTurn } from './next-step
 import type { YourTurnInput } from './next-steps.ts';
 import type { AttemptJson, AttentionJson, AttentionKind, ChildJson, ReviewItem, RunStatusJson, SessionJson, StatusJson, StepJson, TicketJson, TimelineJson } from './status-json.ts';
 import { readSessions, sessionLogFinder } from './session.ts';
-import { listSubagents } from './subagents.ts';
+import { endedSubagents, listSubagents } from './subagents.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
 import { samePath } from '../util/paths.ts';
 
@@ -415,14 +415,15 @@ const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(path
 /**
  * The Claude session of attempt `attempt` of `step`: the latest in its `sessions.json`, else `live` (the label of the
  * step's live terminal: an attempt that adopted an earlier attempt's terminal never launches in its own dir); none
- * when neither names one.
+ * when neither names one. In an attempt that has `ended`, a sub-agent its session never finished is unfinished.
  */
-async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, attempt: number, live?: string): Promise<SessionJson | undefined> {
+async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, attempt: number, ended: boolean, live?: string): Promise<SessionJson | undefined> {
   const ids = (await readSessions(path.join(dir, 'steps', step, String(attempt)))).map((r) => r.id);
   const id = ids.at(-1) ?? live;
   if (id === undefined) return undefined;
   const log = await findLog(id);
-  return { id, log, earlier: ids.slice(0, -1), subagents: log !== null ? await listSubagents(log) : [] };
+  const subs = log !== null ? await listSubagents(log) : [];
+  return { id, log, earlier: ids.slice(0, -1), subagents: ended ? endedSubagents(subs) : subs };
 }
 
 /** One entry per history record (plus a cap entry after the attempt that hit a loop's cap), then the live attempt: the waiting gate, else the running current step. */
@@ -459,7 +460,7 @@ async function timelineOf(o: {
       const by = await deciderOf(dir, h, decision);
       entry.decision = { decision, ...(by !== undefined ? { by } : {}) };
     }
-    const session = agents.has(h.stepId) ? await sessionOf(dir, o.findLog, h.stepId, h.attempt) : undefined;
+    const session = agents.has(h.stepId) ? await sessionOf(dir, o.findLog, h.stepId, h.attempt, true) : undefined;
     if (session !== undefined) entry.session = session;
     out.push(entry);
   }
@@ -479,7 +480,7 @@ async function timelineOf(o: {
   const cur = live ?? running;
   if (cur !== undefined) {
     const attempt = (state.executed[cur.step] ?? 0) + 1;
-    const session = agents.has(cur.step) ? await sessionOf(dir, o.findLog, cur.step, attempt, o.liveSessions[cur.step]) : undefined;
+    const session = agents.has(cur.step) ? await sessionOf(dir, o.findLog, cur.step, attempt, false, o.liveSessions[cur.step]) : undefined;
     out.push({ kind: 'attempt', ...cur, attempt, outputs: {}, ...(session !== undefined ? { session } : {}) });
   }
   return out;

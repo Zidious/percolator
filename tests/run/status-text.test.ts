@@ -133,3 +133,16 @@ test("historyLines lists a finished claude attempt's sub-agents after its sessio
     '  plan a1 pass',
   ]);
 });
+
+test('historyLines marks an unfinished sub-agent and does not count it as done', () => {
+  const log = path.join('home', '.claude', 'projects', 'p', 'u-1.jsonl');
+  const subagents: SubagentJson[] = [sub('a1', 'Review the diff', 1, '2026-11-30T10:03:00.000Z'), { ...sub('a2', 'digger', 2), status: 'unfinished' }];
+  const timeline = [entry('groom', 1, { id: 'u-1', log, earlier: [], subagents })];
+  assert.deepEqual(historyLines([rec('groom', 1, 'fail')], timeline), [
+    '  groom a1 fail',
+    `    session log: ${log}`,
+    '    sub-agents: 1 of 2 done',
+    '      ✓ Review the diff (3m) · a1',
+    '        ○ digger (unfinished) · a2',
+  ]);
+});

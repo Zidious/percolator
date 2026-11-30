@@ -3134,3 +3134,26 @@ test('configFlow lists the pipeline description in Settings too, so its layer an
   assert.equal(d.who, '"Fix a bug without grooming"');
   assert.ok(d.place !== null);
 });
+
+test('subagentBox draws an unfinished sub-agent with a muted ○ and does not count it as done', () => {
+  const sub = (id: string, status: string, endedAt?: string) => ({
+    id,
+    name: `Sub ${id}`,
+    type: '',
+    depth: 1,
+    status,
+    startedAt: '2026-11-21T04:20:00.000Z',
+    ...(endedAt !== undefined ? { endedAt } : {}),
+    log: `${T16_SUBS}agent-${id}.jsonl`,
+  });
+  const run = withLive({ id: 's', log: T16_LOG, earlier: [], subagents: [sub('a1', 'done', '2026-11-21T04:21:00.000Z'), sub('a2', 'unfinished')] });
+  assert.deepEqual(subagentBox(run, Date.parse('2026-11-21T04:30:00.000Z'), false), {
+    label: 'Sub-agents · 1 of 2 done',
+    log: T16_LOG,
+    rows: [
+      { id: 'a1', mark: '✓', tone: 'done', name: 'Sub a1', depth: 1, time: '1m' },
+      { id: 'a2', mark: '○', tone: 'dim', name: 'Sub a2', depth: 1, time: 'unfinished' },
+    ],
+    earlier: 0,
+  });
+});
