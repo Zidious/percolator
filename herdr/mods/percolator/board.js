@@ -4,7 +4,7 @@ import { div } from 'gpui-kit';
 import { v_flex, h_flex } from 'gpui-base';
 import { activeBox, ago, linkedLine, needsYou, pipelineChip, rowState, ticketTitle } from './model.js';
 import { mark } from './mark.js';
-import { SPIN, chip, own, scrollY } from './ui.js';
+import { SPIN, chip, link, own, scrollY } from './ui.js';
 
 const title = (r) => (r.status === 'unreadable' ? r.id : ticketTitle(r));
 const number = (r) => (r.status === 'unreadable' ? '?' : r.ticket ? `#${r.ticket.number}` : '');
@@ -55,7 +55,7 @@ function icon(t, r) {
   return box.text_color(t.dim).child('·');
 }
 
-function empty(t, filter) {
+function empty(p, t) {
   return v_flex()
     .flex_none()
     .py(28)
@@ -68,14 +68,14 @@ function empty(t, filter) {
       div()
         .text_size(13)
         .text_color(t.muted)
-        .child(filter === 'all' ? 'No runs yet' : 'Nothing running, nothing waiting on you'),
+        .child(p.filter === 'all' ? 'No runs yet' : 'Nothing running, nothing waiting on you'),
     )
-    .child(div().text_size(11.5).text_color(t.muted).child('perc run <ticket> [--pipeline <name>]'));
+    .child(link(t, 'empty-new-run', '+ New run', (_e, cx) => p.picker.openStart(cx)));
 }
 
 /** The run list; its frame in main.js takes the divider's height; it scrolls, and ↑/↓ bring the selected row into view. */
 export function board(p, t, narrow, rows) {
-  if (rows.length === 0) return empty(t, p.filter);
+  if (rows.length === 0) return empty(p, t);
   const now = Date.now();
   const pick = (r) => (_e, cx) => {
     p.select(r.id, cx);

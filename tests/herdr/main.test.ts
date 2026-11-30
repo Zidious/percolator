@@ -1610,10 +1610,12 @@ async function drawable() {
   const base = (await import('gpui-base' as string)) as { Scrollbar: Record<string, unknown> };
   const ids: unknown[] = [];
   const texts: string[] = [];
+  const clicks: Record<string, (...a: unknown[]) => unknown> = {}; // by the id set last before on_click
   const el: any = new Proxy(function () {}, {
     get: (_t, k) => {
       if (k === 'when') return (c: unknown, f: (e: unknown) => unknown) => (c ? f(el) : el);
       if (k === 'id') return (id: unknown) => (ids.push(id), el);
+      if (k === 'on_click') return (f: (...a: unknown[]) => unknown) => ((clicks[String(ids.at(-1))] = f), el);
       if (k === 'child') return (c: unknown) => (typeof c === 'string' && texts.push(c), el);
       return () => el;
     },
@@ -1625,11 +1627,34 @@ async function drawable() {
     t,
     ids,
     texts,
+    clicks,
     done() {
       for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) delete fakes[n];
       delete base.Scrollbar.vertical;
     },
   };
+}
+
+const BOARD: string = '../../herdr/mods/percolator/board.js'; // untyped too
+const { board } = await import(BOARD);
+
+for (const filter of ['active', 'all'] as const) {
+  test(`the empty board on ${filter} offers + New run, which opens the start picker, instead of the perc run line`, async () => {
+    const d = await drawable();
+    try {
+      const opened: unknown[] = [];
+      const p = { filter, picker: { openStart: (cx: unknown) => opened.push(cx) } };
+      board(p, d.t, true, []);
+      assert.ok(d.ids.includes('empty-new-run'), d.ids.join(' | '));
+      assert.ok(d.texts.includes('+ New run'), d.texts.join(' | '));
+      assert.ok(!d.texts.includes('perc run <ticket> [--pipeline <name>]'), d.texts.join(' | '));
+      const cx = { notify() {} };
+      d.clicks['empty-new-run'](null, cx);
+      assert.deepEqual(opened, [cx]);
+    } finally {
+      d.done();
+    }
+  });
 }
 
 for (const shows of ['runs', 'start', 'config', 'watch'] as const) {
