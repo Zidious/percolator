@@ -50,7 +50,7 @@ test('release-pr: dispatch only, admins only, opens or updates the release PR an
   assert.ok(prRuns.indexOf('BASE=$(git rev-parse HEAD)') < prRuns.indexOf('git switch -C release/next'), 'base read on main');
 });
 
-test('release: on push to main, detects the release PR merge, verifies, then tags, publishes and releases with guards', async () => {
+test('release: on push to main, detects the release PR merge, verifies, then publishes, tags and releases with guards', async () => {
   const { wf } = await load('release.yml');
   assert.deepEqual(wf.on, { push: { branches: ['main'] } });
   const detect = runs(wf.jobs.detect!);
