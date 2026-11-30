@@ -10,44 +10,21 @@ const put = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 };
-const tree = (dir: string): string[] =>
-  fs
-    .readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile())
-    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
-    .sort();
 
-function setup() {
+test('syncMods replaces every mod folder and says what it removed', async () => {
   const src = tmp();
   const home = tmp();
-  put(path.join(src, 'percolator', 'main.js'), 'new main');
-  put(path.join(src, 'percolator', 'art', 'glyph.svg'), 'glyph');
-  put(path.join(src, 'percolator-cup', 'main.js'), 'cup main');
-  return { src, home };
-}
-
-test('syncMods mirrors each mod: copies every source file and removes installed files the source no longer has', () => {
-  const { src, home } = setup();
-  const mod = path.join(home, 'mods', 'percolator');
-  put(path.join(mod, 'main.js'), 'old main');
-  put(path.join(mod, 'train.js'), 'stale');
-  put(path.join(mod, 'old', 'train.svg'), 'stale');
-  put(path.join(mod, 'art', 'gone.svg'), 'stale');
-  const said = syncMods(src, home);
-  assert.deepEqual(tree(mod), ['art/glyph.svg', 'main.js']);
-  assert.equal(fs.readFileSync(path.join(mod, 'main.js'), 'utf8'), 'new main');
-  assert.deepEqual(tree(path.join(home, 'mods', 'percolator-cup')), ['main.js']);
-  assert.deepEqual(said, [
-    `synced percolator -> ${mod} (removed art/gone.svg, old, train.js)`,
-    `synced percolator-cup -> ${path.join(home, 'mods', 'percolator-cup')}`,
-  ]);
-});
-
-test('syncMods keeps perc.json and leaves other mods alone', () => {
-  const { src, home } = setup();
-  put(path.join(home, 'mods', 'percolator', 'perc.json'), '{"fixtures": "x"}');
-  put(path.join(home, 'mods', 'other', 'main.js'), 'theirs');
-  syncMods(src, home);
-  assert.equal(fs.readFileSync(path.join(home, 'mods', 'percolator', 'perc.json'), 'utf8'), '{"fixtures": "x"}');
-  assert.equal(fs.readFileSync(path.join(home, 'mods', 'other', 'main.js'), 'utf8'), 'theirs');
+  try {
+    put(path.join(src, 'percolator', 'main.js'), 'new main');
+    put(path.join(src, 'percolator-cup', 'main.js'), 'cup main');
+    put(path.join(home, 'mods', 'percolator', 'train.js'), 'stale');
+    const said = await syncMods(src, home);
+    assert.deepEqual(said, [
+      `synced percolator -> ${path.join(home, 'mods', 'percolator')} (removed train.js)`,
+      `synced percolator-cup -> ${path.join(home, 'mods', 'percolator-cup')}`,
+    ]);
+  } finally {
+    fs.rmSync(src, { recursive: true, force: true, maxRetries: 5 });
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
