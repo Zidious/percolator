@@ -17,7 +17,7 @@ To contribute, see [`AGENTS.md`](../AGENTS.md) for the test and build commands, 
 
 ## Releases
 
-Percolator is published to npm as `@zidious/percolator`, on the `beta` tag. Versions are `0.1.0-beta.N`.
+Percolator is published to npm as `percolator-cli`, on the `beta` tag. Versions are `0.1.0-beta.N`.
 
 1. Run the **release-pr** workflow (Actions, release-pr, Run workflow; repo admins only). It opens or updates the `release/next` pull request with the next version and its `CHANGELOG.md` entry. When no commit since the last release is releasable (`feat`, `fix`, `perf` or a breaking change), it opens nothing.
 2. CI does not run on that PR, because it is opened with the workflow token. The release workflow checks (typecheck, tests, build, pack check) before it publishes. If `main` requires status checks, close and reopen the PR (that runs CI as you), or merge it as an admin bypassing them.
@@ -30,6 +30,6 @@ Do not run `node scripts/release.ts prepare` by hand in the repo; the workflow d
 ### One-time setup (owner)
 
 1. Settings, Actions, General: allow GitHub Actions to create and approve pull requests.
-2. First publish: run **release-pr**, check out `release/next`, run `pnpm install --frozen-lockfile`, log in to npm (`pnpm login`), then run `pnpm publish --access public --tag beta` once; it publishes `0.1.0-beta.0`. Then on npmjs.com set `@zidious/percolator`'s trusted publisher: GitHub Actions, repository `Zidious/percolator`, workflow `release.yml`. Then merge the PR; `release.yml` skips the publish that is already done, then tags and releases.
+2. First publish: run **release-pr**, check out `release/next`, run `pnpm install --frozen-lockfile`, log in to npm (`pnpm login`), then run `pnpm publish --access public --tag beta` once; it publishes `0.1.0-beta.0`. Then on npmjs.com set `percolator-cli`'s trusted publisher: GitHub Actions, repository `Zidious/percolator`, workflow `release.yml`. Then merge the PR; `release.yml` skips the publish that is already done, then tags and releases.
 
 There is no npm token: publishing uses trusted publishing (OIDC).

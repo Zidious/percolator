@@ -114,9 +114,9 @@ jobs:
           PRERELEASE: ${{ needs.detect.outputs.prerelease }}
         run: |
           set -euo pipefail
-          PUBLISHED=$(pnpm view "@zidious/percolator@$VERSION" version 2>/dev/null || true)
+          PUBLISHED=$(pnpm view "percolator-cli@$VERSION" version 2>/dev/null || true)
           if [ "$PUBLISHED" = "$VERSION" ]; then
-            echo "::notice::@zidious/percolator@$VERSION is already published; not publishing again."
+            echo "::notice::percolator-cli@$VERSION is already published; not publishing again."
             exit 0
           fi
           ARGS=(--access public --provenance --no-git-checks)

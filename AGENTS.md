@@ -33,7 +33,7 @@ node tests/smoke/dry-run.ts [--out dir]       # dry-run config: every agent is t
 node tests/smoke/skill.smoke.ts       # sandboxed agent scenarios for skills/percolator-config; --verify <root> afterwards; never in pnpm test
 ```
 
-Releases: run the release-pr workflow (admins), merge its release/next PR; release.yml tags, publishes (@zidious/percolator, beta) and releases.
+Releases: run the release-pr workflow (admins), merge its release/next PR; release.yml tags, publishes (percolator-cli, beta) and releases.
 
 ## Hard rules
 

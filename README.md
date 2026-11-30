@@ -24,7 +24,7 @@ Percolator is a deterministic software factory. Point `perc` at a GitHub issue a
 
 - **The [Herdr](https://herdr.dev) app**, for a Herdr space per run and the Percolator panel. Runs create a space by default, so without the app, set `runtime: { space: false }` in your profile. See [Integrations](docs/integrations.md).
 
-Install the `perc` command with `npm install -g @zidious/percolator@beta` (or `pnpm add -g @zidious/percolator@beta`). Percolator is in beta. To run it from a checkout instead, see [Local development](docs/development.md) and use `node <checkout>/src/cli.ts` wherever these docs say `perc`.
+Install the `perc` command with `npm install -g percolator-cli@beta` (or `pnpm add -g percolator-cli@beta`). Percolator is in beta. To run it from a checkout instead, see [Local development](docs/development.md) and use `node <checkout>/src/cli.ts` wherever these docs say `perc`.
 
 ## Quick start
 

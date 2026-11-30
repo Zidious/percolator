@@ -63,7 +63,7 @@ test('release: on push to main, detects the release PR merge, verifies, then tag
   const verify = runs(wf.jobs.verify!);
   for (const s of ['pnpm typecheck', 'pnpm test', 'pnpm build', 'pnpm pack:check']) assert.ok(verify.includes(s), `verify runs ${s}`);
   const publish = runs(wf.jobs.publish!);
-  for (const s of ['ls-remote', 'pnpm view', '--provenance', '--tag beta']) assert.ok(publish.includes(s), `publish runs ${s}`);
+  for (const s of ['ls-remote', 'pnpm view "percolator-cli@$VERSION"', '--provenance', '--tag beta']) assert.ok(publish.includes(s), `publish runs ${s}`);
   const release = runs(wf.jobs['github-release']!);
   for (const s of ['gh release view', '--prerelease', 'release.ts notes']) assert.ok(release.includes(s), `github-release runs ${s}`);
 });

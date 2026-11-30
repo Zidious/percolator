@@ -114,6 +114,7 @@ test('README images on raw.githubusercontent.com name files in the repo', async 
 
 test('the README says how to install from npm', async () => {
   const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
-  assert.match(readme, /@zidious\/percolator/);
+  assert.match(readme, /npm install -g percolator-cli@beta/);
+  assert.match(readme, /pnpm add -g percolator-cli@beta/);
   assert.doesNotMatch(readme, /isn't on npm yet/);
 });

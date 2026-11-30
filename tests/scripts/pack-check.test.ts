@@ -88,13 +88,13 @@ function fakeExec(
       const dest = args[args.indexOf('--pack-destination') + 1]!;
       return {
         code: 0,
-        stdout: JSON.stringify({ filename: path.join(dest, 'zidious-percolator-0.1.0.tgz'), files: (opts.files ?? GOOD).map((p) => ({ path: p })) }),
+        stdout: JSON.stringify({ filename: path.join(dest, 'percolator-cli-0.1.0.tgz'), files: (opts.files ?? GOOD).map((p) => ({ path: p })) }),
         stderr: '',
       };
     }
     if (args.includes('add')) {
       if (opts.add) return opts.add;
-      const pkg = path.join(cwd, 'node_modules', '@zidious', 'percolator');
+      const pkg = path.join(cwd, 'node_modules', 'percolator-cli');
       fs.mkdirSync(pkg, { recursive: true });
       if (opts.installed !== null) {
         fs.writeFileSync(path.join(pkg, 'package.json'), opts.installed ?? JSON.stringify({ bin: { perc: 'dist/cli.js' } }));
@@ -136,10 +136,10 @@ test('packCheck packs the root, installs the tarball into a temp app, runs its p
   const tmp = path.dirname(out);
   assert.equal(path.basename(out), 'out');
   assert.ok(path.basename(tmp).startsWith('perc-pack-'));
-  assert.deepEqual(add.args, ['/x/pnpm.cjs', 'add', path.join(out, 'zidious-percolator-0.1.0.tgz')]);
+  assert.deepEqual(add.args, ['/x/pnpm.cjs', 'add', path.join(out, 'percolator-cli-0.1.0.tgz')]);
   assert.equal(add.cwd, path.join(tmp, 'app'));
   assert.equal(help.file, process.execPath);
-  assert.deepEqual(help.args, [path.join(tmp, 'app', 'node_modules', '@zidious', 'percolator', 'dist', 'cli.js'), '--help']);
+  assert.deepEqual(help.args, [path.join(tmp, 'app', 'node_modules', 'percolator-cli', 'dist', 'cli.js'), '--help']);
   assert.equal(fs.existsSync(tmp), false);
 });
 
@@ -179,11 +179,11 @@ test('packCheck reports a perc --help that does not name perc', async () => {
 
 for (const [what, installed] of [
   ['no package.json', null],
-  ['a package.json without bin.perc', JSON.stringify({ name: '@zidious/percolator' })],
+  ['a package.json without bin.perc', JSON.stringify({ name: 'percolator-cli' })],
 ] as const) {
   test(`packCheck reports the package as not installed when node_modules has ${what}`, async () => {
     const { exec, calls } = fakeExec({ installed });
-    assert.deepEqual(await withExecpath(() => packCheck('/repo', exec)), ['@zidious/percolator is not installed in node_modules']);
+    assert.deepEqual(await withExecpath(() => packCheck('/repo', exec)), ['percolator-cli is not installed in node_modules']);
     assert.equal(calls.length, 2);
   });
 }

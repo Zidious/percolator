@@ -35,7 +35,7 @@ test('committed JSON schema matches the generated one byte for byte', async () =
 
 // Shared by the repo's package.json and the one a release PR prepares, so no test pins a version the release changes.
 function assertPublishable(pkg: Record<string, any>): void {
-  assert.equal(pkg.name, '@zidious/percolator');
+  assert.equal(pkg.name, 'percolator-cli');
   assert.deepEqual(pkg.bin, { perc: 'dist/cli.js' });
   assert.match(pkg.version, /^\d+\.\d+\.\d+(-beta\.\d+)?$/);
   assert.equal(pkg.license, 'MIT');
