@@ -95,6 +95,7 @@ const usageErrors: [string, string[], string][] = [
   ['install without --agent', ['skill', 'install'], `skill install needs --agent <agent>: ${ALL}`],
   ['an unknown agent', ['skill', 'install', '--agent', 'vim'], `unknown agent "vim"; use ${ALL}`],
   ['an unknown subcommand', ['skill', 'uninstall'], 'unknown skill subcommand "uninstall"; use install, or no subcommand to print the skill'],
+  ['a flag before install', ['skill', '--agent', 'claude'], 'unknown skill subcommand "--agent"; use install, or no subcommand to print the skill'],
   ['a stray argument', ['skill', 'install', 'extra', '--agent', 'claude'], 'skill install takes no arguments; use --agent <agent>'],
 ];
 for (const [name, argv, text] of usageErrors) {
@@ -106,14 +107,6 @@ for (const [name, argv, text] of usageErrors) {
     assert.deepEqual(await fs.readdir(home), []);
   });
 }
-
-test('perc skill --agent claude is a usage error and writes nothing', async () => {
-  const home = await tmpHome();
-  const { code, err } = await run(['skill', '--agent', 'claude'], home);
-  assert.equal(code, 2);
-  assert.ok(err.includes("'--agent'"), err);
-  assert.deepEqual(await fs.readdir(home), []);
-});
 
 test('the help lists skill and skill install', () => {
   assert.ok(USAGE.includes('  skill | skill install --agent <claude|codex|copilot|cursor|gemini>\n'));

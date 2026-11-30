@@ -260,7 +260,6 @@ async function runSkill(args: string[], io: Io, home: string): Promise<number> {
     return 0;
   }
   if (sub !== 'install') {
-    if (sub.startsWith('-')) parse(args, {});
     throw new UsageError(`unknown skill subcommand "${sub}"; use install, or no subcommand to print the skill`);
   }
   const { values, positionals } = parseWith(rest, { agent: { type: 'string' } });
