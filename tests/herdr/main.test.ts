@@ -1816,9 +1816,32 @@ test('the Config tab draws each fixture pipeline as a flow, and a clicked stage 
       assert.ok(e.texts.includes('Open ↗'), e.texts.join(' | '));
       assert.ok(e.texts.some((x) => x.startsWith('set in profile:work · ')), e.texts.join(' | '));
       e.clicks['cfg-open-bindings.implement'](null, cx);
-      assert.equal(cx.opened.length, 1);
+      const implement = view.values.find((v: { key: string }) => v.key === 'bindings.implement');
+      assert.deepEqual(cx.opened, [fileUrl(implement.file)]);
     } finally {
       e.done();
+    }
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('the Config tab shows a stage prompt in the docked panel (narrow) and hides it only when folded', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const view = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'config.json'), 'utf8'));
+  const { c } = configTabOn();
+  const prompt = 'Groom the ticket into acceptance criteria.';
+  try {
+    Object.assign(c, { view, repo: view.repo, pipeline: 'feature', changedOnly: true, expanded: null });
+    for (const [at, shown] of [[{ narrow: true, fold: false }, true], [{ narrow: true, fold: true }, false]] as const) {
+      const d = await drawable();
+      try {
+        configView(c, d.t, at, []);
+        assert.equal(d.texts.includes(prompt), shown, JSON.stringify(at));
+      } finally {
+        d.done();
+      }
     }
   } finally {
     delete fakes.exec;

@@ -146,7 +146,7 @@ function stageBody(c, t, row, at) {
         .when(row.locked, (el) => el.child(lockTag(t, row))),
     )
     .when(row.who !== '', (el) => el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.foreground).tooltip(row.who).child(row.who)))
-    .when(Boolean(row.detail) && !at.narrow, (el) => el.child(small(t, row.detail, row.detail)))
+    .when(Boolean(row.detail) && !at.fold, (el) => el.child(small(t, row.detail, row.detail)))
     .when(Boolean(row.when), (el) => el.child(small(t, row.when)))
     .when(Boolean(row.note), (el) => el.child(small(t, row.note)));
   return clickable(c, t, row, body);
@@ -174,7 +174,7 @@ function branchBody(c, t, row, at, exit) {
         .child(row.who),
     )
     .when(Boolean(row.when), (el) => el.child(div().flex_none().ml(6).text_size(10.5).text_color(t.muted).child(row.when)))
-    .when(Boolean(row.detail) && !at.narrow && !exit, (el) => el.child(div().min_w(0).ml(6).truncate().text_size(10.5).text_color(t.dim).child(row.detail)))
+    .when(Boolean(row.detail) && !at.fold && !exit, (el) => el.child(div().min_w(0).ml(6).truncate().text_size(10.5).text_color(t.dim).tooltip(row.detail).child(row.detail)))
     .when(row.locked, (el) => el.child(div().flex_none().ml(6).child(lockTag(t, row))));
   return clickable(c, t, row, body);
 }
