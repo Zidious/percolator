@@ -1345,7 +1345,7 @@ test('the Config tab is drawn when perc is not linked, and says to link it', asy
   c.open(cx);
   await settle();
   assert.equal(v.areaShows(false), 'config');
-  assert.equal(c.error, 'Run perc herdr link once to connect');
+  assert.equal(c.error, 'Run perc herdr install once to connect');
 });
 
 // ---- the Watch tab

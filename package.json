@@ -11,7 +11,11 @@
     "dist",
     "schema",
     "skills",
-    "templates"
+    "templates",
+    "herdr/layouts",
+    "herdr/mods",
+    "herdr/RECIPE.md",
+    "herdr/preview.png"
   ],
   "exports": {
     ".": "./dist/index.js",
