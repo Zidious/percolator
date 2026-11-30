@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { test } from 'node:test';
+import { readSkill, skillFrontmatter, skillPath } from '../../src/skill/skill.ts';
+
+test('skillPath is the shipped SKILL.md beside src/ and dist/', () => {
+  assert.equal(skillPath(), path.resolve(import.meta.dirname, '..', '..', 'skills', 'percolator-config', 'SKILL.md'));
+});
+
+test('readSkill returns the shipped file byte for byte', async () => {
+  assert.equal(await readSkill(), await fs.readFile(skillPath(), 'utf8'));
+});
+
+test('skillFrontmatter reads name and description of the shipped skill', async () => {
+  const { name, description } = skillFrontmatter(await readSkill(), skillPath());
+  assert.equal(name, 'percolator-config');
+  assert.ok(description.startsWith('Use when the user wants to create or modify a Percolator config (perc):'));
+  assert.ok(!description.includes('\n'));
+});
+
+test('skillFrontmatter tolerates CRLF', async () => {
+  const text = await readSkill();
+  const lf = skillFrontmatter(text, 'F');
+  const crlf = skillFrontmatter(text.replaceAll('\n', '\r\n'), 'F');
+  assert.deepEqual(crlf, lf);
+  assert.ok(!crlf.description.includes('\r'));
+  assert.ok(!crlf.name.includes('\r'));
+});
+
+test('skillFrontmatter names the file when a line is missing', () => {
+  const expected = { message: 'F: its frontmatter has no name or description line; restore it from the Percolator package' };
+  assert.throws(() => skillFrontmatter('---\nname: x\n---\nbody', 'F'), expected);
+  assert.throws(() => skillFrontmatter('just a body', 'F'), expected);
+});
