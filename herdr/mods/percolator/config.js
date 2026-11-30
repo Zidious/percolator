@@ -101,7 +101,7 @@ function details(c, t, row) {
         .child(dot(t, { ...row, hollow: false }, 8))
         .child(small(t, row.place ? `set in ${row.chip} · ${row.place}` : `set in ${row.chip}`, row.place))
         .when(row.file !== null, (el) =>
-          el.child(div().flex_1()).child(link(t, `cfg-open-${row.key}`, 'Open ↗', (_e, cx) => c.openFile(row.file, cx)).tooltip(row.file)),
+          el.child(div().flex_1()).child(link(t, `cfg-open-${row.id}`, 'Open ↗', (_e, cx) => c.openFile(row.file, cx)).tooltip(row.file)),
         ),
     );
 }
@@ -110,12 +110,12 @@ function details(c, t, row) {
 const clickable = (c, t, row, el) =>
   own(
     el
-      .id(`cfg-row-${row.key}`)
+      .id(`cfg-row-${row.id}`)
       .rounded(6)
       .cursor_pointer()
-      .when(c.expanded === row.key, (e) => e.bg(t.raised))
+      .when(c.expanded === row.id, (e) => e.bg(t.raised))
       .hover((s) => s.bg(t.raised))
-      .on_click((_e, cx) => c.expand(row.key, cx)),
+      .on_click((_e, cx) => c.expand(row.id, cx)),
   );
 
 function stageStop(c, t, row) {
@@ -125,7 +125,7 @@ function stageStop(c, t, row) {
     .p(2)
     .rounded(12)
     .border(1)
-    .border_color(c.expanded === row.key ? t.foreground : t.surface)
+    .border_color(c.expanded === row.id ? t.foreground : t.surface)
     .child(dot(t, row, STOP));
 }
 
@@ -215,7 +215,7 @@ function rail(c, t, flow, at) {
             : it.kind === 'fork'
               ? h_flex().items_stretch().child(spine(t, i, n, null)).child(forkBody(t))
               : h_flex().items_stretch().child(spine(t, i, n, null)).child(branchBody(c, t, it.row, at, it.kind === 'exit'));
-        if (it.row === null || c.expanded !== it.row.key) return [line];
+        if (it.row === null || c.expanded !== it.row.id) return [line];
         return [line, h_flex().items_stretch().child(through(t, i, n)).child(div().flex_1().min_w(0).pl(it.kind === 'stage' ? 8 : 16).child(details(c, t, it.row)))];
       }),
     );
@@ -243,14 +243,14 @@ function fold(c, t, f, fi, at) {
             .border_color(t[row.color])
             .rounded(2)
             .cursor_pointer()
-            .when(c.expanded === row.key, (e) => e.bg(t.raised))
+            .when(c.expanded === row.id, (e) => e.bg(t.raised))
             .hover((s) => s.bg(t.raised))
-            .on_click((_e, cx) => c.expand(row.key, cx))
+            .on_click((_e, cx) => c.expand(row.id, cx))
             .child(div().flex_none().w(at.narrow ? 80 : 120).truncate().text_size(11.5).font_semibold().tooltip(row.key).child(row.name))
             .child(div().flex_1().min_w(0).truncate().font_family('monospace').text_size(10.5).text_color(t.muted).tooltip(row.who).child(row.who))
             .when(row.locked, (el) => el.child(lockTag(t, row))),
         );
-        return c.expanded === row.key ? [line, h_flex().pl(10).child(details(c, t, row))] : [line];
+        return c.expanded === row.id ? [line, h_flex().pl(10).child(details(c, t, row))] : [line];
       }),
     );
   return Collapsible.new()

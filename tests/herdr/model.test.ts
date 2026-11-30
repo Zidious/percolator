@@ -9,7 +9,6 @@ import {
   configFixture,
   guardWords,
   layerColor,
-  narrowConfig,
   nodeWho,
   readConfig,
   settingWords,
@@ -2453,16 +2452,6 @@ test('configFixture is config.json beside the status fixture', () => {
   assert.equal(configFixture('status.json'), 'config.json');
 });
 
-test('narrowConfig keeps one pipeline and the profile values', () => {
-  const n = narrowConfig(CONFIG, 'bugfix');
-  assert.deepEqual(n.pipelines, ['bugfix']);
-  assert.deepEqual(
-    n.values.map((v: any) => v.key),
-    ['pipelines.bugfix.stages', 'pipelines.bugfix.bindings.fix', 'pipelines.bugfix.rules', 'rules', 'use.0', 'grounds.policy', 'tracker'],
-  );
-  assert.equal(CONFIG.pipelines.length, 2, 'the data it narrows is left alone');
-});
-
 test('sourceChip shortens a source to its layer', () => {
   assert.equal(sourceChip('core'), 'core');
   assert.equal(sourceChip('ground:policy/graph.yaml@c0123456789a'), 'ground:policy');
@@ -2853,7 +2842,6 @@ const SHOW_ALL = { changedOnly: false };
 test('configFlow draws feature as six stages with the gate and hooks after the stage they follow', () => {
   const flow = configFlow(CONFIG_FIXTURE, 'feature', SHOW_ALL);
   assert.equal(flow.pipeline, 'feature');
-  assert.equal(flow.isDefault, true);
   assert.equal(flow.description, null);
   assert.deepEqual(flow.stages.map((s) => s.name), ['intake', 'groom', 'plan', 'implement', 'review', 'deliver']);
   assert.deepEqual(flow.exits, []);
@@ -2965,7 +2953,6 @@ test('configFlow marks the fan-out stage', () => {
 test('configFlow puts settings, rules, mappings and the profile in folds', () => {
   const flow = configFlow(CONFIG_FIXTURE, 'bugfix', SHOW_ALL);
   assert.equal(flow.description, 'Fix a bug without grooming');
-  assert.equal(flow.isDefault, false);
   assert.deepEqual(flow.folds.map((f) => f.title), ['Settings', 'Rules', 'Mappings', 'Profile work']);
   assert.deepEqual(flow.folds[1].rows.map((r) => r.key), ['pipelines.bugfix.rules', 'rules']);
   assert.deepEqual(flow.folds[3].rows.map((r) => r.key), ['grounds.policy', 'extends', 'match', 'trust_repo_config', 'tracker', 'runtime']);
@@ -3027,4 +3014,36 @@ test('configFlow reads a gate with when_output as conditional', () => {
   assert.equal(gate.who, 'Approval gate');
   assert.equal(gate.when, 'only if output questions was written');
   assert.equal(gate.hollow, true);
+});
+
+test('configFlow gives every row its own id: one rules value per layer, and the route stage and its Settings row', () => {
+  const rules = configFlow(
+    flowView('p', [
+      { key: 'rules', value: [{ a: 1 }], pipeline: undefined, source: 'profile:base', line: 3 },
+      { key: 'rules', value: [{ b: 1 }], pipeline: undefined, source: 'repo:.percolator/percolator.yaml', line: 4 },
+    ]),
+    'p',
+    SHOW_ALL,
+  ).folds.find((f) => f.title === 'Rules')!;
+  assert.equal(rules.rows.length, 2);
+  assert.deepEqual(rules.rows.map((r) => r.key), ['rules', 'rules']);
+  assert.equal(new Set(rules.rows.map((r) => r.id)).size, 2);
+  const router = configFlow(
+    flowView('triage', [
+      { key: 'pipelines.triage.router', value: true },
+      { key: 'pipelines.triage.stages', value: ['intake'] },
+      { key: 'pipelines.triage.bindings.intake', value: { builtin: 'github.intake' } },
+    ]),
+    'triage',
+    SHOW_ALL,
+  );
+  const settingsRouter = router.folds.find((f) => f.title === 'Settings')!.rows.find((r) => r.key === 'pipelines.triage.router')!;
+  assert.notEqual(router.stages[1].id, settingsRouter.id);
+});
+
+test('configFlow lists the pipeline description in Settings too, so its layer and file are reachable', () => {
+  const settings = configFlow(CONFIG_FIXTURE, 'bugfix', SHOW_ALL).folds.find((f) => f.title === 'Settings')!;
+  const d = settings.rows.find((r) => r.name === 'description')!;
+  assert.equal(d.who, '"Fix a bug without grooming"');
+  assert.ok(d.place !== null);
 });

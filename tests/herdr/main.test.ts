@@ -926,7 +926,7 @@ test('the panel checks whether it is shown on a 250ms timer', () => {
 const CONFIGTAB: string = '../../herdr/mods/percolator/configtab.js'; // untyped, as the view is
 const { ConfigTab } = await import(CONFIGTAB);
 const MODEL: string = '../../herdr/mods/percolator/model.js';
-const { configArgv, fileUrl } = await import(MODEL);
+const { configArgv, configFlow, fileUrl } = await import(MODEL);
 
 const configJson = (o: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -1804,8 +1804,9 @@ test('the Config tab draws each fixture pipeline as a flow, and a clicked stage 
     try {
       Object.assign(c, { pipeline: 'feature', changedOnly: true, expanded: null });
       configView(c, d.t, { narrow: false, fold: false }, []);
-      d.clicks['cfg-row-bindings.implement'](null, cx);
-      assert.equal(c.expanded, 'bindings.implement');
+      const implementId = configFlow(view, 'feature', { changedOnly: true }).stages.find((s: { name: string }) => s.name === 'implement')!.id;
+      d.clicks[`cfg-row-${implementId}`](null, cx);
+      assert.equal(c.expanded, implementId);
     } finally {
       d.done();
     }
@@ -1815,7 +1816,7 @@ test('the Config tab draws each fixture pipeline as a flow, and a clicked stage 
       assert.ok(e.texts.includes('bindings.implement'), e.texts.join(' | '));
       assert.ok(e.texts.includes('Open ↗'), e.texts.join(' | '));
       assert.ok(e.texts.some((x) => x.startsWith('set in profile:work · ')), e.texts.join(' | '));
-      e.clicks['cfg-open-bindings.implement'](null, cx);
+      e.clicks[`cfg-open-${c.expanded}`](null, cx);
       const implement = view.values.find((v: { key: string }) => v.key === 'bindings.implement');
       assert.deepEqual(cx.opened, [fileUrl(implement.file)]);
     } finally {

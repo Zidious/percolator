@@ -320,11 +320,11 @@ export declare function spaceAfterDelete(
 export declare function configArgv(o: { repo: string; profile: string | null; pipeline: string | null }): string[];
 export declare function readConfig(stdout: string): { ok: true; data: ConfigShowJson } | { ok: false; error: string };
 export declare function configFixture(statusFixture: string): string;
-export declare function narrowConfig(data: ConfigShowJson, pipeline: string): ConfigShowJson;
 export declare function sourceChip(source: string): string;
 
 // the Config tab as a flow (configFlow and the plain words it uses)
 export type FlowRow = {
+  id: string;
   key: string;
   name: string;
   who: string;
@@ -343,7 +343,6 @@ export type FlowRow = {
 export type FlowStage = FlowRow & { before: FlowRow[]; after: FlowRow[]; note: string | null };
 export type ConfigFlow = {
   pipeline: string;
-  isDefault: boolean;
   description: string | null;
   pills: { text: string; key: string; source: string; color: string }[];
   start: FlowRow[];

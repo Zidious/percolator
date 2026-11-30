@@ -1558,11 +1558,6 @@ export function configFixture(statusFixture) {
   return `${statusFixture.replace(/[\\/][^\\/]*$/, '')}/config.json`;
 }
 
-/** `data` with only `pipeline` and the profile's values, as `--pipeline` gives (for fixtures, which cannot run perc). */
-export function narrowConfig(data, pipeline) {
-  return { ...data, pipelines: [pipeline], values: data.values.filter((v) => v.pipeline === undefined || v.pipeline === pipeline) };
-}
-
 /** A source in a chip: `core`, `ground:<name>`, `profile:<name>`, `repo` or `config`. */
 export function sourceChip(source) {
   if (source.startsWith('ground:')) return source.replace(/\/.*$/, '').replace(/@.*$/, '');
@@ -1686,7 +1681,7 @@ export function yamlish(value) {
 
 const EXIT_BUILTINS = ['github.open_pr', 'github.comment', 'github.open_issues', 'percolator.report', 'github.release', 'github.pr_review', 'github.private_fork_pr'];
 const PIPELINE_PILLS = ['exit', 'ticket', 'inputs'];
-const PIPELINE_FLOW_KEYS = ['description', 'bindings', 'nodes', 'rules', 'use', ...PIPELINE_PILLS];
+const PIPELINE_FLOW_KEYS = ['bindings', 'nodes', 'rules', 'use', ...PIPELINE_PILLS];
 
 /** `only if …` / `unless …` for a guard (a top-level `not` reads `unless`); `if` is the word of an exit. */
 function whenWords(when, positive) {
@@ -1703,6 +1698,7 @@ export function configFlow(view, pipeline, { changedOnly }) {
   const named = (head) => own.filter((v) => rest(v).startsWith(`${head}.`) && rest(v).split('.').length === 2);
   const valueOf = (key) => own.find((v) => rest(v) === key);
   const row = (v, name, who, detail, when) => ({
+    id: `${v.key}|${v.source}|${v.line ?? ''}`,
     key: v.key,
     name,
     who,
@@ -1729,7 +1725,7 @@ export function configFlow(view, pipeline, { changedOnly }) {
   const stageRow = (name, v, positive = 'only if') => ({
     ...(v !== undefined
       ? nodeRow(v, name, positive)
-      : { key: unboundKey(name), name, who: 'not bound', detail: null, when: null, source: 'core', chip: 'core', color: 'dim', locked: false, lockTip: null, file: null, place: null, yaml: '', hollow: false }),
+      : { id: `${unboundKey(name)}|core|`, key: unboundKey(name), name, who: 'not bound', detail: null, when: null, source: 'core', chip: 'core', color: 'dim', locked: false, lockTip: null, file: null, place: null, yaml: '', hollow: false }),
     before: [],
     after: [],
     note: null,
@@ -1747,7 +1743,8 @@ export function configFlow(view, pipeline, { changedOnly }) {
     if (!bindings.has('route')) {
       // the router value itself, which Settings lists too
       const router = valueOf('router');
-      Object.assign(route, row(router, 'route', builtinWords('percolator.route'), null, null), { before: [], after: [], note: route.note });
+      const r = row(router, 'route', builtinWords('percolator.route'), null, null);
+      Object.assign(route, r, { id: `${r.id}|route`, before: [], after: [], note: route.note });
     }
   }
   const fanOut = valueOf('fan_out')?.value?.stage;
@@ -1805,7 +1802,6 @@ export function configFlow(view, pipeline, { changedOnly }) {
   const description = valueOf('description')?.value;
   return {
     pipeline,
-    isDefault: view.default === pipeline,
     description: typeof description === 'string' ? description : null,
     pills,
     start,

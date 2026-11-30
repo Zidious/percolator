@@ -12,7 +12,7 @@ export class ConfigTab {
     this.profile = null; // --profile, or null: the profile that matches the repo
     this.pipeline = null; // the pipeline picked here (client-side), or null: the view's default
     this.changedOnly = true; // "What you changed" (true) or "Everything"
-    this.expanded = null; // the key of the one expanded flow row
+    this.expanded = null; // the id of the one expanded flow row
     this.menu = null; // the breadcrumb menu open: 'repo', 'profile', 'pipeline' or null
     /** @type {string[]} */
     this.folds = []; // the titles of the folded sections opened (all closed at first)
@@ -98,8 +98,8 @@ export class ConfigTab {
     cx.notify();
   }
 
-  expand(key, cx) {
-    this.expanded = this.expanded === key ? null : key;
+  expand(id, cx) {
+    this.expanded = this.expanded === id ? null : id;
     cx.notify();
   }
 
