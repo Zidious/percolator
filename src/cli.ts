@@ -22,7 +22,7 @@ import { launchDriver, prepareRun } from './run/prepare.ts';
 import { parseInputs } from './run/request.ts';
 import type { DriverDeps } from './run/prepare.ts';
 import { runStatusJson, statusJson } from './run/status.ts';
-import { itemLine, questionLines, runDetail } from './run/status-text.ts';
+import { historyLines, itemLine, questionLines, runDetail } from './run/status-text.ts';
 import { attentionNext } from './run/next-steps.ts';
 import { deciderLogin } from './tracker/gate.ts';
 import { readWaiting, writeDecision } from './tracker/gate-store.ts';
@@ -415,7 +415,7 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
       for (const n of attentionNext(a, run)) deps.out(`  next: ${n}`);
     }
     deps.out('history:');
-    for (const h of state.history.slice(-10)) deps.out(h.status === 'skipped' ? `  ${h.stepId}  skipped${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}` : `  ${h.stepId} a${h.attempt} ${h.status}`);
+    for (const l of historyLines(state.history.slice(-10), 'timeline' in run ? run.timeline : [])) deps.out(l);
     return 0;
   }
   if (values.json) {

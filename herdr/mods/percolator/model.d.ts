@@ -25,6 +25,8 @@ export type Step = Readable['steps'][number];
 export type Stage = 'intake' | 'groom' | 'plan' | 'implement' | 'review' | 'deliver';
 export type TimelineEntry = Readable['timeline'][number];
 export type Attempt = Extract<TimelineEntry, { kind: 'attempt' }>;
+export type Session = NonNullable<Attempt['session']>;
+export type Subagent = Session['subagents'][number];
 export type Tone = 'blocked' | 'working' | 'muted';
 
 export declare const STAGES: readonly Stage[];

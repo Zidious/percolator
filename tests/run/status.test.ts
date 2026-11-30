@@ -286,6 +286,133 @@ test('a completed or paused run has no live attempt', async () => {
   }
 });
 
+// session ids as perc chooses them (UUIDs): findSessionLog looks up only ids of this shape
+const U1 = '00000000-0000-4000-8000-000000000001';
+const U2 = '00000000-0000-4000-8000-000000000002';
+const U9 = '00000000-0000-4000-8000-000000000009';
+
+const sessionsAt = (e: Env, m: RunMeta, step: string, attempt: number, ids: string[]) =>
+  writeJson(path.join(e.dir(m), 'steps', step, String(attempt), 'sessions.json'), ids.map((id) => ({ id, at: T1 })));
+
+/** A Claude log of session `id` under the test's home; returns its path. */
+async function claudeLog(e: Env, id: string): Promise<string> {
+  const file = path.join(e.home, '.claude', 'projects', 'p', `${id}.jsonl`);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, '{}\n');
+  return file;
+}
+
+const attemptOf = (tl: TimelineJson[], step: string, attempt: number) =>
+  tl.find((x) => x.kind === 'attempt' && x.step === step && x.attempt === attempt) as { session?: unknown } | undefined;
+
+/** A paused run whose history is intake 1 and groom 1. */
+async function pausedAfterGroom(e: Env): Promise<RunMeta> {
+  const m = await e.prepare();
+  await e.edit(m, (s) => {
+    s.status = 'paused';
+    s.currentStep = 'plan';
+    s.history.push(rec('intake', 1, 'pass'), rec('groom', 1, 'pass'));
+  });
+  return m;
+}
+
+test('a finished claude attempt names its session log', async () => {
+  const e = await setup();
+  try {
+    const m = await pausedAfterGroom(e);
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    const log = await claudeLog(e, U1);
+    assert.deepEqual(attemptOf(await timelineOf(e, m), 'groom', 1)?.session, { id: U1, log, earlier: [], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a relaunched attempt lists the earlier session', async () => {
+  const e = await setup();
+  try {
+    const m = await pausedAfterGroom(e);
+    await sessionsAt(e, m, 'groom', 1, [U1, U2]);
+    const log = await claudeLog(e, U2);
+    assert.deepEqual(attemptOf(await timelineOf(e, m), 'groom', 1)?.session, { id: U2, log, earlier: [U1], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("the live attempt's session comes from its terminal's label", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.currentStep = 'groom';
+      s.executed = { intake: 1, groom: 1 };
+      s.history.push(rec('intake', 1, 'pass'));
+    });
+    e.liveDriver(m);
+    // adopted on resume: the terminal of attempt 1, whose dir holds its session; attempt 2's dir has no sessions.json
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    e.deps.hc.add({
+      name: terminalName(m.runId, m.ticket!, 'groom', 1),
+      labels: { 'percolator.run': m.runId, 'percolator.step': 'groom', 'percolator.session': U9 },
+    });
+    const log = await claudeLog(e, U9);
+    const live = (await timelineOf(e, m)).at(-1) as { attempt?: number; session?: unknown };
+    assert.equal(live.attempt, 2);
+    assert.deepEqual(live.session, { id: U9, log, earlier: [], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("the live attempt without a labelled terminal takes its dir's latest session", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.currentStep = 'groom';
+      s.executed = { intake: 1 };
+      s.history.push(rec('intake', 1, 'pass'));
+    });
+    await sessionsAt(e, m, 'groom', 1, [U1, U2]);
+    const live = (await timelineOf(e, m)).at(-1) as { session?: unknown };
+    assert.deepEqual(live.session, { id: U2, log: null, earlier: [U1], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('an attempt with no sessions.json has no session field', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    // builtin intake, groom, and the waiting gate: none launched a claude agent
+    await e.waitAtGate(m);
+    await e.edit(m, (s) => {
+      s.executed = { intake: 1, groom: 1 };
+    });
+    const tl = await timelineOf(e, m);
+    assert.equal(tl.length, 3);
+    assert.deepEqual(
+      tl.filter((x) => 'session' in x),
+      [],
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a missing log is null', async () => {
+  const e = await setup();
+  try {
+    const m = await pausedAfterGroom(e);
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    assert.deepEqual(attemptOf(await timelineOf(e, m), 'groom', 1)?.session, { id: U1, log: null, earlier: [], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
 const gateEntries = (tl: TimelineJson[]) => tl.filter((x) => x.kind === 'attempt' && x.step === 'approve-groom');
 
 test('a gate attempt carries its decision and who made it, from decision.json', async () => {

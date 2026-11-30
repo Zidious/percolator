@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import * as path from 'node:path';
 import { test } from 'node:test';
-import { itemLine, questionLines } from '../../src/run/status-text.ts';
+import type { StepRecord } from '../../src/engine/state.ts';
+import type { AttemptJson } from '../../src/run/status-json.ts';
+import { historyLines, itemLine, questionLines } from '../../src/run/status-text.ts';
 
 test('itemLine is the first non-empty line without heading, list number, bold or backticks', () => {
   assert.equal(itemLine('\n\n## 2. **Fix** the `parser` and __this__\nmore'), 'Fix the parser and this');
@@ -31,4 +34,36 @@ test("itemLine labels a folded group by its top-level numbered line, never a nes
 
 test('itemLine labels a group intro over an indented list by its first marker (#38)', () => {
   assert.equal(itemLine('### G\nIntro\n  1. x'), 'x');
+});
+
+const rec = (stepId: string, attempt: number, status: StepRecord['status'], skipReason?: string): StepRecord => ({
+  stepId,
+  attempt,
+  startedAt: 'T1',
+  endedAt: 'T2',
+  status,
+  outputs: {},
+  ...(skipReason !== undefined ? { skipReason } : {}),
+});
+const entry = (step: string, attempt: number, session?: AttemptJson['session']): AttemptJson => ({
+  kind: 'attempt',
+  step,
+  attempt,
+  status: 'pass',
+  startedAt: 'T1',
+  endedAt: 'T2',
+  outputs: {},
+  ...(session !== undefined ? { session } : {}),
+});
+
+test("historyLines follows a claude attempt's line with its session log", () => {
+  const log = path.join('home', '.claude', 'projects', 'p', 'u-2.jsonl');
+  const history = [rec('intake', 1, 'pass'), rec('groom', 1, 'pass'), rec('plan', 1, 'skipped', 'no plan')];
+  const timeline = [entry('intake', 1), entry('groom', 1, { id: 'u-2', log, earlier: ['u-1'], subagents: [] })];
+  assert.deepEqual(historyLines(history, timeline), ['  intake a1 pass', '  groom a1 pass', `    session log: ${log}`, '  plan  skipped (no plan)']);
+});
+
+test('historyLines gives no session log line when the log is not found', () => {
+  const timeline = [entry('groom', 1, { id: 'u-1', log: null, earlier: [], subagents: [] })];
+  assert.deepEqual(historyLines([rec('groom', 1, 'pass')], timeline), ['  groom a1 pass']);
 });
