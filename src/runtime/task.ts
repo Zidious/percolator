@@ -114,7 +114,7 @@ export function buildTask(t: TaskInput): string {
 
   const sections: string[] = [
     `# Percolator task: ${step.id} (${step.stage}, attempt ${attempt}, ${roundLabel(ctx)})\n\n` +
-      'You are one node in a Percolator run. Work only on this task. Do not start other agents. Do not push, open pull requests or comment on the tracker; Percolator does that.',
+      'You are one node in a Percolator run. Work only on this task. Use sub-agents inside your own session when they help; do not start Percolator runs, open terminals or start agents outside your session. Do not push, open pull requests or comment on the tracker; Percolator does that.',
   ];
 
   if (isSlot) {

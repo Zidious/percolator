@@ -70,6 +70,14 @@ test('template binds agent stages to claude on opus, each with a skill', async (
   });
 });
 
+test('the recommended implement binding uses subagent-driven-development', async () => {
+  await withTemplate(async (_tmp, configFile) => {
+    const config = await loadUserConfig(configFile);
+    const b = config.profiles['default']!.pipelines!['feature']!.bindings as unknown as Record<string, { skills?: string[] }>;
+    assert.deepEqual(b['implement']!.skills, ['superpowers:subagent-driven-development', 'superpowers:test-driven-development']);
+  });
+});
+
 test('template adds a pr-description agent hook before deliver', async () => {
   await withTemplate(async (tmp, configFile) => {
     const config = await loadUserConfig(configFile);

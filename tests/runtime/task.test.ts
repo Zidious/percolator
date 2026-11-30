@@ -381,3 +381,13 @@ test('#58: the task tells the agent to save supplementary files in the step arti
   const out = buildTask(input());
   assert.ok(out.includes(`${runDir}\\steps\\review\\2\\artifacts`), out);
 });
+
+test('the task file allows sub-agents inside the session and forbids what perc owns', () => {
+  const t = buildTask(input());
+  const body = t.split('\n\n')[1];
+  assert.equal(
+    body,
+    'You are one node in a Percolator run. Work only on this task. Use sub-agents inside your own session when they help; do not start Percolator runs, open terminals or start agents outside your session. Do not push, open pull requests or comment on the tracker; Percolator does that.',
+  );
+  assert.ok(!t.includes('Do not start other agents.'));
+});

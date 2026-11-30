@@ -297,7 +297,7 @@ pipelines:
 slice runs (fan-out of implement, at most 3 at a time):
 steps:
 1. intake: builtin percolator.seed
-2. implement: claude, model opus, skills superpowers:executing-plans, superpowers:test-driven-development
+2. implement: claude, model opus, skills superpowers:subagent-driven-development, superpowers:test-driven-development
 3. review: claude, model opus, skills deep-dive-review
 4. deliver: builtin github.open_pr
 
