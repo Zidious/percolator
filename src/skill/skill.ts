@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { parse } from 'yaml';
 
 /** The percolator-config skill shipped with the package, beside `src/` and `dist/`. */
 export const skillPath = (): string =>
@@ -10,20 +11,18 @@ export async function readSkill(file: string = skillPath()): Promise<string> {
   return fs.readFile(file, 'utf8');
 }
 
-/** The raw `name: ` and `description: ` lines of the frontmatter (single-line values). */
+/** The `name` and `description` of the YAML frontmatter. */
 export function skillFrontmatter(text: string, file: string): { name: string; description: string } {
-  const lines = text.split(/\r?\n/);
-  let name: string | undefined;
-  let description: string | undefined;
-  if (lines[0] === '---') {
-    for (const line of lines.slice(1)) {
-      if (line === '---') break;
-      if (line.startsWith('name: ')) name = line.slice('name: '.length);
-      else if (line.startsWith('description: ')) description = line.slice('description: '.length);
-    }
+  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
+  let fm: unknown;
+  try {
+    fm = block === undefined ? undefined : parse(block);
+  } catch {
+    fm = undefined;
   }
-  if (name === undefined || description === undefined) {
+  const { name, description } = (fm ?? {}) as { name?: unknown; description?: unknown };
+  if (typeof name !== 'string' || typeof description !== 'string') {
     throw new Error(`${file}: its frontmatter has no name or description line; restore it from the Percolator package`);
   }
-  return { name, description };
+  return { name, description: description.trimEnd() };
 }

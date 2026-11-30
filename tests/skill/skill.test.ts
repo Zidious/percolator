@@ -33,3 +33,22 @@ test('skillFrontmatter names the file when a line is missing', () => {
   assert.throws(() => skillFrontmatter('---\nname: x\n---\nbody', 'F'), expected);
   assert.throws(() => skillFrontmatter('just a body', 'F'), expected);
 });
+
+const PLAIN = '---\nname: x\ndescription: Use when a, b; or c.\n---\nbody';
+
+test('skillFrontmatter reads a quoted description as its value', () => {
+  const quoted = '---\nname: x\ndescription: "Use when a, b; or c."\n---\nbody';
+  assert.deepEqual(skillFrontmatter(quoted, 'F'), skillFrontmatter(PLAIN, 'F'));
+  assert.deepEqual(skillFrontmatter(quoted, 'F'), { name: 'x', description: 'Use when a, b; or c.' });
+});
+
+test('skillFrontmatter reads a folded description as its value', () => {
+  const folded = '---\nname: x\ndescription: >\n  Use when a,\n  b; or c.\n---\nbody';
+  assert.deepEqual(skillFrontmatter(folded, 'F'), { name: 'x', description: 'Use when a, b; or c.' });
+});
+
+test('skillFrontmatter names the file when the frontmatter is not YAML', () => {
+  assert.throws(() => skillFrontmatter('---\nname: x\ndescription: a: b\n---\nbody', 'F'), {
+    message: 'F: its frontmatter has no name or description line; restore it from the Percolator package',
+  });
+});
