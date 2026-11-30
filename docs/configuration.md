@@ -32,7 +32,7 @@ profiles:
           implement:
             agent: claude
             model: opus
-            skills: [superpowers:executing-plans, superpowers:test-driven-development]
+            skills: [superpowers:subagent-driven-development, superpowers:test-driven-development]
           review:
             agent: claude
             model: opus
@@ -117,7 +117,7 @@ profiles:
       #       model: opus
       #       skill: superpowers:writing-plans
       #       prompt: Write the plan to plan.md, and split the work into independent slices in slices.md, one "## <title>" section each.
-      #     implement: { agent: claude, model: opus, skills: [superpowers:executing-plans, superpowers:test-driven-development] }
+      #     implement: { agent: claude, model: opus, skills: [superpowers:subagent-driven-development, superpowers:test-driven-development] }
       #     review: { agent: claude, model: opus, skill: deep-dive-review, max_rounds: 3 }
 
       # A review of a pull request that steps aside once the PR has 2 or more reviewers. A script fetches the fact,
