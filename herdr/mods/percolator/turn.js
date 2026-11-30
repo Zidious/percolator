@@ -376,8 +376,10 @@ function subagentList(p, t, r) {
 }
 
 /** The box of a run that needs you: the tag, the message and its age, the detail, the file to review, the buttons.
- *  It is as tall as its content: its reader scrolls past half the area, so the buttons sit right under the file. */
-function attentionBox(p, t, r, kind, narrow) {
+ *  It is as tall as its content: its reader scrolls past half the area, so the buttons sit right under the file. In
+ *  the right column of two (`fill`) it also shrinks to the height left and its body (all between the title and the
+ *  buttons) scrolls, so the title and the buttons stay in view. */
+function attentionBox(p, t, r, kind, narrow, fill = false) {
   const a = r.attention;
   const acts = boxActions(r);
   const card = agentCard(r, terminals(), agents(), Date.now());
@@ -418,8 +420,66 @@ function attentionBox(p, t, r, kind, narrow) {
     .when(Boolean(drv), (el) => el.child(button(t, 'box-driver', drv.label, '', () => p.peekDriver())));
   const files = boxFiles(r); // more than one: a tab per file above the reader
   const why = reasonParts(a.detail, a.transcript); // a saved agent screen in the detail: drawn as a link
+  const head = [
+    // narrow: the tag and the age on a line of their own, so the message wraps at its words, not inside them
+    h_flex()
+      .flex_none()
+      .gap(8)
+      .items_center()
+      .child(tag(attentionTag(kind), t.blocked))
+      .when(!narrow, (el) => el.child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(a.message)))
+      .when(narrow, (el) => el.child(div().flex_1()))
+      .child(div().flex_none().text_size(11).text_color(t.muted).child(`${ago(a.since, Date.now())} ago`)),
+    narrow && div().text_size(12.5).font_semibold().child(a.message),
+  ].filter(Boolean);
+  const body = [
+    Boolean(a.detail) && !why && div().text_size(11.5).text_color(t.muted).child(a.detail),
+    Boolean(why) &&
+      v_flex()
+        .gap(4)
+        .text_size(11.5)
+        .text_color(t.muted)
+        .when(why.before.trim() !== '', (el) => el.child(div().child(why.before.trimEnd())))
+        .child(
+          h_flex()
+            .flex_wrap()
+            .gap(4)
+            .items_center()
+            .child(link(t, 'transcript', 'transcript.txt ↗', (_e, cx) => cx.open_url(fileUrl(p.resolve(a.transcript)))).tooltip(a.transcript))
+            .when(why.after.trim() !== '', (el) => el.child(div().min_w(0).child(why.after.replace(/^[,;]\s*/, '').trim()))),
+        ),
+    Boolean(card) &&
+      h_flex()
+        .gap(4)
+        .text_size(11)
+        .text_color(t.muted)
+        .child(div().flex_none().child(`${card.program} ·`))
+        .child(div().flex_none().text_color(t[agentTone(card.status)]).child(card.status))
+        .child(div().min_w(0).truncate().child(`· ${card.name}`)),
+    files.length > 1 &&
+      h_flex()
+        .flex_none()
+        .flex_wrap()
+        .gap(8)
+        .children(
+          files.map((f, i) =>
+            link(t, `box-tab-${i}`, f.label, (_e, cx) => {
+              p.pickBoxFile(f.path, cx);
+              cx.notify();
+            }).when(p.boxFile === p.resolve(f.path), (el) => el.text_color(t.accent)),
+          ),
+        ),
+    Boolean(p.boxFile) && inlineReader(p, t, p.boxFile, 'box-reader'),
+    ATTENTION[kind]?.asks === true && askForm(p, t, r),
+  ].filter(Boolean);
+  const foot = [
+    (acts.length > 0 || Boolean(a.commentUrl) || live || Boolean(drv)) && buttons,
+    p.rejecting && rejectBox(p, t),
+  ].filter(Boolean);
   const box = v_flex()
-    .flex_none()
+    .id('attention-box')
+    .when(fill, (el) => el.flex_shrink_1().min_h(0))
+    .when(!fill, (el) => el.flex_none())
     .mt(2)
     .mb(8)
     .px(9)
@@ -429,75 +489,16 @@ function attentionBox(p, t, r, kind, narrow) {
     .bg(t.background)
     .border(1)
     .border_color(t.blocked)
-    .child(
-      // narrow: the tag and the age on a line of their own, so the message wraps at its words, not inside them
-      h_flex()
-        .flex_none()
-        .gap(8)
-        .items_center()
-        .child(tag(attentionTag(kind), t.blocked))
-        .when(!narrow, (el) => el.child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(a.message)))
-        .when(narrow, (el) => el.child(div().flex_1()))
-        .child(div().flex_none().text_size(11).text_color(t.muted).child(`${ago(a.since, Date.now())} ago`)),
-    )
-    .when(narrow, (el) => el.child(div().text_size(12.5).font_semibold().child(a.message)))
-    .when(Boolean(a.detail) && !why, (el) => el.child(div().text_size(11.5).text_color(t.muted).child(a.detail)))
-    .when(Boolean(why), (el) =>
-      el.child(
-        v_flex()
-          .gap(4)
-          .text_size(11.5)
-          .text_color(t.muted)
-          .when(why.before.trim() !== '', (el) => el.child(div().child(why.before.trimEnd())))
-          .child(
-            h_flex()
-              .flex_wrap()
-              .gap(4)
-              .items_center()
-              .child(
-                link(t, 'transcript', 'transcript.txt ↗', (_e, cx) => cx.open_url(fileUrl(p.resolve(a.transcript)))).tooltip(a.transcript),
-              )
-              .when(why.after.trim() !== '', (el) => el.child(div().min_w(0).child(why.after.replace(/^[,;]\s*/, '').trim()))),
-          ),
-      ),
-    )
-    .when(Boolean(card), (el) =>
-      el.child(
-        h_flex()
-          .gap(4)
-          .text_size(11)
-          .text_color(t.muted)
-          .child(div().flex_none().child(`${card.program} ·`))
-          .child(div().flex_none().text_color(t[agentTone(card.status)]).child(card.status))
-          .child(div().min_w(0).truncate().child(`· ${card.name}`)),
-      ),
-    )
-    .when(files.length > 1, (el) =>
-      el.child(
-        h_flex()
-          .flex_none()
-          .flex_wrap()
-          .gap(8)
-          .children(
-            files.map((f, i) =>
-              link(t, `box-tab-${i}`, f.label, (_e, cx) => {
-                p.pickBoxFile(f.path, cx);
-                cx.notify();
-              }).when(p.boxFile === p.resolve(f.path), (el) => el.text_color(t.accent)),
-            ),
-          ),
-      ),
-    )
-    .when(Boolean(p.boxFile), (el) => el.child(inlineReader(p, t, p.boxFile, 'box-reader')))
-    .when(ATTENTION[kind]?.asks === true, (el) => el.child(askForm(p, t, r)))
-    .when(acts.length > 0 || Boolean(a.commentUrl) || live || Boolean(drv), (el) => el.child(buttons))
-    .when(p.rejecting, (el) => el.child(rejectBox(p, t)));
+    .children(head)
+    .when(!fill, (el) => el.children(body))
+    .when(fill && body.length > 0, (el) => el.child(scrollY('box-body', v_flex().gap(8).children(body))))
+    .children(foot);
   return said(p, t, box);
 }
 
 /** What shows under the active stop (main.js hands it to the pipeline as `p.activeSlot`), or at the top of the right
  *  column of two. */
-export function activeSlot(p, t, r, narrow) {
+export function activeSlot(p, t, r, narrow, fill = false) {
   const kind = activeBox(r);
   if (kind === null) return div();
   if (kind === 'agent') {
@@ -506,7 +507,7 @@ export function activeSlot(p, t, r, narrow) {
     const head = card ? agentBox(p, t, card, narrow) : div().mt(2).mb(8).text_size(11).text_color(t.muted).child(agentNote(card));
     return subs ? v_flex().flex_none().child(head).child(subs) : head;
   }
-  return attentionBox(p, t, r, kind, narrow);
+  return attentionBox(p, t, r, kind, narrow, fill);
 }
 
 /** How a run with nothing under its active stop stands: delivered, routed, done, unreadable, or its status. */
@@ -529,7 +530,7 @@ function outcome(t, r) {
 /** The lower half (one column) or the right column's body (two, `fill`): the parts detailParts puts there (the active
  *  box, how a finished run ended, the picked stop's strip), then the history fold. */
 export function turn(p, t, r, narrow, side, fill = false) {
-  const part = (x) => (x === 'box' ? activeSlot(p, t, r, narrow) : x === 'outcome' ? outcome(t, r) : stopStrip(p, t, r, fill));
+  const part = (x) => (x === 'box' ? activeSlot(p, t, r, narrow, fill) : x === 'outcome' ? outcome(t, r) : stopStrip(p, t, r, fill));
   const body = v_flex()
     .when(fill, (el) => el.flex_1().min_h(0))
     .when(!fill, (el) => el.flex_none())
