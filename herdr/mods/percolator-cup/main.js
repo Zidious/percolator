@@ -100,7 +100,7 @@ export default class PercolatorCup extends View {
     const open = panelShown() || windowOpen();
     const tip =
       this.src.conn === 'missing'
-        ? 'Run perc herdr link once to connect'
+        ? 'Run perc herdr install once to connect'
         : (this.error ?? (open ? 'Hide Percolator' : 'Show Percolator'));
     return h_flex()
       .id('cup')

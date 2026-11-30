@@ -15,6 +15,11 @@ const GOOD = [
   'schema/percolator.schema.json',
   'skills/percolator-config/SKILL.md',
   'templates/config.yaml',
+  'herdr/RECIPE.md',
+  'herdr/preview.png',
+  'herdr/layouts/percolator.json',
+  'herdr/mods/percolator/main.js',
+  'herdr/mods/percolator-cup/main.js',
 ];
 
 test('packProblems finds nothing wrong with a list holding every required entry and nothing forbidden', () => {
@@ -30,7 +35,7 @@ for (const file of ['LICENSE', 'README.md', 'CHANGELOG.md', 'package.json', 'dis
   });
 }
 
-for (const dir of ['schema/', 'skills/', 'templates/']) {
+for (const dir of ['schema/', 'skills/', 'templates/', 'herdr/layouts/', 'herdr/mods/percolator/', 'herdr/mods/percolator-cup/']) {
   test(`packProblems reports ${dir} when no file under it is packed`, () => {
     assert.deepEqual(
       packProblems(GOOD.filter((f) => !f.startsWith(dir))),
@@ -47,7 +52,8 @@ for (const file of [
   'src/cli.ts',
   'tests/cli.test.ts',
   'docs/pipelines.md',
-  'herdr/mods/percolator/main.js',
+  'herdr/fixtures/status.json',
+  'herdr/mods/percolator/x.test.js',
   'scripts/pack-check.ts',
   'assets/diagram-flow-light.svg',
   '.github/workflows/ci.yml',

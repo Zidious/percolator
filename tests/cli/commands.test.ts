@@ -5,7 +5,7 @@ import { COMMANDS, USAGE } from '../../src/cli.ts';
 test('COMMANDS lists every perc command, in the order the help shows them', () => {
   assert.deepEqual(
     COMMANDS.map((c) => c.name),
-    ['init', 'validate', 'config', 'schema', 'pipelines', 'watch', 'run', 'resume', 'answer', 'status', 'subagent', 'approve', 'reject', 'clean', 'delete', 'herdr', 'drive', 'capture'],
+    ['init', 'validate', 'config', 'schema', 'skill', 'pipelines', 'watch', 'run', 'resume', 'answer', 'status', 'subagent', 'approve', 'reject', 'clean', 'delete', 'herdr', 'drive', 'capture'],
   );
 });
 

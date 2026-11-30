@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 import { EXITS, EXIT_KINDS } from '../src/tracker/index.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -172,4 +173,12 @@ test('the config skill is right about outputs, names and the feature pipeline', 
     'routers ignore names they cannot run',
   );
   assert.ok(routers.includes('`next` may not lead back'), 'next cycles are refused');
+});
+
+test('the percolator-config skill frontmatter is valid YAML', async () => {
+  const text = await fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
+  const block = text.slice('---\n'.length, text.indexOf('\n---\n'));
+  const fm = parse(block);
+  assert.equal(fm.name, 'percolator-config');
+  assert.ok(fm.description.startsWith('Use when the user wants to create or modify a Percolator config (perc):'));
 });

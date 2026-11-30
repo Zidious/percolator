@@ -21,6 +21,10 @@
     "schema",
     "skills",
     "templates",
+    "herdr/layouts",
+    "herdr/mods",
+    "herdr/RECIPE.md",
+    "herdr/preview.png",
     "CHANGELOG.md"
   ],
   "exports": {

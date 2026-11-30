@@ -18,3 +18,12 @@ for (const file of SHARED) {
 test("the cup carries no copy of the panel's model.js (status.js holds what it needs)", () => {
   assert.equal(fs.existsSync(path.join(MODS, 'percolator-cup', 'model.js')), false, 'delete herdr/mods/percolator-cup/model.js');
 });
+
+test('no mod tells the person to run perc herdr link (perc herdr install replaced it)', () => {
+  for (const mod of ['percolator', 'percolator-cup']) {
+    for (const file of fs.readdirSync(path.join(MODS, mod)).filter((f) => f.endsWith('.js'))) {
+      const text = fs.readFileSync(path.join(MODS, mod, file), 'utf8');
+      assert.equal(text.includes('herdr link'), false, `herdr/mods/${mod}/${file} still says perc herdr link`);
+    }
+  }
+});

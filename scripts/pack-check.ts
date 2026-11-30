@@ -8,8 +8,8 @@ import { nodeExec } from '../src/util/exec.ts';
 import type { Exec, ExecResult } from '../src/util/exec.ts';
 
 const REQUIRED_FILES = ['LICENSE', 'README.md', 'CHANGELOG.md', 'package.json', 'dist/cli.js'];
-const REQUIRED_DIRS = ['dist/', 'schema/', 'skills/', 'templates/'];
-const FORBIDDEN_DIRS = ['src/', 'tests/', 'docs/', 'herdr/', 'scripts/', 'assets/', '.github/'];
+const REQUIRED_DIRS = ['dist/', 'schema/', 'skills/', 'templates/', 'herdr/layouts/', 'herdr/mods/percolator/', 'herdr/mods/percolator-cup/'];
+const FORBIDDEN_DIRS = ['src/', 'tests/', 'docs/', 'herdr/fixtures/', 'scripts/', 'assets/', '.github/'];
 const TEST_FILE = /\.test\.[jt]s$/;
 
 /** One line per problem with the packed file list (tarball paths, as `pnpm pack --json` gives them); `[]` when fine. */

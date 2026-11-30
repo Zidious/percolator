@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { main } from '../../src/cli.ts';
+import { FakeHerdrApp } from '../helpers/fake-app.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 
 const fx = (p: string) => path.resolve(import.meta.dirname, '..', 'fixtures', p);
@@ -296,8 +297,8 @@ test('--help lists the run commands', async () => {
         "      remove a finished run's terminals and worktree (keeps the branch and the run record; perc delete removes it all)",
         '  delete <run-id>... [--yes] | delete --finished [--yes]',
         '      remove a run entirely: stop it, its terminals, worktree and record (keeps the branch)',
-        '  herdr link',
-        '      tell the Percolator Herdr panel how to run perc (writes perc.json)',
+        '  herdr install',
+        '      install the Percolator panel, cup and layout into Herdr and connect them to this perc',
         '  drive <run-id>',
         "      internal: what a run's driver terminal executes",
         '',
@@ -314,31 +315,32 @@ test('run with no ticket on a pipeline that needs one exits 2', async () => {
   assert.match(r.err, /^pipeline "feature" needs a ticket; pass one: perc run <ticket> --pipeline feature\n\nusage: perc/);
 });
 
-test('herdr link writes perc.json for the running cli and prints the path', async () => {
-  const appHome = path.join(tmp, 'herdr-app');
-  await fs.mkdir(path.join(appHome, 'mods', 'percolator'), { recursive: true });
+test('herdr install puts the mods and layout into Herdr and writes perc.json for the running cli', async () => {
+  const appHome = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-herdr-app-'));
   const saved = process.env['HERDR_APP_HOME'];
   process.env['HERDR_APP_HOME'] = appHome;
   try {
-    const r = await run(['herdr', 'link']);
-    const file = path.join(appHome, 'mods', 'percolator', 'perc.json');
+    const app = new FakeHerdrApp();
+    const r = await runWith(['herdr', 'install'], { app, home: tmp });
     assert.equal(r.code, 0, r.err);
-    assert.equal(r.out, `wrote ${file}
-`);
-    const json = JSON.parse(await fs.readFile(file, 'utf8'));
+    const json = JSON.parse(await fs.readFile(path.join(appHome, 'mods', 'percolator', 'perc.json'), 'utf8'));
     assert.equal(json.node, process.execPath);
     assert.equal(json.cli, path.resolve(import.meta.dirname, '..', '..', 'src', 'cli.ts'));
+    await fs.access(path.join(appHome, 'mods', 'percolator-cup', 'mod.json'));
+    await fs.access(path.join(appHome, 'layouts', 'percolator.json'));
+    assert.equal(r.out.trimEnd().split('\n').at(-1), 'switched Herdr to the percolator layout');
   } finally {
     if (saved === undefined) delete process.env['HERDR_APP_HOME'];
     else process.env['HERDR_APP_HOME'] = saved;
+    await fs.rm(appHome, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
-test('herdr with no or an unknown subcommand is a usage error', async () => {
-  for (const argv of [['herdr'], ['herdr', 'nope']]) {
+test('herdr with no, link or an unknown subcommand is a usage error', async () => {
+  for (const argv of [['herdr'], ['herdr', 'link'], ['herdr', 'nope']]) {
     const r = await run(argv);
     assert.equal(r.code, 2);
-    assert.match(r.err, /^herdr needs a subcommand: link/);
+    assert.match(r.err, /^herdr needs a subcommand: install/);
     assert.match(r.err, /usage/i);
   }
 });

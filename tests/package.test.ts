@@ -9,9 +9,19 @@ import { git, makeRepo } from './helpers/git-repo.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 
-test('package.json publishes dist, schema, skills, templates and CHANGELOG.md with explicit exports', async () => {
+test('package.json publishes dist, schema, skills, templates, the Herdr layout and mods, and CHANGELOG.md with explicit exports', async () => {
   const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
-  assert.deepEqual(pkg.files, ['dist', 'schema', 'skills', 'templates', 'CHANGELOG.md']);
+  assert.deepEqual(pkg.files, [
+    'dist',
+    'schema',
+    'skills',
+    'templates',
+    'herdr/layouts',
+    'herdr/mods',
+    'herdr/RECIPE.md',
+    'herdr/preview.png',
+    'CHANGELOG.md',
+  ]);
   assert.deepEqual(pkg.exports, {
     '.': './dist/index.js',
     './schema.json': './schema/percolator.schema.json',

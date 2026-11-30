@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
@@ -51,4 +52,9 @@ test('perc validate keeps its exit code when stdout is closed', async () => {
   assert.equal(code, 1);
   assert.match(stderr, /unbound/i);
   assert.doesNotMatch(stderr, /EPIPE/);
+});
+
+test('perc skill prints the skill from a checkout', async () => {
+  const { stdout } = await execFileP(process.execPath, ['src/cli.ts', 'skill'], { cwd: root });
+  assert.equal(stdout, await fs.readFile(path.join(root, 'skills', 'percolator-config', 'SKILL.md'), 'utf8'));
 });

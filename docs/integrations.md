@@ -34,9 +34,6 @@ The Herdr app adds a space per run, and the Percolator panel adds a live board o
   <img alt="Two setups side by side. On its own you drive perc from a terminal: run, status, approve (with --pipeline at a pick-pipeline gate) or reject, resume, answer, delete, pipelines and watch. With Herdr, the panel and cup read perc status --json and perc pipelines --json, and run perc run (from + New run or Run next…), approve (with --pipeline from a Run pipeline button), reject, resume, answer (the questions and findings forms) and watch for you. In both, perc starts runs from perc run, from a router or a fan-out as linked runs, and from triggers while perc watch runs; hc and the agents are the same in both." src="../assets/diagram-modes-light.svg" width="100%">
 </picture>
 
-To set it up:
-
-1. Copy `herdr/layouts/percolator.json` and the two folders in `herdr/mods/` into `~/.config/herdr-app`. The `herdr/` folders come from a checkout of the repo; the npm package does not ship the mod.
-2. Run `perc herdr link` once, so the panel knows which `node` and CLI to run. It works the same from the installed package.
+To set it up, install perc, then run `perc herdr install` once. It installs the panel, the cup and the layout into Herdr's app home (`~/.config/herdr-app`, or `HERDR_APP_HOME`), connects them to this perc and switches Herdr to the layout. Run it again after upgrading perc.
 
 For the full steps, keys and checks, see [`herdr/RECIPE.md`](../herdr/RECIPE.md).

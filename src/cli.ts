@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { installStub, isSkillAgent, SKILL_AGENTS, sharedBy } from './skill/install.ts';
+import { readSkill } from './skill/skill.ts';
 import { initConfig } from './config/init.ts';
 import { configShow, configShowText } from './config/show.ts';
 import { writeJsonSchema } from './config/json-schema.ts';
@@ -10,7 +12,7 @@ import { loadState } from './engine/state.ts';
 import type { RunState } from './engine/state.ts';
 import { cliHerdrApp } from './herdr/app.ts';
 import { cliHc } from './herdr/hc.ts';
-import { herdrAppHome, linkHerdr } from './herdr/link.ts';
+import { herdrAppHome, herdrSource, installHerdr } from './herdr/install.ts';
 import { cleanRun, deleteFinished, deleteIds } from './run/delete.ts';
 import { capture, captureArgs } from './run/capture.ts';
 import { drive } from './run/drive.ts';
@@ -80,6 +82,15 @@ export const COMMANDS: readonly Command[] = [
     name: 'schema',
     usage: ['schema [--out <file>]', 'write the JSON schema for the config (default: schema/percolator.schema.json)'],
     run: (args, c) => runSchema(args, c.io),
+  },
+  {
+    name: 'skill',
+    usage: [
+      'skill | skill install --agent <claude|codex|copilot|cursor|gemini>',
+      'print the percolator-config skill, for an agent to follow',
+      "install: write a stub skill into the agent's skills folder in your home that tells it to run perc skill",
+    ],
+    run: (args, c) => runSkill(args, c.io, c.home),
   },
   {
     name: 'pipelines',
@@ -158,8 +169,8 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: 'herdr',
-    usage: ['herdr link', 'tell the Percolator Herdr panel how to run perc (writes perc.json)'],
-    run: (args, c) => runHerdr(args, c.io, c.home),
+    usage: ['herdr install', 'install the Percolator panel, cup and layout into Herdr and connect them to this perc'],
+    run: (args, c) => runHerdr(args, c),
   },
   {
     name: 'drive',
@@ -236,6 +247,30 @@ async function runValidate(args: string[], io: Io): Promise<number> {
   };
   const results = values.pipeline !== undefined ? [await validate({ ...opts, pipeline: values.pipeline })] : await validateAll(opts);
   io.stdout(validateText(results));
+  return 0;
+}
+
+/** `a, b and c`. */
+const andList = (xs: readonly string[]) => `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;
+
+async function runSkill(args: string[], io: Io, home: string): Promise<number> {
+  const [sub, ...rest] = args;
+  if (sub === undefined) {
+    io.stdout(await readSkill());
+    return 0;
+  }
+  if (sub !== 'install') {
+    throw new UsageError(`unknown skill subcommand "${sub}"; use install, or no subcommand to print the skill`);
+  }
+  const { values, positionals } = parseWith(rest, { agent: { type: 'string' } });
+  if (positionals.length > 0) throw new UsageError('skill install takes no arguments; use --agent <agent>');
+  const agents = `${SKILL_AGENTS.slice(0, -1).join(', ')} or ${SKILL_AGENTS.at(-1)}`;
+  if (values.agent === undefined) throw new UsageError(`skill install needs --agent <agent>: ${agents}`);
+  if (!isSkillAgent(values.agent)) throw new UsageError(`unknown agent "${values.agent}"; use ${agents}`);
+  const { file, changed } = await installStub(values.agent, home);
+  io.stdout(changed ? `wrote ${file}\n` : `${file} is up to date\n`);
+  const shared = sharedBy(values.agent);
+  if (shared.length > 1) io.stdout(`${andList(shared)} read it\n`);
   return 0;
 }
 
@@ -487,17 +522,18 @@ async function runDelete(args: string[], deps: DriverDeps, io: Io): Promise<numb
   return deleteIds(ids, yes, deps, io);
 }
 
-async function runHerdr(args: string[], io: Io, home: string): Promise<number> {
+async function runHerdr(args: string[], c: CommandContext): Promise<number> {
   const [sub, ...rest] = args;
-  if (sub !== 'link') throw new UsageError('herdr needs a subcommand: link');
+  if (sub !== 'install') throw new UsageError('herdr needs a subcommand: install');
   parse(rest, {});
-  const file = await linkHerdr({
-    appHome: herdrAppHome(process.env, home),
+  const lines = await installHerdr({
+    appHome: herdrAppHome(process.env, c.home),
+    source: herdrSource(),
     node: process.execPath,
     cli: fileURLToPath(import.meta.url),
+    app: c.driver().app,
   });
-  io.stdout(`wrote ${file}
-`);
+  for (const line of lines) c.io.stdout(`${line}\n`);
   return 0;
 }
 

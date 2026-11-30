@@ -26,7 +26,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { herdrAppHome } from '../../src/herdr/link.ts';
+import { herdrAppHome } from '../../src/herdr/install.ts';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const { values } = parseArgs({
@@ -226,6 +226,18 @@ try {
     await shot(`${theme}-720-t2-reject-picked`);
     await key('escape');
     await key('escape');
+    // #60: six questions with a reader open (t60) and findings at a cap (t24) in two columns: in the window (680 tall)
+    // and docked at 900; every field and Submit must be in reach (the box body scrolls, the buttons stay)
+    await open('t60-20261130-040000-6a6a');
+    await run('percolator.place');
+    await shot(`${theme}-window-t60`, 1200);
+    await open('t24-20261124-050000-c3d4');
+    await shot(`${theme}-window-t24`);
+    await run('percolator.place');
+    await resize(900);
+    await open('t60-20261130-040000-6a6a');
+    await shot(`${theme}-900-t60`);
+    await resize(380);
     // the start picker: + New run per pipeline, Start in fixtures mode (spike: nothing required), ▸ Run next… on a
     // finished run (t3: its ticket; audit: the issues it opened, a select); docked at each width, then in the window
     for (const place of [...WIDTHS.map(String), 'window']) {
