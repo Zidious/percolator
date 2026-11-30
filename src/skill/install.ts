@@ -42,6 +42,15 @@ If \`perc --help\` fails, perc is not on the PATH: ask the user how they run it 
 `;
 }
 
+async function isDanglingLink(p: string): Promise<boolean> {
+  const link = await fs.lstat(p).catch(() => undefined);
+  if (!link?.isSymbolicLink()) return false;
+  return fs.stat(p).then(
+    () => false,
+    () => true,
+  );
+}
+
 /** Write the stub into the agent's skills folder; never touches a skill perc did not write. */
 export async function installStub(
   agent: SkillAgent,
@@ -50,6 +59,10 @@ export async function installStub(
 ): Promise<{ file: string; changed: boolean }> {
   const stub = stubText(skillFrontmatter(await readSkill(skillFile), skillFile));
   const file = path.join(skillDir(agent, home), 'percolator-config', 'SKILL.md');
+  const dir = path.dirname(file);
+  if (await isDanglingLink(dir)) {
+    throw new Error(`${dir} is a link to a folder that no longer exists; remove the link and rerun perc skill install`);
+  }
   if (await exists(file)) {
     const current = await fs.readFile(file, 'utf8');
     if (!current.includes(STUB_MARKER)) {

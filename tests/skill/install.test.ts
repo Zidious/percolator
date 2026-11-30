@@ -133,3 +133,19 @@ test('install reads name and description from the skill file it is given', async
   const r = await installStub('claude', home, skill);
   assert.ok((await fs.readFile(r.file, 'utf8')).includes('description: "Use when testing"'));
 });
+
+test('install refuses a percolator-config link to a folder that no longer exists and writes nothing', async () => {
+  const home = await tmp();
+  const gone = path.join(home, 'gone', 'percolator-config');
+  await fs.mkdir(gone, { recursive: true });
+  const link = path.join(home, '.claude', 'skills', 'percolator-config');
+  await fs.mkdir(path.dirname(link), { recursive: true });
+  await fs.symlink(gone, link, 'junction');
+  await fs.rm(path.join(home, 'gone'), { recursive: true });
+  await assert.rejects(installStub('claude', home), {
+    message: `${link} is a link to a folder that no longer exists; remove the link and rerun perc skill install`,
+  });
+  assert.deepEqual(await fs.readdir(path.dirname(link)), ['percolator-config']);
+  assert.equal((await fs.lstat(link)).isSymbolicLink(), true);
+  await assert.rejects(fs.stat(link), { code: 'ENOENT' });
+});
