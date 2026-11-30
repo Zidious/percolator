@@ -306,9 +306,18 @@ async function claudeLog(e: Env, id: string): Promise<string> {
 const attemptOf = (tl: TimelineJson[], step: string, attempt: number) =>
   tl.find((x) => x.kind === 'attempt' && x.step === step && x.attempt === attempt) as { session?: unknown } | undefined;
 
-/** A paused run on `ticket` (default #5) whose history is intake 1 and groom 1. */
+/** The run's graph with `ids` as agent steps (the test config's stages are scripts). */
+async function asAgents(e: Env, m: RunMeta, ...ids: string[]): Promise<void> {
+  const file = path.join(e.dir(m), 'graph.json');
+  const g = JSON.parse(await fs.readFile(file, 'utf8')) as { steps: { id: string; kind: string }[] };
+  for (const st of g.steps) if (ids.includes(st.id)) st.kind = 'agent';
+  await fs.writeFile(file, JSON.stringify(g));
+}
+
+/** A paused run on `ticket` (default #5) whose history is intake 1 and groom 1, groom an agent step. */
 async function pausedAfterGroom(e: Env, ticket?: string): Promise<RunMeta> {
   const m = await e.prepare(ticket);
+  await asAgents(e, m, 'groom');
   await e.edit(m, (s) => {
     s.status = 'paused';
     s.currentStep = 'plan';
@@ -350,6 +359,7 @@ test("the live attempt's session comes from its terminal's label", async () => {
       s.executed = { intake: 1, groom: 1 };
       s.history.push(rec('intake', 1, 'pass'));
     });
+    await asAgents(e, m, 'groom');
     e.liveDriver(m);
     // adopted on resume: the terminal of attempt 1, whose dir holds its session; attempt 2's dir has no sessions.json
     await sessionsAt(e, m, 'groom', 1, [U1]);
@@ -375,9 +385,57 @@ test("the live attempt without a labelled terminal takes its dir's latest sessio
       s.executed = { intake: 1 };
       s.history.push(rec('intake', 1, 'pass'));
     });
+    await asAgents(e, m, 'groom');
     await sessionsAt(e, m, 'groom', 1, [U1, U2]);
     const live = (await timelineOf(e, m)).at(-1) as { session?: unknown };
     assert.deepEqual(live.session, { id: U2, log: null, earlier: [U1], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("with kept terminals, the live attempt's session is its own dir's, not an older attempt's label", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.currentStep = 'groom';
+      s.executed = { intake: 1, groom: 1 };
+      s.history.push(rec('intake', 1, 'pass'), rec('groom', 1, 'fail'));
+    });
+    await asAgents(e, m, 'groom');
+    e.liveDriver(m);
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    await sessionsAt(e, m, 'groom', 2, [U2]);
+    const label = (attempt: number, id: string) => ({
+      name: terminalName(m.runId, m.ticket!, 'groom', attempt),
+      labels: { 'percolator.run': m.runId, 'percolator.step': 'groom', 'percolator.session': id },
+    });
+    // the older attempt's kept terminal is listed last
+    e.deps.hc.add(label(2, U2));
+    e.deps.hc.add(label(1, U1));
+    const live = (await timelineOf(e, m)).at(-1) as { attempt?: number; session?: unknown };
+    assert.equal(live.attempt, 2);
+    assert.deepEqual(live.session, { id: U2, log: null, earlier: [], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a builtin, script or gate attempt has no session field, even with a sessions.json', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.waitAtGate(m);
+    await e.edit(m, (s) => {
+      s.executed = { intake: 1, groom: 1 };
+    });
+    for (const step of ['intake', 'groom', 'approve-groom']) await sessionsAt(e, m, step, 1, [U1]);
+    const tl = await timelineOf(e, m);
+    assert.deepEqual(
+      tl.map((x) => x.kind === 'attempt' && `${x.step}#${x.attempt}:${'session' in x}`),
+      ['intake#1:false', 'groom#1:false', 'approve-groom#1:false'],
+    );
   } finally {
     await e.cleanup();
   }

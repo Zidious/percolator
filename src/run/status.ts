@@ -159,7 +159,7 @@ async function liveTerminals(meta: RunMeta, deps: DriverDeps): Promise<LiveTermi
         driverSpace = labels['herdr.space'];
       } else if (step !== undefined) {
         out[step] = n;
-        // as with `names`, the last listed live terminal of a step wins its session
+        // as with `names`, the last listed live terminal of a step wins its session (its own dir's comes first: `sessionOf`)
         const session = labels['percolator.session'];
         if (session !== undefined) sessions[step] = session;
       }
@@ -412,15 +412,15 @@ type SessionLogFinder = ReturnType<typeof sessionLogFinder>;
 const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(path.join(deps.home, '.claude'));
 
 /**
- * The Claude session of attempt `attempt` of `step`: `live` (the label of its live terminal, which may be of an earlier
- * attempt it adopted) else the latest in its `sessions.json`; none when neither names one.
+ * The Claude session of attempt `attempt` of `step`: the latest in its `sessions.json`, else `live` (the label of the
+ * step's live terminal: an attempt that adopted an earlier attempt's terminal never launches in its own dir); none
+ * when neither names one.
  */
 async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, attempt: number, live?: string): Promise<SessionJson | undefined> {
   const ids = (await readSessions(path.join(dir, 'steps', step, String(attempt)))).map((r) => r.id);
-  const id = live ?? ids.at(-1);
+  const id = ids.at(-1) ?? live;
   if (id === undefined) return undefined;
-  const earlier = live !== undefined ? ids.filter((x) => x !== live) : ids.slice(0, -1);
-  return { id, log: await findLog(id), earlier, subagents: [] };
+  return { id, log: await findLog(id), earlier: ids.slice(0, -1), subagents: [] };
 }
 
 /** One entry per history record (plus a cap entry after the attempt that hit a loop's cap), then the live attempt: the waiting gate, else the running current step. */
@@ -439,6 +439,8 @@ async function timelineOf(o: {
 }): Promise<TimelineJson[]> {
   const { dir, meta, state, waiting } = o;
   const gates = new Set(o.steps.filter((s) => s.kind === 'gate').map((s) => s.id));
+  // only an agent step launches a claude session
+  const agents = new Set(o.steps.filter((s) => s.kind === 'agent').map((s) => s.id));
   const out: TimelineJson[] = [];
   for (const h of state.history) {
     const entry: AttemptJson = {
@@ -455,7 +457,7 @@ async function timelineOf(o: {
       const by = await deciderOf(dir, h, decision);
       entry.decision = { decision, ...(by !== undefined ? { by } : {}) };
     }
-    const session = await sessionOf(dir, o.findLog, h.stepId, h.attempt);
+    const session = agents.has(h.stepId) ? await sessionOf(dir, o.findLog, h.stepId, h.attempt) : undefined;
     if (session !== undefined) entry.session = session;
     out.push(entry);
   }
@@ -475,7 +477,7 @@ async function timelineOf(o: {
   const cur = live ?? running;
   if (cur !== undefined) {
     const attempt = (state.executed[cur.step] ?? 0) + 1;
-    const session = await sessionOf(dir, o.findLog, cur.step, attempt, o.liveSessions[cur.step]);
+    const session = agents.has(cur.step) ? await sessionOf(dir, o.findLog, cur.step, attempt, o.liveSessions[cur.step]) : undefined;
     out.push({ kind: 'attempt', ...cur, attempt, outputs: {}, ...(session !== undefined ? { session } : {}) });
   }
   return out;
