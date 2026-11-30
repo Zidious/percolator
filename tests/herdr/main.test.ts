@@ -1988,7 +1988,7 @@ const fixtureRun = async (prefix: string) => {
   return JSON.parse(fs.readFileSync(fixture, 'utf8')).runs.find((r: { id: string }) => r.id.startsWith(prefix));
 };
 
-test("the running step's sub-agents sit under its agent card, each opens, and the earlier ones unfold", async () => {
+test("the running step's sub-agents sit under its agent card, each opens, and the earlier ones unfold and fold back", async () => {
   const run = await fixtureRun('t16');
   const opened: string[][] = [];
   const logs: string[] = [];
@@ -2018,8 +2018,19 @@ test("the running step's sub-agents sit under its agent card, each opens, and th
     activeSlot(p, e.t, run, false);
     assert.ok(e.texts.includes('Explore the coverage gaps'), e.texts.join(' | '));
     assert.ok(!e.texts.includes('3 earlier ▾'), e.texts.join(' | '));
+    e.clicks['subagents-fewer'](null, cx);
+    assert.equal(p.subagentsOpen, false);
   } finally {
     e.done();
+  }
+  const f = await drawable();
+  try {
+    activeSlot(p, f.t, run, false);
+    assert.ok(f.texts.includes('3 earlier ▾'), f.texts.join(' | '));
+    assert.ok(!f.texts.includes('Show fewer ▴'), f.texts.join(' | '));
+    assert.ok(!f.texts.includes('Explore the coverage gaps'), 'folded away again');
+  } finally {
+    f.done();
     delete fakes.terminals;
     delete fakes.agents;
   }

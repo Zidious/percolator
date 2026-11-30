@@ -588,7 +588,8 @@ export function timelineRows(run, now) {
 export const SUBAGENTS_SHOWN = 5;
 
 /** The box of the live attempt's sub-agents: its label, the session log, the last `SUBAGENTS_SHOWN` rows (all when
- *  `open`) and how many earlier ones are folded away. Null when the live attempt has no session or no sub-agents. */
+ *  `open`), how many earlier ones are folded away and, when `open` unfolded any, the text that folds them back.
+ *  Null when the live attempt has no session or no sub-agents. */
 export function subagentBox(run, now, open) {
   const live = timelineOf(run).at(-1);
   if (live?.kind !== 'attempt' || (live.status !== 'running' && live.status !== 'waiting')) return null;
@@ -613,6 +614,7 @@ export function subagentBox(run, now, open) {
       };
     }),
     earlier: subs.length - shown.length,
+    fold: open && subs.length > SUBAGENTS_SHOWN ? 'Show fewer ▴' : null,
   };
 }
 

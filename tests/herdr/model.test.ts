@@ -718,6 +718,7 @@ test("subagentBox shows the live attempt's last sub-agents, done and running, wi
       { id: 'a8b6c3d45f7a9e1a', mark: '●', tone: 'working', name: 'Fix the coverage threshold', depth: 1, time: 'running 8m' },
     ],
     earlier: 3,
+    fold: null,
   });
 });
 
@@ -734,6 +735,7 @@ test('subagentBox open shows every sub-agent and folds none away', () => {
     'Fix the coverage threshold',
   ]);
   assert.equal(box.earlier, 0);
+  assert.equal(box.fold, 'Show fewer ▴');
 });
 
 test('subagentBox is null without a live attempt, without a session or without sub-agents', () => {
@@ -750,6 +752,7 @@ test('subagentBox counts a running sub-agent without a start as just running', (
     log: T16_LOG,
     rows: [{ id: 'x', mark: '●', tone: 'working', name: 'n', depth: 1, time: 'running' }],
     earlier: 0,
+    fold: null,
   });
 });
 
@@ -3155,5 +3158,7 @@ test('subagentBox draws an unfinished sub-agent with a muted ○ and does not co
       { id: 'a2', mark: '○', tone: 'dim', name: 'Sub a2', depth: 1, time: 'unfinished' },
     ],
     earlier: 0,
+    fold: null,
   });
+  assert.equal(subagentBox(run, 0, true)?.fold, null, 'open, but nothing to fold back');
 });

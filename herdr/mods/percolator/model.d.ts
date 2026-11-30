@@ -163,7 +163,7 @@ export declare function clock(iso?: string): string;
 export declare function timelineRows(run: RunStatusJson, now: number): TimelineRow[];
 export declare const SUBAGENTS_SHOWN: number;
 export type SubagentRow = { id: string; mark: '✓' | '●' | '○'; tone: 'done' | 'working' | 'dim'; name: string; depth: number; time: string };
-export type SubagentBox = { label: string; log: string | null; rows: SubagentRow[]; earlier: number };
+export type SubagentBox = { label: string; log: string | null; rows: SubagentRow[]; earlier: number; fold: string | null };
 export declare function subagentBox(run: RunStatusJson, now: number, open: boolean): SubagentBox | null;
 export declare function inputRows(run: RunStatusJson): (TimelineRow & { title: string })[];
 export declare function triggerLine(run: RunStatusJson): string | null;

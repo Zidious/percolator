@@ -292,7 +292,7 @@ function agentBox(p, t, card, narrow) {
 }
 
 /** The live attempt's sub-agents under its agent card: the label and its session log, then a row each (its mark, its
- *  name indented by depth, its time); a click on a row opens it, `<n> earlier ▾` unfolds the rest. Nothing without any. */
+ *  name indented by depth, its time); a click on a row opens it, `<n> earlier ▾` unfolds the rest and `Show fewer ▴` folds them back. Nothing without any. */
 function subagentList(p, t, r) {
   const box = subagentBox(r, Date.now(), p.subagentsOpen);
   if (!box) return null;
@@ -357,7 +357,22 @@ function subagentList(p, t, r) {
         ),
       ),
     )
-    .children(rows);
+    .children(rows)
+    .when(box.fold !== null, (el) =>
+      el.child(
+        own(
+          div()
+            .id('subagents-fewer')
+            .cursor_pointer()
+            .hover((s) => s.text_color(t.foreground))
+            .on_click((_e, cx) => {
+              p.subagentsOpen = false;
+              cx.notify();
+            })
+            .child(box.fold),
+        ),
+      ),
+    );
 }
 
 /** The box of a run that needs you: the tag, the message and its age, the detail, the file to review, the buttons.
