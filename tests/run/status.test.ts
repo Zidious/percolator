@@ -427,12 +427,13 @@ test("status json lists Claude's projects once for every run and attempt", async
     let lists = 0;
     const find = sessionLogFinder(path.join(e.home, '.claude'), async (dir) => {
       lists++;
-      return fs.readdir(dir);
+      return fs.readdir(dir, { withFileTypes: true });
     });
     const j = await statusJson(e.deps, find);
     const runB = j.runs.find((r) => r.id === b.runId) as Readable;
     assert.deepEqual(attemptOf(runB.timeline, 'groom', 1)?.session, { id: U9, log, earlier: [], subagents: [] });
-    assert.equal(lists, 1);
+    // projects, then its one project dir: once for the whole call
+    assert.equal(lists, 2);
   } finally {
     await e.cleanup();
   }

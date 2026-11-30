@@ -35,27 +35,39 @@ export async function findSessionLog(claudeHome: string, id: string): Promise<st
   return sessionLogFinder(claudeHome)(id);
 }
 
+/** A directory entry as `fs.readdir(dir, { withFileTypes: true })` gives it. */
+export type DirEntry = { name: string; isFile(): boolean; isDirectory(): boolean };
+
 /**
- * `findSessionLog` for many ids: lists `claudeHome`'s projects dir once, on the first lookup that needs it (with
- * `list`), and every lookup reuses that listing; never throws.
+ * `findSessionLog` for many ids. On the first lookup of a uuid-shaped id it lists `claudeHome`'s projects dir and each
+ * project dir in it once (with `list`), indexing every `<id>.jsonl` file; every lookup is then an index hit, with no
+ * other filesystem work. Never throws: a dir that cannot be listed contributes nothing.
  */
 export function sessionLogFinder(
   claudeHome: string,
-  list: (dir: string) => Promise<string[]> = (dir) => fs.readdir(dir),
+  list: (dir: string) => Promise<DirEntry[]> = (dir) => fs.readdir(dir, { withFileTypes: true }),
 ): (id: string) => Promise<string | null> {
   const projects = path.join(claudeHome, 'projects');
-  let dirs: Promise<string[]> | undefined;
-  return async (id) => {
-    if (!/^[0-9a-f-]{8,}$/i.test(id)) return null;
-    dirs ??= list(projects).catch(() => []);
-    for (const dir of await dirs) {
-      const file = path.join(projects, dir, `${id}.jsonl`);
-      try {
-        if ((await fs.stat(file)).isFile()) return file;
-      } catch {
-        // not in this project dir
+  // a lister that throws at once is caught like one that rejects
+  const entries = (dir: string): Promise<DirEntry[]> => Promise.resolve(dir).then(list).catch(() => []);
+  let index: Promise<Map<string, string>> | undefined;
+  const build = async (): Promise<Map<string, string>> => {
+    const logs = new Map<string, string>();
+    for (const p of await entries(projects)) {
+      if (!p.isDirectory()) continue;
+      const dir = path.join(projects, p.name);
+      for (const f of await entries(dir)) {
+        if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+        const id = f.name.slice(0, -'.jsonl'.length);
+        // the first project dir listed that holds it, as a search would find it
+        if (!logs.has(id)) logs.set(id, path.join(dir, f.name));
       }
     }
-    return null;
+    return logs;
+  };
+  return async (id) => {
+    if (!/^[0-9a-f-]{8,}$/i.test(id)) return null;
+    index ??= build();
+    return (await index).get(id) ?? null;
   };
 }

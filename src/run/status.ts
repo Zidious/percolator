@@ -406,6 +406,11 @@ async function deciderOf(dir: string, h: StepRecord, decision: 'approve' | 'reje
   }
 }
 
+type SessionLogFinder = ReturnType<typeof sessionLogFinder>;
+
+/** A session log finder over the user's Claude home (`~/.claude`). */
+const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(path.join(deps.home, '.claude'));
+
 /**
  * The Claude session of attempt `attempt` of `step`: `live` (the label of its live terminal, which may be of an earlier
  * attempt it adopted) else the latest in its `sessions.json`; none when neither names one.
@@ -417,11 +422,6 @@ async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, a
   const earlier = live !== undefined ? ids.filter((x) => x !== live) : ids.slice(0, -1);
   return { id, log: await findLog(id), earlier, subagents: [] };
 }
-
-type SessionLogFinder = ReturnType<typeof sessionLogFinder>;
-
-/** A session log finder over the user's Claude home (`~/.claude`). */
-const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(path.join(deps.home, '.claude'));
 
 /** One entry per history record (plus a cap entry after the attempt that hit a loop's cap), then the live attempt: the waiting gate, else the running current step. */
 async function timelineOf(o: {
