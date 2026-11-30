@@ -185,8 +185,21 @@ profiles:
 | `keep_terminals` | Keep step terminals open after they finish. |
 | `space` | `false` skips creating a Herdr space per run. |
 
-> [!TIP]
-> **Let an agent edit it.** Percolator ships a `percolator-config` skill (`skills/percolator-config/SKILL.md`). Give it to your agent and ask for the change you want: it edits the YAML, then runs `perc validate` until the config is clean.
+### Let an agent edit it
+
+Percolator ships a `percolator-config` skill. `perc skill` prints it from the perc you have installed, so it always matches your version. Give it to your agent and ask for the change you want: it edits the YAML, then runs `perc validate` until the config is clean.
+
+`perc skill install --agent <agent>` writes a small stub skill into your home folder. The stub tells the agent to run `perc skill` and follow what it prints.
+
+| Agent | Command | Where the stub lands |
+|---|---|---|
+| Claude Code | `--agent claude` | `~/.claude/skills/percolator-config/SKILL.md` |
+| Codex | `--agent codex` | `~/.agents/skills/percolator-config/SKILL.md` |
+| Copilot | `--agent copilot` | `~/.agents/skills/percolator-config/SKILL.md` |
+| Cursor | `--agent cursor` | `~/.agents/skills/percolator-config/SKILL.md` |
+| Gemini | `--agent gemini` | `~/.gemini/skills/percolator-config/SKILL.md` (Antigravity CLI reads it too) |
+
+`~` is your home folder on every OS. Codex, Copilot and Cursor share one stub, so installing for one covers the three. Rerun the install after you upgrade perc, to refresh the stub's description. It refuses a `percolator-config` skill that perc did not write: remove that one, then rerun. For any other agent, tell it to run `perc skill` and follow it, or add that line to the repo's `AGENTS.md` or `CLAUDE.md`.
 
 ## Node fields
 

@@ -100,3 +100,14 @@ test('#41 the docs say before: all / after: all hooks run once, and a gate in a 
   const pipelines = await fs.readFile(path.join(ROOT, 'docs', 'pipelines.md'), 'utf8');
   assert.match(pipelines, /gate inside a review loop asks again on every review round/i);
 });
+
+test('the config docs say how to install the skill for each agent', async () => {
+  const config = await fs.readFile(path.join(ROOT, 'docs', 'configuration.md'), 'utf8');
+  assert.ok(config.includes('perc skill install --agent <agent>'));
+  for (const agent of ['claude', 'codex', 'copilot', 'cursor', 'gemini'])
+    assert.ok(config.includes(`\`--agent ${agent}\``), `docs/configuration.md names --agent ${agent}`);
+  for (const file of ['.claude', '.agents', '.gemini'])
+    assert.ok(config.includes(`~/${file}/skills/percolator-config/SKILL.md`), `docs/configuration.md names ~/${file}/skills`);
+  const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
+  assert.ok(readme.includes('perc skill install --agent'));
+});

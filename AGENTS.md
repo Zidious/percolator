@@ -22,6 +22,7 @@ node src/cli.ts subagent <id> <agent-id>  # write a readable view of a sub-agent
 node src/cli.ts pipelines [--repo <dir>] [--profile <name>] [--json]  # list the repo's pipelines (--json: the panel's contract)
 node src/cli.ts config show [<key>] [--pipeline <name>] [--repo <dir>] [--profile <name>] [--json]  # the effective config, with sources and locks
 node src/cli.ts config path [--layer user|repo]  # the file of a layer
+node src/cli.ts skill [install --agent <claude|codex|copilot|cursor|gemini>]  # print the percolator-config skill; install: write a stub that runs it into the agent's home skills folder
 node src/cli.ts delete <id>...|--finished [--yes]  # remove runs; keeps branches
 node src/cli.ts watch [--repo <dir> [--pipeline <name>]...]... [--interval <s>] [--foreground]  # start runs from triggers (hc terminal percolator-watch); --pipeline picks a repo's pipelines; `watch stop` ends it
 pnpm herdr:sync                       # mirror herdr/mods/* into the Herdr app (reloads live; removes stale files, keeps perc.json); after any panel/cup change
@@ -64,6 +65,7 @@ Read the module before changing it.
 | `src/herdr/` | clients for `hc` and `herdr-app` |
 | `src/adapters/` | agent argv builders (`claude`, `codex`, `command`); rules only one agent has go in its adapter's `check` |
 | `src/workspace/` | worktrees, run/step dirs, ground materialization, skill plugins |
+| `src/skill/` | the shipped percolator-config skill: perc skill prints it (skill.ts); install.ts: the agents' home skills folders and the stub perc skill install writes |
 | `src/util/` | paths, atomic fs, argv-only exec; `cron.ts` (cron with time zones, Intl only), `sections.ts` (`## ` sections of drafted issues and slices), `errors.ts` (`UsageError`) |
 | `src/watch/` | `perc watch`: trigger polling, the firing ledger (`~/.percolator/watch/fired.json`), the watch loop; `heartbeat.ts`: its heartbeat (`watch.json`) and who is watching; `control.ts`: starting and stopping the watcher terminal |
 | `src/validate.ts` | config → graph validation pipeline |
