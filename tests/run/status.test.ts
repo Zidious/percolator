@@ -474,7 +474,7 @@ test('a missing log is null', async () => {
 
 const CLAUDE_FIXTURE = path.join(import.meta.dirname, '..', 'fixtures', 'claude', 'projects', 'p');
 
-/** The C1 fixture session (three sub-agents) as session `id` under the test's home, copied oldest first; returns its log. */
+/** The C1 fixture session (six sub-agents) as session `id` under the test's home, copied oldest first; returns its log. */
 async function claudeFixture(e: Env, id: string): Promise<string> {
   const project = path.join(e.home, '.claude', 'projects', 'p');
   const sub = path.join(project, id, 'subagents');
@@ -507,6 +507,9 @@ test("the live attempt lists its session's sub-agents", async () => {
         { id: 'a1', name: 'Review the diff', status: 'done', depth: 1, log: path.join(sub, 'agent-a1.jsonl') },
         { id: 'a2', name: 'a2', status: 'running', depth: 1, log: path.join(sub, 'agent-a2.jsonl') },
         { id: 'a3', name: 'digger', status: 'running', depth: 2, log: path.join(sub, 'agent-a3.jsonl') },
+        { id: 'a4', name: 'Check the tests', status: 'done', depth: 1, log: path.join(sub, 'agent-a4.jsonl') },
+        { id: 'a5', name: 'a5', status: 'running', depth: 1, log: path.join(sub, 'agent-a5.jsonl') },
+        { id: 'actl-e-pr-ef356ba2d64788ce', name: 'pr-opener', status: 'done', depth: 1, log: path.join(sub, 'agent-actl-e-pr-ef356ba2d64788ce.jsonl') },
       ],
     );
   } finally {
@@ -520,7 +523,7 @@ test("a finished claude attempt lists its session's sub-agents", async () => {
     const m = await pausedAfterGroom(e);
     await sessionsAt(e, m, 'groom', 1, [U1]);
     await claudeFixture(e, U1);
-    assert.deepEqual(subagentsOf(attemptOf(await timelineOf(e, m), 'groom', 1))?.map((s) => s.id), ['a1', 'a2', 'a3']);
+    assert.deepEqual(subagentsOf(attemptOf(await timelineOf(e, m), 'groom', 1))?.map((s) => s.id), ['a1', 'a2', 'a3', 'a4', 'a5', 'actl-e-pr-ef356ba2d64788ce']);
   } finally {
     await e.cleanup();
   }

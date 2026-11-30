@@ -26,7 +26,7 @@ test('listSubagents: one entry per agent jsonl, named, typed and timed from meta
   const root = await tmp();
   const log = await copyInOrder(root);
   const list = await listSubagents(log);
-  assert.deepEqual(list.map((s) => s.id), ['a1', 'a2', 'a3']);
+  assert.deepEqual(list.map((s) => s.id), ['a1', 'a2', 'a3', 'a4', 'a5', 'actl-e-pr-ef356ba2d64788ce']);
   const [a1, a2, a3] = list;
   const sub = path.join(root, 'u-1', 'subagents');
   assert.equal(a1.name, 'Review the diff');
@@ -45,6 +45,46 @@ test('listSubagents: one entry per agent jsonl, named, typed and timed from meta
   assert.equal(a3.type, 'Explore');
   assert.equal(a3.depth, 2);
   assert.equal(a3.status, 'running');
+});
+
+test('listSubagents: a sub-agent the user stopped is done, ended when its log last changed', async () => {
+  const root = await tmp();
+  const list = await listSubagents(await copyInOrder(root));
+  const a4 = list.find((s) => s.id === 'a4');
+  assert.equal(a4?.name, 'Check the tests');
+  assert.equal(a4?.status, 'done');
+  const { mtime } = await fs.stat(path.join(root, 'u-1', 'subagents', 'agent-a4.jsonl'));
+  assert.equal(a4?.endedAt, mtime.toISOString());
+});
+
+test('listSubagents: a broken meta next to a log lists the sub-agent as running under its id', async () => {
+  const root = await tmp();
+  const list = await listSubagents(await copyInOrder(root));
+  const a5 = list.find((s) => s.id === 'a5');
+  assert.deepEqual(
+    a5 && { name: a5.name, type: a5.type, depth: a5.depth, status: a5.status, endedAt: a5.endedAt },
+    { name: 'a5', type: '', depth: 1, status: 'running', endedAt: undefined },
+  );
+});
+
+test('listSubagents: a teammate (spawn depth 0, hyphenated id) is listed at depth 1', async () => {
+  const root = await tmp();
+  const list = await listSubagents(await copyInOrder(root));
+  const t = list.find((s) => s.id === 'actl-e-pr-ef356ba2d64788ce');
+  assert.deepEqual(t && { name: t.name, type: t.type, depth: t.depth, status: t.status }, { name: 'pr-opener', type: 'teammate', depth: 1, status: 'done' });
+});
+
+test('listSubagents: a spawn depth that is not a whole number of at least 1 gives depth 1', async () => {
+  const root = await tmp();
+  const sub = path.join(root, 'u-1', 'subagents');
+  await fs.mkdir(sub, { recursive: true });
+  const depths: Record<string, unknown> = { b1: 1.5, b2: -2, b3: '3', b4: 3 };
+  for (const [id, spawnDepth] of Object.entries(depths)) {
+    await fs.writeFile(path.join(sub, `agent-${id}.jsonl`), '{}\n');
+    await fs.writeFile(path.join(sub, `agent-${id}.meta.json`), JSON.stringify({ spawnDepth }));
+  }
+  const list = await listSubagents(path.join(root, 'u-1.jsonl'));
+  assert.deepEqual(Object.fromEntries(list.map((s) => [s.id, s.depth])), { b1: 1, b2: 1, b3: 1, b4: 3 });
 });
 
 test('listSubagents: a meta without a jsonl is ignored', async () => {

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { SubagentJson } from './status-json.ts';
 
-type Meta = { agentType?: unknown; description?: unknown; name?: unknown; spawnDepth?: unknown; finished?: unknown };
+type Meta = { agentType?: unknown; description?: unknown; name?: unknown; spawnDepth?: unknown; finished?: unknown; stoppedByUser?: unknown };
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 
@@ -34,12 +34,14 @@ export async function listSubagents(sessionLog: string): Promise<SubagentJson[]>
       try {
         const st = await fs.stat(log);
         const meta = await readMeta(path.join(dir, `agent-${id}.meta.json`));
-        const done = meta.finished === true;
+        // a sub-agent the user stopped never gets `finished`
+        const done = meta.finished === true || meta.stoppedByUser === true;
         const entry: SubagentJson & { at: number } = {
           id,
           name: str(meta.description) ?? str(meta.name) ?? id,
           type: str(meta.agentType) ?? '',
-          depth: typeof meta.spawnDepth === 'number' ? meta.spawnDepth : 1,
+          // a teammate has spawn depth 0; it is drawn as a sub-agent of the step's session
+          depth: Number.isInteger(meta.spawnDepth) ? Math.max(1, meta.spawnDepth as number) : 1,
           status: done ? 'done' : 'running',
           log,
           at: st.birthtimeMs > 0 ? st.birthtimeMs : Number.POSITIVE_INFINITY,
