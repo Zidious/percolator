@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Review the diff"},"timestamp":"2026-11-30T10:01:00.000Z"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]},"timestamp":"2026-11-30T10:02:00.000Z"}
