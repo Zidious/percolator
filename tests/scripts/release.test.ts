@@ -229,3 +229,38 @@ test('runRelease says so when there is no tag and nothing releasable', async () 
     await cleanup();
   }
 });
+
+test('runRelease prepare refuses a version CHANGELOG.md already has while its tag is missing, and writes nothing', async () => {
+  const { root, cleanup } = await makeRepo();
+  try {
+    const pkgPath = path.join(root, 'package.json');
+    const logPath = path.join(root, 'CHANGELOG.md');
+    await fs.writeFile(pkgPath, '{"name":"x","version":"0.1.0-beta.0"}\n');
+    await fs.writeFile(logPath, `${HEADER}\n## [0.1.0-beta.0] - 2026-11-30\n\n### Added\n\n- a\n`);
+    await git(root, 'add', '.');
+    await git(root, 'commit', '--quiet', '-m', 'feat: a');
+    const before = [await fs.readFile(pkgPath, 'utf8'), await fs.readFile(logPath, 'utf8')];
+    assert.deepEqual(await runRelease(['prepare'], { cwd: root, date: '2026-12-01' }), {
+      code: 1,
+      stdout: '',
+      stderr:
+        'release: CHANGELOG.md already has 0.1.0-beta.0 but there is no tag v0.1.0-beta.0; finish its release run (re-run release.yml) first\n',
+    });
+    assert.deepEqual([await fs.readFile(pkgPath, 'utf8'), await fs.readFile(logPath, 'utf8')], before);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('runRelease notes without a CHANGELOG.md names the directory', async () => {
+  const { root, cleanup } = await makeRepo();
+  try {
+    assert.deepEqual(await runRelease(['notes', '0.1.0-beta.0'], { cwd: root, date: 'x' }), {
+      code: 1,
+      stdout: '',
+      stderr: `release: no CHANGELOG.md in ${root}\n`,
+    });
+  } finally {
+    await cleanup();
+  }
+});

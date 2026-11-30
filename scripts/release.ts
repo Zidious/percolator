@@ -134,6 +134,11 @@ async function prepare(cwd: string, date: string, exec: Exec): Promise<string> {
   const version = nextVersion(last, pkg.version);
   const logPath = path.join(cwd, 'CHANGELOG.md');
   const existing = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : null;
+  if (existing?.split('\n').some((l) => l.startsWith(`## [${version}]`))) {
+    throw new Error(
+      `release: CHANGELOG.md already has ${version} but there is no tag v${version}; finish its release run (re-run release.yml) first`,
+    );
+  }
   pkg.version = version;
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
   fs.writeFileSync(logPath, prependEntry(existing, changelogEntry(version, date, changes)));
@@ -151,7 +156,9 @@ export async function runRelease(
       return { code: 0, stdout: `${await prepare(opts.cwd, opts.date, exec)}\n`, stderr: '' };
     }
     if (cmd === 'notes' && args.length === 2 && version !== undefined) {
-      const changelog = fs.readFileSync(path.join(opts.cwd, 'CHANGELOG.md'), 'utf8');
+      const logPath = path.join(opts.cwd, 'CHANGELOG.md');
+      if (!fs.existsSync(logPath)) throw new Error(`release: no CHANGELOG.md in ${opts.cwd}`);
+      const changelog = fs.readFileSync(logPath, 'utf8');
       return { code: 0, stdout: `${releaseNotes(changelog, version)}\n`, stderr: '' };
     }
     return { code: 2, stdout: '', stderr: USAGE };
