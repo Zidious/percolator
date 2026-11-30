@@ -29,3 +29,24 @@ export async function appendSession(stepDir: string, rec: SessionRecord): Promis
   const all = [...(await readSessions(stepDir)), rec];
   await writeFileAtomic(path.join(stepDir, SESSIONS_FILE), `${JSON.stringify(all, null, 2)}\n`);
 }
+
+/** The path of the Claude log of session `id` under `claudeHome`, or `null`; never throws. */
+export async function findSessionLog(claudeHome: string, id: string): Promise<string | null> {
+  if (!/^[0-9a-f-]{8,}$/i.test(id)) return null;
+  const projects = path.join(claudeHome, 'projects');
+  let dirs: string[];
+  try {
+    dirs = await fs.readdir(projects);
+  } catch {
+    return null;
+  }
+  for (const dir of dirs) {
+    const file = path.join(projects, dir, `${id}.jsonl`);
+    try {
+      if ((await fs.stat(file)).isFile()) return file;
+    } catch {
+      // not in this project dir
+    }
+  }
+  return null;
+}
