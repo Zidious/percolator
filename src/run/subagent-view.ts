@@ -10,7 +10,7 @@ import { readSessions, sessionLogFinder } from './session.ts';
 import type { SubagentJson } from './status-json.ts';
 import { listSubagents, renderSubagent } from './subagents.ts';
 
-const AGENT_ID = /^[A-Za-z0-9]+$/;
+const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 const dirsIn = async (dir: string): Promise<string[]> => {
   try {
@@ -39,9 +39,22 @@ async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Pro
   return undefined;
 }
 
+/** A view of sub-agent `agentId` written earlier in one of the run's attempt dirs; `undefined` when there is none. */
+async function savedView(dir: string, agentId: string): Promise<string | undefined> {
+  const steps = path.join(dir, 'steps');
+  for (const step of await dirsIn(steps)) {
+    for (const attempt of await dirsIn(path.join(steps, step))) {
+      const file = path.resolve(steps, step, attempt, 'subagents', `${agentId}.md`);
+      if ((await mtimeOf(file)) >= 0) return file;
+    }
+  }
+  return undefined;
+}
+
 /**
  * `perc subagent <run-id> <agent-id>`: writes `<attempt dir>/subagents/<agent-id>.md`, the readable view of a
  * sub-agent of one of the run's claude sessions, unless it is newer than the sub-agent's log and meta, and prints its path.
+ * Once Claude has pruned the sub-agent's logs, a view written earlier is printed as it is.
  */
 export async function runSubagent(args: string[], deps: DriverDeps): Promise<number> {
   let positionals: string[];
@@ -55,7 +68,12 @@ export async function runSubagent(args: string[], deps: DriverDeps): Promise<num
   const agentId = positionals[1]!;
   if (!AGENT_ID.test(agentId)) throw new UsageError(`invalid agent id "${agentId}"`);
   const found = await findSubagent(runDir(deps.home, runId), agentId, deps);
-  if (found === undefined) throw new Error(`run ${runId} has no sub-agent ${agentId}; perc status ${runId} lists them`);
+  if (found === undefined) {
+    const saved = await savedView(runDir(deps.home, runId), agentId);
+    if (saved === undefined) throw new Error(`run ${runId} has no sub-agent ${agentId}; perc status ${runId} lists them`);
+    deps.out(saved);
+    return 0;
+  }
   const { attemptDir, sub } = found;
   const file = path.resolve(attemptDir, 'subagents', `${agentId}.md`);
   const meta = path.join(path.dirname(sub.log), `agent-${agentId}.meta.json`);

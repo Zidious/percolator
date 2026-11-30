@@ -103,9 +103,29 @@ test('perc subagent: a run with no steps has no sub-agents, exit 1', async () =>
   assert.deepEqual(r, { code: 1, out: '', err: 'run r-9 has no sub-agent a1; perc status r-9 lists them\n' });
 });
 
-test('perc subagent: an agent id that is not letters and digits is a usage error, exit 2', async () => {
+test('perc subagent: opens a sub-agent whose id has hyphens', async () => {
   const e = await setup();
-  for (const bad of ['../a1', 'a-1', '']) {
+  const id = 'actl-e-pr-ef356ba2d64788ce';
+  const r = await cli(e.home, ['subagent', RUN, id]);
+  const file = path.join(e.attempt('groom', 2), 'subagents', `${id}.md`);
+  assert.deepEqual(r, { code: 0, out: `${file}\n`, err: '' });
+  assert.ok((await fs.readFile(file, 'utf8')).startsWith('# pr-opener\n\nteammate · done'));
+});
+
+test('perc subagent: a view saved before Claude pruned its logs is still printed, not rewritten', async () => {
+  const e = await setup();
+  await runSubagent([RUN, 'a1'], e.deps);
+  const file = path.join(e.attempt('groom', 2), 'subagents', 'a1.md');
+  await fs.writeFile(file, 'saved');
+  await fs.rm(path.join(e.home, '.claude', 'projects'), { recursive: true });
+  const r = await cli(e.home, ['subagent', RUN, 'a1']);
+  assert.deepEqual(r, { code: 0, out: `${file}\n`, err: '' });
+  assert.equal(await fs.readFile(file, 'utf8'), 'saved');
+});
+
+test('perc subagent: an agent id that is not letters, digits, - and _ (not first) is a usage error, exit 2', async () => {
+  const e = await setup();
+  for (const bad of ['../a1', '_a1', 'a/1', '']) {
     const r = await cli(e.home, ['subagent', RUN, bad]);
     assert.equal(r.code, 2, bad);
     assert.ok(r.err.startsWith(`invalid agent id "${bad}"\n\nusage: perc`), r.err);
