@@ -47,9 +47,9 @@ async function hasEnded(dir: string, state: RunState | undefined, step: string, 
 
 /**
  * The attempt dir whose sessions recorded sub-agent `agentId`, with the sub-agent (`unfinished`, not running, in an
- * attempt that has ended) and, when it has, the time it ended (its history record's `endedAt`); `undefined` when none did.
+ * attempt that has ended); `undefined` when none did.
  */
-async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Promise<{ attemptDir: string; sub: SubagentJson; endedAt?: string } | undefined> {
+async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Promise<{ attemptDir: string; sub: SubagentJson } | undefined> {
   const findLog = sessionLogFinder(path.join(deps.home, '.claude'));
   const state = await loadState(dir).catch(() => undefined);
   const steps = path.join(dir, 'steps');
@@ -62,9 +62,7 @@ async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Pro
         if (log === null) continue;
         const ended = await hasEnded(dir, state, step, attempt, attempts);
         const sub = endedSubagents(await listSubagents(log), ended).find((s) => s.id === agentId);
-        if (sub === undefined) continue;
-        const endedAt = ended ? state?.history.find((h) => h.stepId === step && String(h.attempt) === attempt)?.endedAt : undefined;
-        return { attemptDir, sub, ...(endedAt !== undefined ? { endedAt } : {}) };
+        if (sub !== undefined) return { attemptDir, sub };
       }
     }
   }
@@ -85,8 +83,8 @@ async function savedView(dir: string, agentId: string): Promise<string | undefin
 
 /**
  * `perc subagent <run-id> <agent-id>`: writes `<attempt dir>/subagents/<agent-id>.md`, the readable view of a
- * sub-agent of one of the run's claude sessions, unless it is newer than the sub-agent's log and meta and the end of
- * its attempt, and prints its path.
+ * sub-agent of one of the run's claude sessions, rendered afresh on every call (its status can change with no change
+ * to its log: its attempt ends), and prints its path.
  * Once Claude has pruned the sub-agent's logs, a view written earlier is printed as it is.
  */
 export async function runSubagent(args: string[], deps: DriverDeps): Promise<number> {
@@ -107,16 +105,10 @@ export async function runSubagent(args: string[], deps: DriverDeps): Promise<num
     deps.out(saved);
     return 0;
   }
-  const { attemptDir, sub, endedAt } = found;
+  const { attemptDir, sub } = found;
   const file = path.resolve(attemptDir, 'subagents', `${agentId}.md`);
-  const meta = path.join(path.dirname(sub.log), `agent-${agentId}.meta.json`);
-  // a view written while its attempt ran says running; once the attempt has ended it is rendered again
-  // (comparing endedAt with file times assumes the run's and the files' clocks are one machine's)
-  const source = Math.max(await mtimeOf(sub.log), await mtimeOf(meta), endedAt !== undefined ? Date.parse(endedAt) || -1 : -1);
-  if ((await mtimeOf(file)) <= source) {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await writeFileAtomic(file, await renderSubagent(sub.log, sub));
-  }
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await writeFileAtomic(file, await renderSubagent(sub.log, sub));
   deps.out(file);
   return 0;
 }

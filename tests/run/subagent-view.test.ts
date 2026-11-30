@@ -60,22 +60,17 @@ test('runSubagent: the view is what renderSubagent gives for the listed sub-agen
   assert.ok(text.includes('## Task\n\nDig deeper\n'), text);
 });
 
-test('runSubagent: an unchanged log is not rendered again; a changed one is', async () => {
+test('runSubagent: every call renders the view again while the log exists, even one newer than the log', async () => {
   const e = await setup();
   await runSubagent([RUN, 'a1'], e.deps);
   const file = path.join(e.attempt('groom', 2), 'subagents', 'a1.md');
-  // a view newer than the log, marked so a rewrite would show
+  // a view newer than the log, marked so a rewrite shows
   const rendered = new Date('2026-06-01T00:00:00Z');
   await fs.writeFile(file, 'stale');
   await fs.utimes(file, rendered, rendered);
   assert.equal(await runSubagent([RUN, 'a1'], e.deps), 0);
-  assert.equal(await fs.readFile(file, 'utf8'), 'stale');
-  assert.equal((await fs.stat(file)).mtimeMs, rendered.getTime());
+  assert.ok((await fs.readFile(file, 'utf8')).startsWith('# Review the diff\n\ngeneral-purpose · done'));
   assert.deepEqual(e.out, [file, file]);
-  const later = new Date('2026-07-01T00:00:00Z');
-  await fs.utimes(subLog(e, 'a1'), later, later);
-  await runSubagent([RUN, 'a1'], e.deps);
-  assert.ok((await fs.readFile(file, 'utf8')).startsWith('# Review the diff\n'));
 });
 
 const cli = async (home: string, argv: string[]) => {
@@ -227,4 +222,16 @@ test('runSubagent: an attempt a later attempt of its step relaunched in its own 
   await runSubagent([RUN, 'a3'], e.deps);
   const text = await fs.readFile(path.join(e.attempt('groom', 1), 'subagents', 'a3.md'), 'utf8');
   assert.ok(text.startsWith('# digger\n\nExplore · unfinished'), text);
+});
+
+test('runSubagent: a view of an adopted sub-agent written while the run was live says unfinished once the run has ended', async () => {
+  const e = await setup();
+  await adopted(e);
+  await liveAtGroom(e, 'running');
+  await runSubagent([RUN, 'a3'], e.deps);
+  const file = path.join(e.attempt('groom', 1), 'subagents', 'a3.md');
+  assert.ok((await fs.readFile(file, 'utf8')).startsWith('# digger\n\nExplore · running'));
+  await liveAtGroom(e, 'failed');
+  await runSubagent([RUN, 'a3'], e.deps);
+  assert.ok((await fs.readFile(file, 'utf8')).startsWith('# digger\n\nExplore · unfinished'));
 });
