@@ -2142,7 +2142,18 @@ test("the panel's own scroll areas don't catch the wheel", async () => {
     Object.assign(v, { files: {}, stopSel: null, unfolded: [], rejecting: false, width: 900, historyOpen: false });
     v.config = new ConfigTab(v);
     for (const cols of ['one', 'two']) v.body(d.t, { narrow: false, cols, fold: false });
-    for (const id of ['detail', 'config', 'watch', 'start']) assert.ok(!(id in d.wheels), id);
+    // body draws these three only while their tab shows; drawn here directly, each adds no wheel handler at all
+    const at = { narrow: false, cols: 'one', fold: false };
+    v.picker.start = { mode: 'new', run: null, repo: '/a', auto: false, pick: null, tickets: [], ticket: '', error: null, said: null };
+    for (const frame of ['configFrame', 'watchFrame', 'startFrame']) {
+      const before = Object.keys(d.wheels).join();
+      v[frame](d.t, at);
+      assert.equal(Object.keys(d.wheels).join(), before, `${frame} catches no wheel`);
+    }
+    for (const id of ['detail', 'config', 'watch', 'start']) {
+      assert.ok(d.ids.includes(id), `${id} was drawn`);
+      assert.ok(!(id in d.wheels), `${id} catches no wheel`);
+    }
   } finally {
     d.done();
     done();
