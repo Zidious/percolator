@@ -55,7 +55,9 @@ export async function packCheck(root: string, exec: Exec): Promise<string[]> {
       problems.push('perc is not linked in node_modules/.bin');
     }
     const installed = path.join(modules, '@zidious', 'percolator');
-    const pkg = JSON.parse(fs.readFileSync(path.join(installed, 'package.json'), 'utf8')) as { bin: { perc: string } };
+    const pkgPath = path.join(installed, 'package.json');
+    const pkg = fs.existsSync(pkgPath) ? (JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { bin?: { perc?: string } }) : {};
+    if (typeof pkg.bin?.perc !== 'string') return [...problems, '@zidious/percolator is not installed in node_modules'];
     const help = await exec(process.execPath, [path.join(installed, pkg.bin.perc), '--help']);
     if (help.code !== 0 || !help.stdout.includes('perc')) problems.push(failed('perc --help', help));
     return problems;

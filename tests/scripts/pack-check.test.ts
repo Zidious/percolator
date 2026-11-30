@@ -76,7 +76,9 @@ test('pnpmCommand without npm_execpath says to run it through pnpm', () => {
 type Call = { file: string; args: string[]; cwd: string | undefined };
 
 /** A fake pnpm: `pack` reports `files`, `add` lays out what pnpm would install, node runs `--help` with `help`. */
-function fakeExec(opts: { files?: string[]; pack?: ExecResult; add?: ExecResult; help?: ExecResult; link?: boolean } = {}) {
+function fakeExec(
+  opts: { files?: string[]; pack?: ExecResult; add?: ExecResult; help?: ExecResult; link?: boolean; installed?: string | null } = {},
+) {
   const calls: Call[] = [];
   const exec: Exec = async (file, args, o) => {
     calls.push({ file, args, cwd: o?.cwd });
@@ -94,7 +96,9 @@ function fakeExec(opts: { files?: string[]; pack?: ExecResult; add?: ExecResult;
       if (opts.add) return opts.add;
       const pkg = path.join(cwd, 'node_modules', '@zidious', 'percolator');
       fs.mkdirSync(pkg, { recursive: true });
-      fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ bin: { perc: 'dist/cli.js' } }));
+      if (opts.installed !== null) {
+        fs.writeFileSync(path.join(pkg, 'package.json'), opts.installed ?? JSON.stringify({ bin: { perc: 'dist/cli.js' } }));
+      }
       if (opts.link !== false) {
         const bin = path.join(cwd, 'node_modules', '.bin');
         fs.mkdirSync(bin, { recursive: true });
@@ -172,3 +176,14 @@ test('packCheck reports a perc --help that does not name perc', async () => {
   const { exec } = fakeExec({ help: { code: 0, stdout: 'something else\n', stderr: '' } });
   assert.deepEqual(await withExecpath(() => packCheck('/repo', exec)), ['perc --help exited 0: ']);
 });
+
+for (const [what, installed] of [
+  ['no package.json', null],
+  ['a package.json without bin.perc', JSON.stringify({ name: '@zidious/percolator' })],
+] as const) {
+  test(`packCheck reports the package as not installed when node_modules has ${what}`, async () => {
+    const { exec, calls } = fakeExec({ installed });
+    assert.deepEqual(await withExecpath(() => packCheck('/repo', exec)), ['@zidious/percolator is not installed in node_modules']);
+    assert.equal(calls.length, 2);
+  });
+}
