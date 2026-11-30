@@ -76,12 +76,13 @@ test('pnpmCommand without npm_execpath says to run it through pnpm', () => {
 type Call = { file: string; args: string[]; cwd: string | undefined };
 
 /** A fake pnpm: `pack` reports `files`, `add` lays out what pnpm would install, node runs `--help` with `help`. */
-function fakeExec(opts: { files?: string[]; add?: ExecResult; help?: ExecResult; link?: boolean } = {}) {
+function fakeExec(opts: { files?: string[]; pack?: ExecResult; add?: ExecResult; help?: ExecResult; link?: boolean } = {}) {
   const calls: Call[] = [];
   const exec: Exec = async (file, args, o) => {
     calls.push({ file, args, cwd: o?.cwd });
     const cwd = o?.cwd ?? '';
     if (args.includes('pack')) {
+      if (opts.pack) return opts.pack;
       const dest = args[args.indexOf('--pack-destination') + 1]!;
       return {
         code: 0,
@@ -141,6 +142,14 @@ test('packCheck packs the root, installs the tarball into a temp app, runs its p
 test('packCheck reports the file list problems with the rest of the check', async () => {
   const { exec } = fakeExec({ files: [...GOOD, 'src/cli.ts'] });
   assert.deepEqual(await withExecpath(() => packCheck('/repo', exec)), ['unexpected src/cli.ts']);
+});
+
+test('packCheck reports a failed pnpm pack with its first stderr line, stops there and removes the temp dir', async () => {
+  const { exec, calls } = fakeExec({ pack: { code: 1, stdout: '', stderr: 'ERR_PNPM_PREPACK build failed\nmore\n' } });
+  assert.deepEqual(await withExecpath(() => packCheck('/repo', exec)), ['pnpm pack exited 1: ERR_PNPM_PREPACK build failed']);
+  assert.equal(calls.length, 1);
+  const out = calls[0]!.args[calls[0]!.args.indexOf('--pack-destination') + 1]!;
+  assert.equal(fs.existsSync(path.dirname(out)), false);
 });
 
 test('packCheck reports a failed pnpm add with its first stderr line', async () => {
