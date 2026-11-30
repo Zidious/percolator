@@ -1,6 +1,6 @@
 // The Percolator panel: every perc run on this machine, what each needs from you, and the buttons to answer.
 // Docked in the layout block `percolator-panel`, or popped out into a window (`props().overlay` is set there).
-// Data: `perc status --json`, run as perc.json says (`perc herdr link` writes it); `"fixtures"` reads a file instead.
+// Data: `perc status --json`, run as perc.json says (`perc herdr install` writes it); `"fixtures"` reads a file instead.
 
 import { View, div, svg } from 'gpui-kit';
 import { v_flex, h_flex, InputState, ScrollHandle, Scrollbar, TextareaState } from 'gpui-base';
@@ -950,7 +950,7 @@ export default class Percolator extends View {
         .justify_center()
         .gap(8)
         .child(mark(32, t.dim, t.dim, false))
-        .child(div().text_size(13).text_color(t.muted).child('Run perc herdr link once to connect'));
+        .child(div().text_size(13).text_color(t.muted).child('Run perc herdr install once to connect'));
     }
     return v_flex()
       .flex_1()

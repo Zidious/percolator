@@ -117,7 +117,7 @@ export class ConfigTab {
       if (text === null) return { ok: false, error: `${file} not found; put config.json beside the status fixture` };
       return readConfig(text);
     }
-    if (p.conn !== 'perc') return { ok: false, error: 'Run perc herdr link once to connect' };
+    if (p.conn !== 'perc') return { ok: false, error: 'Run perc herdr install once to connect' };
     if (!pick.repo) return { ok: false, error: 'No repo to show: open a space in a repo, or start a run first' };
     const res = await exec(p.perc.node, [p.perc.cli, ...configArgv(pick)], { timeout: 30000 }).catch((e) => ({
       code: -1,

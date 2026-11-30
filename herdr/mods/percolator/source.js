@@ -1,5 +1,5 @@
 // Where the runs come from, for the panel and the cup (which carries a copy; tests/herdr/cup.test.ts keeps them equal):
-// perc.json in this mod's folder (`perc herdr link` writes it) says how to run `perc status --json`;
+// perc.json in this mod's folder (`perc herdr install` writes it) says how to run `perc status --json`;
 // `{ "fixtures": "<file>" }` reads a file instead. Refreshes on changes under ~/.percolator/runs, with a 10s fallback.
 
 import { appHome, exec, home, readTextFile, watchFolder } from 'herdr';
@@ -43,7 +43,7 @@ export async function fetchStatus(src) {
   }));
   if (res.code !== 0) {
     const why = firstLine(res.stderr) || `exit ${res.code}`;
-    return { ok: false, error: `perc status --json failed: ${why}; check perc is installed and run perc herdr link` };
+    return { ok: false, error: `perc status --json failed: ${why}; check perc is installed and run perc herdr install` };
   }
   return readStatus(res.stdout);
 }
