@@ -247,14 +247,17 @@ try {
       }
       if (place === 'window') await run('percolator.place');
     }
-    // the Config tab over config.json: every pipeline, then narrowed to bugfix; config/off goes back to Active
+    // the Config tab over config.json: the default pipeline, then bugfix, then one with a guard and two exits, a router
+    // and a fan-out; config/off goes back to Active
     for (const place of [...WIDTHS.map(String), 'window']) {
       if (place === 'window') await run('percolator.place');
       else await resize(Number(place));
       await run('percolator.config');
       await shot(`${theme}-${place}-config`, place === 'window' ? 1200 : 600);
-      await run('percolator.config/bugfix');
-      await shot(`${theme}-${place}-config-bugfix`);
+      for (const pipeline of ['bugfix', 'release-notes', 'triage', 'epic']) {
+        await run(`percolator.config/${pipeline}`);
+        await shot(`${theme}-${place}-config-${pipeline}`);
+      }
       await run('percolator.config/off');
       if (place === 'window') await run('percolator.place');
     }

@@ -13,6 +13,9 @@ export class ConfigTab {
     this.pipeline = null; // the pipeline picked here (client-side), or null: the view's default
     this.changedOnly = true; // "What you changed" (true) or "Everything"
     this.expanded = null; // the key of the one expanded flow row
+    this.menu = null; // the breadcrumb menu open: 'repo', 'profile', 'pipeline' or null
+    /** @type {string[]} */
+    this.folds = []; // the titles of the folded sections opened (all closed at first)
     this.view = null; // the last good answer (ConfigShowJson), every pipeline of it
     this.error = null; // the last answer's error; the view stays
     this.loading = false;
@@ -22,11 +25,6 @@ export class ConfigTab {
       { placeholder: 'Profile (Enter shows it)' },
       { change: () => {}, submit: (cx) => this.pickProfile(this.profileInput.value().trim() || null, cx) },
     );
-  }
-
-  /** The pipelines of the last answer. */
-  get names() {
-    return this.view?.pipelines ?? [];
   }
 
   /** The pipeline shown: the picked one while the view has it, else the default, else the first. */
@@ -56,6 +54,7 @@ export class ConfigTab {
 
   // another repo or profile has its own pipelines: back to the default, nothing open
   pickRepo(repo, cx) {
+    this.menu = null;
     this.repo = repo;
     this.pipeline = null;
     this.expanded = null;
@@ -63,6 +62,7 @@ export class ConfigTab {
   }
 
   pickProfile(name, cx) {
+    this.menu = null;
     this.profile = name;
     this.pipeline = null;
     this.expanded = null;
@@ -71,8 +71,25 @@ export class ConfigTab {
 
   // the answer holds every pipeline: no fetch
   pickPipeline(name, cx) {
+    this.menu = null;
     this.pipeline = name;
     this.expanded = null;
+    cx.notify();
+  }
+
+  // a breadcrumb Popover's open state, as it reports it: one open at a time
+  setMenu(name, open, cx) {
+    if (open) this.menu = name;
+    else if (this.menu === name) this.menu = null;
+    cx.notify();
+  }
+
+  isOpen(title) {
+    return this.folds.includes(title);
+  }
+
+  toggleFold(title, cx) {
+    this.folds = this.isOpen(title) ? this.folds.filter((f) => f !== title) : [...this.folds, title];
     cx.notify();
   }
 

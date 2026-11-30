@@ -317,24 +317,11 @@ export declare function spaceAfterDelete(
 ): string | null;
 
 // the Config tab: `perc config show --json` (src/config/show.ts)
-export type ConfigRow = {
-  key: string;
-  label: string;
-  summary: string;
-  chip: string;
-  locked: boolean;
-  lockTip: string | null;
-  file: string | null;
-  place: string | null;
-};
-export type ConfigGroup = { title: string; pipeline: string | null; sections: { title: string; rows: ConfigRow[] }[] };
 export declare function configArgv(o: { repo: string; profile: string | null; pipeline: string | null }): string[];
 export declare function readConfig(stdout: string): { ok: true; data: ConfigShowJson } | { ok: false; error: string };
 export declare function configFixture(statusFixture: string): string;
 export declare function narrowConfig(data: ConfigShowJson, pipeline: string): ConfigShowJson;
 export declare function sourceChip(source: string): string;
-export declare function stageSummary(value: unknown): string;
-export declare function configGroups(data: ConfigShowJson): ConfigGroup[];
 
 // the Config tab as a flow (configFlow and the plain words it uses)
 export type FlowRow = {

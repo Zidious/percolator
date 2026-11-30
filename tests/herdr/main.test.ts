@@ -9,7 +9,7 @@ const fakes: Record<string, (...a: any[]) => any> = {};
 (globalThis as any).hostFakes = fakes;
 const HOST: Record<string, string[]> = {
   'gpui-kit': ['div', 'View', 'svg'],
-  'gpui-base': ['v_flex', 'h_flex', 'InputState', 'ScrollHandle', 'Scrollbar', 'TextareaState', 'Input', 'Textarea', 'TextView'],
+  'gpui-base': ['v_flex', 'h_flex', 'InputState', 'ScrollHandle', 'Scrollbar', 'TextareaState', 'Input', 'Textarea', 'TextView', 'Popover', 'Collapsible'],
   herdr: [
     'checking', 'closeOverlay', 'exec', 'layout', 'nextCommand', 'openOverlay', 'pickFolder', 'props', 'readTextFile', 'run',
     'setShared', 'settings', 'shared', 'spaces', 'terminals', 'theme', 'appHome', 'home', 'watchFolder', 'agents', 'panes',
@@ -970,6 +970,8 @@ function configTabOn(panel: Record<string, unknown> = {}) {
     pipeline: null,
     changedOnly: true,
     expanded: null,
+    menu: null,
+    folds: [],
     view: null,
     error: null,
     loading: false,
@@ -1013,7 +1015,6 @@ test('the Config tab runs perc config show --json for the preselected repo', asy
     assert.equal(c.loading, false);
     assert.equal(c.view.profile, 'work');
     assert.deepEqual(c.view.pipelines, ['feature', 'bugfix']);
-    assert.deepEqual(c.names, ['feature', 'bugfix']);
   } finally {
     delete fakes.exec;
   }
@@ -1071,6 +1072,51 @@ test('toggleChanged and expand flip the tab state', () => {
   assert.equal(c.expanded, null);
   assert.equal(cx.redraws, before + 5);
   delete fakes.exec;
+});
+
+test('one breadcrumb menu is open at a time, and a pick closes it', () => {
+  const { c, cx } = configTabOn();
+  try {
+    const before = cx.redraws;
+    c.setMenu('repo', true, cx);
+    assert.equal(c.menu, 'repo');
+    c.setMenu('pipeline', true, cx);
+    assert.equal(c.menu, 'pipeline');
+    c.setMenu('repo', false, cx);
+    assert.equal(c.menu, 'pipeline', 'closing another menu leaves the open one');
+    c.setMenu('pipeline', false, cx);
+    assert.equal(c.menu, null);
+    assert.equal(cx.redraws, before + 4);
+    c.menu = 'pipeline';
+    c.pickPipeline('bugfix', cx);
+    assert.equal(c.menu, null);
+    c.menu = 'profile';
+    c.pickProfile('base', cx);
+    assert.equal(c.menu, null);
+    c.menu = 'repo';
+    c.pickRepo('C:/src/other', cx);
+    assert.equal(c.menu, null);
+  } finally {
+    delete fakes.exec;
+  }
+});
+
+test('a folded section opens and closes on its own, closed until clicked', () => {
+  const { c, cx } = configTabOn();
+  try {
+    const before = cx.redraws;
+    assert.equal(c.isOpen('Rules'), false);
+    c.toggleFold('Rules', cx);
+    c.toggleFold('Mappings', cx);
+    assert.equal(c.isOpen('Rules'), true);
+    assert.equal(c.isOpen('Mappings'), true);
+    c.toggleFold('Rules', cx);
+    assert.equal(c.isOpen('Rules'), false);
+    assert.equal(c.isOpen('Mappings'), true);
+    assert.equal(cx.redraws, before + 3);
+  } finally {
+    delete fakes.exec;
+  }
 });
 
 test('picking a profile and a pipeline passes --profile only; the pipeline is picked client-side', async () => {
@@ -1659,7 +1705,7 @@ async function drawable() {
       return () => el;
     },
   });
-  for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) fakes[n] = () => el;
+  for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new', 'Popover.new', 'Collapsible.new']) fakes[n] = () => el;
   base.Scrollbar.vertical = () => el;
   const t = new Proxy({}, { get: () => '#888' });
   return {
@@ -1668,7 +1714,7 @@ async function drawable() {
     texts,
     clicks,
     done() {
-      for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new']) delete fakes[n];
+      for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new', 'Popover.new', 'Collapsible.new']) delete fakes[n];
       delete base.Scrollbar.vertical;
     },
   };
@@ -1725,6 +1771,59 @@ for (const shows of ['runs', 'start', 'config', 'watch'] as const) {
     }
   });
 }
+
+const CONFIGVIEW: string = '../../herdr/mods/percolator/config.js'; // untyped too
+const { configView } = await import(CONFIGVIEW);
+
+test('the Config tab draws each fixture pipeline as a flow, and a clicked stage opens its details and file', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const view = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'config.json'), 'utf8'));
+  const { c, cx } = configTabOn();
+  try {
+    c.view = view;
+    c.repo = view.repo;
+    for (const pipeline of view.pipelines) {
+      for (const changedOnly of [true, false]) {
+        for (const at of [{ narrow: false, fold: false }, { narrow: true, fold: true }]) {
+          const d = await drawable();
+          try {
+            Object.assign(c, { pipeline, changedOnly, expanded: null, folds: ['Rules', 'Profile work'] });
+            configView(c, d.t, at, []);
+            assert.ok(d.texts.includes(pipeline === view.default ? `${pipeline} (default)` : pipeline), d.texts.join(' | '));
+            assert.ok(d.texts.includes('INTAKE'), `${pipeline}: ${d.texts.join(' | ')}`);
+            assert.equal(d.texts.includes('ENDS WITH ONE OF (first that matches)'), pipeline === 'release-notes', pipeline);
+            assert.ok(!d.texts.includes('Open ↗'), 'Open ↗ only on the expanded row');
+          } finally {
+            d.done();
+          }
+        }
+      }
+    }
+    const d = await drawable();
+    try {
+      Object.assign(c, { pipeline: 'feature', changedOnly: true, expanded: null });
+      configView(c, d.t, { narrow: false, fold: false }, []);
+      d.clicks['cfg-row-bindings.implement'](null, cx);
+      assert.equal(c.expanded, 'bindings.implement');
+    } finally {
+      d.done();
+    }
+    const e = await drawable();
+    try {
+      configView(c, e.t, { narrow: false, fold: false }, []);
+      assert.ok(e.texts.includes('bindings.implement'), e.texts.join(' | '));
+      assert.ok(e.texts.includes('Open ↗'), e.texts.join(' | '));
+      assert.ok(e.texts.some((x) => x.startsWith('set in profile:work · ')), e.texts.join(' | '));
+      e.clicks['cfg-open-bindings.implement'](null, cx);
+      assert.equal(cx.opened.length, 1);
+    } finally {
+      e.done();
+    }
+  } finally {
+    delete fakes.exec;
+  }
+});
 
 test('two statuses in a row while a next time is due start one listing, not one each', async () => {
   const { w, cx, calls, settle, done } = watchTabOn();
