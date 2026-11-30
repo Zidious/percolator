@@ -101,6 +101,39 @@ test('#41 the docs say before: all / after: all hooks run once, and a gate in a 
   assert.match(pipelines, /gate inside a review loop asks again on every review round/i);
 });
 
+test('README images on raw.githubusercontent.com name files in the repo', async () => {
+  const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
+  const urls = [...readme.matchAll(/\b(?:src|srcset)="(https:\/\/raw\.githubusercontent\.com\/Zidious\/percolator\/main\/([^"]+))"/g)];
+  assert.ok(urls.length > 0, 'README.md has at least one raw.githubusercontent.com image');
+  for (const m of urls) {
+    const exists = await fs.stat(path.join(ROOT, m[2]!)).then(() => true, () => false);
+    assert.ok(exists, `README.md: ${m[1]} names a file that is not in the repo`);
+  }
+  assert.doesNotMatch(readme, /\b(?:src|srcset)="assets\//, 'README.md images must be absolute URLs so npmjs.com shows them');
+});
+
+test('the README says how to install from npm', async () => {
+  const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
+  assert.match(readme, /npm install -g percolator-cli@beta/);
+  assert.match(readme, /pnpm add -g percolator-cli@beta/);
+  assert.doesNotMatch(readme, /isn't on npm yet/);
+});
+
+test('the release docs recover from main moving after the release PR by reverting the release commit', async () => {
+  const dev = await fs.readFile(path.join(ROOT, 'docs', 'development.md'), 'utf8');
+  assert.match(dev, /main moved since the release PR was prepared, so its CHANGELOG entry misses commits/);
+  assert.match(dev, /git revert <sha>/);
+  assert.match(dev, /[Bb]efore merging/);
+  assert.doesNotMatch(dev, /merge its PR again/);
+});
+
+test('the release docs give a first publish that passes pnpm git checks off main, and no cancelled-run recovery', async () => {
+  const dev = await fs.readFile(path.join(ROOT, 'docs', 'development.md'), 'utf8');
+  assert.match(dev, /`pnpm publish --access public --tag beta --no-git-checks`/);
+  assert.doesNotMatch(dev, /same concurrency group/);
+  assert.match(dev, /publishes to npm under `beta` with provenance, then tags `v<version>`/);
+});
+
 test('the config docs say how to install the skill for each agent', async () => {
   const config = await fs.readFile(path.join(ROOT, 'docs', 'configuration.md'), 'utf8');
   assert.ok(config.includes('perc skill install --agent <agent>'));

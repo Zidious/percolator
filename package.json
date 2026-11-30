@@ -1,7 +1,16 @@
 {
-  "name": "percolator",
+  "name": "percolator-cli",
   "version": "0.1.0",
   "description": "Deterministic ticket-to-PR pipeline engine",
+  "license": "MIT",
+  "homepage": "https://github.com/Zidious/percolator#readme",
+  "bugs": {
+    "url": "https://github.com/Zidious/percolator/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zidious/percolator.git"
+  },
   "type": "module",
   "bin": {
     "perc": "dist/cli.js"
@@ -15,7 +24,8 @@
     "herdr/layouts",
     "herdr/mods",
     "herdr/RECIPE.md",
-    "herdr/preview.png"
+    "herdr/preview.png",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": "./dist/index.js",
@@ -25,13 +35,18 @@
     "node": ">=24",
     "pnpm": ">=12"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc",
+    "prepack": "pnpm build",
     "test": "node --test \"tests/**/*.test.ts\"",
     "test:watch": "node --test --watch \"tests/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.test.json",
     "schema": "node src/config/json-schema.ts",
-    "herdr:sync": "node scripts/herdr-sync.ts"
+    "herdr:sync": "node scripts/herdr-sync.ts",
+    "pack:check": "node scripts/pack-check.ts"
   },
   "dependencies": {
     "yaml": "^2.9.1",

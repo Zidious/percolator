@@ -23,5 +23,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm pack:check
       - run: pnpm schema
       - run: git diff --exit-code -- schema/

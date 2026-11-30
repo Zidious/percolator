@@ -1,0 +1,157 @@
+name: release
+on:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.detect.outputs.release }}
+      version: ${{ steps.detect.outputs.version }}
+      prerelease: ${{ steps.detect.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Is this the merge of the release PR?
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PULLS="$RUNNER_TEMP/pulls.json"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$PULLS"
+          RELEASE=$(jq --arg repo "$GITHUB_REPOSITORY" \
+            '[.[] | select(.merged_at != null and .head.ref == "release/next" and .head.repo.full_name == $repo)] | first // empty' \
+            "$PULLS")
+          if [ -z "$RELEASE" ]; then
+            echo "::notice::Not a release PR merge; nothing to publish."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The release PR's body ends with the main commit it was prepared on. A merge whose first parent is
+          # anything else carries commits that are in no CHANGELOG entry.
+          RELEASE_BASE=$(printf '%s' "$RELEASE" | jq -r '.body // ""' | tr -d '\r' | sed -n 's/^Release-Base: //p' | tail -n 1)
+          PARENT=$(git rev-parse "$GITHUB_SHA^")
+          if [ -z "$RELEASE_BASE" ] || [ "$RELEASE_BASE" != "$PARENT" ]; then
+            echo "::error::main moved since the release PR was prepared, so its CHANGELOG entry misses commits; revert the release commit on main, then re-run release-pr."
+            exit 1
+          fi
+          VERSION=$(node -p "require('./package.json').version")
+          case "$VERSION" in
+            *-*) PRERELEASE=true ;;
+            *) PRERELEASE=false ;;
+          esac
+          {
+            echo "release=true"
+            echo "version=$VERSION"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+  verify:
+    needs: detect
+    if: needs.detect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm pack:check
+  publish:
+    needs: [detect, verify]
+    if: needs.detect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Publish the package
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+          PRERELEASE: ${{ needs.detect.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          PUBLISHED=$(pnpm view "percolator-cli@$VERSION" version 2>/dev/null || true)
+          if [ "$PUBLISHED" = "$VERSION" ]; then
+            echo "::notice::percolator-cli@$VERSION is already published; not publishing again."
+            exit 0
+          fi
+          ARGS=(--access public --provenance --no-git-checks)
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--tag beta)
+          fi
+          pnpm publish "${ARGS[@]}"
+      - name: Tag the release
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          set -euo pipefail
+          REMOTE=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+          if [ -n "$REMOTE" ]; then
+            TAGGED=$(printf '%s\n' "$REMOTE" | cut -f1)
+            if [ "$TAGGED" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag v$VERSION already points at $TAGGED, not $GITHUB_SHA; delete it or bump the version."
+              exit 1
+            fi
+            echo "::notice::Tag v$VERSION already exists; not tagging again."
+            exit 0
+          fi
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/v$VERSION"
+  github-release:
+    needs: [detect, publish]
+    if: needs.detect.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.detect.outputs.version }}
+          PRERELEASE: ${{ needs.detect.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::notice::Release v$VERSION already exists; not creating it again."
+            exit 0
+          fi
+          node scripts/release.ts notes "$VERSION" > notes.md
+          ARGS=(--verify-tag --title "v$VERSION" --notes-file notes.md)
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          gh release create "v$VERSION" "${ARGS[@]}"
