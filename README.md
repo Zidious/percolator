@@ -31,8 +31,9 @@ Percolator isn't on npm yet: install it from a checkout as in [Local development
 | | Command | What it does |
 |---|---|---|
 | 1 | `perc init` | Writes an example config to `~/.percolator/config.yaml`. Edit it freely. |
-| 2 | `perc validate` | Loads the config, resolves and pins grounds, and prints the graph each pipeline's run would walk. |
-| 3 | `perc run owner/repo#42` | Starts a run of the default pipeline, `feature`. It stops once, after groom, for you to approve the ticket. |
+| 2 | `perc skill install --agent claude` | Gives your agent the config skill (also `codex`, `copilot`, `cursor`, `gemini`), so it can edit the config for you. See [Let an agent edit it](docs/configuration.md#let-an-agent-edit-it). |
+| 3 | `perc validate` | Loads the config, resolves and pins grounds, and prints the graph each pipeline's run would walk. |
+| 4 | `perc run owner/repo#42` | Starts a run of the default pipeline, `feature`. It stops once, after groom, for you to approve the ticket. |
 
 `perc run` starts the run's driver in a terminal of its own. With Herdr, the driver stays out of the run's space, and the panel's **Driver pane ↗** peeks at it; closing the peek leaves the run going. Add `--foreground` to drive it in yours. `perc status` lists runs and `perc status <id>` shows one. `perc delete <id>…` removes the runs you name, and `perc delete --finished` every completed or failed one; both keep the branch. Delete also ends any terminal still open in the run's worktree, such as the shell its Herdr space starts, since that would hold the folder, and removes the run's gate comment still waiting for approval on its ticket. Run `perc --help` for every command and its options.
 
