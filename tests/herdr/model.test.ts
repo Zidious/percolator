@@ -38,6 +38,8 @@ import {
   readRatio,
   clock,
   timelineRows,
+  subagentBox,
+  SUBAGENTS_SHOWN,
   driverPeek,
   deleteArgv,
   deleteConfirm,
@@ -682,6 +684,8 @@ test('timelineRows lists every attempt newest first, with round, start, duration
     started: hhmm('2026-11-21T00:41:10.000Z'),
     took: '2m',
     note: '',
+    subagents: '',
+    log: null,
   });
   assert.equal(rows.find((r) => r.key === 'approve-groom#1')!.note, 'Approved by @zidious');
   assert.equal(rows.at(-1)!.step, 'setup');
@@ -690,6 +694,92 @@ test('timelineRows lists every attempt newest first, with round, start, duration
 test('timelineRows shows a cap as its own row', () => {
   const cap = timelineRows(readable('t4'), 0).find((r) => r.status === 'cap')!;
   assert.deepEqual([cap.mark, cap.tone, cap.step, cap.note], ['↺', 'blocked', 'review', 'review → implement hit its cap of 3 rounds']);
+});
+
+const T16_LOG = '/home/me/.claude/projects/-home-me-src-percolator--worktrees-t16-20261121-040000-1a2b/9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f.jsonl';
+const T16_SUBS = T16_LOG.replace(/\.jsonl$/, '/subagents/');
+const withLive = (session: unknown): RunStatusJson => {
+  const run = readable('t16');
+  const timeline = run.timeline!.map((e, i, all) => (i === all.length - 1 ? { ...e, session } : e));
+  return { ...run, timeline } as RunStatusJson;
+};
+
+test("subagentBox shows the live attempt's last sub-agents, done and running, with how many are folded away", () => {
+  const now = Date.parse('2026-11-21T04:30:00.000Z');
+  assert.equal(SUBAGENTS_SHOWN, 5);
+  assert.deepEqual(subagentBox(byId('t16'), now, false), {
+    label: 'Sub-agents · 7 of 8 done',
+    log: T16_LOG,
+    rows: [
+      { id: 'a4d2e9f01b3c5a76', mark: '✓', tone: 'done', name: 'Write tests for the check order', depth: 1, time: '4m' },
+      { id: 'a5e3f0a12c4d6b87', mark: '✓', tone: 'done', name: 'Search for flaky timeouts', depth: 2, time: '40s' },
+      { id: 'a6f4a1b23d5e7c98', mark: '✓', tone: 'done', name: 'Run the focused tests', depth: 1, time: '1m' },
+      { id: 'a7a5b2c34e6f8d09', mark: '✓', tone: 'done', name: 'Check Windows path handling', depth: 1, time: '2m' },
+      { id: 'a8b6c3d45f7a9e1a', mark: '●', tone: 'working', name: 'Fix the coverage threshold', depth: 1, time: 'running 8m' },
+    ],
+    earlier: 3,
+    fold: null,
+  });
+});
+
+test('subagentBox open shows every sub-agent and folds none away', () => {
+  const box = subagentBox(byId('t16'), Date.parse('2026-11-21T04:30:00.000Z'), true)!;
+  assert.deepEqual(box.rows.map((r) => r.name), [
+    'Explore the coverage gaps',
+    'Read the review findings',
+    'Find the lint-baseline config',
+    'Write tests for the check order',
+    'Search for flaky timeouts',
+    'Run the focused tests',
+    'Check Windows path handling',
+    'Fix the coverage threshold',
+  ]);
+  assert.equal(box.earlier, 0);
+  assert.equal(box.fold, 'Show fewer ▴');
+});
+
+test('subagentBox is null without a live attempt, without a session or without sub-agents', () => {
+  assert.equal(subagentBox(byId('t3'), 0, false), null, 'finished: no live attempt');
+  assert.equal(subagentBox(byId('t8'), 0, false), null, 'live attempt without a session');
+  assert.equal(subagentBox(withLive({ id: 's', log: T16_LOG, earlier: [], subagents: [] }), 0, false), null);
+  assert.equal(subagentBox(byId('t9'), 0, false), null, 'no timeline');
+});
+
+test('subagentBox counts a running sub-agent without a start as just running', () => {
+  const session = { id: 's', log: T16_LOG, earlier: [], subagents: [{ id: 'x', name: 'n', type: '', depth: 1, status: 'running', log: `${T16_SUBS}agent-x.jsonl` }] };
+  assert.deepEqual(subagentBox(withLive(session), 0, false), {
+    label: 'Sub-agents · 0 of 1 done',
+    log: T16_LOG,
+    rows: [{ id: 'x', mark: '●', tone: 'working', name: 'n', depth: 1, time: 'running' }],
+    earlier: 0,
+    fold: null,
+  });
+});
+
+test("timelineRows notes each attempt's sub-agents and its session log", () => {
+  const rows = timelineRows(byId('t16'), Date.parse('2026-11-21T04:30:00.000Z'));
+  const row = (key: string) => rows.find((r) => r.key === key)!;
+  assert.deepEqual([row('implement#2').subagents, row('implement#2').log], ['8 sub-agents · log ↗', T16_LOG]);
+  assert.deepEqual([row('plan#1').subagents, row('plan#1').log], ['2 sub-agents · log ↗', T16_LOG.replace('9f1c2d3e', '7e0b1c2d')]);
+  assert.deepEqual([row('intake#1').subagents, row('intake#1').log], ['', null], 'no session');
+  const one = { id: 's', log: T16_LOG, earlier: [], subagents: [{ id: 'x', name: 'n', type: '', depth: 1, status: 'done', log: `${T16_SUBS}agent-x.jsonl` }] };
+  assert.equal(timelineRows(withLive(one), 0)[0]!.subagents, '1 sub-agent · log ↗');
+  assert.deepEqual(
+    [timelineRows(withLive({ id: 's', log: T16_LOG, earlier: [], subagents: [] }), 0)[0]].map((r) => [r!.subagents, r!.log]),
+    [['log ↗', T16_LOG]],
+  );
+  assert.deepEqual(
+    [timelineRows(withLive({ id: 's', log: null, earlier: [], subagents: [] }), 0)[0]].map((r) => [r!.subagents, r!.log]),
+    [['', null]],
+    'a session Claude wrote no log for',
+  );
+  const cap = timelineRows(readable('t4'), 0).find((r) => r.status === 'cap')!;
+  assert.deepEqual([cap.subagents, cap.log], ['', null]);
+});
+
+test('timelineRows notes a session with a log but no subagents key as just its log', () => {
+  const rows = timelineRows(withLive({ id: 's', log: T16_LOG, earlier: [] }), 0);
+  assert.deepEqual([rows[0]!.subagents, rows[0]!.log], ['log ↗', T16_LOG]);
 });
 
 test('#41 timelineRows counts a cap of one round in the singular', () => {
@@ -2175,8 +2265,8 @@ test('triggerLine names the trigger that started the run, with its detail', () =
 test('inputRows lists each input as a history row: name, value on one line, the full value on hover', () => {
   const run = { ...readable('t3'), inputs: { pr: 'https://github.com/o/r/pull/12', note: 'a\nb' } } as RunStatusJson;
   assert.deepEqual(inputRows(run), [
-    { key: 'input:pr', mark: '·', tone: 'dim', step: 'pr', round: '', status: '', started: '', took: '', note: 'https://github.com/o/r/pull/12', title: 'https://github.com/o/r/pull/12' },
-    { key: 'input:note', mark: '·', tone: 'dim', step: 'note', round: '', status: '', started: '', took: '', note: 'a b', title: 'a\nb' },
+    { key: 'input:pr', mark: '·', tone: 'dim', step: 'pr', round: '', status: '', started: '', took: '', note: 'https://github.com/o/r/pull/12', subagents: '', log: null, title: 'https://github.com/o/r/pull/12' },
+    { key: 'input:note', mark: '·', tone: 'dim', step: 'note', round: '', status: '', started: '', took: '', note: 'a b', subagents: '', log: null, title: 'a\nb' },
   ]);
   assert.deepEqual(inputRows({ ...readable('t3'), inputs: {} } as RunStatusJson), []);
   const { inputs: _i, ...noKey } = readable('t3');
@@ -3046,4 +3136,29 @@ test('configFlow lists the pipeline description in Settings too, so its layer an
   const d = settings.rows.find((r) => r.name === 'description')!;
   assert.equal(d.who, '"Fix a bug without grooming"');
   assert.ok(d.place !== null);
+});
+
+test('subagentBox draws an unfinished sub-agent with a muted ○ and does not count it as done', () => {
+  const sub = (id: string, status: string, endedAt?: string) => ({
+    id,
+    name: `Sub ${id}`,
+    type: '',
+    depth: 1,
+    status,
+    startedAt: '2026-11-21T04:20:00.000Z',
+    ...(endedAt !== undefined ? { endedAt } : {}),
+    log: `${T16_SUBS}agent-${id}.jsonl`,
+  });
+  const run = withLive({ id: 's', log: T16_LOG, earlier: [], subagents: [sub('a1', 'done', '2026-11-21T04:21:00.000Z'), sub('a2', 'unfinished')] });
+  assert.deepEqual(subagentBox(run, Date.parse('2026-11-21T04:30:00.000Z'), false), {
+    label: 'Sub-agents · 1 of 2 done',
+    log: T16_LOG,
+    rows: [
+      { id: 'a1', mark: '✓', tone: 'done', name: 'Sub a1', depth: 1, time: '1m' },
+      { id: 'a2', mark: '○', tone: 'dim', name: 'Sub a2', depth: 1, time: 'unfinished' },
+    ],
+    earlier: 0,
+    fold: null,
+  });
+  assert.equal(subagentBox(run, 0, true)?.fold, null, 'open, but nothing to fold back');
 });

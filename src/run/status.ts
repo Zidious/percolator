@@ -23,6 +23,7 @@ import { pickDetail, runAgain, suggestion, unnamed, yourTurn } from './next-step
 import type { YourTurnInput } from './next-steps.ts';
 import type { AttemptJson, AttentionJson, AttentionKind, ChildJson, ReviewItem, RunStatusJson, SessionJson, StatusJson, StepJson, TicketJson, TimelineJson } from './status-json.ts';
 import { readSessions, sessionLogFinder } from './session.ts';
+import { endedSubagents, listSubagents } from './subagents.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
 import { samePath } from '../util/paths.ts';
 
@@ -414,13 +415,14 @@ const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(path
 /**
  * The Claude session of attempt `attempt` of `step`: the latest in its `sessions.json`, else `live` (the label of the
  * step's live terminal: an attempt that adopted an earlier attempt's terminal never launches in its own dir); none
- * when neither names one.
+ * when neither names one. Its sub-agents are as Claude recorded them: `timelineOf` says which attempts have ended.
  */
 async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, attempt: number, live?: string): Promise<SessionJson | undefined> {
   const ids = (await readSessions(path.join(dir, 'steps', step, String(attempt)))).map((r) => r.id);
   const id = ids.at(-1) ?? live;
   if (id === undefined) return undefined;
-  return { id, log: await findLog(id), earlier: ids.slice(0, -1), subagents: [] };
+  const log = await findLog(id);
+  return { id, log, earlier: ids.slice(0, -1), subagents: log !== null ? await listSubagents(log) : [] };
 }
 
 /** One entry per history record (plus a cap entry after the attempt that hit a loop's cap), then the live attempt: the waiting gate, else the running current step. */
@@ -479,6 +481,13 @@ async function timelineOf(o: {
     const attempt = (state.executed[cur.step] ?? 0) + 1;
     const session = agents.has(cur.step) ? await sessionOf(dir, o.findLog, cur.step, attempt, o.liveSessions[cur.step]) : undefined;
     out.push({ kind: 'attempt', ...cur, attempt, outputs: {}, ...(session !== undefined ? { session } : {}) });
+  }
+  // a recorded attempt has ended, unless the live attempt adopted its terminal and so runs on in its session
+  const liveSession = cur !== undefined ? out.at(-1) : undefined;
+  const liveId = liveSession?.kind === 'attempt' ? liveSession.session?.id : undefined;
+  for (const x of out) {
+    if (x === liveSession || x.kind !== 'attempt' || x.session === undefined) continue;
+    x.session.subagents = endedSubagents(x.session.subagents, x.session.id !== liveId);
   }
   return out;
 }

@@ -223,3 +223,17 @@ test('watch-off.json is a status with no watcher and runs started by triggers', 
   assert.deepEqual(j.watcher, { alive: false, repos: [] });
   assert.ok(j.runs.some((r: any) => r.trigger !== null && r.pipeline === 'triage'));
 });
+
+test("t16's live implement attempt has a session of 8 sub-agents, one running and one at depth 2; its plan attempt had 2", () => {
+  const t16 = readFixture('status.json').runs.find((r: any) => r.id === 't16-20261121-040000-1a2b');
+  const live = t16.timeline.at(-1);
+  assert.deepEqual([live.step, live.attempt, live.status], ['implement', 2, 'running']);
+  const subs = live.session.subagents;
+  assert.equal(subs.length, 8);
+  assert.deepEqual(subs.filter((s: any) => s.status === 'running').map((s: any) => s.id), ['a8b6c3d45f7a9e1a']);
+  assert.deepEqual(subs.filter((s: any) => s.depth === 2).map((s: any) => s.id), ['a5e3f0a12c4d6b87']);
+  for (const s of subs) assert.equal(s.log, `${live.session.log.replace(/\.jsonl$/, '')}/subagents/agent-${s.id}.jsonl`, s.id);
+  const plan = t16.timeline.find((e: any) => e.step === 'plan');
+  assert.deepEqual(plan.session.subagents.map((s: any) => s.status), ['done', 'done']);
+  assert.equal(plan.endedAt, '2026-11-21T04:04:00.000Z');
+});

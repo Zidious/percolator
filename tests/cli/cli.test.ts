@@ -288,6 +288,8 @@ test('--help lists the run commands', async () => {
         '      answer the questions or the findings a paused run is asking about (perc status <run-id> lists them)',
         '  status [<run-id>] [--json]',
         '      list runs, or show one (--json: the stable JSON contract)',
+        '  subagent <run-id> <agent-id>',
+        "      write a readable view of one of a run's sub-agents and print its path",
         '  approve <run-id> [--pipeline <name>] | reject <run-id> <feedback>',
         '      answer the approval gate a run is waiting at (--pipeline: the pipeline a pick-pipeline gate goes with)',
         '  clean <run-id> [--force]',

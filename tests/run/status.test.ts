@@ -472,6 +472,106 @@ test('a missing log is null', async () => {
   }
 });
 
+const CLAUDE_FIXTURE = path.join(import.meta.dirname, '..', 'fixtures', 'claude', 'projects', 'p');
+
+/** The C1 fixture session (six sub-agents) as session `id` under the test's home, copied oldest first; returns its log. */
+async function claudeFixture(e: Env, id: string): Promise<string> {
+  const project = path.join(e.home, '.claude', 'projects', 'p');
+  const sub = path.join(project, id, 'subagents');
+  await fs.mkdir(sub, { recursive: true });
+  await fs.copyFile(path.join(CLAUDE_FIXTURE, 'u-1.jsonl'), path.join(project, `${id}.jsonl`));
+  for (const f of (await fs.readdir(path.join(CLAUDE_FIXTURE, 'u-1', 'subagents'))).sort()) {
+    await fs.copyFile(path.join(CLAUDE_FIXTURE, 'u-1', 'subagents', f), path.join(sub, f));
+  }
+  return path.join(project, `${id}.jsonl`);
+}
+
+const subagentsOf = (x: { session?: unknown } | undefined) => (x?.session as { subagents: { id: string; name: string; status: string; depth: number; log: string }[] } | undefined)?.subagents;
+
+test("the live attempt lists its session's sub-agents", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.currentStep = 'groom';
+      s.executed = { intake: 1 };
+      s.history.push(rec('intake', 1, 'pass'));
+    });
+    await asAgents(e, m, 'groom');
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    await claudeFixture(e, U1);
+    const sub = path.join(e.home, '.claude', 'projects', 'p', U1, 'subagents');
+    assert.deepEqual(
+      subagentsOf((await timelineOf(e, m)).at(-1) as { session?: unknown })?.map(({ id, name, status, depth, log }) => ({ id, name, status, depth, log })),
+      [
+        { id: 'a1', name: 'Review the diff', status: 'done', depth: 1, log: path.join(sub, 'agent-a1.jsonl') },
+        { id: 'a2', name: 'a2', status: 'running', depth: 1, log: path.join(sub, 'agent-a2.jsonl') },
+        { id: 'a3', name: 'digger', status: 'running', depth: 2, log: path.join(sub, 'agent-a3.jsonl') },
+        { id: 'a4', name: 'Check the tests', status: 'done', depth: 1, log: path.join(sub, 'agent-a4.jsonl') },
+        { id: 'a5', name: 'a5', status: 'running', depth: 1, log: path.join(sub, 'agent-a5.jsonl') },
+        { id: 'actl-e-pr-ef356ba2d64788ce', name: 'pr-opener', status: 'done', depth: 1, log: path.join(sub, 'agent-actl-e-pr-ef356ba2d64788ce.jsonl') },
+      ],
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("a finished claude attempt lists its session's sub-agents", async () => {
+  const e = await setup();
+  try {
+    const m = await pausedAfterGroom(e);
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    await claudeFixture(e, U1);
+    assert.deepEqual(subagentsOf(attemptOf(await timelineOf(e, m), 'groom', 1))?.map((s) => s.id), ['a1', 'a2', 'a3', 'a4', 'a5', 'actl-e-pr-ef356ba2d64788ce']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a sub-agent its session never finished reads unfinished once its attempt has ended', async () => {
+  const e = await setup();
+  try {
+    const m = await pausedAfterGroom(e);
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    await claudeFixture(e, U1);
+    assert.deepEqual(
+      subagentsOf(attemptOf(await timelineOf(e, m), 'groom', 1))?.map((s) => `${s.id} ${s.status}`),
+      ['a1 done', 'a2 unfinished', 'a3 unfinished', 'a4 done', 'a5 unfinished', 'actl-e-pr-ef356ba2d64788ce done'],
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("an attempt whose terminal the live attempt adopted keeps its sub-agents running, as the live attempt lists them", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.currentStep = 'groom';
+      s.executed = { intake: 1, groom: 1 };
+      s.history.push(rec('intake', 1, 'pass'), rec('groom', 1, 'fail'));
+    });
+    await asAgents(e, m, 'groom');
+    e.liveDriver(m);
+    // escalated attempt 1 has a record; attempt 2 adopted its live terminal, so only attempt 1's dir holds the session
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    e.deps.hc.add({
+      name: terminalName(m.runId, m.ticket!, 'groom', 1),
+      labels: { 'percolator.run': m.runId, 'percolator.step': 'groom', 'percolator.session': U1 },
+    });
+    await claudeFixture(e, U1);
+    const timeline = await timelineOf(e, m);
+    const statuses = (x: { session?: unknown } | undefined) => subagentsOf(x)?.map((s) => `${s.id} ${s.status}`);
+    const want = ['a1 done', 'a2 running', 'a3 running', 'a4 done', 'a5 running', 'actl-e-pr-ef356ba2d64788ce done'];
+    assert.deepEqual(statuses(attemptOf(timeline, 'groom', 1)), want);
+    assert.deepEqual(statuses(timeline.at(-1) as { session?: unknown }), want);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("status json lists Claude's projects once for every run and attempt", async () => {
   const e = await setup();
   try {

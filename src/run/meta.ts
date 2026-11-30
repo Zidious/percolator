@@ -7,7 +7,16 @@ import { loadState } from '../engine/state.ts';
 import type { RunState } from '../engine/state.ts';
 import { runGit } from '../grounds/git.ts';
 import { terminalName } from '../runtime/herdr-runtime.ts';
+import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
+
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+/** A run id from the command line: a plain name, so it never points outside the runs dir. */
+export function runIdArg(id: string): string {
+  if (!RUN_ID.test(id)) throw new UsageError(`invalid run id "${id}"`);
+  return id;
+}
 
 export type RunMeta = {
   version: 2;

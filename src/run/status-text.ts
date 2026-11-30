@@ -5,7 +5,7 @@ import type { RunMeta } from './meta.ts';
 import { failedText, unnamed } from './next-steps.ts';
 import { prUrl } from './outputs.ts';
 import type { DriverDeps } from './prepare.ts';
-import type { TimelineJson } from './status-json.ts';
+import type { AttemptJson, SubagentJson, TimelineJson } from './status-json.ts';
 import { driverLiveness, readAttention } from './status.ts';
 
 /**
@@ -36,14 +36,61 @@ export const questionLines = (n: number, text: string): string[] => {
   return [`${prefix}${first}`, ...rest.map((l) => (l.trim() === '' ? '' : `${' '.repeat(prefix.length)}${l}`))];
 };
 
-/** One line per history record, a claude attempt's followed by its session log when Claude wrote one (from `timeline`). */
-export const historyLines = (history: StepRecord[], timeline: TimelineJson[]): string[] =>
-  history.flatMap((h) => {
-    if (h.status === 'skipped') return [`  ${h.stepId}  skipped${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}`];
-    const t = timeline.find((x) => x.kind === 'attempt' && x.step === h.stepId && x.attempt === h.attempt && x.endedAt !== undefined);
-    const log = t?.kind === 'attempt' ? t.session?.log : undefined;
-    return [`  ${h.stepId} a${h.attempt} ${h.status}`, ...(log ? [`    session log: ${log}`] : [])];
-  });
+/** Seconds as `12s`, `4m`, `3h` or `2d`, as the panel shows a duration. */
+const duration = (seconds: number): string => {
+  const s = Math.max(0, seconds);
+  if (s < 60) return `${Math.round(s)}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86400)}d`;
+};
+
+/** A sub-agent's line: done with how long it took, running or unfinished; two more spaces per depth above 1. */
+const subagentLine = (s: SubagentJson): string => {
+  const indent = ' '.repeat(6 + 2 * Math.max(0, s.depth - 1));
+  // the id is what `perc subagent <run-id> <agent-id>` opens
+  if (s.status === 'running') return `${indent}● ${s.name} (running) · ${s.id}`;
+  if (s.status === 'unfinished') return `${indent}○ ${s.name} (unfinished) · ${s.id}`;
+  const took = s.startedAt !== undefined && s.endedAt !== undefined ? duration((Date.parse(s.endedAt) - Date.parse(s.startedAt)) / 1000) : 'done';
+  return `${indent}✓ ${s.name} (${took}) · ${s.id}`;
+};
+
+/** An attempt's session log line and, unless `withSubagents` is false, its sub-agents (a header, then a line each); none without a session log. */
+const sessionLines = (session: AttemptJson['session'], withSubagents = true): string[] => {
+  if (!session?.log) return [];
+  if (!withSubagents) return [`    session log: ${session.log}`];
+  const subs = session.subagents;
+  const done = subs.filter((s) => s.status === 'done').length;
+  return [
+    `    session log: ${session.log}`,
+    ...(subs.length > 0 ? [`    sub-agents: ${done} of ${subs.length} done`, ...subs.map(subagentLine)] : []),
+  ];
+};
+
+/** The live claude attempt (the timeline's last entry, never ended) when Claude wrote its log: its line, its session log, its sub-agents. */
+const liveLines = (timeline: TimelineJson[]): string[] => {
+  const t = timeline.at(-1);
+  if (t?.kind !== 'attempt' || t.endedAt !== undefined || !t.session?.log) return [];
+  return [`  ${t.step} a${t.attempt} ${t.status}`, ...sessionLines(t.session)];
+};
+
+/**
+ * One line per history record, a claude attempt's followed by its session log and sub-agents when Claude wrote a log
+ * (from `timeline`), then the live claude attempt with its session log and sub-agents.
+ */
+export const historyLines = (history: StepRecord[], timeline: TimelineJson[]): string[] => {
+  const last = timeline.at(-1);
+  // a session the live attempt adopted lists its sub-agents once, under the live attempt
+  const liveId = last?.kind === 'attempt' && last.endedAt === undefined ? last.session?.id : undefined;
+  return [
+    ...history.flatMap((h) => {
+      if (h.status === 'skipped') return [`  ${h.stepId}  skipped${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}`];
+      const t = timeline.find((x) => x.kind === 'attempt' && x.step === h.stepId && x.attempt === h.attempt && x.endedAt !== undefined);
+      return [`  ${h.stepId} a${h.attempt} ${h.status}`, ...(t?.kind === 'attempt' ? sessionLines(t.session, t.session?.id !== liveId) : [])];
+    }),
+    ...liveLines(timeline),
+  ];
+};
 
 /** What a run is doing or waiting for, in one line; an hc failure is reported, never thrown. */
 export async function runDetail(dir: string, meta: RunMeta, state: RunState, deps: DriverDeps): Promise<string> {
