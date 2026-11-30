@@ -1643,3 +1643,243 @@ export function configGroups(data) {
   groups.push({ title: 'Profile', pipeline: null, sections: sections(data.values.filter((v) => v.pipeline === undefined), PROFILE_SECTIONS) });
   return groups.filter((g) => g.sections.length > 0);
 }
+
+// ---- the Config tab as a flow: plain words for what the config says
+
+const LAYER_COLORS = ['ansi4', 'ansi6', 'ansi5', 'ansi3', 'ansi2'];
+
+/** The theme key of a layer: `core` and sources that are no layer are `dim`, the rest take colours in order, cycling. */
+export function layerColor(layers, source) {
+  const rest = layers.filter((l) => l.source !== 'core');
+  const i = rest.findIndex((l) => l.source === source);
+  return i < 0 ? 'dim' : LAYER_COLORS[i % LAYER_COLORS.length];
+}
+
+const BUILTIN_WORDS = {
+  'github.intake': 'GitHub intake',
+  'github.open_pr': 'Open a pull request',
+  'github.comment': 'Post a comment',
+  'github.open_issues': 'Open issues',
+  'percolator.report': 'Write a report',
+  'github.release': 'Publish a release',
+  'github.pr_review': 'Review the pull request',
+  'github.private_fork_pr': 'Open a private fork pull request',
+  'percolator.route_rules': 'Route by label',
+  'percolator.route': 'Hand off to the picked pipeline',
+  'percolator.fan_out': 'Fan out into slices',
+  'percolator.seed': 'Seed the slices',
+};
+
+/** A builtin node in plain words. */
+export function builtinWords(name) {
+  return BUILTIN_WORDS[name] ?? `builtin ${name}`;
+}
+
+function oneNodeWho(n) {
+  if (n === null || typeof n !== 'object') return { who: '', detail: null };
+  let detail = null;
+  if (typeof n.prompt === 'string') detail = n.prompt;
+  else if (n.prompt && typeof n.prompt.file === 'string') detail = n.prompt.from !== undefined ? `prompt from ${n.prompt.from} · ${n.prompt.file}` : `prompt ${baseName(n.prompt.file)}`;
+  if (n.kind === 'gate') return { who: 'Approval gate', detail };
+  if (n.builtin !== undefined) return { who: builtinWords(n.builtin), detail };
+  if (n.command !== undefined && n.agent === undefined) return { who: [].concat(n.command).join(' '), detail };
+  const parts = [];
+  if (n.agent !== undefined) parts.push(String(n.agent).charAt(0).toUpperCase() + String(n.agent).slice(1));
+  if (n.model !== undefined) parts.push(n.model);
+  if (n.effort !== undefined) parts.push(`${n.effort} effort`);
+  if (n.max_rounds !== undefined) parts.push(`up to ${n.max_rounds} rounds`);
+  return { who: parts.join(' · '), detail };
+}
+
+/** Who runs a node, in plain words, and its prompt as detail; a list reads as its nodes joined by →. */
+export function nodeWho(node) {
+  if (Array.isArray(node)) return { who: node.map((n) => oneNodeWho(n).who).join(' → '), detail: null };
+  return oneNodeWho(node);
+}
+
+const COMPARES = [
+  ['lt', 'is under'],
+  ['lte', 'is at most'],
+  ['gt', 'is over'],
+  ['gte', 'is at least'],
+];
+
+/** A `when` guard read aloud: `output risk is high`, `input n is at least 3`, `not (…)`. */
+export function guardWords(when) {
+  if (when.not !== undefined) return `not (${guardWords(when.not)})`;
+  const subject = when.output !== undefined ? `output ${when.output}` : `input ${when.input}`;
+  if (when.is !== undefined) return `${subject} is ${when.is}`;
+  if (Array.isArray(when.in)) {
+    const [last, ...first] = [...when.in].reverse();
+    return `${subject} is ${first.length > 0 ? `${first.reverse().join(', ')} or ${last}` : last}`;
+  }
+  for (const [key, words] of COMPARES) if (when[key] !== undefined) return `${subject} ${words} ${when[key]}`;
+  return subject;
+}
+
+const EXIT_WORDS = {
+  pr: 'ends with a pull request',
+  comment: 'ends with a comment',
+  issue: 'ends with issues',
+  none: 'ends without output',
+  release: 'ends with a release',
+  pr_review: 'ends with a pull request review',
+  private_fork_pr: 'ends with a private fork pull request',
+};
+const TICKET_WORDS = { required: 'needs a ticket', optional: 'ticket optional', none: 'no ticket' };
+
+/** A pipeline's `exit`, `ticket` or `inputs` setting in plain words. */
+export function settingWords(key, value) {
+  if (key === 'exit') return EXIT_WORDS[value] ?? `ends with ${value}`;
+  if (key === 'ticket') return TICKET_WORDS[value] ?? String(value);
+  const names = Array.isArray(value) ? value : value && typeof value === 'object' ? Object.keys(value) : [];
+  return names.length === 0 ? 'no inputs' : `inputs: ${names.join(', ')}`;
+}
+
+/** A value as indented YAML-like lines: `key: value`, nested two spaces in, arrays as `- item`. */
+export function yamlish(value) {
+  const lines = (v, pad) => {
+    if (Array.isArray(v)) {
+      return v.flatMap((item) => {
+        if (item === null || typeof item !== 'object' || (Array.isArray(item) ? item.length === 0 : Object.keys(item).length === 0)) return [`${pad}- ${scalar(item)}`];
+        const [first, ...rest] = lines(item, `${pad}  `);
+        return [`${pad}- ${first.slice(pad.length + 2)}`, ...rest];
+      });
+    }
+    return Object.entries(v).flatMap(([k, x]) => {
+      if (x !== null && typeof x === 'object' && (Array.isArray(x) ? x.length > 0 : Object.keys(x).length > 0)) return [`${pad}${k}:`, ...lines(x, `${pad}  `)];
+      return [`${pad}${k}: ${scalar(x)}`];
+    });
+  };
+  const scalar = (x) => (Array.isArray(x) ? '[]' : x !== null && typeof x === 'object' ? '{}' : String(x));
+  if (value === null || typeof value !== 'object' || (Array.isArray(value) ? value.length === 0 : Object.keys(value).length === 0)) return scalar(value);
+  return lines(value, '').join('\n');
+}
+
+const EXIT_BUILTINS = ['github.open_pr', 'github.comment', 'github.open_issues', 'percolator.report', 'github.release', 'github.pr_review', 'github.private_fork_pr'];
+const PIPELINE_PILLS = ['exit', 'ticket', 'inputs'];
+const PIPELINE_FLOW_KEYS = ['description', 'stages', 'bindings', 'nodes', 'rules', 'use', ...PIPELINE_PILLS];
+
+/** `only if …` / `unless …` for a guard (a top-level `not` reads `unless`); `if` is the word of an exit. */
+function whenWords(when, positive) {
+  if (when === null || typeof when !== 'object') return null;
+  return when.not !== undefined ? `unless ${guardWords(when.not)}` : `${positive} ${guardWords(when)}`;
+}
+
+/** The pipeline `p`'s view of its config as a flow: stages with their hooks, the exits, and the folded rest. */
+export function configFlow(view, pipeline, { changedOnly }) {
+  const layers = view.layers;
+  const own = view.values.filter((v) => v.pipeline === pipeline);
+  const prefix = `pipelines.${pipeline}.`;
+  const rest = (v) => (v.key.startsWith(prefix) ? v.key.slice(prefix.length) : v.key);
+  const named = (head) => own.filter((v) => rest(v).startsWith(`${head}.`) && rest(v).split('.').length === 2);
+  const valueOf = (key) => own.find((v) => rest(v) === key);
+  const row = (v, name, who, detail, when) => ({
+    key: v.key,
+    name,
+    who,
+    detail,
+    when,
+    source: v.source,
+    chip: sourceChip(v.source),
+    color: layerColor(layers, v.source),
+    locked: v.locked === true,
+    lockTip: v.locked ? `Locked by ${sourceChip(v.lockedBy ?? v.source)}` : null,
+    file: v.file ?? null,
+    place: v.file ? (v.line !== undefined ? `${v.file}:${v.line}` : v.file) : null,
+    yaml: yamlish(v.value),
+    hollow: when !== null,
+  });
+  const nodeRow = (v, name, positive) => {
+    const { who, detail } = nodeWho(v.value);
+    return row(v, name, who, detail, v.value !== null && typeof v.value === 'object' ? whenWords(v.value.when, positive) : null);
+  };
+  const stageRow = (name, v, positive = 'only if') => ({
+    ...(v !== undefined
+      ? nodeRow(v, name, positive)
+      : { key: `bindings.${name}`, name, who: 'not bound', detail: null, when: null, source: 'core', chip: 'core', color: 'dim', locked: false, lockTip: null, file: null, place: null, yaml: '', hollow: false }),
+    before: [],
+    after: [],
+    note: null,
+  });
+
+  const bindings = new Map(named('bindings').map((v) => [v.key.split('.').pop(), v]));
+  const listed = valueOf('stages')?.value;
+  const names = Array.isArray(listed) ? [...listed] : [...bindings.keys()];
+  const router = valueOf('router')?.value === true;
+  if (router && !names.includes('route')) names.push('route');
+  let stages = names.map((name) => stageRow(name, bindings.get(name)));
+  const route = stages.find((s) => s.name === 'route');
+  if (router && route !== undefined) {
+    route.note = 'picks a pipeline and starts it';
+    if (!bindings.has('route')) {
+      const router = valueOf('router');
+      Object.assign(route, row(router, 'route', builtinWords('percolator.route'), null, null), { before: [], after: [], note: route.note });
+    }
+  }
+  const fanOut = valueOf('fan_out')?.value?.stage;
+  for (const s of stages) if (s.name === fanOut) s.note = 'fans out into slices; each runs on to the end';
+
+  let exits = [];
+  let tail = stages.length;
+  while (tail > 0 && EXIT_BUILTINS.includes(bindings.get(stages[tail - 1].name)?.value?.builtin)) tail--;
+  if (stages.length - tail >= 2) {
+    exits = stages.slice(tail).map((s, i, all) => {
+      const v = bindings.get(s.name);
+      const e = { ...stageRow(s.name, v, 'if') };
+      if (e.when === null && i === all.length - 1) e.when = 'otherwise';
+      return e;
+    });
+    stages = stages.slice(0, tail);
+  }
+
+  const start = [];
+  const end = [];
+  const unplaced = [];
+  const everyStage = [...stages, ...exits];
+  for (const v of named('nodes')) {
+    const name = v.key.split('.').pop();
+    const r = nodeRow(v, name, 'only if');
+    const after = v.value?.after;
+    const before = v.value?.before;
+    if (before === 'all') start.push(r);
+    else if (after === 'all') end.push(r);
+    else {
+      const target = everyStage.find((s) => s.name === (after ?? before));
+      if (target !== undefined) (after !== undefined ? target.after : target.before).push(r);
+      else unplaced.push(r);
+    }
+  }
+
+  const shown = (v) => !changedOnly || v.source !== 'core';
+  const compactRow = (v) => row(v, rest(v), JSON.stringify(v.value) ?? '', null, null);
+  const fold = (title, values) => ({ title, rows: values.filter(shown).map(compactRow) });
+  const globals = view.values.filter((v) => v.pipeline === undefined);
+  const isRules = (v) => rest(v) === 'rules';
+  const isUse = (v) => /^use(\.|$)/.test(rest(v));
+  const folds = [
+    fold('Settings', own.filter((v) => !PIPELINE_FLOW_KEYS.includes(rest(v).split('.')[0]) && !rest(v).startsWith('bindings.') && !rest(v).startsWith('nodes.'))),
+    fold('Rules', [...own.filter(isRules), ...globals.filter(isRules)]),
+    fold('Mappings', [...own.filter(isUse), ...globals.filter(isUse)]),
+    { title: 'Nodes', rows: unplaced },
+    fold(`Profile ${view.profile}`, globals.filter((v) => !isRules(v) && !isUse(v))),
+  ].filter((f) => f.rows.length > 0);
+
+  const pills = PIPELINE_PILLS.map((key) => ({ key, v: valueOf(key) }))
+    .filter(({ v }) => v !== undefined && shown(v))
+    .map(({ key, v }) => ({ text: settingWords(key, v.value), key, source: v.source, color: layerColor(layers, v.source) }));
+
+  const description = valueOf('description')?.value;
+  return {
+    pipeline,
+    isDefault: view.default === pipeline,
+    description: typeof description === 'string' ? description : null,
+    pills,
+    start,
+    stages,
+    exits,
+    end,
+    folds,
+    legend: layers.map((l) => ({ source: l.source, chip: sourceChip(l.source), color: layerColor(layers, l.source), file: l.file })),
+  };
+}

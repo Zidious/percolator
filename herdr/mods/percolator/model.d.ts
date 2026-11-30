@@ -335,3 +335,41 @@ export declare function narrowConfig(data: ConfigShowJson, pipeline: string): Co
 export declare function sourceChip(source: string): string;
 export declare function stageSummary(value: unknown): string;
 export declare function configGroups(data: ConfigShowJson): ConfigGroup[];
+
+// the Config tab as a flow (configFlow and the plain words it uses)
+export type FlowRow = {
+  key: string;
+  name: string;
+  who: string;
+  detail: string | null;
+  when: string | null;
+  source: string;
+  chip: string;
+  color: string;
+  locked: boolean;
+  lockTip: string | null;
+  file: string | null;
+  place: string | null;
+  yaml: string;
+  hollow: boolean;
+};
+export type FlowStage = FlowRow & { before: FlowRow[]; after: FlowRow[]; note: string | null };
+export type ConfigFlow = {
+  pipeline: string;
+  isDefault: boolean;
+  description: string | null;
+  pills: { text: string; key: string; source: string; color: string }[];
+  start: FlowRow[];
+  stages: FlowStage[];
+  exits: FlowStage[];
+  end: FlowRow[];
+  folds: { title: string; rows: FlowRow[] }[];
+  legend: { source: string; chip: string; color: string; file: string | null }[];
+};
+export declare function layerColor(layers: { source: string }[], source: string): string;
+export declare function builtinWords(name: string): string;
+export declare function nodeWho(node: unknown): { who: string; detail: string | null };
+export declare function guardWords(when: object): string;
+export declare function settingWords(key: 'exit' | 'ticket' | 'inputs', value: unknown): string;
+export declare function yamlish(value: unknown): string;
+export declare function configFlow(view: ConfigShowJson, pipeline: string, opts: { changedOnly: boolean }): ConfigFlow;
