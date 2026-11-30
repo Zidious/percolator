@@ -126,3 +126,10 @@ test('the release docs recover from main moving after the release PR by revertin
   assert.match(dev, /[Bb]efore merging/);
   assert.doesNotMatch(dev, /merge its PR again/);
 });
+
+test('the release docs give a first publish that passes pnpm git checks off main, and no cancelled-run recovery', async () => {
+  const dev = await fs.readFile(path.join(ROOT, 'docs', 'development.md'), 'utf8');
+  assert.match(dev, /`pnpm publish --access public --tag beta --no-git-checks`/);
+  assert.doesNotMatch(dev, /same concurrency group/);
+  assert.match(dev, /publishes to npm under `beta` with provenance, then tags `v<version>`/);
+});

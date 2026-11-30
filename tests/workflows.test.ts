@@ -13,12 +13,14 @@ interface Step {
 }
 interface Job {
   needs?: string | string[];
+  concurrency?: unknown;
   if?: string;
   permissions?: Record<string, string>;
   steps?: Step[];
 }
 interface Workflow {
   on: Record<string, unknown>;
+  concurrency?: unknown;
   permissions?: Record<string, string>;
   jobs: Record<string, Job>;
 }
@@ -68,8 +70,21 @@ test('release: on push to main, detects the release PR merge, verifies, then tag
   for (const s of ['pnpm typecheck', 'pnpm test', 'pnpm build', 'pnpm pack:check']) assert.ok(verify.includes(s), `verify runs ${s}`);
   const publish = runs(wf.jobs.publish!);
   for (const s of ['ls-remote', 'pnpm view "percolator-cli@$VERSION"', '--provenance', '--tag beta']) assert.ok(publish.includes(s), `publish runs ${s}`);
+  const steps = wf.jobs.publish!.steps!.map((st) => st.run ?? '');
+  const publishAt = steps.findIndex((r) => r.includes('pnpm publish'));
+  const tagAt = steps.findIndex((r) => r.includes('git push origin "refs/tags/v$VERSION"'));
+  assert.ok(publishAt >= 0 && tagAt > publishAt, 'publish tags only after the package is published');
   const release = runs(wf.jobs['github-release']!);
   for (const s of ['gh release view', '--prerelease', 'release.ts notes']) assert.ok(release.includes(s), `github-release runs ${s}`);
+});
+
+test('release: only the jobs that release join the release concurrency group, so ordinary merges never cancel a queued release', async () => {
+  const { wf } = await load('release.yml');
+  assert.equal(wf.concurrency, undefined, 'no workflow-level concurrency');
+  for (const id of ['detect', 'verify']) assert.equal(wf.jobs[id]!.concurrency, undefined, `${id} has no concurrency`);
+  for (const id of ['publish', 'github-release']) {
+    assert.deepEqual(wf.jobs[id]!.concurrency, { group: 'release', 'cancel-in-progress': false }, `${id} concurrency`);
+  }
 });
 
 for (const name of ['release-pr.yml', 'release.yml']) {

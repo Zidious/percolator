@@ -2,9 +2,6 @@ name: release
 on:
   push:
     branches: [main]
-concurrency:
-  group: release
-  cancel-in-progress: false
 permissions: {}
 jobs:
   detect:
@@ -78,6 +75,9 @@ jobs:
     needs: [detect, verify]
     if: needs.detect.outputs.release == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
@@ -91,6 +91,22 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Publish the package
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+          PRERELEASE: ${{ needs.detect.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          PUBLISHED=$(pnpm view "percolator-cli@$VERSION" version 2>/dev/null || true)
+          if [ "$PUBLISHED" = "$VERSION" ]; then
+            echo "::notice::percolator-cli@$VERSION is already published; not publishing again."
+            exit 0
+          fi
+          ARGS=(--access public --provenance --no-git-checks)
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--tag beta)
+          fi
+          pnpm publish "${ARGS[@]}"
       - name: Tag the release
         env:
           VERSION: ${{ needs.detect.outputs.version }}
@@ -108,26 +124,13 @@ jobs:
           fi
           git tag "v$VERSION" "$GITHUB_SHA"
           git push origin "refs/tags/v$VERSION"
-      - name: Publish the package
-        env:
-          VERSION: ${{ needs.detect.outputs.version }}
-          PRERELEASE: ${{ needs.detect.outputs.prerelease }}
-        run: |
-          set -euo pipefail
-          PUBLISHED=$(pnpm view "percolator-cli@$VERSION" version 2>/dev/null || true)
-          if [ "$PUBLISHED" = "$VERSION" ]; then
-            echo "::notice::percolator-cli@$VERSION is already published; not publishing again."
-            exit 0
-          fi
-          ARGS=(--access public --provenance --no-git-checks)
-          if [ "$PRERELEASE" = "true" ]; then
-            ARGS+=(--tag beta)
-          fi
-          pnpm publish "${ARGS[@]}"
   github-release:
     needs: [detect, publish]
     if: needs.detect.outputs.release == 'true'
     runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
