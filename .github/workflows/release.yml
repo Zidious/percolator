@@ -18,18 +18,31 @@ jobs:
       prerelease: ${{ steps.detect.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - name: Is this the merge of the release PR?
         id: detect
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          REPOS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
-            --jq '.[] | select(.merged_at != null and .head.ref == "release/next") | .head.repo.full_name')
-          if ! printf '%s\n' "$REPOS" | grep -Fxq -- "$GITHUB_REPOSITORY"; then
+          PULLS="$RUNNER_TEMP/pulls.json"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$PULLS"
+          RELEASE=$(jq --arg repo "$GITHUB_REPOSITORY" \
+            '[.[] | select(.merged_at != null and .head.ref == "release/next" and .head.repo.full_name == $repo)] | first // empty' \
+            "$PULLS")
+          if [ -z "$RELEASE" ]; then
             echo "::notice::Not a release PR merge; nothing to publish."
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          # The release PR's body ends with the main commit it was prepared on. A merge whose first parent is
+          # anything else carries commits that are in no CHANGELOG entry.
+          RELEASE_BASE=$(printf '%s' "$RELEASE" | jq -r '.body // ""' | tr -d '\r' | sed -n 's/^Release-Base: //p' | tail -n 1)
+          PARENT=$(git rev-parse "$GITHUB_SHA^")
+          if [ -z "$RELEASE_BASE" ] || [ "$RELEASE_BASE" != "$PARENT" ]; then
+            echo "::error::main moved since the release PR was prepared; re-run release-pr, then merge its PR again."
+            exit 1
           fi
           VERSION=$(node -p "require('./package.json').version")
           case "$VERSION" in

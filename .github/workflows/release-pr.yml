@@ -16,7 +16,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          PERMISSION=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .permission) || PERMISSION=none
+          ERR="$RUNNER_TEMP/permission.err"
+          if ! PERMISSION=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .permission 2>"$ERR"); then
+            echo "::error::Could not read $ACTOR's permission: $(head -n 1 "$ERR")"
+            exit 1
+          fi
           if [ "$PERMISSION" != "admin" ]; then
             echo "::error::Only repo admins can start a release; $ACTOR has $PERMISSION access."
             exit 1
@@ -53,12 +57,14 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898233+github-actions[bot]@users.noreply.github.com"
+          BASE=$(git rev-parse HEAD)
           git switch -C release/next
           git add package.json CHANGELOG.md
           git commit -m "chore(release): v$VERSION"
           git push --force origin release/next
           BODY="$RUNNER_TEMP/release-notes.md"
           node scripts/release.ts notes "$VERSION" > "$BODY"
+          printf '\nRelease-Base: %s\n' "$BASE" >> "$BODY"
           NUMBER=$(gh pr list --head release/next --base main --state open --json number --jq '.[0].number')
           if [ -n "$NUMBER" ]; then
             gh pr edit "$NUMBER" --title "chore(release): v$VERSION" --body-file "$BODY"

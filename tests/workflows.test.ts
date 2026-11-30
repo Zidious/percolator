@@ -37,11 +37,15 @@ test('release-pr: dispatch only, admins only, opens or updates the release PR an
   assert.match(admin, /collaborators\//);
   assert.match(admin, /\/permission/);
   assert.match(admin, /Only repo admins can start a release/);
+  assert.match(admin, /Could not read \$ACTOR's permission: /);
+  assert.doesNotMatch(admin, /\|\| PERMISSION=none/);
   const pr = wf.jobs.pr!;
   assert.ok([pr.needs].flat().includes('admin'), 'pr needs admin');
   const prRuns = runs(pr);
   for (const s of ['release.ts prepare', 'release/next', 'gh pr edit', 'gh pr create']) assert.ok(prRuns.includes(s), `pr runs ${s}`);
   for (const s of ['git tag', 'pnpm publish', 'gh release']) assert.ok(!prRuns.includes(s), `pr never runs ${s}`);
+  assert.ok(prRuns.includes('Release-Base:'), 'pr records the base of the release PR in its body');
+  assert.ok(prRuns.indexOf('BASE=$(git rev-parse HEAD)') < prRuns.indexOf('git switch -C release/next'), 'base read on main');
 });
 
 test('release: on push to main, detects the release PR merge, verifies, then tags, publishes and releases with guards', async () => {
@@ -50,6 +54,9 @@ test('release: on push to main, detects the release PR merge, verifies, then tag
   const detect = runs(wf.jobs.detect!);
   assert.match(detect, /release\/next/);
   assert.match(detect, /\/pulls/);
+  assert.match(detect, /Release-Base/);
+  assert.match(detect, /main moved since the release PR was prepared; re-run release-pr, then merge its PR again\./);
+  assert.equal(wf.jobs.detect!.steps![0]!.with?.['fetch-depth'], 2, 'detect checks out the parent of the merge');
   for (const name of ['verify', 'publish', 'github-release']) {
     assert.equal(wf.jobs[name]!.if, "needs.detect.outputs.release == 'true'", `${name} if`);
   }
