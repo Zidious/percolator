@@ -4,10 +4,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { writeJsonSchema } from '../src/config/json-schema.ts';
+import { runRelease } from '../scripts/release.ts';
+import { git, makeRepo } from './helpers/git-repo.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 
-test('package.json publishes dist, schema, skills and templates with explicit exports', async () => {
+test('package.json publishes dist, schema, skills, templates and CHANGELOG.md with explicit exports', async () => {
   const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
   assert.deepEqual(pkg.files, ['dist', 'schema', 'skills', 'templates', 'CHANGELOG.md']);
   assert.deepEqual(pkg.exports, {
@@ -31,11 +33,11 @@ test('committed JSON schema matches the generated one byte for byte', async () =
   }
 });
 
-test('package.json carries what npm and provenance need', async () => {
-  const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
+// Shared by the repo's package.json and the one a release PR prepares, so no test pins a version the release changes.
+function assertPublishable(pkg: Record<string, any>): void {
   assert.equal(pkg.name, '@zidious/percolator');
   assert.deepEqual(pkg.bin, { perc: 'dist/cli.js' });
-  assert.equal(pkg.version, '0.1.0');
+  assert.match(pkg.version, /^\d+\.\d+\.\d+(-beta\.\d+)?$/);
   assert.equal(pkg.license, 'MIT');
   assert.equal(pkg.homepage, 'https://github.com/Zidious/percolator#readme');
   assert.deepEqual(pkg.bugs, { url: 'https://github.com/Zidious/percolator/issues' });
@@ -43,6 +45,26 @@ test('package.json carries what npm and provenance need', async () => {
   assert.deepEqual(pkg.publishConfig, { access: 'public' });
   assert.equal(pkg.scripts.prepack, 'pnpm build');
   assert.equal(pkg.scripts['pack:check'], 'node scripts/pack-check.ts');
+}
+
+test('package.json carries what npm and provenance need', async () => {
+  assertPublishable(JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')));
+});
+
+test('package.json still carries what npm and provenance need after release prepare bumps it', async () => {
+  const { root: repo, cleanup } = await makeRepo();
+  try {
+    await fs.copyFile(path.join(root, 'package.json'), path.join(repo, 'package.json'));
+    await git(repo, 'add', '.');
+    await git(repo, 'commit', '--quiet', '-m', 'feat: a');
+    const r = await runRelease(['prepare'], { cwd: repo, date: '2026-12-01' });
+    assert.equal(r.code, 0, r.stderr);
+    const pkg = JSON.parse(await fs.readFile(path.join(repo, 'package.json'), 'utf8'));
+    assert.match(pkg.version, /-beta\.0$/);
+    assertPublishable(pkg);
+  } finally {
+    await cleanup();
+  }
 });
 
 test('CHANGELOG.md starts with the Keep a Changelog header', async () => {
