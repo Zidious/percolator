@@ -1,0 +1,67 @@
+name: release-pr
+on:
+  workflow_dispatch: {}
+concurrency:
+  group: release-pr
+permissions: {}
+jobs:
+  admin:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Only repo admins can start a release
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PERMISSION=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .permission) || PERMISSION=none
+          if [ "$PERMISSION" != "admin" ]; then
+            echo "::error::Only repo admins can start a release; $ACTOR has $PERMISSION access."
+            exit 1
+          fi
+  pr:
+    needs: admin
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Open or update the release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node scripts/release.ts prepare)
+          if [ -z "$VERSION" ]; then
+            echo "::notice::No releasable commits since the last release; no release PR."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898233+github-actions[bot]@users.noreply.github.com"
+          git switch -C release/next
+          git add package.json CHANGELOG.md
+          git commit -m "chore(release): v$VERSION"
+          git push --force origin release/next
+          BODY="$RUNNER_TEMP/release-notes.md"
+          node scripts/release.ts notes "$VERSION" > "$BODY"
+          NUMBER=$(gh pr list --head release/next --base main --state open --json number --jq '.[0].number')
+          if [ -n "$NUMBER" ]; then
+            gh pr edit "$NUMBER" --title "chore(release): v$VERSION" --body-file "$BODY"
+          else
+            gh pr create --base main --head release/next --title "chore(release): v$VERSION" --body-file "$BODY"
+          fi
