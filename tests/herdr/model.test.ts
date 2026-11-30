@@ -260,7 +260,7 @@ test('parseStatus refuses JSON without a runs list', () => {
 test('sortRuns puts attention first, then running, then the rest, each newest first; unreadable last', () => {
   const input = runs();
   const before = ids(input);
-  assert.deepEqual(ids(sortRuns(input)), ['nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 'review', 't31', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
+  assert.deepEqual(ids(sortRuns(input)), ['t60', 'nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 'review', 't31', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
   assert.deepEqual(ids(input), before, 'sortRuns does not mutate its input');
 });
 
@@ -268,7 +268,7 @@ test('visibleRuns "active" hides completed and failed runs unless they need atte
   const rs = runs();
   const failedQuiet = { ...readable('t9'), id: 't99-quiet' } as Readable;
   delete failedQuiet.attention;
-  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't24', 't26', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't31', 'review', 't5']);
+  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't60', 't24', 't26', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't31', 'review', 't5']);
 });
 
 test('visibleRuns "all" keeps everything in order', () => {
@@ -389,7 +389,7 @@ test('actionArgv refuses a reject without feedback', () => {
 });
 
 test('needsCount counts runs with attention; runningCount counts running runs that need nothing', () => {
-  assert.equal(needsCount(runs()), 12);
+  assert.equal(needsCount(runs()), 13);
   assert.equal(runningCount(runs()), 10);
   assert.equal(needsCount([]), 0);
   assert.equal(runningCount([]), 0);
@@ -576,7 +576,7 @@ test('stepAttempts is one step attempts in order', () => {
 });
 
 test('cupLabel says how many need you, else how many run, else Percolator, with its tone', () => {
-  assert.deepEqual(cupLabel(runs()), { text: '12 need you', tone: 'blocked' });
+  assert.deepEqual(cupLabel(runs()), { text: '13 need you', tone: 'blocked' });
   assert.deepEqual(cupLabel([readable('t2')]), { text: '1 needs you', tone: 'blocked' });
   assert.deepEqual(cupLabel([readable('t8'), readable('t3')]), { text: '1 running', tone: 'working' });
   assert.deepEqual(cupLabel([readable('t3'), byId('t5')]), { text: 'Percolator', tone: 'muted' });

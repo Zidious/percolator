@@ -1010,7 +1010,8 @@ export default class Percolator extends View {
           .child(Scrollbar.vertical('detail').absolute().inset_0()),
       );
     // The right column of two: the run's header, then its box (or how it ended) and the picked stop's strip, whose
-    // readers take the height left; it does not scroll as a whole, so the buttons stay in view.
+    // readers take the height left; it does not scroll as a whole, so the buttons stay in view: an asking box too tall
+    // for it shrinks and scrolls its own body instead.
     const rightColumn = () =>
       v_flex()
         .id('right')
