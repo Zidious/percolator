@@ -154,9 +154,17 @@ export type TimelineRow = {
   started: string;
   took: string;
   note: string;
+  /** the attempt's Claude session: `<n> sub-agents · log ↗`, `log ↗` with none, "" without a session log */
+  subagents: string;
+  /** the session log to open, null without one */
+  log: string | null;
 };
 export declare function clock(iso?: string): string;
 export declare function timelineRows(run: RunStatusJson, now: number): TimelineRow[];
+export declare const SUBAGENTS_SHOWN: number;
+export type SubagentRow = { id: string; mark: '✓' | '●'; tone: 'done' | 'working'; name: string; depth: number; time: string };
+export type SubagentBox = { label: string; log: string | null; rows: SubagentRow[]; earlier: number };
+export declare function subagentBox(run: RunStatusJson, now: number, open: boolean): SubagentBox | null;
 export declare function inputRows(run: RunStatusJson): (TimelineRow & { title: string })[];
 export declare function triggerLine(run: RunStatusJson): string | null;
 export declare function ownsCommands(place: unknown, inWindow: boolean): boolean;

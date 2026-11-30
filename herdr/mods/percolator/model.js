@@ -541,8 +541,15 @@ const decisionNote = (d) => {
   return d.by ? `${word} by @${d.by}` : word;
 };
 
-/** The run history, newest first: one row per attempt (with its round, start, duration and gate decision) and one per
- *  loop cap that was hit. */
+/** A history row's note on its attempt's Claude session: how many sub-agents it ran and its log to open; "" without a log. */
+const sessionNote = (session) => {
+  if (!session?.log) return '';
+  const n = session.subagents.length;
+  return n === 0 ? 'log ↗' : `${n} sub-agent${n === 1 ? '' : 's'} · log ↗`;
+};
+
+/** The run history, newest first: one row per attempt (with its round, start, duration, gate decision and Claude
+ *  session) and one per loop cap that was hit. */
 export function timelineRows(run, now) {
   return timelineOf(run)
     .map((e) =>
@@ -557,6 +564,8 @@ export function timelineRows(run, now) {
             started: clock(e.at),
             took: '',
             note: `${e.from} → ${e.to} hit its cap of ${e.max} round${e.max === 1 ? '' : 's'}`,
+            subagents: '',
+            log: null,
           }
         : {
             key: `${e.step}#${e.attempt}`,
@@ -568,9 +577,41 @@ export function timelineRows(run, now) {
             started: clock(e.startedAt),
             took: took(e, now),
             note: sentence(decisionNote(e.decision)),
+            subagents: sessionNote(e.session),
+            log: e.session?.log ?? null,
           },
     )
     .reverse();
+}
+
+/** How many sub-agents the box under the running step's agent card lists before the rest fold away. */
+export const SUBAGENTS_SHOWN = 5;
+
+/** The box of the live attempt's sub-agents: its label, the session log, the last `SUBAGENTS_SHOWN` rows (all when
+ *  `open`) and how many earlier ones are folded away. Null when the live attempt has no session or no sub-agents. */
+export function subagentBox(run, now, open) {
+  const live = timelineOf(run).at(-1);
+  if (live?.kind !== 'attempt' || (live.status !== 'running' && live.status !== 'waiting')) return null;
+  const subs = live.session?.subagents ?? [];
+  if (subs.length === 0) return null;
+  const done = subs.filter((s) => s.status === 'done').length;
+  const shown = open ? subs : subs.slice(-SUBAGENTS_SHOWN);
+  return {
+    label: `Sub-agents · ${done} of ${subs.length} done`,
+    log: live.session.log,
+    rows: shown.map((s) => {
+      const status = s.status === 'done' ? 'pass' : 'running';
+      return {
+        id: s.id,
+        mark: ROW_MARKS[status],
+        tone: stepTone(status),
+        name: s.name,
+        depth: s.depth,
+        time: status === 'pass' ? took(s, now) : `running ${took(s, now)}`.trimEnd(),
+      };
+    }),
+    earlier: subs.length - shown.length,
+  };
 }
 
 // ── the board's height (a ratio of the area under the title bar, so it follows the panel's size and zoom) ──
@@ -1526,6 +1567,8 @@ export function inputRows(run) {
     started: '',
     took: '',
     note: value.replace(/\s*[\r\n]+\s*/g, ' '),
+    subagents: '',
+    log: null,
     title: value,
   }));
 }
