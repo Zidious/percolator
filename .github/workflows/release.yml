@@ -41,7 +41,7 @@ jobs:
           RELEASE_BASE=$(printf '%s' "$RELEASE" | jq -r '.body // ""' | tr -d '\r' | sed -n 's/^Release-Base: //p' | tail -n 1)
           PARENT=$(git rev-parse "$GITHUB_SHA^")
           if [ -z "$RELEASE_BASE" ] || [ "$RELEASE_BASE" != "$PARENT" ]; then
-            echo "::error::main moved since the release PR was prepared; re-run release-pr, then merge its PR again."
+            echo "::error::main moved since the release PR was prepared, so its CHANGELOG entry misses commits; revert the release commit on main, then re-run release-pr."
             exit 1
           fi
           VERSION=$(node -p "require('./package.json').version")

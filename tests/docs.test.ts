@@ -118,3 +118,11 @@ test('the README says how to install from npm', async () => {
   assert.match(readme, /pnpm add -g percolator-cli@beta/);
   assert.doesNotMatch(readme, /isn't on npm yet/);
 });
+
+test('the release docs recover from main moving after the release PR by reverting the release commit', async () => {
+  const dev = await fs.readFile(path.join(ROOT, 'docs', 'development.md'), 'utf8');
+  assert.match(dev, /main moved since the release PR was prepared, so its CHANGELOG entry misses commits/);
+  assert.match(dev, /git revert <sha>/);
+  assert.match(dev, /[Bb]efore merging/);
+  assert.doesNotMatch(dev, /merge its PR again/);
+});

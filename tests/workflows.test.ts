@@ -55,7 +55,11 @@ test('release: on push to main, detects the release PR merge, verifies, then tag
   assert.match(detect, /release\/next/);
   assert.match(detect, /\/pulls/);
   assert.match(detect, /Release-Base/);
-  assert.match(detect, /main moved since the release PR was prepared; re-run release-pr, then merge its PR again\./);
+  assert.match(
+    detect,
+    /main moved since the release PR was prepared, so its CHANGELOG entry misses commits; revert the release commit on main, then re-run release-pr\./,
+  );
+  assert.doesNotMatch(detect, /merge its PR again/);
   assert.equal(wf.jobs.detect!.steps![0]!.with?.['fetch-depth'], 2, 'detect checks out the parent of the merge');
   for (const name of ['verify', 'publish', 'github-release']) {
     assert.equal(wf.jobs[name]!.if, "needs.detect.outputs.release == 'true'", `${name} if`);
