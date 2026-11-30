@@ -544,7 +544,7 @@ const decisionNote = (d) => {
 /** A history row's note on its attempt's Claude session: how many sub-agents it ran and its log to open; "" without a log. */
 const sessionNote = (session) => {
   if (!session?.log) return '';
-  const n = session.subagents.length;
+  const n = session.subagents?.length ?? 0;
   return n === 0 ? 'log ↗' : `${n} sub-agent${n === 1 ? '' : 's'} · log ↗`;
 };
 

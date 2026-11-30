@@ -774,6 +774,11 @@ test("timelineRows notes each attempt's sub-agents and its session log", () => {
   assert.deepEqual([cap.subagents, cap.log], ['', null]);
 });
 
+test('timelineRows notes a session with a log but no subagents key as just its log', () => {
+  const rows = timelineRows(withLive({ id: 's', log: T16_LOG, earlier: [] }), 0);
+  assert.deepEqual([rows[0]!.subagents, rows[0]!.log], ['log ↗', T16_LOG]);
+});
+
 test('#41 timelineRows counts a cap of one round in the singular', () => {
   const run = readable('t4');
   const timeline = (run.timeline ?? []).map((e) => (e.kind === 'cap' ? { ...e, max: 1 } : e));

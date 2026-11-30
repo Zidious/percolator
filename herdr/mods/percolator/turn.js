@@ -25,6 +25,7 @@ import {
   outcomeOf,
   programInitial,
   reasonParts,
+  subagentBox,
   textTone,
   timelineRows,
 } from './model.js';
@@ -103,7 +104,7 @@ const tag = (label, c) =>
 
 
 /** The run history's rows, newest first. */
-function historyList(t, r) {
+function historyList(p, t, r) {
   const rows = timelineRows(r, Date.now());
   // the run's inputs sit at the bottom, the oldest end of a history listed newest first
   const inputs = inputRows(r);
@@ -131,6 +132,21 @@ function historyList(t, r) {
                   .text_color(t.muted)
                   .when(Boolean(x.title), (el) => el.tooltip(x.title))
                   .child(x.note),
+              )
+              .when(Boolean(x.subagents && x.log), (el) =>
+                el.child(
+                  own(
+                    div()
+                      .id(`history-log-${x.key}`)
+                      .flex_none()
+                      .text_color(t.muted)
+                      .cursor_pointer()
+                      .hover((s) => s.text_color(t.foreground))
+                      .on_click((_e, cx) => p.openLog(x.log, cx))
+                      .tooltip(x.log)
+                      .child(x.subagents),
+                  ),
+                ),
               ),
           ),
     ]);
@@ -173,7 +189,7 @@ export function historyFold(p, t, r) {
             .bg(t.background)
             .border(1)
             .border_color(t.border)
-            .child(scrollY('history', historyList(t, r))),
+            .child(scrollY('history', historyList(p, t, r))),
         ),
       ),
     );
@@ -273,6 +289,75 @@ function agentBox(p, t, card, narrow) {
       )
       .child(div().flex_none().font_semibold().text_color(on ? t.working : t.dim).child(narrow ? 'Open ↗' : 'Open terminal ↗')),
   );
+}
+
+/** The live attempt's sub-agents under its agent card: the label and its session log, then a row each (its mark, its
+ *  name indented by depth, its time); a click on a row opens it, `<n> earlier ▾` unfolds the rest. Nothing without any. */
+function subagentList(p, t, r) {
+  const box = subagentBox(r, Date.now(), p.subagentsOpen);
+  if (!box) return null;
+  const rows = box.rows.map((x) =>
+    own(
+      h_flex()
+        .id(`subagent-${x.id}`)
+        .gap(6)
+        .items_center()
+        .min_w(0)
+        .cursor_pointer()
+        .hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => p.openSubagent(r.id, x.id, cx))
+        .child(div().w(10).flex_none().text_color(t[textTone(x.tone)]).child(x.mark))
+        .child(div().flex_1().min_w(0).pl(Math.max(0, x.depth - 1) * 12).truncate().text_color(t.foreground).child(x.name))
+        .when(x.time !== '', (el) => el.child(div().flex_none().text_color(t.muted).child(x.time))),
+    ),
+  );
+  return v_flex()
+    .flex_none()
+    .mb(8)
+    .px(9)
+    .py(6)
+    .gap(3)
+    .rounded(7)
+    .bg(t.background)
+    .border(1)
+    .border_color(t.border)
+    .text_size(10.5)
+    .text_color(t.muted)
+    .child(
+      h_flex()
+        .gap(8)
+        .items_center()
+        .child(div().flex_1().min_w(0).truncate().child(box.label))
+        .child(
+          own(
+            div()
+              .id('subagents-log')
+              .flex_none()
+              .font_semibold()
+              .cursor_pointer()
+              .hover((s) => s.text_color(t.foreground))
+              .on_click((_e, cx) => p.openLog(box.log, cx))
+              .tooltip(box.log)
+              .child('Session log ↗'),
+          ),
+        ),
+    )
+    .when(box.earlier > 0, (el) =>
+      el.child(
+        own(
+          div()
+            .id('subagents-earlier')
+            .cursor_pointer()
+            .hover((s) => s.text_color(t.foreground))
+            .on_click((_e, cx) => {
+              p.subagentsOpen = !p.subagentsOpen;
+              cx.notify();
+            })
+            .child(`${box.earlier} earlier ▾`),
+        ),
+      ),
+    )
+    .children(rows);
 }
 
 /** The box of a run that needs you: the tag, the message and its age, the detail, the file to review, the buttons.
@@ -402,8 +487,9 @@ export function activeSlot(p, t, r, narrow) {
   if (kind === null) return div();
   if (kind === 'agent') {
     const card = agentCard(r, terminals(), agents(), Date.now());
-    if (!card) return div().mt(2).mb(8).text_size(11).text_color(t.muted).child(agentNote(card));
-    return agentBox(p, t, card, narrow);
+    const subs = subagentList(p, t, r);
+    const head = card ? agentBox(p, t, card, narrow) : div().mt(2).mb(8).text_size(11).text_color(t.muted).child(agentNote(card));
+    return subs ? v_flex().flex_none().child(head).child(subs) : head;
   }
   return attentionBox(p, t, r, kind, narrow);
 }

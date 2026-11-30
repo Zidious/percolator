@@ -46,6 +46,7 @@ import {
   finishedNotice,
   dragBoard,
   driverPeek,
+  fileUrl,
   findNode,
   keyHints,
   panelShape,
@@ -125,6 +126,7 @@ export default class Percolator extends View {
     this.deleteFailed = null; // { <id>: why }: the last delete failed; its runs' headers say so until retry or another pick
     this.fetches = 0;
     this.historyOpen = false;
+    this.subagentsOpen = false; // the sub-agent box shows its earlier sub-agents too
     this.rejecting = false;
     this.rejectError = null;
     this.typing = false;
@@ -383,6 +385,33 @@ export default class Percolator extends View {
     if ('said' in at) this.said = at.said;
     else if ('error' in at) this.actError = at.error;
     else command('agent.focus', { terminal: at.address });
+  }
+
+  /** Opens one of a run's sub-agents: `perc subagent` writes its readable view and prints the path, which opens. In
+   *  fixtures mode it says so instead. */
+  openSubagent(runId, agentId, cx) {
+    this.actError = null;
+    this.said = null;
+    const argv = ['subagent', runId, agentId];
+    if (this.conn === 'fixtures') {
+      this.said = `Fixtures: would run perc ${argv.join(' ')}`;
+      return;
+    }
+    cx.spawn(async (cx) => {
+      const res = await exec(this.perc.node, [this.perc.cli, ...argv], { timeout: 30000 }).catch((e) => ({
+        code: -1,
+        stdout: '',
+        stderr: String(e?.message ?? e),
+      }));
+      if (res.code === 0) cx.open_url(fileUrl(firstLine(res.stdout)));
+      else this.actError = firstLine(res.stderr) || `perc subagent exited ${res.code}`;
+      cx.notify();
+    });
+  }
+
+  /** Opens a Claude session's log. */
+  openLog(path, cx) {
+    cx.open_url(fileUrl(path));
   }
 
   /** Peeks at the run's driver terminal: closing a peek leaves the driver running (closing a pane would end it). */

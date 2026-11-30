@@ -1899,3 +1899,160 @@ test('the Watch tab offers Restart to apply only when the ticks differ from what
     }
   }
 });
+
+// ---- a step's sub-agents
+
+const TURN: string = '../../herdr/mods/percolator/turn.js'; // untyped too
+const { activeSlot, historyFold } = await import(TURN);
+
+/** A panel (`conn`) whose perc calls wait until the test answers them, and a cx that records opened URLs. */
+function panelOpening(conn: 'perc' | 'fixtures') {
+  const calls: Exec[] = [];
+  fakes.exec = (cmd: string, args: string[], opts: { timeout?: number }) => new Promise((answer) => calls.push({ cmd, args, opts, answer }));
+  const p = Object.assign(Object.create(Percolator.prototype), { conn, perc: { node: 'node', cli: 'cli.ts' }, actError: 'stale', said: 'stale', subagentsOpen: false });
+  const jobs: Promise<unknown>[] = [];
+  const cx = {
+    opened: [] as string[],
+    notify() {},
+    spawn(fn: (cx: unknown) => Promise<unknown>) {
+      jobs.push(fn(this));
+    },
+    open_url(url: string) {
+      this.opened.push(url);
+    },
+  };
+  const settle = async () => {
+    while (jobs.length) await jobs.shift();
+  };
+  return { p, cx, calls, settle, done: () => delete fakes.exec };
+}
+
+test('opening a sub-agent in fixtures mode says what perc it would run', () => {
+  const { p, cx, calls, done } = panelOpening('fixtures');
+  try {
+    p.openSubagent('t16-20261121-040000-1a2b', 'a8b6c3d45f7a9e1a', cx);
+    assert.equal(p.said, 'Fixtures: would run perc subagent t16-20261121-040000-1a2b a8b6c3d45f7a9e1a');
+    assert.equal(p.actError, null);
+    assert.deepEqual([calls.length, cx.opened], [0, []]);
+  } finally {
+    done();
+  }
+});
+
+test('opening a sub-agent runs perc subagent and opens the path it prints, as the Config tab opens a file', async () => {
+  const { p, cx, calls, settle, done } = panelOpening('perc');
+  try {
+    p.openSubagent('t16-20261121-040000-1a2b', 'a8b6c3d45f7a9e1a', cx);
+    assert.deepEqual([calls[0]!.cmd, calls[0]!.args], ['node', ['cli.ts', 'subagent', 't16-20261121-040000-1a2b', 'a8b6c3d45f7a9e1a']]);
+    const file = 'C:\\Users\\me\\My Runs\\t16\\subagents\\a8b6c3d45f7a9e1a.md';
+    calls[0]!.answer({ code: 0, stdout: `${file}\r\n`, stderr: '' });
+    await settle();
+    const c = Object.assign(Object.create(ConfigTab.prototype), {});
+    const seen = { opened: [] as string[], open_url(u: string) { this.opened.push(u); } };
+    c.openFile(file, seen);
+    assert.deepEqual(cx.opened, seen.opened);
+    assert.equal(cx.opened[0], 'file:///C:/Users/me/My%20Runs/t16/subagents/a8b6c3d45f7a9e1a.md');
+    assert.deepEqual([p.actError, p.said], [null, null]);
+  } finally {
+    done();
+  }
+});
+
+test('a failed perc subagent shows the first line of its stderr and opens nothing', async () => {
+  const { p, cx, calls, settle, done } = panelOpening('perc');
+  try {
+    p.openSubagent('t16-20261121-040000-1a2b', 'nope', cx);
+    calls[0]!.answer({ code: 1, stdout: '', stderr: 'run t16-20261121-040000-1a2b: no sub-agent nope; run perc status\nmore\n' });
+    await settle();
+    assert.equal(p.actError, 'run t16-20261121-040000-1a2b: no sub-agent nope; run perc status');
+    assert.deepEqual(cx.opened, []);
+  } finally {
+    done();
+  }
+});
+
+test("opening a session log opens the log's file", () => {
+  const { p, cx, done } = panelOpening('perc');
+  try {
+    p.openLog('C:\\Users\\me\\.claude\\projects\\a b\\s.jsonl', cx);
+    assert.deepEqual(cx.opened, ['file:///C:/Users/me/.claude/projects/a%20b/s.jsonl']);
+  } finally {
+    done();
+  }
+});
+
+const fixtureRun = async (prefix: string) => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const fixture = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'status.json');
+  return JSON.parse(fs.readFileSync(fixture, 'utf8')).runs.find((r: { id: string }) => r.id.startsWith(prefix));
+};
+
+test("the running step's sub-agents sit under its agent card, each opens, and the earlier ones unfold", async () => {
+  const run = await fixtureRun('t16');
+  const opened: string[][] = [];
+  const logs: string[] = [];
+  const p = { subagentsOpen: false, openSubagent: (r: string, a: string) => opened.push([r, a]), openLog: (f: string) => logs.push(f), openAgent() {} };
+  const cx = { redraws: 0, notify() { this.redraws++; } };
+  fakes.terminals = () => [];
+  fakes.agents = () => [];
+  const d = await drawable();
+  try {
+    activeSlot(p, d.t, run, false);
+    for (const text of ['Sub-agents · 7 of 8 done', 'Session log ↗', 'Fix the coverage threshold', 'Write tests for the check order', '3 earlier ▾']) {
+      assert.ok(d.texts.includes(text), `${text}: ${d.texts.join(' | ')}`);
+    }
+    assert.ok(!d.texts.includes('Explore the coverage gaps'), 'folded away');
+    d.clicks['subagent-a8b6c3d45f7a9e1a'](null, cx);
+    assert.deepEqual(opened, [[run.id, 'a8b6c3d45f7a9e1a']]);
+    d.clicks['subagents-log'](null, cx);
+    assert.deepEqual(logs, [run.timeline.at(-1).session.log]);
+    d.clicks['subagents-earlier'](null, cx);
+    assert.equal(p.subagentsOpen, true);
+    assert.ok(cx.redraws > 0);
+  } finally {
+    d.done();
+  }
+  const e = await drawable();
+  try {
+    activeSlot(p, e.t, run, false);
+    assert.ok(e.texts.includes('Explore the coverage gaps'), e.texts.join(' | '));
+    assert.ok(!e.texts.includes('3 earlier ▾'), e.texts.join(' | '));
+  } finally {
+    e.done();
+    delete fakes.terminals;
+    delete fakes.agents;
+  }
+});
+
+test('a running step without sub-agents draws no sub-agent box', async () => {
+  const run = await fixtureRun('t16');
+  const timeline = run.timeline.map((x: Record<string, unknown>, i: number, all: unknown[]) => (i === all.length - 1 ? { ...x, session: null } : x));
+  fakes.terminals = () => [];
+  fakes.agents = () => [];
+  const d = await drawable();
+  try {
+    activeSlot({ subagentsOpen: false, openAgent() {} }, d.t, { ...run, timeline }, false);
+    assert.ok(!d.texts.some((x) => x.startsWith('Sub-agents')), d.texts.join(' | '));
+    assert.ok(!d.ids.includes('subagents-log'), d.ids.join(' | '));
+  } finally {
+    d.done();
+    delete fakes.terminals;
+    delete fakes.agents;
+  }
+});
+
+test("a history row notes its attempt's sub-agents as a link that opens the session log", async () => {
+  const run = await fixtureRun('t16');
+  const logs: string[] = [];
+  const p = { historyOpen: true, openLog: (f: string) => logs.push(f) };
+  const d = await drawable();
+  try {
+    historyFold(p, d.t, run);
+    assert.ok(d.texts.includes('2 sub-agents · log ↗'), d.texts.join(' | '));
+    d.clicks['history-log-plan#1'](null, { notify() {} });
+    assert.deepEqual(logs, [run.timeline.find((x: { step: string }) => x.step === 'plan').session.log]);
+  } finally {
+    d.done();
+  }
+});
