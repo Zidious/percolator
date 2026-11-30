@@ -14,9 +14,13 @@ export const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '�
 export const own = (el) => el.on_mouse_down('left', (_e, cx) => cx.stop_propagation());
 
 /** `el` as a vertical scroll area named `id`, as tall as its content until its parent runs out, with the theme's bar.
- *  Not overflow_y_scrollbar(): that wraps the element, so its flex sizing never reaches the layout. */
+ *  Not overflow_y_scrollbar(): that wraps the element, so its flex sizing never reaches the layout.
+ *  The wheel over it scrolls only it, also at its ends: GPUI's own scrolling doesn't stop the event, so the wrapper
+ *  does, after the area has scrolled, or the scroll areas around it (the panel) would scroll too. */
 export const scrollY = (id, el) =>
   div()
+    .id(`${id}-area`)
+    .on_scroll_wheel((_e, cx) => cx.stop_propagation())
     .relative()
     .flex()
     .flex_col()

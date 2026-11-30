@@ -1692,30 +1692,36 @@ test('the watch/toggle/<repo>/<pipeline> command clicks that tick', async () => 
 /** Stands in Herdr's element builders with one chainable element whose `when` runs its branch, and a theme whose every
  *  colour is a string, so a view's drawing code runs end to end. */
 async function drawable() {
-  const base = (await import('gpui-base' as string)) as { Scrollbar: Record<string, unknown> };
+  const base = (await import('gpui-base' as string)) as { Scrollbar: Record<string, unknown>; TextView: Record<string, unknown> };
   const ids: unknown[] = [];
   const texts: string[] = [];
   const clicks: Record<string, (...a: unknown[]) => unknown> = {}; // by the id set last before on_click
+  const wheels: Record<string, (e: unknown, cx: unknown) => unknown> = {}; // by the id set last before on_scroll_wheel
   const el: any = new Proxy(function () {}, {
     get: (_t, k) => {
       if (k === 'when') return (c: unknown, f: (e: unknown) => unknown) => (c ? f(el) : el);
       if (k === 'id') return (id: unknown) => (ids.push(id), el);
       if (k === 'on_click') return (f: (...a: unknown[]) => unknown) => ((clicks[String(ids.at(-1))] = f), el);
+      if (k === 'on_scroll_wheel') return (f: (e: unknown, cx: unknown) => unknown) => ((wheels[String(ids.at(-1))] = f), el);
       if (k === 'child') return (c: unknown) => (typeof c === 'string' && texts.push(c), el);
       return () => el;
     },
   });
   for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new', 'Popover.new', 'Collapsible.new']) fakes[n] = () => el;
   base.Scrollbar.vertical = () => el;
+  base.TextView.markdown = () => el;
   const t = new Proxy({}, { get: () => '#888' });
   return {
     t,
     ids,
     texts,
     clicks,
+    wheels,
+    el,
     done() {
       for (const n of ['div', 'v_flex', 'h_flex', 'svg', 'InputState.new', 'Input.new', 'Textarea.new', 'TextareaState.new', 'TextView.new', 'ScrollHandle.new', 'Popover.new', 'Collapsible.new']) delete fakes[n];
       delete base.Scrollbar.vertical;
+      delete base.TextView.markdown;
     },
   };
 }
@@ -2240,5 +2246,91 @@ test("a history row notes its attempt's sub-agents as a link that opens the sess
     assert.deepEqual(logs, [run.timeline.find((x: { step: string }) => x.step === 'plan').session.log]);
   } finally {
     d.done();
+  }
+});
+
+// ---- nested scroll areas keep the wheel (#26)
+
+const UI: string = '../../herdr/mods/percolator/ui.js'; // untyped too
+const { scrollY, inlineReader } = await import(UI);
+
+const wheel = { delta: { x: 0, y: 40 }, touch_phase: 'moved', position: { x: 0, y: 0 }, modifiers: {} };
+const stopper = () => ({ stops: 0, stop_propagation() { this.stops++; } });
+
+test('a wheel over a nested scroll area stops there, up or down, so the panel around it does not scroll', async () => {
+  const d = await drawable();
+  try {
+    scrollY('history', d.el);
+    const cx = stopper();
+    d.wheels['history-area']!(wheel, cx);
+    d.wheels['history-area']!({ ...wheel, delta: { x: 0, y: -40 } }, cx);
+    assert.equal(cx.stops, 2);
+    assert.ok(!('history' in d.wheels), 'the wheel is caught around the area, not on it: its own scrolling runs first');
+  } finally {
+    d.done();
+  }
+});
+
+for (const fill of [false, true]) {
+  test(`the ${fill ? 'filling' : 'capped'} reader keeps the wheel: the box reader and the strip reader`, async () => {
+    const d = await drawable();
+    try {
+      const path = 'C:/runs/r/steps/groom/1/outputs/groomed_ticket.md';
+      const p = { files: { [path]: '# Doc' }, inWindow: () => false, readerMaxH: () => 300, popOut() {} };
+      for (const id of ['box-reader', 'strip-reader']) {
+        inlineReader(p, d.t, path, id, fill);
+        const cx = stopper();
+        d.wheels[`${id}-area`]!(wheel, cx);
+        assert.equal(cx.stops, 1, id);
+      }
+    } finally {
+      d.done();
+    }
+  });
+}
+
+test('the open run history keeps the wheel', async () => {
+  const run = await fixtureRun('t16');
+  const d = await drawable();
+  try {
+    historyFold({ historyOpen: true, openLog() {} }, d.t, run);
+    const cx = stopper();
+    d.wheels['history-area']!(wheel, cx);
+    assert.equal(cx.stops, 1);
+  } finally {
+    d.done();
+  }
+});
+
+test("the panel's own scroll areas don't catch the wheel", async () => {
+  const { v, done } = watchTabOn();
+  const d = await drawable();
+  try {
+    v.loaded = true;
+    v.area = { height: 600 };
+    Object.assign(v, { drag: true, ratio: 0.4 });
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const fixture = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'status.json');
+    v.runs = [...JSON.parse(fs.readFileSync(fixture, 'utf8')).runs, ...v.runs];
+    v.sel = HOTFIX;
+    Object.assign(v, { files: {}, stopSel: null, unfolded: [], rejecting: false, width: 900, historyOpen: false });
+    v.config = new ConfigTab(v);
+    for (const cols of ['one', 'two']) v.body(d.t, { narrow: false, cols, fold: false });
+    // body draws these three only while their tab shows; drawn here directly, each adds no wheel handler at all
+    const at = { narrow: false, cols: 'one', fold: false };
+    v.picker.start = { mode: 'new', run: null, repo: '/a', auto: false, pick: null, tickets: [], ticket: '', error: null, said: null };
+    for (const frame of ['configFrame', 'watchFrame', 'startFrame']) {
+      const before = Object.keys(d.wheels).join();
+      v[frame](d.t, at);
+      assert.equal(Object.keys(d.wheels).join(), before, `${frame} catches no wheel`);
+    }
+    for (const id of ['detail', 'config', 'watch', 'start']) {
+      assert.ok(d.ids.includes(id), `${id} was drawn`);
+      assert.ok(!(id in d.wheels), `${id} catches no wheel`);
+    }
+  } finally {
+    d.done();
+    done();
   }
 });
