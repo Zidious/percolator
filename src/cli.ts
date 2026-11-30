@@ -10,7 +10,7 @@ import { loadState } from './engine/state.ts';
 import type { RunState } from './engine/state.ts';
 import { cliHerdrApp } from './herdr/app.ts';
 import { cliHc } from './herdr/hc.ts';
-import { herdrAppHome, linkHerdr } from './herdr/link.ts';
+import { herdrAppHome, herdrSource, installHerdr } from './herdr/install.ts';
 import { cleanRun, deleteFinished, deleteIds } from './run/delete.ts';
 import { capture, captureArgs } from './run/capture.ts';
 import { drive } from './run/drive.ts';
@@ -158,8 +158,8 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: 'herdr',
-    usage: ['herdr link', 'tell the Percolator Herdr panel how to run perc (writes perc.json)'],
-    run: (args, c) => runHerdr(args, c.io, c.home),
+    usage: ['herdr install', 'install the Percolator panel, cup and layout into Herdr and connect them to this perc'],
+    run: (args, c) => runHerdr(args, c),
   },
   {
     name: 'drive',
@@ -487,17 +487,18 @@ async function runDelete(args: string[], deps: DriverDeps, io: Io): Promise<numb
   return deleteIds(ids, yes, deps, io);
 }
 
-async function runHerdr(args: string[], io: Io, home: string): Promise<number> {
+async function runHerdr(args: string[], c: CommandContext): Promise<number> {
   const [sub, ...rest] = args;
-  if (sub !== 'link') throw new UsageError('herdr needs a subcommand: link');
+  if (sub !== 'install') throw new UsageError('herdr needs a subcommand: install');
   parse(rest, {});
-  const file = await linkHerdr({
-    appHome: herdrAppHome(process.env, home),
+  const lines = await installHerdr({
+    appHome: herdrAppHome(process.env, c.home),
+    source: herdrSource(),
     node: process.execPath,
     cli: fileURLToPath(import.meta.url),
+    app: c.driver().app,
   });
-  io.stdout(`wrote ${file}
-`);
+  for (const line of lines) c.io.stdout(`${line}\n`);
   return 0;
 }
 

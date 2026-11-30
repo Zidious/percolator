@@ -26,7 +26,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { herdrAppHome } from '../../src/herdr/link.ts';
+import { herdrAppHome } from '../../src/herdr/install.ts';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const { values } = parseArgs({
