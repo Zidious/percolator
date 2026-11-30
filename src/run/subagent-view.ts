@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadState } from '../engine/state.ts';
+import type { RunState } from '../engine/state.ts';
+import { readWaiting } from '../tracker/gate-store.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { runDir } from '../workspace/run-dir.ts';
@@ -23,25 +25,46 @@ const dirsIn = async (dir: string): Promise<string[]> => {
 
 const mtimeOf = (file: string): Promise<number> => fs.stat(file).then((s) => s.mtimeMs, () => -1);
 
+/** The step the run is live at, as `perc status` reads it: a waiting gate's, else a running run's current step. */
+async function liveStepOf(dir: string, state: RunState): Promise<string | undefined> {
+  const waiting = state.status === 'running' || state.status === 'paused' ? await readWaiting(dir).catch(() => undefined) : undefined;
+  return waiting?.stepId ?? (state.status === 'running' ? state.currentStep : undefined);
+}
+
 /**
- * The attempt dir whose sessions recorded sub-agent `agentId`, with the sub-agent and when the attempt ended (its
- * history record's `endedAt`, as `perc status` reads it: a sub-agent of an ended attempt is never running); `undefined`
- * when none did.
+ * Whether attempt dir `attempt` of `step` has ended: unless the run is live at the step and no later attempt of it
+ * launched a session in its own dir (a later attempt that adopted this one's terminal runs on in its session). A run
+ * without a readable state (being started) has ended none.
+ */
+async function hasEnded(dir: string, state: RunState | undefined, step: string, attempt: string, attempts: string[]): Promise<boolean> {
+  if (state === undefined) return false;
+  if ((await liveStepOf(dir, state)) !== step) return true;
+  for (const later of attempts.filter((a) => Number(a) > Number(attempt))) {
+    if ((await readSessions(path.join(dir, 'steps', step, later))).length > 0) return true;
+  }
+  return false;
+}
+
+/**
+ * The attempt dir whose sessions recorded sub-agent `agentId`, with the sub-agent (`unfinished`, not running, in an
+ * attempt that has ended) and, when it has, the time it ended (its history record's `endedAt`); `undefined` when none did.
  */
 async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Promise<{ attemptDir: string; sub: SubagentJson; endedAt?: string } | undefined> {
   const findLog = sessionLogFinder(path.join(deps.home, '.claude'));
-  // a run without a readable state has ended no attempt
-  const history = await loadState(dir).then((s) => s.history, () => []);
+  const state = await loadState(dir).catch(() => undefined);
   const steps = path.join(dir, 'steps');
   for (const step of await dirsIn(steps)) {
-    for (const attempt of await dirsIn(path.join(steps, step))) {
+    const attempts = await dirsIn(path.join(steps, step));
+    for (const attempt of attempts) {
       const attemptDir = path.join(steps, step, attempt);
-      const endedAt = history.find((h) => h.stepId === step && String(h.attempt) === attempt)?.endedAt;
       for (const { id } of await readSessions(attemptDir)) {
         const log = await findLog(id);
-        const subs = log !== null ? await listSubagents(log) : [];
-        const sub = (endedAt !== undefined ? endedSubagents(subs) : subs).find((s) => s.id === agentId);
-        if (sub !== undefined) return { attemptDir, sub, ...(endedAt !== undefined ? { endedAt } : {}) };
+        if (log === null) continue;
+        const ended = await hasEnded(dir, state, step, attempt, attempts);
+        const sub = endedSubagents(await listSubagents(log), ended).find((s) => s.id === agentId);
+        if (sub === undefined) continue;
+        const endedAt = ended ? state?.history.find((h) => h.stepId === step && String(h.attempt) === attempt)?.endedAt : undefined;
+        return { attemptDir, sub, ...(endedAt !== undefined ? { endedAt } : {}) };
       }
     }
   }
@@ -88,6 +111,7 @@ export async function runSubagent(args: string[], deps: DriverDeps): Promise<num
   const file = path.resolve(attemptDir, 'subagents', `${agentId}.md`);
   const meta = path.join(path.dirname(sub.log), `agent-${agentId}.meta.json`);
   // a view written while its attempt ran says running; once the attempt has ended it is rendered again
+  // (comparing endedAt with file times assumes the run's and the files' clocks are one machine's)
   const source = Math.max(await mtimeOf(sub.log), await mtimeOf(meta), endedAt !== undefined ? Date.parse(endedAt) || -1 : -1);
   if ((await mtimeOf(file)) <= source) {
     await fs.mkdir(path.dirname(file), { recursive: true });

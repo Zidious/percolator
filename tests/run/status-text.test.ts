@@ -146,3 +146,18 @@ test('historyLines marks an unfinished sub-agent and does not count it as done',
     '        ○ digger (unfinished) · a2',
   ]);
 });
+
+test('historyLines lists the sub-agents of a session the live attempt adopted once, under the live attempt', () => {
+  const log = path.join('home', '.claude', 'projects', 'p', 'u-1.jsonl');
+  const session = { id: 'u-1', log, earlier: [], subagents: [sub('a1', 'Review the diff', 1, '2026-11-30T10:03:00.000Z'), sub('a2', 'digger', 1)] };
+  const timeline = [entry('groom', 1, session), live('groom', 2, session)];
+  assert.deepEqual(historyLines([rec('groom', 1, 'fail')], timeline), [
+    '  groom a1 fail',
+    `    session log: ${log}`,
+    '  groom a2 running',
+    `    session log: ${log}`,
+    '    sub-agents: 1 of 2 done',
+    '      ✓ Review the diff (3m) · a1',
+    '      ● digger (running) · a2',
+  ]);
+});

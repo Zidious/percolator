@@ -187,3 +187,44 @@ test('runSubagent: a view written while its attempt ran is rendered again once t
   await runSubagent([RUN, 'a3'], e.deps);
   assert.ok((await fs.readFile(file, 'utf8')).startsWith('# digger\n\nExplore · unfinished'));
 });
+
+/** Run r-1 live at groom attempt 2 (`status` running, attempt 1 recorded): attempt 2 adopted attempt 1's terminal unless its own dir has a session. */
+async function liveAtGroom(e: Env, status: 'running' | 'failed'): Promise<void> {
+  const history = [{ stepId: 'groom', attempt: 1, startedAt: '2026-01-01T00:00:00.000Z', endedAt: '2026-01-02T00:00:00.000Z', status: 'fail', outputs: {} }];
+  const state = { version: 1, runId: RUN, profile: 'default', groundVersions: {}, cursor: 1, rounds: {}, executed: { groom: 1 }, history, status, currentStep: 'groom' };
+  await fs.writeFile(path.join(e.home, '.percolator', 'runs', RUN, 'state.json'), JSON.stringify(state));
+}
+
+/** Moves the C1 session (U1) to groom attempt 1 and gives attempt 2 no session of its own, as after an adoption. */
+async function adopted(e: Env): Promise<void> {
+  await fs.writeFile(path.join(e.attempt('groom', 1), 'sessions.json'), JSON.stringify([{ id: U1, at: '2026-11-30T10:00:00.000Z' }]));
+  await fs.rm(path.join(e.attempt('groom', 2), 'sessions.json'));
+}
+
+test('runSubagent: a sub-agent of an attempt whose terminal the live attempt adopted is still running', async () => {
+  const e = await setup();
+  await adopted(e);
+  await liveAtGroom(e, 'running');
+  await runSubagent([RUN, 'a3'], e.deps);
+  const text = await fs.readFile(path.join(e.attempt('groom', 1), 'subagents', 'a3.md'), 'utf8');
+  assert.ok(text.startsWith('# digger\n\nExplore · running'), text);
+});
+
+test('runSubagent: once the run has ended, an adopted session\'s sub-agent that never finished is unfinished', async () => {
+  const e = await setup();
+  await adopted(e);
+  await liveAtGroom(e, 'failed');
+  await runSubagent([RUN, 'a3'], e.deps);
+  const text = await fs.readFile(path.join(e.attempt('groom', 1), 'subagents', 'a3.md'), 'utf8');
+  assert.ok(text.startsWith('# digger\n\nExplore · unfinished'), text);
+});
+
+test('runSubagent: an attempt a later attempt of its step relaunched in its own dir has ended, even while the run is live', async () => {
+  const e = await setup();
+  await adopted(e);
+  await liveAtGroom(e, 'running');
+  await fs.writeFile(path.join(e.attempt('groom', 2), 'sessions.json'), JSON.stringify([{ id: U2, at: '2026-11-30T11:00:00.000Z' }]));
+  await runSubagent([RUN, 'a3'], e.deps);
+  const text = await fs.readFile(path.join(e.attempt('groom', 1), 'subagents', 'a3.md'), 'utf8');
+  assert.ok(text.startsWith('# digger\n\nExplore · unfinished'), text);
+});

@@ -239,7 +239,12 @@ test('renderSubagent: assistant lines without an id are each their own message',
 
 test('endedSubagents: in an ended attempt a sub-agent its session never finished is unfinished; a done one stays done', () => {
   const subs = [info('a1'), info('a2', { status: 'running', endedAt: undefined })];
-  assert.deepEqual(endedSubagents(subs), [info('a1'), info('a2', { status: 'unfinished', endedAt: undefined })]);
+  assert.deepEqual(endedSubagents(subs, true), [info('a1'), info('a2', { status: 'unfinished', endedAt: undefined })]);
+});
+
+test('endedSubagents: in an attempt that has not ended every sub-agent keeps its status', () => {
+  const subs = [info('a1'), info('a2', { status: 'running', endedAt: undefined })];
+  assert.deepEqual(endedSubagents(subs, false), subs);
 });
 
 test('renderSubagent: an unfinished sub-agent says so in its header and gives the answer it last wrote', async () => {

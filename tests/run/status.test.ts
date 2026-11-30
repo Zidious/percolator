@@ -544,6 +544,34 @@ test('a sub-agent its session never finished reads unfinished once its attempt h
   }
 });
 
+test("an attempt whose terminal the live attempt adopted keeps its sub-agents running, as the live attempt lists them", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.currentStep = 'groom';
+      s.executed = { intake: 1, groom: 1 };
+      s.history.push(rec('intake', 1, 'pass'), rec('groom', 1, 'fail'));
+    });
+    await asAgents(e, m, 'groom');
+    e.liveDriver(m);
+    // escalated attempt 1 has a record; attempt 2 adopted its live terminal, so only attempt 1's dir holds the session
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    e.deps.hc.add({
+      name: terminalName(m.runId, m.ticket!, 'groom', 1),
+      labels: { 'percolator.run': m.runId, 'percolator.step': 'groom', 'percolator.session': U1 },
+    });
+    await claudeFixture(e, U1);
+    const timeline = await timelineOf(e, m);
+    const statuses = (x: { session?: unknown } | undefined) => subagentsOf(x)?.map((s) => `${s.id} ${s.status}`);
+    const want = ['a1 done', 'a2 running', 'a3 running', 'a4 done', 'a5 running', 'actl-e-pr-ef356ba2d64788ce done'];
+    assert.deepEqual(statuses(attemptOf(timeline, 'groom', 1)), want);
+    assert.deepEqual(statuses(timeline.at(-1) as { session?: unknown }), want);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("status json lists Claude's projects once for every run and attempt", async () => {
   const e = await setup();
   try {

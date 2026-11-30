@@ -415,15 +415,14 @@ const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(path
 /**
  * The Claude session of attempt `attempt` of `step`: the latest in its `sessions.json`, else `live` (the label of the
  * step's live terminal: an attempt that adopted an earlier attempt's terminal never launches in its own dir); none
- * when neither names one. In an attempt that has `ended`, a sub-agent its session never finished is unfinished.
+ * when neither names one. Its sub-agents are as Claude recorded them: `timelineOf` says which attempts have ended.
  */
-async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, attempt: number, ended: boolean, live?: string): Promise<SessionJson | undefined> {
+async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, attempt: number, live?: string): Promise<SessionJson | undefined> {
   const ids = (await readSessions(path.join(dir, 'steps', step, String(attempt)))).map((r) => r.id);
   const id = ids.at(-1) ?? live;
   if (id === undefined) return undefined;
   const log = await findLog(id);
-  const subs = log !== null ? await listSubagents(log) : [];
-  return { id, log, earlier: ids.slice(0, -1), subagents: ended ? endedSubagents(subs) : subs };
+  return { id, log, earlier: ids.slice(0, -1), subagents: log !== null ? await listSubagents(log) : [] };
 }
 
 /** One entry per history record (plus a cap entry after the attempt that hit a loop's cap), then the live attempt: the waiting gate, else the running current step. */
@@ -460,7 +459,7 @@ async function timelineOf(o: {
       const by = await deciderOf(dir, h, decision);
       entry.decision = { decision, ...(by !== undefined ? { by } : {}) };
     }
-    const session = agents.has(h.stepId) ? await sessionOf(dir, o.findLog, h.stepId, h.attempt, true) : undefined;
+    const session = agents.has(h.stepId) ? await sessionOf(dir, o.findLog, h.stepId, h.attempt) : undefined;
     if (session !== undefined) entry.session = session;
     out.push(entry);
   }
@@ -480,8 +479,15 @@ async function timelineOf(o: {
   const cur = live ?? running;
   if (cur !== undefined) {
     const attempt = (state.executed[cur.step] ?? 0) + 1;
-    const session = agents.has(cur.step) ? await sessionOf(dir, o.findLog, cur.step, attempt, false, o.liveSessions[cur.step]) : undefined;
+    const session = agents.has(cur.step) ? await sessionOf(dir, o.findLog, cur.step, attempt, o.liveSessions[cur.step]) : undefined;
     out.push({ kind: 'attempt', ...cur, attempt, outputs: {}, ...(session !== undefined ? { session } : {}) });
+  }
+  // a recorded attempt has ended, unless the live attempt adopted its terminal and so runs on in its session
+  const liveSession = cur !== undefined ? out.at(-1) : undefined;
+  const liveId = liveSession?.kind === 'attempt' ? liveSession.session?.id : undefined;
+  for (const x of out) {
+    if (x === liveSession || x.kind !== 'attempt' || x.session === undefined) continue;
+    x.session.subagents = endedSubagents(x.session.subagents, x.session.id !== liveId);
   }
   return out;
 }
