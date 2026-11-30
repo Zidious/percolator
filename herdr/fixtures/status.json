@@ -1243,6 +1243,142 @@
       "comment": null
     },
     {
+      "id": "t60-20261130-040000-6a6a",
+      "pipeline": "feature",
+      "inputs": {},
+      "profile": "default",
+      "config": null,
+      "ticket": {
+        "ref": "github.com/zidious/percolator#60",
+        "number": 60,
+        "title": "a run asking questions overflows the two-column panel",
+        "url": "https://github.com/Zidious/percolator/issues/60"
+      },
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/t60-20261130-040000-6a6a",
+      "worktree": "/home/me/src/percolator/.worktrees/t60-20261130-040000-6a6a",
+      "createdAt": "2026-11-30T04:00:00.000Z",
+      "status": "paused",
+      "currentStep": "plan",
+      "driver": {
+        "alive": false,
+        "terminal": "t60_driver_a0_5c41",
+        "space": "w1:s15",
+        "shown": false
+      },
+      "attention": {
+        "kind": "questions",
+        "since": "2026-11-30T04:10:00.000Z",
+        "message": "plan has questions for you",
+        "detail": "Answer each one or mark it N/A; plan then runs again with your answers.",
+        "review": [
+          {
+            "step": "groom",
+            "key": "groomed_ticket",
+            "path": "samples/groomed_ticket.md"
+          }
+        ],
+        "actions": [
+          "answer"
+        ],
+        "asked": {
+          "step": "plan",
+          "attempt": 1,
+          "items": [
+            "Should the box or the column scroll?",
+            "Keep the reader capped at half the area inside the scrolling body, or let it take its full height and scroll with the questions?",
+            "Shoot the short window at the pop-out size, or resize it?",
+            "Draw a scrollbar on the box body?",
+            "Should an action error stay under the buttons, outside the scroll, so it is always in view after Submit?",
+            "Leave the one-column layout as it is?"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "id": "intake",
+          "stage": "intake",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "groom",
+          "stage": "groom",
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "approve-groom",
+          "stage": "groom",
+          "role": "node",
+          "kind": "gate",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "plan",
+          "stage": "plan",
+          "role": "core",
+          "kind": "agent",
+          "status": "escalate",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "implement",
+          "stage": "implement",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "review",
+          "stage": "review",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "deliver",
+          "stage": "deliver",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        }
+      ],
+      "loops": [
+        {
+          "id": "review",
+          "from": "review",
+          "to": "implement",
+          "max": 3,
+          "atCap": "escalate",
+          "round": 0
+        }
+      ],
+      "terminals": {},
+      "pr": null,
+      "graph": "full",
+      "trigger": null,
+      "comment": null
+    },
+    {
       "id": "t24-20261124-050000-c3d4",
       "pipeline": "feature",
       "inputs": {},

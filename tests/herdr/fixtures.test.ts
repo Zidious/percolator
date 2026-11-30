@@ -237,3 +237,14 @@ test("t16's live implement attempt has a session of 8 sub-agents, one running an
   assert.deepEqual(plan.session.subagents.map((s: any) => s.status), ['done', 'done']);
   assert.equal(plan.endedAt, '2026-11-21T04:04:00.000Z');
 });
+
+test('the fixture has a run asking six questions with a file to read, for the two-column overflow (#60)', () => {
+  const t60 = readFixture('status.json').runs.find((r: any) => r.id === 't60-20261130-040000-6a6a');
+  assert.ok(t60, 't60-20261130-040000-6a6a is missing');
+  assert.equal(t60.status, 'paused');
+  assert.equal(t60.attention.kind, 'questions');
+  assert.deepEqual(t60.attention.actions, ['answer']);
+  assert.equal(t60.attention.asked.items.length, 6);
+  assert.equal(t60.attention.review.length, 1);
+  assert.ok(fs.existsSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', t60.attention.review[0].path)));
+});
