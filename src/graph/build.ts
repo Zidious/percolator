@@ -5,7 +5,7 @@ import { effectiveKind } from '../config/schema.ts';
 import type { NodeDef, Stage } from '../config/schema.ts';
 import { EXITS, EXIT_KINDS, exitTail } from '../tracker/index.ts';
 import type { ExitKind } from '../tracker/index.ts';
-import { CORE_GROOM_GATE, DEFAULT_MAX_ROUNDS, FEATURE, PICK_GATE, ROUTE_CHOOSE, STAGE_CONTRACTS } from './core.ts';
+import { CORE_GROOM_GATE, DEFAULT_MAX_ROUNDS, FEATURE, PICK_GATE, ROUTE_CHOOSE, STACK_STEP, STAGE_CONTRACTS } from './core.ts';
 import type { PipelineHeader } from './core.ts';
 import { checkGuards } from './guards.ts';
 import type { Merged, MergedPipeline, Sourced } from './merge.ts';
@@ -137,8 +137,9 @@ export type BuildOptions = {
   /**
    * Which part of a fan-out pipeline to build: `parent` (the default when fan_out is set) runs up to the
    * fanned stage and ends in its fan-out step; `{ sliceFrom }` is one slice's run, from that stage on.
+   * `{ stackChild }` is one PR's run of a stacking pipeline, from implement on.
    */
-  part?: 'parent' | { sliceFrom: string };
+  part?: 'parent' | { sliceFrom: string } | { stackChild: true };
 };
 
 /** The default task of a router's choose agent. */
@@ -154,8 +155,17 @@ export function buildGraph(
   home?: { profile: string; locator: Locator },
   o: BuildOptions = {},
 ): Graph {
-  const { graph, fanStage } = buildWhole(merged, home, o);
+  const { graph, fanStage, stack } = buildWhole(merged, home, o);
+  if (typeof o.part === 'object' && 'stackChild' in o.part) {
+    if (!stack) throw new GraphError(`pipeline "${graph.pipeline}" has no stack; a stack child cannot be built`);
+    return withStackGuards(sliceChild(graph, 'implement', STACK_CUT));
+  }
   if (typeof o.part === 'object') return sliceChild(graph, o.part.sliceFrom);
+  if (stack) {
+    // a PR run's loops are checked with the parent, so validate refuses them before any run starts
+    sliceChild(graph, 'implement', STACK_CUT);
+    return withStackStep(graph);
+  }
   if (fanStage === undefined) return graph;
   // a slice's loops are checked whichever part is built, so validate refuses them before any run starts
   sliceChild(graph, fanStage);
@@ -195,7 +205,7 @@ function buildWhole(
   merged: Readonly<Merged | MergedPipeline>,
   home: { profile: string; locator: Locator } | undefined,
   o: BuildOptions,
-): { graph: Graph; fanStage?: string } {
+): { graph: Graph; fanStage?: string; stack: boolean } {
   const head = checkHeader({ merged, home, o });
   const bound = { ...head, ...resolveBindings(head) };
   const checked: CheckedCtx = { ...bound, ...checkExit(bound) };
@@ -219,8 +229,10 @@ function buildWhole(
     backEdges,
     failRoutes,
   };
+  const stack = header.stack !== undefined;
+  if (stack) refuseStackWhen(steps);
   checkGuards(graph, header, name, at('.stages'), 'stagesHistory' in merged ? merged.stagesHistory : []);
-  return fan === undefined ? { graph } : { graph, fanStage: fan.stage };
+  return fan === undefined ? { graph, stack } : { graph, fanStage: fan.stage, stack };
 }
 
 /** The pipeline header: its stages, fan_out and router settings. */
@@ -763,51 +775,69 @@ function sliceParent(g: Graph, fanStage: string): Graph {
   };
 }
 
+/** Where a child run is cut from its whole pipeline: its seed builtin and how errors name the cut. */
+type SliceCut = {
+  seed: 'percolator.seed' | 'percolator.stack_seed';
+  /** the cut in an error's words, after "runs before" */
+  at: (from: string) => string;
+  /** the error for a stage that cannot start a child run */
+  badStage: (from: string, pipeline: string) => string;
+  /** the error for a stage loop crossing the cut, when it has its own wording */
+  stageLoop?: (stage: string, target: string) => string;
+};
+
+const FAN_OUT_CUT: SliceCut = {
+  seed: 'percolator.seed',
+  at: (from) => `the fan-out at ${from}`,
+  badStage: (from, pipeline) => `stage "${from}" of pipeline "${pipeline}" cannot start a fan-out slice; set fan_out.stage to a stage after intake`,
+  // a stage loop always returns to the stage before it, so only an earlier fan-out stage can hold it
+  stageLoop: (stage, target) =>
+    `${stage} loops back to ${target} every round, so it cannot start a fan-out slice; set fan_out.stage to ${target} or an earlier stage`,
+};
+
+const STACK_CUT: SliceCut = {
+  seed: 'percolator.stack_seed',
+  at: (from) => `${from}, where each PR of a stack starts`,
+  badStage: (_from, pipeline) => `stack: pipeline "${pipeline}" needs an implement stage with a stage after it; add implement before its exit`,
+};
+
 /**
- * One slice's run: a seed step as its intake (the parent's outputs plus the slice), then every step from
+ * One child run: a seed step as its intake (the parent's outputs plus the slice), then every step from
  * `sliceFrom` on, with loop indexes moved onto the shorter step list. A loop back before `sliceFrom` is refused.
  */
-function sliceChild(g: Graph, sliceFrom: string): Graph {
-  if (!g.stages.includes(sliceFrom) || sliceFrom === 'intake') {
-    throw new GraphError(
-      `stage "${sliceFrom}" of pipeline "${g.pipeline}" cannot start a fan-out slice; set fan_out.stage to a stage after intake`,
-    );
-  }
+function sliceChild(g: Graph, sliceFrom: string, how: SliceCut = FAN_OUT_CUT): Graph {
+  if (!g.stages.includes(sliceFrom) || sliceFrom === 'intake') throw new GraphError(how.badStage(sliceFrom, g.pipeline));
   const cut = g.regionStart[sliceFrom]!;
   for (const e of Object.values(g.backEdges)) {
     if (e.jumpAfterIndex < cut || e.toStepIndex >= cut) continue;
     const step = g.steps.find((s) => s.id === e.fromStepId)!;
     const target = g.stages.find((s) => g.regionStart[s] === e.toStepIndex)!;
     const key = step.def.on_fail !== undefined ? `${stepKey(step)}.on_fail.back_to` : stepKey(step);
-    if (step.def.on_fail === undefined && g.loopStages.includes(step.stage)) {
-      // a stage loop always returns to the stage before it, so only an earlier fan-out stage can hold it
-      throw new GraphError(
-        `${step.stage} loops back to ${target} every round, so it cannot start a fan-out slice; set fan_out.stage to ${target} or an earlier stage`,
-        locate(step.locator, 'config', key),
-      );
+    if (step.def.on_fail === undefined && g.loopStages.includes(step.stage) && how.stageLoop !== undefined) {
+      throw new GraphError(how.stageLoop(step.stage, target), locate(step.locator, 'config', key));
     }
     if (isImplicitGate(step, g.loopStages, g.steps)) {
       const followed = followedStage(step, g.stages, [], g.steps);
       if (g.regionStart[followed]! >= cut) {
         // it already follows a stage of the slice: the reject skips back past stages without an agent
         throw new GraphError(
-          `${step.id} goes back to ${target} on reject, the nearest earlier stage with an agent, because ${followed} has no agent; ${target} runs before the fan-out at ${sliceFrom}, so give it on_fail with back_to ${sliceFrom} or later, or add an agent to ${followed}`,
+          `${step.id} goes back to ${target} on reject, the nearest earlier stage with an agent, because ${followed} has no agent; ${target} runs before ${how.at(sliceFrom)}, so give it on_fail with back_to ${sliceFrom} or later, or add an agent to ${followed}`,
           locate(step.locator, 'config', key),
         );
       }
       throw new GraphError(
-        `${step.id} goes back to ${target} on reject (a gate without on_fail returns to the stage it follows), which runs before the fan-out at ${sliceFrom}; attach it after ${sliceFrom} or later, or give it on_fail with back_to ${sliceFrom} or later`,
+        `${step.id} goes back to ${target} on reject (a gate without on_fail returns to the stage it follows), which runs before ${how.at(sliceFrom)}; attach it after ${sliceFrom} or later, or give it on_fail with back_to ${sliceFrom} or later`,
         locate(step.locator, 'config', key),
       );
     }
     throw new GraphError(
-      `${step.id} loops back to ${target}, which runs before the fan-out at ${sliceFrom}; loop back to ${sliceFrom} or later`,
+      `${step.id} loops back to ${target}, which runs before ${how.at(sliceFrom)}; loop back to ${sliceFrom} or later`,
       locate(step.locator, 'config', key),
     );
   }
   const after = g.steps.slice(cut);
   refuseClash(after, 'intake');
-  const steps = [builtStep('intake', 'intake', 'percolator.seed'), ...after];
+  const steps = [builtStep('intake', 'intake', how.seed), ...after];
   const stages = ['intake', ...g.stages.slice(g.stages.indexOf(sliceFrom))];
   const shift = cut - 1;
   return {
@@ -818,5 +848,48 @@ function sliceChild(g: Graph, sliceFrom: string): Graph {
     steps,
     regionStart: { intake: 0, ...Object.fromEntries(stages.slice(1).map((s) => [s, g.regionStart[s]! - shift])) },
     ...keepEdges(g, (e) => e.jumpAfterIndex >= cut, new Set(steps.map((s) => s.id)), shift),
+  };
+}
+
+/** Refuses a guard on implement in a stacking pipeline: each PR's run guards implement itself (withStackGuards). */
+function refuseStackWhen(steps: readonly Step[]): void {
+  const guarded = steps.find((s) => s.role === 'slot' && s.stage === 'implement' && s.def.when !== undefined);
+  if (guarded === undefined) return;
+  throw new GraphError(
+    "stack: needs implement to run in every PR run's fix rounds, so its binding cannot have a when; remove when from implement",
+    locate(guarded.locator, 'config', `${stepKey(guarded)}.when`),
+  );
+}
+
+/** A PR run's implement runs only in a fix round: once a step wrote findings (review, a hook, a seed conflict). */
+function withStackGuards(g: Graph): Graph {
+  const steps = g.steps.map((s) => (s.role === 'slot' && s.stage === 'implement' ? { ...s, def: { ...s.def, when: { output: 'findings' } } } : s));
+  return { ...g, steps };
+}
+
+/** The whole graph with the stack step after implement's last step (its after-hooks included), indexes moved past it. */
+function withStackStep(g: Graph): Graph {
+  refuseClash(g.steps, STACK_STEP);
+  const at = g.steps.findLastIndex((s) => s.stage === 'implement') + 1;
+  const stack: Step = {
+    id: STACK_STEP,
+    name: STACK_STEP,
+    stage: 'implement',
+    // a hook, so implement's contract is not checked on it
+    role: 'hook',
+    def: { builtin: 'percolator.stack' },
+    slotLast: false,
+    source: 'core',
+    layer: -1,
+    locked: true,
+  };
+  const move = (i: number) => (i >= at ? i + 1 : i);
+  return {
+    ...g,
+    steps: [...g.steps.slice(0, at), stack, ...g.steps.slice(at)],
+    regionStart: Object.fromEntries(Object.entries(g.regionStart).map(([s, i]) => [s, move(i)])) as Record<Stage, number>,
+    backEdges: Object.fromEntries(
+      Object.entries(g.backEdges).map(([id, e]) => [id, { ...e, toStepIndex: move(e.toStepIndex), jumpAfterIndex: move(e.jumpAfterIndex) }]),
+    ),
   };
 }

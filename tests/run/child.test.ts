@@ -189,3 +189,44 @@ test("a live terminal named like the child's driver but not labelled with it is 
     await e.cleanup();
   }
 });
+
+const STACKING = ['    pipelines:', '      feature:', '        stack: {}'].join('\n');
+
+test('startLinkedRun passes stack and base to the child', async () => {
+  const e = await setupRunEnv({ extra: STACKING });
+  try {
+    const parent = await prepareParent(e);
+    const stack1 = { parent: parent.runId, k: 1, n: 2, title: 'First' };
+    const first = await startLinkedRun(
+      { parent, pipeline: 'feature', ticket: parent.ticket!, runId: `${parent.runId}-p1`, stack: stack1, base: parent.base },
+      e.deps,
+    );
+    assert.deepEqual([first.stack, first.base, first.branch], [stack1, parent.base, `percolator/${parent.runId}-p1`]);
+    const stack2 = { parent: parent.runId, k: 2, n: 2, title: 'Second' };
+    const second = await startLinkedRun(
+      { parent, pipeline: 'feature', ticket: parent.ticket!, runId: `${parent.runId}-p2`, stack: stack2, base: `percolator/${parent.runId}-p1` },
+      e.deps,
+    );
+    assert.equal(second.base, `percolator/${parent.runId}-p1`);
+    const dir = path.join(e.home, '.percolator', 'runs', second.runId);
+    assert.deepEqual(await readRunMeta(dir), second);
+    assert.deepEqual(second.stack, stack2);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a stack child resumes against its child graph', async () => {
+  const e = await setupRunEnv({ extra: STACKING });
+  try {
+    const parent = await prepareParent(e);
+    const stack = { parent: parent.runId, k: 1, n: 2, title: 'First' };
+    const child = await startLinkedRun({ parent, pipeline: 'feature', ticket: parent.ticket!, runId: `${parent.runId}-p1`, stack, base: parent.base }, e.deps);
+    e.deps.hc.terminals.get(child.driver)!.state = 'finished';
+    const r = await checkResumable(child.runId, e.deps);
+    assert.deepEqual(r.v.graph.steps.map((s) => s.id), ['intake', 'implement', 'review', 'deliver']);
+    assert.deepEqual(r.v.graph.steps[0]!.def, { builtin: 'percolator.stack_seed' });
+  } finally {
+    await e.cleanup();
+  }
+});

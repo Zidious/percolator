@@ -5,6 +5,7 @@ import { mappingsFor } from '../../src/grounds/mappings.ts';
 import type { Mapping } from '../../src/config/schema.ts';
 import { mergeLayers, mergePipelines } from '../../src/graph/merge.ts';
 import { STAGE_CONTRACTS } from '../../src/graph/core.ts';
+import { graphFingerprint } from '../../src/engine/engine.ts';
 import type { Pipeline } from '../../src/config/schema.ts';
 import type { GraphFragment } from '../../src/config/schema.ts';
 
@@ -1289,4 +1290,144 @@ test('#41 a gate after a script-only fanned stage is told its reject goes back t
   const message =
     'c.yaml:14: profiles.default.pipelines.epic.nodes.approve-x: approve-x goes back to plan on reject, the nearest earlier stage with an agent, because implement has no agent; plan runs before the fan-out at implement, so give it on_fail with back_to implement or later, or add an agent to implement';
   throwsAt(() => buildGraph(epic({ nodes, bindings }, lines), undefined, CHILD), message, 'profiles.default.pipelines.epic.nodes.approve-x');
+});
+
+// ---- stack: the parent's stack step and a stack child's graph ----
+
+test('a pipeline without stack builds the same graph as before', () => {
+  const lint = { kind: 'script' as const, command: ['lint'], after: 'implement', on_fail: { back_to: 'implement', max_rounds: 2 } };
+  const g = buildGraph(full({ nodes: { lint } }));
+  assert.equal(graphFingerprint(g), 'dfc39328c6a42ac2e6f6fdf5d0848d753434b05ba578f7419c9652429cb221ad');
+  assert.equal(g.steps.some((s) => s.def.builtin === 'percolator.stack'), false);
+});
+
+const STACKED: Pipeline = {
+  stages: ['intake', 'plan', 'implement', 'review', 'deliver'],
+  outputs: { plan: ['plan'] },
+  bindings: { plan: { agent: 'claude' }, implement: { agent: 'claude' }, review: { agent: 'claude' } },
+  nodes: {
+    lint: { kind: 'script', command: ['lint'], after: 'implement' },
+    'pr-description': { agent: 'claude', before: 'deliver' },
+  },
+  exit: 'pr',
+  stack: {},
+};
+/** The x pipeline (stacks its PRs), merged from one profile layer at c.yaml. */
+function stacked(over: Partial<Pipeline> = {}, lines: Record<string, number> = {}) {
+  return mergePipelines([
+    { source: 'profile:default', fragment: { pipelines: { x: { ...STACKED, ...over } } }, locator: { file: 'c.yaml', lines, prefix: 'profiles.default' } },
+  ]).x!;
+}
+const STACK_CHILD = { part: { stackChild: true } } as const;
+
+test('a stacking pipeline gets the stack step after implement\'s after-hooks', () => {
+  const g = buildGraph(stacked());
+  assert.deepEqual(g.steps.map((s) => s.id), ['intake', 'plan', 'implement', 'lint', 'stack', 'review', 'pr-description', 'deliver']);
+  const { locator: _l, ...stack } = g.steps[4]!;
+  assert.deepEqual(stack, {
+    id: 'stack',
+    name: 'stack',
+    stage: 'implement',
+    role: 'hook',
+    def: { builtin: 'percolator.stack' },
+    slotLast: false,
+    source: 'core',
+    layer: -1,
+    locked: true,
+  });
+  assert.deepEqual(g.regionStart, { intake: 0, plan: 1, implement: 2, review: 5, deliver: 6 });
+  assert.deepEqual(g.backEdges.review, { id: 'review', fromStepId: 'review', toStepIndex: 2, jumpAfterIndex: 5, maxRounds: 3, onCap: 'continue' });
+});
+
+test('a node named stack clashes', () => {
+  const nodes = { ...STACKED.nodes, stack: { kind: 'script' as const, command: ['x'], after: 'review' } };
+  throwsAt(
+    () => buildGraph(stacked({ nodes }, { 'profiles.default.pipelines.x.nodes.stack': 9 })),
+    'c.yaml:9: profiles.default.pipelines.x.nodes.stack: node "stack" clashes with a core step id; rename it',
+    'profiles.default.pipelines.x.nodes.stack',
+  );
+});
+
+test('the stack child graph starts with stack_seed and runs implement only on findings', () => {
+  const g = buildGraph(stacked({ nodes: { 'pr-description': { agent: 'claude', before: 'deliver' } } }), undefined, STACK_CHILD);
+  assert.deepEqual(g.steps.map((s) => s.id), ['intake', 'implement', 'review', 'pr-description', 'deliver']);
+  assert.equal(g.steps.some((s) => s.id === 'stack'), false);
+  const seed = g.steps[0]!;
+  assert.deepEqual([seed.stage, seed.role, seed.slotLast, seed.source, seed.def], ['intake', 'slot', true, 'core', { builtin: 'percolator.stack_seed' }]);
+  assert.deepEqual(g.steps[1]!.def, { agent: 'claude', when: { output: 'findings' } });
+  assert.deepEqual(g.stages, ['intake', 'implement', 'review', 'deliver']);
+  assert.deepEqual(g.contracts, { intake: ['ticket', 'slice'], implement: ['summary'], review: ['findings'], deliver: ['pr_url'] });
+  assert.equal(g.backEdges.review!.toStepIndex, g.steps.findIndex((s) => s.id === 'implement'));
+  assert.equal(g.exit, 'pr');
+});
+
+test('a stack child cannot be built for a pipeline without stack', () => {
+  throwsAt(() => buildGraph(hotfix(), undefined, STACK_CHILD), 'config: pipeline "hotfix" has no stack; a stack child cannot be built', undefined);
+});
+
+test('implement with its own when cannot stack', () => {
+  const bindings = { ...STACKED.bindings, implement: { agent: 'claude', when: { output: 'go' } } };
+  const lines = { 'profiles.default.pipelines.x.bindings.implement.when': 11 };
+  const message =
+    'c.yaml:11: profiles.default.pipelines.x.bindings.implement.when: stack: needs implement to run in every PR run\'s fix rounds, so its binding cannot have a when; remove when from implement';
+  throwsAt(() => buildGraph(stacked({ bindings }, lines)), message, 'profiles.default.pipelines.x.bindings.implement.when');
+  throwsAt(() => buildGraph(stacked({ bindings }, lines), undefined, STACK_CHILD), message, 'profiles.default.pipelines.x.bindings.implement.when');
+});
+
+test('no back-edge triggered before the stack step is decided after it', () => {
+  const g = buildGraph(
+    mergePipelines([
+      {
+        source: 'test',
+        fragment: {
+          bindings: {
+            intake: { agent: 'claude' },
+            groom: { agent: 'claude' },
+            plan: { agent: 'claude' },
+            implement: { agent: 'claude' },
+            review: { agent: 'claude' },
+            deliver: { builtin: 'github.open_pr' },
+          },
+          nodes: {
+            lint: { kind: 'script', command: ['lint'], after: 'implement', on_fail: { back_to: 'implement', max_rounds: 2 } },
+            'approve-impl': { kind: 'gate', after: 'implement' },
+          },
+          pipelines: { feature: { stack: {} } },
+        },
+      },
+    ]).feature!,
+  );
+  const stackIndex = g.steps.findIndex((s) => s.id === 'stack');
+  assert.ok(stackIndex > 0);
+  assert.ok(g.backEdges.lint !== undefined && g.backEdges['approve-impl'] !== undefined && g.backEdges['approve-groom'] !== undefined);
+  for (const s of g.steps.slice(0, stackIndex)) {
+    const own = g.backEdges[s.id];
+    if (own !== undefined) assert.ok(own.jumpAfterIndex < stackIndex, `${s.id}'s edge`);
+    const route = g.failRoutes[s.id];
+    if (route !== undefined) assert.ok(g.backEdges[route]!.jumpAfterIndex < stackIndex, `${s.id}'s fail route`);
+  }
+  const review = g.backEdges.review!;
+  assert.ok(review.toStepIndex <= stackIndex && stackIndex < review.jumpAfterIndex);
+  const routed = Object.entries(g.failRoutes).filter(([, edge]) => edge === 'review').map(([id]) => id);
+  assert.ok(routed.length > 0);
+  for (const id of routed) assert.ok(g.steps.findIndex((s) => s.id === id) > stackIndex, id);
+});
+
+test('implement with max_rounds cannot stack', () => {
+  const bindings = { ...STACKED.bindings, implement: { agent: 'claude', max_rounds: 2 } };
+  const lines = { 'profiles.default.pipelines.x.bindings.implement': 11 };
+  throwsAt(
+    () => buildGraph(stacked({ bindings }, lines)),
+    'c.yaml:11: profiles.default.pipelines.x.bindings.implement: implement loops back to plan, which runs before implement, where each PR of a stack starts; loop back to implement or later',
+    'profiles.default.pipelines.x.bindings.implement',
+  );
+});
+
+test('a loop from review back to plan cannot stack', () => {
+  const nodes = { audit: { kind: 'script' as const, command: ['audit'], after: 'review', on_fail: { back_to: 'plan', max_rounds: 2 } } };
+  const lines = { 'profiles.default.pipelines.x.nodes.audit.on_fail.back_to': 13 };
+  const message =
+    'c.yaml:13: profiles.default.pipelines.x.nodes.audit.on_fail.back_to: audit loops back to plan, which runs before implement, where each PR of a stack starts; loop back to implement or later';
+  throwsAt(() => buildGraph(stacked({ nodes }, lines)), message, 'profiles.default.pipelines.x.nodes.audit.on_fail.back_to');
+  throwsAt(() => buildGraph(stacked({ nodes }, lines), undefined, STACK_CHILD), message, 'profiles.default.pipelines.x.nodes.audit.on_fail.back_to');
 });

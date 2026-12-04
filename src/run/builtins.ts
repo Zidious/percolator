@@ -17,9 +17,21 @@ import type { RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { routeHandoff, routeRules } from './route.ts';
 
-/** A handler for every builtin; `percolator.seed` only in a fan-out pipeline, so a seed step elsewhere escalates. */
-export type BuiltinHandlers = Record<Exclude<BuiltinName, 'percolator.seed'>, StepHandler> &
-  Partial<Record<'percolator.seed', StepHandler>>;
+/** Builtins that may have no handler: a step running one escalates (`no builtin "<name>" is installed`). */
+type OptionalBuiltin =
+  | 'percolator.seed'
+  | 'percolator.stack'
+  | 'percolator.stack_seed'
+  | 'stack.rebase'
+  | 'stack.push'
+  | 'stack.promote'
+  | 'github.pr_comment';
+
+/**
+ * A handler for every builtin; `percolator.seed` only in a fan-out pipeline, so a seed step elsewhere escalates.
+ * The stack builtins have no handler yet.
+ */
+export type BuiltinHandlers = Record<Exclude<BuiltinName, OptionalBuiltin>, StepHandler> & Partial<Record<OptionalBuiltin, StepHandler>>;
 
 /** The builtin handlers of run `runId`, wired to its meta, its validated config and the driver deps. */
 export function builtinHandlers({

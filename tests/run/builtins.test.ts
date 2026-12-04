@@ -14,13 +14,16 @@ function v(pipeline: object): ValidateResult {
   return { pipeline: { inputs: {}, ...pipeline }, pipelines: {}, profile: 'p' } as unknown as ValidateResult;
 }
 
+// the stack builtins get their handlers in later changes; a step running one escalates until then
+const STACK_BUILTINS = ['percolator.stack', 'percolator.stack_seed', 'stack.rebase', 'stack.push', 'stack.promote', 'github.pr_comment'];
+
 test('builtinHandlers has a handler for every builtin but seed outside a fan-out pipeline', () => {
   const h = builtinHandlers({ deps, meta, v: v({}), dir: 'd', runId: 'r', now });
-  assert.deepEqual(Object.keys(h).sort(), BUILTIN_NAMES.filter((n) => n !== 'percolator.seed').sort());
+  assert.deepEqual(Object.keys(h).sort(), BUILTIN_NAMES.filter((n) => n !== 'percolator.seed' && !STACK_BUILTINS.includes(n)).sort());
   for (const f of Object.values(h)) assert.equal(typeof f, 'function');
 });
 
 test('builtinHandlers adds seed in a fan-out pipeline', () => {
   const h = builtinHandlers({ deps, meta, v: v({ fan_out: { slices: { output: 'plan' } } }), dir: 'd', runId: 'r', now });
-  assert.deepEqual(Object.keys(h).sort(), [...BUILTIN_NAMES].sort());
+  assert.deepEqual(Object.keys(h).sort(), BUILTIN_NAMES.filter((n) => !STACK_BUILTINS.includes(n)).sort());
 });

@@ -12,6 +12,12 @@ export const BUILTIN_NAMES = [
   'percolator.route',
   'percolator.fan_out',
   'percolator.seed',
+  'percolator.stack',
+  'percolator.stack_seed',
+  'stack.rebase',
+  'stack.push',
+  'stack.promote',
+  'github.pr_comment',
 ] as const;
 export type BuiltinName = (typeof BUILTIN_NAMES)[number];
 

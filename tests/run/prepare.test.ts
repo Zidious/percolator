@@ -461,3 +461,54 @@ test('prepareRun records the trigger that started the run in run.json', async ()
     await e.cleanup();
   }
 });
+
+const STACKING = ['    pipelines:', '      feature:', '        stack: { base: develop }'].join('\n');
+
+test('stack.base is the base a stacking run works from', async () => {
+  const e = await setup();
+  try {
+    await e.writeConfig(STACKING);
+    await git(e.root, 'branch', 'develop');
+    const meta = await prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+    assert.equal(meta.base, 'develop');
+    // an explicit base still wins
+    const dir = path.join(e.home, '.percolator', 'runs', meta.runId);
+    await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
+    const explicit = await prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work', base: 'main' }, e.deps);
+    assert.equal(explicit.base, 'main');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a stack child records meta.stack and builds the child graph', async () => {
+  const e = await setup();
+  try {
+    await e.writeConfig(STACKING);
+    await git(e.root, 'branch', 'develop');
+    const parent = await prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+    const parentDir = path.join(e.home, '.percolator', 'runs', parent.runId);
+    assert.ok((await readRunGraph(parentDir))!.steps.some((s) => s.id === 'stack'));
+    const stack = { parent: parent.runId, k: 1, n: 2, title: 'First' };
+    const child = await prepareRun(
+      { ticket: '#5', runId: `${parent.runId}-p1`, parent: parent.runId, stack, base: parent.base, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+      e.deps,
+    );
+    assert.deepEqual(child.stack, stack);
+    const dir = path.join(e.home, '.percolator', 'runs', child.runId);
+    assert.deepEqual((await readRunMeta(dir)).stack, stack);
+    const v = await validate({ configFile: e.configFile, cwd: e.root, home: e.home, profile: 'work', stackChild: true });
+    assert.deepEqual(v.graph.steps[0]!.def, { builtin: 'percolator.stack_seed' });
+    const graph = (await readRunGraph(dir))!;
+    assert.deepEqual(graph, toRunGraph(v.graph));
+    assert.deepEqual(graph.steps.map((s) => s.id), ['intake', 'implement', 'review', 'deliver']);
+    assert.equal(graph.steps[1]!.when, 'output findings');
+    // validating the parent's pipeline builds the PR-run graph beside it
+    const whole = await validate({ configFile: e.configFile, cwd: e.root, home: e.home, profile: 'work' });
+    assert.ok(whole.graph.steps.some((s) => s.id === 'stack'));
+    assert.deepEqual(whole.stackChild, v.graph);
+    assert.equal(v.stackChild, undefined);
+  } finally {
+    await e.cleanup();
+  }
+});

@@ -33,6 +33,8 @@ export const DEFAULT_MAX_ROUNDS = 3;
 export const ROUTE_CHOOSE = 'route.1';
 /** The gate after a router's choose agent, which asks the owner when the agent is unsure. */
 export const PICK_GATE = 'pick-pipeline';
+/** A stacking pipeline's built-in step after implement: it cuts the work into PRs, each opened by its own run. */
+export const STACK_STEP = 'stack';
 
 /** A pipeline's own settings: everything but what runs its stages (bindings, nodes, rules, use) and its lock flag. */
 export type PipelineHeader = Omit<Pipeline, 'bindings' | 'nodes' | 'rules' | 'use' | 'required'>;

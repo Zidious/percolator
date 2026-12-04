@@ -20,7 +20,7 @@ import { writeRunGraph } from './graph-file.ts';
 import { checkRequest } from './request.ts';
 import { detectBase, driverName, liveRunOn, newRunId, spaceName, writeRunMeta } from './meta.ts';
 import { pipelineFor } from './pick-pipeline.ts';
-import type { FanOutMeta, RunMeta, RunTrigger } from './meta.ts';
+import type { FanOutMeta, RunMeta, RunTrigger, StackMeta } from './meta.ts';
 
 export type DriverDeps = {
   hc: Hc;
@@ -74,7 +74,9 @@ export async function prepareRun(
     parent?: string;
     /** a fan-out slice: the run builds the slice's graph (from `fanOut.from` on) and records it in run.json */
     fanOut?: FanOutMeta;
-    /** the base branch (a fan-out slice uses its parent's); default runtime.base, else detected */
+    /** one PR's run of a stack: the run builds the stack child's graph (from implement on) and records it in run.json */
+    stack?: StackMeta;
+    /** the base branch (a linked child is given its own); default the pipeline's stack.base, else runtime.base, else detected */
     base?: string;
     /** the `perc watch` trigger that starts the run, recorded in run.json */
     trigger?: RunTrigger;
@@ -90,6 +92,7 @@ export async function prepareRun(
       ...(o.profile !== undefined ? { profile: o.profile } : {}),
       ...(pipeline !== undefined ? { pipeline } : {}),
       ...(o.fanOut !== undefined ? { sliceFrom: o.fanOut.from } : {}),
+      ...(o.stack !== undefined ? { stackChild: true } : {}),
     });
   let v = await validateFor(o.pipeline);
   const inputs = o.inputs ?? {};
@@ -151,7 +154,7 @@ export async function prepareRun(
   const now = (deps.now ?? (() => new Date()))();
   const runId = o.runId ?? newRunId({ ...(ref !== undefined ? { issue: ref.number } : {}), pipeline }, now);
   const branch = `percolator/${runId}`;
-  const base = o.base ?? v.runtime?.base ?? (await detectBase(repoRoot));
+  const base = o.base ?? v.pipeline.stack?.base ?? v.runtime?.base ?? (await detectBase(repoRoot));
   if (base === 'HEAD') {
     throw new Error(`cannot detect a base branch (HEAD is detached); set runtime.base in profile "${v.profile}"`);
   }
@@ -195,6 +198,7 @@ export async function prepareRun(
     repo,
     ...(o.parent !== undefined ? { parent: o.parent } : {}),
     ...(o.fanOut !== undefined ? { fanOut: o.fanOut } : {}),
+    ...(o.stack !== undefined ? { stack: o.stack } : {}),
     ...(o.trigger !== undefined ? { trigger: o.trigger } : {}),
     repoRoot,
     configFile,
