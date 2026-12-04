@@ -1,0 +1,71 @@
+import { readRunMeta } from '../run/meta.ts';
+import { launchDriver, prepareRun } from '../run/prepare.ts';
+import type { DriverDeps } from '../run/prepare.ts';
+import { validate } from '../validate.ts';
+import { readStack, updateStack } from './file.ts';
+import type { StackFile } from './file.ts';
+
+export type ClosedAnswer = 'onto-base' | 'drop' | 'replan';
+
+/** The PRs above PR `k` that are still open (they have a number and are neither merged, closed nor dropped). */
+const openAbove = (s: StackFile, k: number) =>
+  s.prs.filter((p) => p.k > k && p.number !== undefined && p.state !== 'merged' && p.state !== 'closed' && p.dropped !== true);
+
+/**
+ * Applies the owner's answer to a stack whose PR was closed without merging. Every step is resume-safe: a PR
+ * already closed is not closed again, and `closedAsk` stays until the answer is carried out, so answering again
+ * after a failure (a live run on the ticket, a crash) only redoes what is left.
+ */
+export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack: StackFile; answer: ClosedAnswer }): Promise<string> {
+  const { deps, runDir } = o;
+  const stack = (await readStack(runDir)) ?? o.stack;
+  const ask = stack.closedAsk;
+  if (ask === undefined) {
+    throw new Error(
+      `the stack of run ${stack.parent} is not waiting for an answer about a closed PR; perc status ${stack.parent} shows it`,
+    );
+  }
+  const above = openAbove(stack, ask.k);
+
+  if (o.answer === 'onto-base') {
+    await updateStack(runDir, (s) => {
+      const { closedAsk: _gone, ...rest } = s;
+      return { ...rest, prs: s.prs.map((p) => (p.k === ask.k ? { ...p, dropped: true as const } : p)) };
+    });
+    const first = above[0];
+    if (first === undefined) return `no PR is left above #${ask.number}; the stack of run ${stack.parent} has nothing to move`;
+    const meta = await readRunMeta(runDir);
+    const v = await validate({ configFile: meta.configFile, cwd: meta.repoRoot, home: deps.home, profile: meta.profile, pipeline: stack.pipeline });
+    const merged = v.pipeline.stack?.on?.merged ?? 'merged';
+    return `PR #${first.number} goes onto ${stack.base} on perc watch's next poll (or: perc run ${stack.ticket} --pipeline ${merged} --input pr=${first.url})`;
+  }
+
+  const reason = o.answer === 'drop' ? 'dropped' : 'replanned';
+  const comment = `Closed by Percolator: PR #${ask.number} below it was closed without merging (${o.answer} chosen on #${stack.issue}).`;
+  const closed: number[] = [];
+  for (const p of above) {
+    await deps.gh.closePr(stack.repo, p.number!, comment);
+    closed.push(p.number!);
+    await updateStack(runDir, (s) => ({ ...s, prs: s.prs.map((x) => (x.k === p.k ? { ...x, state: 'closed' as const } : x)) }));
+  }
+  if (o.answer === 'drop') {
+    await updateStack(runDir, (s) => {
+      const { closedAsk: _gone, ...rest } = s;
+      return { ...rest, followed: false, reason };
+    });
+    return `closed ${closed.map((n) => `#${n}`).join(', ') || 'no PR'}; the stack of run ${stack.parent} is no longer followed`;
+  }
+  // replan: the ask stays until the new run started, so a refusal (a live run) is only retried
+  await updateStack(runDir, (s) => ({ ...s, followed: false, reason }));
+  const meta = await readRunMeta(runDir);
+  const started = await prepareRun(
+    { ticket: stack.ticket, pipeline: stack.pipeline, repoDir: meta.repoRoot, configFile: meta.configFile, profile: meta.profile },
+    deps,
+  );
+  await launchDriver(started, deps);
+  await updateStack(runDir, (s) => {
+    const { closedAsk: _gone, ...rest } = s;
+    return rest;
+  });
+  return `started run ${started.runId}`;
+}

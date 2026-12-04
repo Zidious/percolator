@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { loadState, saveState } from '../../src/engine/state.ts';
+import type { RunMeta } from '../../src/run/meta.ts';
+import { prepareRun } from '../../src/run/prepare.ts';
+import { answerClosed } from '../../src/stack/closed.ts';
+import { readStack, writeStack } from '../../src/stack/file.ts';
+import type { StackFile, StackPr } from '../../src/stack/file.ts';
+import { runDir } from '../../src/workspace/run-dir.ts';
+import { setupRunEnv } from '../helpers/run-env.ts';
+import type { RunEnv } from '../helpers/run-env.ts';
+
+const STACKING = [
+  '    pipelines:',
+  '      feature:',
+  '        stack: { on: { merged: stack-restack } }',
+  '      stack-restack:',
+  '        stages: [intake, deliver]',
+  '        exit: none',
+  '        inputs: { pr: { required: true } }',
+].join('\n');
+
+type Fx = { e: RunEnv; parent: RunMeta; dir: string; stack: StackFile };
+
+/** A completed parent run whose stack of four PRs has PR 2 (#12) closed; #13 and #14 above it are open. */
+async function setup(): Promise<Fx> {
+  const e = await setupRunEnv({ extra: STACKING });
+  const parent = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+  const dir = runDir(e.home, parent.runId);
+  await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
+  const pr = (k: number, state: StackPr['state']): StackPr => ({
+    k,
+    title: `Part ${k}`,
+    runId: `${parent.runId}-p${k}`,
+    branch: `percolator/${parent.runId}-p${k}`,
+    base: k === 1 ? 'main' : `percolator/${parent.runId}-p${k - 1}`,
+    end: String(k).repeat(7),
+    number: 10 + k,
+    url: `https://github.com/o/r/pull/${10 + k}`,
+    state,
+  });
+  const stack: StackFile = {
+    version: 1,
+    parent: parent.runId,
+    pipeline: 'feature',
+    ticket: parent.ticket!,
+    issue: 5,
+    repo: parent.repo,
+    base: 'main',
+    prs: [pr(1, 'merged'), pr(2, 'closed'), pr(3, 'draft'), pr(4, 'draft')],
+    followed: true,
+    closedAsk: { k: 2, number: 12, at: '2026-03-04T05:06:07.000Z' },
+  };
+  await writeStack(dir, stack);
+  for (const p of stack.prs) {
+    e.deps.gh.prs.push({
+      number: p.number!, url: p.url!, repo: parent.repo, base: p.base, head: p.branch, title: p.title, body: '',
+      state: p.state === 'merged' ? 'MERGED' : p.state === 'closed' ? 'CLOSED' : 'OPEN',
+    });
+  }
+  return { e, parent, dir, stack };
+}
+
+const closes = (fx: Fx) => fx.e.deps.gh.calls.filter((c) => c.method === 'closePr').map((c) => c.args[1]);
+
+test('no closedAsk throws the not-waiting text', async () => {
+  const fx = await setup();
+  await writeStack(fx.dir, { ...fx.stack, closedAsk: undefined });
+  await assert.rejects(
+    answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: (await readStack(fx.dir))!, answer: 'drop' }),
+    new Error(`the stack of run ${fx.parent.runId} is not waiting for an answer about a closed PR; perc status ${fx.parent.runId} shows it`),
+  );
+  assert.deepEqual(closes(fx), []);
+  await fx.e.cleanup();
+});
+
+test('onto-base drops the closed PR and clears the ask', async () => {
+  const fx = await setup();
+  const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'onto-base' });
+  assert.equal(
+    msg,
+    `PR #13 goes onto main on perc watch's next poll (or: perc run ${fx.parent.ticket} --pipeline stack-restack --input pr=https://github.com/o/r/pull/13)`,
+  );
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.closedAsk, undefined);
+  assert.equal(s.prs[1]!.dropped, true);
+  assert.equal(s.followed, true);
+  assert.deepEqual(closes(fx), []);
+  await fx.e.cleanup();
+});
+
+test('drop closes the PRs above with the fixed comment and stops following', async () => {
+  const fx = await setup();
+  const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'drop' });
+  assert.equal(msg, `closed #13, #14; the stack of run ${fx.parent.runId} is no longer followed`);
+  assert.deepEqual(closes(fx), [13, 14]);
+  for (const p of fx.e.deps.gh.prs.filter((x) => x.number >= 13)) {
+    assert.equal(p.closeComment, 'Closed by Percolator: PR #12 below it was closed without merging (drop chosen on #5).');
+  }
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.followed, false);
+  assert.equal(s.reason, 'dropped');
+  assert.equal(s.closedAsk, undefined);
+  assert.deepEqual(s.prs.map((p) => p.state), ['merged', 'closed', 'closed', 'closed']);
+  await fx.e.cleanup();
+});
+
+test('drop twice closes nothing twice', async () => {
+  const fx = await setup();
+  await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'drop' });
+  await assert.rejects(
+    answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: (await readStack(fx.dir))!, answer: 'drop' }),
+    /is not waiting for an answer about a closed PR/,
+  );
+  assert.deepEqual(closes(fx), [13, 14]);
+  await fx.e.cleanup();
+});
+
+test('a PR above that is already closed is not closed again', async () => {
+  const fx = await setup();
+  fx.e.deps.gh.prs.find((p) => p.number === 13)!.state = 'CLOSED';
+  const s0 = { ...fx.stack, prs: fx.stack.prs.map((p) => (p.k === 3 ? { ...p, state: 'closed' as const } : p)) };
+  await writeStack(fx.dir, s0);
+  const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: s0, answer: 'drop' });
+  assert.equal(msg, `closed #14; the stack of run ${fx.parent.runId} is no longer followed`);
+  assert.deepEqual(closes(fx), [14]);
+  await fx.e.cleanup();
+});
+
+test('replan starts a run of the parent\'s pipeline on the ticket', async () => {
+  const fx = await setup();
+  const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'replan' });
+  assert.match(msg, /^started run \S+$/);
+  const id = msg.slice('started run '.length);
+  assert.notEqual(id, fx.parent.runId);
+  assert.ok(fx.e.deps.hc.calls.some((c) => c[0] === 'run' && (c[1] as { argv: string[] }).argv.at(-1) === id));
+  assert.deepEqual(closes(fx), [13, 14]);
+  assert.match(fx.e.deps.gh.prs.find((p) => p.number === 13)!.closeComment!, /\(replan chosen on #5\)\.$/);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.followed, false);
+  assert.equal(s.reason, 'replanned');
+  assert.equal(s.closedAsk, undefined);
+  await fx.e.cleanup();
+});
+
+test('replan with a live run on the ticket throws the live-run text and closes nothing twice when answered again', async () => {
+  const fx = await setup();
+  await saveState(fx.dir, { ...(await loadState(fx.dir)), status: 'paused' });
+  await assert.rejects(
+    answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'replan' }),
+    new Error(
+      `ticket ${fx.parent.ticket} already has a live run ${fx.parent.runId} (pipeline feature, paused); finish or delete it first (perc delete ${fx.parent.runId})`,
+    ),
+  );
+  assert.deepEqual(closes(fx), [13, 14]);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.reason, 'replanned');
+  assert.notEqual(s.closedAsk, undefined);
+  await assert.rejects(answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: s, answer: 'replan' }), /already has a live run/);
+  assert.deepEqual(closes(fx), [13, 14]);
+  await saveState(fx.dir, { ...(await loadState(fx.dir)), status: 'completed' });
+  const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: (await readStack(fx.dir))!, answer: 'replan' });
+  assert.match(msg, /^started run /);
+  assert.deepEqual(closes(fx), [13, 14]);
+  assert.equal((await readStack(fx.dir))!.closedAsk, undefined);
+  await fx.e.cleanup();
+});
