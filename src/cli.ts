@@ -25,11 +25,14 @@ import { parseInputs } from './run/request.ts';
 import type { DriverDeps } from './run/prepare.ts';
 import { runStatusJson, statusJson } from './run/status.ts';
 import { runSubagent } from './run/subagent-view.ts';
-import { historyLines, itemLine, questionLines, runDetail } from './run/status-text.ts';
+import { historyLines, itemLine, questionLines, runDetail, stackLines } from './run/status-text.ts';
 import { attentionNext } from './run/next-steps.ts';
 import { answerClosed } from './stack/closed.ts';
 import type { ClosedAnswer } from './stack/closed.ts';
 import { readStack } from './stack/file.ts';
+import { pendingText } from './stack/status.ts';
+import { watcherStatus } from './watch/heartbeat.ts';
+import { pidAlive } from './run/lock.ts';
 import { deciderLogin } from './tracker/gate.ts';
 import { readWaiting, writeDecision } from './tracker/gate-store.ts';
 import { cliGh } from './tracker/gh.ts';
@@ -454,6 +457,12 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
         for (const l of a.kind === 'questions' ? questionLines(i + 1, item) : [`  ${i + 1}. ${itemLine(item)}`]) deps.out(l);
       }
       for (const n of attentionNext(a, run)) deps.out(`  next: ${n}`);
+    }
+    if ('stack' in run && run.stack !== null) {
+      for (const l of stackLines(run.stack)) deps.out(l);
+      const stack = await readStack(dir);
+      const alive = (await watcherStatus(deps.home, (deps.now ?? (() => new Date()))(), deps.pidAlive ?? pidAlive)).alive;
+      if (stack !== undefined) for (const l of await pendingText({ deps, runDir: dir, stack, watcherAlive: alive })) deps.out(`  ${l}`);
     }
     deps.out('history:');
     for (const l of historyLines(state.history.slice(-10), 'timeline' in run ? run.timeline : [])) deps.out(l);

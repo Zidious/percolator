@@ -1,4 +1,5 @@
 import type { StepRecord } from '../engine/state.ts';
+import type { PendingEvent } from '../stack/file.ts';
 import type { RunGraphLoop, RunGraphStep } from './graph-file.ts';
 import type { RunTrigger } from './meta.ts';
 
@@ -68,7 +69,34 @@ export type TimelineJson = AttemptJson | CapJson;
 export type LoopJson = RunGraphLoop & { round: number };
 export type TicketJson = { ref: string; number: number; title?: string; url?: string };
 /** A run this one started (route or fan-out child); `slice` only on a fan-out child. */
-export type ChildJson = { id: string; pipeline: string; status: RunStatusJson['status'] | 'pending'; slice?: { index: number; title: string } };
+export type ChildJson = {
+  id: string;
+  pipeline: string;
+  status: RunStatusJson['status'] | 'pending';
+  slice?: { index: number; title: string };
+  /** a PR's run of a stack: its 1-based part, how many parts, its stack.md title */
+  part?: { k: number; n: number; title: string };
+};
+export type StackPrJson = {
+  k: number;
+  title: string;
+  run: string;
+  branch: string;
+  base: string;
+  number: number | null;
+  url: string | null;
+  state: 'pending' | 'draft' | 'ready' | 'merged' | 'closed';
+};
+/** A stacking parent's stack (`stack.json`, `stack-seen.json`; no network); `pending` is what the watcher saw waiting to start a run. */
+export type StackJson = {
+  base: string;
+  followed: boolean;
+  reason: string | null;
+  prs: StackPrJson[];
+  pending: PendingEvent[];
+  seenAt: string | null;
+  asking: { k: number; commentUrl: string | null } | null;
+};
 export type RunStatusJson =
   | {
       id: string;
@@ -108,6 +136,8 @@ export type RunStatusJson =
       trigger: RunTrigger | null;
       /** the comment the run's exit posted, from its latest `comment_url` output */
       comment: { url: string } | null;
+      /** the stack of a stacking parent (its PRs, their states, what waits), else null */
+      stack: StackJson | null;
     }
   | { id: string; status: 'unreadable'; error: string };
 /** A repo `perc watch` watches: the pipelines picked in it (null: every pipeline with triggers), and its last poll. */
