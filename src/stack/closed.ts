@@ -28,16 +28,23 @@ export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack:
   const above = openAbove(stack, ask.k);
 
   if (o.answer === 'onto-base') {
+    const first = above[0];
+    if (first === undefined) {
+      throw new Error(
+        `the stack of run ${stack.parent} has no open PR above #${ask.number} to move; perc status ${stack.parent} shows it`,
+      );
+    }
+    // everything that can throw comes before the change, so a failure leaves the ask for another try
+    const meta = await readRunMeta(runDir);
+    const v = await validate({ configFile: meta.configFile, cwd: meta.repoRoot, home: deps.home, profile: meta.profile, pipeline: stack.pipeline });
+    const merged = v.pipeline.stack?.on?.merged;
+    const below = stack.prs.filter((p) => p.k < ask.k && p.number !== undefined && p.state !== 'merged' && p.state !== 'closed' && p.dropped !== true).at(-1);
     await updateStack(runDir, (s) => {
       const { closedAsk: _gone, ...rest } = s;
       return { ...rest, prs: s.prs.map((p) => (p.k === ask.k ? { ...p, dropped: true as const } : p)) };
     });
-    const first = above[0];
-    if (first === undefined) return `no PR is left above #${ask.number}; the stack of run ${stack.parent} has nothing to move`;
-    const meta = await readRunMeta(runDir);
-    const v = await validate({ configFile: meta.configFile, cwd: meta.repoRoot, home: deps.home, profile: meta.profile, pipeline: stack.pipeline });
-    const merged = v.pipeline.stack?.on?.merged ?? 'merged';
-    return `PR #${first.number} goes onto ${stack.base} on perc watch's next poll (or: perc run ${stack.ticket} --pipeline ${merged} --input pr=${first.url})`;
+    const goes = `PR #${first.number} goes onto ${below?.branch ?? stack.base} on perc watch's next poll`;
+    return merged === undefined ? goes : `${goes} (or: perc run ${stack.ticket} --pipeline ${merged} --input pr=${first.url})`;
   }
 
   const reason = o.answer === 'drop' ? 'dropped' : 'replanned';

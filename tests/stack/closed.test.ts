@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
 import { test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
@@ -163,5 +164,54 @@ test('replan with a live run on the ticket throws the live-run text and closes n
   assert.match(msg, /^started run /);
   assert.deepEqual(closes(fx), [13, 14]);
   assert.equal((await readStack(fx.dir))!.closedAsk, undefined);
+  await fx.e.cleanup();
+});
+
+test('onto-base that cannot read its config leaves the ask in place', async () => {
+  const fx = await setup();
+  await fs.rm(fx.e.configFile);
+  await assert.rejects(answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'onto-base' }));
+  const s = (await readStack(fx.dir))!;
+  assert.notEqual(s.closedAsk, undefined);
+  assert.equal(s.prs[1]!.dropped, undefined);
+  await fx.e.cleanup();
+});
+
+test('onto-base without stack.on.merged names no command', async () => {
+  const fx = await setup();
+  await fx.e.writeConfig(['    pipelines:', '      feature:', '        stack: {}'].join('\n'));
+  const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'onto-base' });
+  assert.equal(msg, "PR #13 goes onto main on perc watch's next poll");
+  await fx.e.cleanup();
+});
+
+test('onto-base names the branch of the open PR below the closed one', async () => {
+  const fx = await setup();
+  const s0 = { ...fx.stack, prs: fx.stack.prs.map((p) => (p.k === 1 ? { ...p, state: 'ready' as const } : p)) };
+  await writeStack(fx.dir, s0);
+  const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: s0, answer: 'onto-base' });
+  assert.ok(msg.startsWith(`PR #13 goes onto percolator/${fx.parent.runId}-p1 on perc watch's next poll (or: `), msg);
+  await fx.e.cleanup();
+});
+
+test('onto-base with no open PR above throws and keeps the ask', async () => {
+  const fx = await setup();
+  const s0 = { ...fx.stack, prs: fx.stack.prs.map((p) => (p.k > 2 ? { ...p, state: 'merged' as const } : p)) };
+  await writeStack(fx.dir, s0);
+  await assert.rejects(
+    answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: s0, answer: 'onto-base' }),
+    new Error(`the stack of run ${fx.parent.runId} has no open PR above #12 to move; perc status ${fx.parent.runId} shows it`),
+  );
+  assert.notEqual((await readStack(fx.dir))!.closedAsk, undefined);
+  await fx.e.cleanup();
+});
+
+test('drop with every PR above already closed closes no PR and still stops following', async () => {
+  const fx = await setup();
+  const s0 = { ...fx.stack, prs: fx.stack.prs.map((p) => (p.k > 2 ? { ...p, state: 'closed' as const } : p)) };
+  await writeStack(fx.dir, s0);
+  const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: s0, answer: 'drop' });
+  assert.equal(msg, `closed no PR; the stack of run ${fx.parent.runId} is no longer followed`);
+  assert.equal((await readStack(fx.dir))!.followed, false);
   await fx.e.cleanup();
 });
