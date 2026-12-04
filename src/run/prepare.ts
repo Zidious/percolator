@@ -20,7 +20,7 @@ import { writeRunGraph } from './graph-file.ts';
 import { findStackByPr } from '../stack/file.ts';
 import { stackPipelines } from '../config/pipelines.ts';
 import { checkRequest } from './request.ts';
-import { detectBase, driverName, liveRunOn, newRunId, spaceName, writeRunMeta } from './meta.ts';
+import { blockingRunOn, detectBase, driverName, liveRunOn, newRunId, spaceName, writeRunMeta } from './meta.ts';
 import { pipelineFor } from './pick-pipeline.ts';
 import type { FanOutMeta, RunMeta, RunTrigger, StackMeta } from './meta.ts';
 
@@ -137,8 +137,18 @@ export async function prepareRun(
     checkRequest(v.pipeline, o.ticket, inputs);
   }
   const pipeline = v.pipeline.name;
+  // an event pipeline of a stack acts on the PR in its `pr` input: its PR's code, and only a run on that PR blocks it
+  const prInput = inputs.pr;
+  const knownRepo = ref?.repo ?? originRepo;
+  const stackPr =
+    prInput !== undefined && knownRepo !== undefined && stackPipelines(v.pipelines).has(pipeline)
+      ? await findStackByPr(deps.home, knownRepo, prInput)
+      : undefined;
   if (ticket !== undefined) {
-    const live = await liveRunOn(deps.home, ticket, o.parent !== undefined ? { parent: o.parent } : {});
+    const except = o.parent !== undefined ? { parent: o.parent } : {};
+    const prNumber = stackPr?.pr.number;
+    const live =
+      prNumber !== undefined ? await blockingRunOn(deps.home, ticket, prNumber, except) : await liveRunOn(deps.home, ticket, except);
     if (live !== undefined) {
       throw new Error(
         `ticket ${ticket} already has a live run ${live.runId} (pipeline ${live.pipeline}, ${live.status}); finish or delete it first (perc delete ${live.runId})`,
@@ -156,12 +166,8 @@ export async function prepareRun(
   const now = (deps.now ?? (() => new Date()))();
   const runId = o.runId ?? newRunId({ ...(ref !== undefined ? { issue: ref.number } : {}), pipeline }, now);
   const branch = `percolator/${runId}`;
-  // an event pipeline of a stack works on its PR's code; the fetch below brings origin/<branch> up to date
-  const prInput = inputs.pr;
-  const eventBase =
-    o.base === undefined && prInput !== undefined && stackPipelines(v.pipelines).has(pipeline)
-      ? await findStackByPr(deps.home, repo, prInput)
-      : undefined;
+  // the fetch below brings origin/<PR branch> up to date
+  const eventBase = o.base === undefined ? stackPr : undefined;
   const base =
     o.base ??
     (eventBase !== undefined ? `origin/${eventBase.pr.branch}` : undefined) ??

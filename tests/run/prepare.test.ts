@@ -567,3 +567,67 @@ test('an event pipeline run for a PR no stack lists falls back to the usual base
     await e.cleanup();
   }
 });
+
+/** A completed stacking parent with PRs #12 and #13 (both on origin), and an event run for #12 waiting at its promote gate. */
+async function waitingAtPromote(e: RunEnv): Promise<string> {
+  for (const b of ['percolator/x-p2', 'percolator/x-p3']) {
+    await git(e.root, 'branch', b);
+    await git(e.root, 'push', 'origin', b);
+  }
+  const parent = await completedStackParent(e, 'percolator/x-p2');
+  const parentDir = path.join(e.home, '.percolator', 'runs', parent);
+  const stack = JSON.parse(await fs.readFile(path.join(parentDir, 'stack.json'), 'utf8'));
+  stack.prs.push({ ...stack.prs[0], k: 2, title: 'Two', runId: `${parent}-p2`, branch: 'percolator/x-p3', end: 'def5678', number: 13, url: 'https://github.com/o/r/pull/13', state: 'draft' });
+  await writeStack(parentDir, stack);
+  const ev = await prepareRun(
+    { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/12' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+    e.deps,
+  );
+  const dir = path.join(e.home, '.percolator', 'runs', ev.runId);
+  await saveState(dir, { ...(await loadState(dir)), status: 'paused' });
+  await fs.writeFile(path.join(dir, 'stack-promote.json'), JSON.stringify({ number: 12, stepId: 'deliver' }));
+  await fs.writeFile(path.join(dir, 'waiting.json'), JSON.stringify({ stepId: 'deliver', stepDir: path.join(dir, 'steps', 'deliver', '1'), since: 'x' }));
+  return ev.runId;
+}
+
+test('an event run for another PR starts beside a run waiting at a promote gate', async () => {
+  const e = await setup();
+  try {
+    await waitingAtPromote(e);
+    const meta = await prepareRun(
+      { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/13' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+      e.deps,
+    );
+    assert.equal(meta.base, 'origin/percolator/x-p3');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('an event run for the same PR is refused with the live-run text', async () => {
+  const e = await setup();
+  try {
+    const waiting = await waitingAtPromote(e);
+    await assert.rejects(
+      prepareRun(
+        { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/12' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+        e.deps,
+      ),
+      { message: `ticket github.com/o/r#5 already has a live run ${waiting} (pipeline stack-restack, paused); finish or delete it first (perc delete ${waiting})` },
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a run of a pipeline that is not a stack event is still blocked by a run waiting at a promote gate', async () => {
+  const e = await setup();
+  try {
+    const waiting = await waitingAtPromote(e);
+    await assert.rejects(prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps), {
+      message: `ticket github.com/o/r#5 already has a live run ${waiting} (pipeline stack-restack, paused); finish or delete it first (perc delete ${waiting})`,
+    });
+  } finally {
+    await e.cleanup();
+  }
+});

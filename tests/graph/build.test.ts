@@ -497,7 +497,7 @@ test('a named pipeline lists its unbound stages', () => {
 test('a pipeline without an exit is refused', () => {
   throwsAt(
     () => buildGraph(hotfixWithout('exit')),
-    'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr or set exit:',
+    'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, stack.promote or set exit:',
     'profiles.default.pipelines.hotfix',
   );
 });
@@ -505,7 +505,7 @@ test('a pipeline without an exit is refused', () => {
 test('a pipeline whose exit stage is bound to no exit builtin and sets no exit is refused', () => {
   throwsAt(
     () => buildGraph(hotfixWithout('exit', { deliver: { command: ['x'] } })),
-    'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr or set exit:',
+    'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, stack.promote or set exit:',
     'profiles.default.pipelines.hotfix',
   );
 });
@@ -549,7 +549,7 @@ test('graph checks fail in order: stages, missing exit, unbound stages, exit bin
     ],
     [
       'c.yaml: profiles.default.pipelines.hotfix.stages.2: stage "fix" is listed twice in pipeline "hotfix"; list each stage once',
-      'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr or set exit:',
+      'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, stack.promote or set exit:',
       'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" in profile "default" leaves stages unbound: fix; bind each under pipelines.hotfix.bindings:',
       'c.yaml: profiles.default.pipelines.hotfix.bindings.deliver: deliver cannot be an agent node: Percolator opens the PR itself (use { builtin: github.open_pr })',
       'c.yaml: profiles.default.pipelines.hotfix.nodes.lint.after: "after: groom" names no stage of pipeline "hotfix" (stages: intake, reproduce, fix, review, deliver); attach it to one of those or all',
@@ -1430,4 +1430,18 @@ test('a loop from review back to plan cannot stack', () => {
     'c.yaml:13: profiles.default.pipelines.x.nodes.audit.on_fail.back_to: audit loops back to plan, which runs before implement, where each PR of a stack starts; loop back to implement or later';
   throwsAt(() => buildGraph(stacked({ nodes }, lines)), message, 'profiles.default.pipelines.x.nodes.audit.on_fail.back_to');
   throwsAt(() => buildGraph(stacked({ nodes }, lines), undefined, STACK_CHILD), message, 'profiles.default.pipelines.x.nodes.audit.on_fail.back_to');
+});
+
+test('exit stack_promote needs a ticket and input pr', () => {
+  throwsAt(
+    () => buildGraph(hotfix({ exit: 'stack_promote', ticket: 'none', inputs: { pr: { required: true } } })),
+    "c.yaml: profiles.default.pipelines.hotfix: exit stack_promote posts on the run's issue, but pipeline \"hotfix\" has ticket: none; set ticket: required or pick another exit",
+    'profiles.default.pipelines.hotfix',
+  );
+  throwsAt(
+    () => buildGraph(hotfix({ exit: 'stack_promote' })),
+    'c.yaml: profiles.default.pipelines.hotfix: exit stack_promote needs input "pr" (the stacked pull request); declare it under pipelines.hotfix.inputs',
+    'profiles.default.pipelines.hotfix',
+  );
+  assert.equal(buildGraph(hotfix({ exit: 'stack_promote', inputs: { pr: { required: true } } })).exit, 'stack_promote');
 });

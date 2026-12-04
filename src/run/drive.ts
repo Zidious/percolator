@@ -70,6 +70,17 @@ async function driveHeld(
     deps.out(`${a.stepId}: working again`);
     attentionWrite = attentionWrite.then(() => fs.rm(attentionFile, { force: true })).catch(() => {});
   };
+  // one gate for the run: gate steps, and stack.promote asking before it readies a PR
+  const gate = githubGate({
+    gh: deps.gh,
+    runDir: dir,
+    runId,
+    ...(v.tracker?.approvers !== undefined ? { approvers: v.tracker.approvers } : {}),
+    ...(sleep !== undefined ? { sleep } : {}),
+    now: nowMs,
+    onWaiting: (stepId, url) =>
+      deps.out(`${stepId}: waiting for approval: ${url ?? `perc approve ${runId} | perc reject ${runId} <feedback>`}`),
+  });
   const runtime = new HerdrRuntime({
     hc: deps.hc,
     runId,
@@ -89,17 +100,8 @@ async function driveHeld(
     ...(meta.space !== undefined ? { space: meta.space } : {}),
     keepTerminals: meta.keepTerminals,
     outliveParent: true,
-    builtins: builtinHandlers({ deps, meta, v, dir, runId, now }),
-    gate: githubGate({
-      gh: deps.gh,
-      runDir: dir,
-      runId,
-      ...(v.tracker?.approvers !== undefined ? { approvers: v.tracker.approvers } : {}),
-      ...(sleep !== undefined ? { sleep } : {}),
-      now: nowMs,
-      onWaiting: (stepId, url) =>
-        deps.out(`${stepId}: waiting for approval: ${url ?? `perc approve ${runId} | perc reject ${runId} <feedback>`}`),
-    }),
+    builtins: builtinHandlers({ deps, meta, v, dir, runId, now, gate }),
+    gate,
     onAttention,
     onAttentionCleared,
     ...(sleep !== undefined ? { sleep } : {}),

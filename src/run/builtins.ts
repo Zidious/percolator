@@ -1,4 +1,5 @@
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
+import { stackPromote } from '../stack/promote.ts';
 import { stackPush } from '../stack/push.ts';
 import { stackRebase } from '../stack/rebase.ts';
 import { stackSeed } from '../stack/seed.ts';
@@ -26,16 +27,15 @@ import { routeHandoff, routeRules } from './route.ts';
 type OptionalBuiltin =
   | 'percolator.seed'
   | 'percolator.stack_seed'
-  | 'stack.promote'
   | 'github.pr_comment';
 
 /**
  * A handler for every builtin; `percolator.seed` only in a fan-out pipeline, so a seed step elsewhere escalates.
- * `percolator.stack_seed` only in a PR run of a stack. `stack.promote` and `github.pr_comment` have no handler yet.
+ * `percolator.stack_seed` only in a PR run of a stack. `github.pr_comment` has no handler yet.
  */
 export type BuiltinHandlers = Record<Exclude<BuiltinName, OptionalBuiltin>, StepHandler> & Partial<Record<OptionalBuiltin, StepHandler>>;
 
-/** The builtin handlers of run `runId`, wired to its meta, its validated config and the driver deps. */
+/** The builtin handlers of run `runId`, wired to its meta, its validated config, the driver deps and the run's gate (stack.promote asks through it). */
 export function builtinHandlers({
   deps,
   meta,
@@ -43,6 +43,7 @@ export function builtinHandlers({
   dir,
   runId,
   now,
+  gate,
 }: {
   deps: DriverDeps;
   meta: RunMeta;
@@ -50,6 +51,7 @@ export function builtinHandlers({
   dir: string;
   runId: string;
   now: () => Date;
+  gate: StepHandler;
 }): BuiltinHandlers {
   const ticket = meta.ticket === undefined ? undefined : parseTicket(meta.ticket);
   // an issue exit's `next`: one linked run of that pipeline per issue it opened
@@ -126,6 +128,16 @@ export function builtinHandlers({
       : {}),
     'stack.rebase': stackRebase(stackEvent),
     'stack.push': stackPush(stackEvent),
+    'stack.promote': stackPromote({
+      gh: deps.gh,
+      gate,
+      home: deps.home,
+      runDir: dir,
+      repo: meta.repo,
+      inputs: meta.inputs,
+      runId,
+      promote: (stackPipeline) => v.pipelines[stackPipeline]?.stack?.promote ?? 'ask',
+    }),
     ...(meta.stack !== undefined ? { 'percolator.stack_seed': stackSeed({ runDir: dir, meta, home: deps.home }) } : {}),
     'github.private_fork_pr': githubPrivateForkPr({
       gh: deps.gh,

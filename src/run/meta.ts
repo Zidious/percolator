@@ -7,6 +7,7 @@ import { loadState } from '../engine/state.ts';
 import type { RunState } from '../engine/state.ts';
 import { runGit } from '../grounds/git.ts';
 import { terminalName } from '../runtime/herdr-runtime.ts';
+import { readWaiting } from '../tracker/gate-store.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 
@@ -170,20 +171,57 @@ export function driverName(runId: string, ticket: string): string {
   return terminalName(runId, ticket, '@driver', 0);
 }
 
+type LiveRun = { runId: string; pipeline: string; status: 'running' | 'paused' };
+
 /**
  * The live (`running` or `paused`) run on `ticket`, if any. With `except.parent`, that parent and its
  * other children are not counted: a linked child is exempt from its own parent and siblings.
  */
-export async function liveRunOn(
+export async function liveRunOn(home: string, ticket: string, except: { parent?: string } = {}): Promise<LiveRun | undefined> {
+  return firstLiveRun(home, ticket, except, async () => false);
+}
+
+/** `<run dir>/stack-promote.json`: the PR a `stack.promote` step is asking about, and that step. */
+export type PromoteWaiting = { number: number; stepId: string };
+
+export const promoteFile = (runDir: string): string => path.join(runDir, 'stack-promote.json');
+
+/** The run's stack-promote.json; undefined when it has none or it cannot be read. */
+async function readPromoteWaiting(runDir: string): Promise<PromoteWaiting | undefined> {
+  try {
+    const p = JSON.parse(await fs.readFile(promoteFile(runDir), 'utf8')) as Partial<PromoteWaiting>;
+    return isInt(p.number) && typeof p.stepId === 'string' ? { number: p.number!, stepId: p.stepId } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The live run on `ticket` that blocks work on PR `pr` of a stack: like liveRunOn, except that a run paused at a
+ * promote gate (state paused, waiting.json's stepId === its stack-promote.json's stepId) blocks only its own PR.
+ */
+export async function blockingRunOn(home: string, ticket: string, pr: number, except: { parent?: string } = {}): Promise<LiveRun | undefined> {
+  return firstLiveRun(home, ticket, except, async (l, status) => {
+    if (status !== 'paused') return false;
+    const promote = await readPromoteWaiting(l.dir);
+    if (promote === undefined || promote.number === pr) return false;
+    const waiting = await readWaiting(l.dir).catch(() => undefined);
+    return waiting?.stepId === promote.stepId;
+  });
+}
+
+async function firstLiveRun(
   home: string,
   ticket: string,
-  except: { parent?: string } = {},
-): Promise<{ runId: string; pipeline: string; status: 'running' | 'paused' } | undefined> {
+  except: { parent?: string },
+  exempt: (l: RunListing, status: 'running' | 'paused') => Promise<boolean>,
+): Promise<LiveRun | undefined> {
   for (const l of await listRuns(home)) {
     const m = l.meta;
     const status = l.state?.status;
     if (m === undefined || m.ticket !== ticket || (status !== 'running' && status !== 'paused')) continue;
     if (except.parent !== undefined && (m.runId === except.parent || m.parent === except.parent)) continue;
+    if (await exempt(l, status)) continue;
     return { runId: m.runId, pipeline: m.pipeline, status };
   }
   return undefined;

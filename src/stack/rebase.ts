@@ -60,18 +60,26 @@ export async function writeRebaseFile(runDir: string, f: StackRebaseFile): Promi
 
 export const sha7 = (sha: string | undefined): string => (sha === undefined ? 'none' : sha.slice(0, 7));
 
+/** The stack that lists the run's `pr` input, or why there is none (without a builtin's prefix). */
+export async function eventPr(
+  o: Pick<StackEventOptions, 'home' | 'repo' | 'inputs' | 'runId'>,
+): Promise<{ runDir: string; stack: StackFile; pr: StackPr & { number: number } } | { error: string }> {
+  const ref = o.inputs.pr;
+  if (ref === undefined) return { error: `run ${o.runId} has no input pr; start it with --input pr=<PR url>` };
+  const found = await findStackByPr(o.home, o.repo, ref);
+  if (found === undefined || found.pr.number === undefined) {
+    return { error: `${ref} is not a PR of any stack Percolator follows in ${o.repo}; pass a PR from the stack perc status shows` };
+  }
+  return found as { runDir: string; stack: StackFile; pr: StackPr & { number: number } };
+}
+
 /** The stack that lists the run's `pr` input, or the escalation that says it is none. */
 export async function stackOfPr(
   builtin: string,
   o: StackEventOptions,
 ): Promise<{ runDir: string; stack: StackFile; pr: StackPr & { number: number } } | NodeOutcome> {
-  const ref = o.inputs.pr;
-  if (ref === undefined) return escalate(`${builtin}: run ${o.runId} has no input pr; start it with --input pr=<PR url>`);
-  const found = await findStackByPr(o.home, o.repo, ref);
-  if (found === undefined || found.pr.number === undefined) {
-    return escalate(`${builtin}: ${ref} is not a PR of any stack Percolator follows in ${o.repo}; pass a PR from the stack perc status shows`);
-  }
-  return found as { runDir: string; stack: StackFile; pr: StackPr & { number: number } };
+  const found = await eventPr(o);
+  return 'error' in found ? escalate(`${builtin}: ${found.error}`) : found;
 }
 
 /** The open PR right below `pr` (dropped PRs skipped), or undefined when it sits on the stack base. */
