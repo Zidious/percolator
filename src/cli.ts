@@ -460,7 +460,7 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
     }
     if ('stack' in run && run.stack !== null) {
       for (const l of stackLines(run.stack)) deps.out(l);
-      const stack = await readStack(dir);
+      const stack = await readStack(dir).catch(() => undefined);
       const alive = (await watcherStatus(deps.home, (deps.now ?? (() => new Date()))(), deps.pidAlive ?? pidAlive)).alive;
       if (stack !== undefined) for (const l of await pendingText({ deps, runDir: dir, stack, watcherAlive: alive })) deps.out(`  ${l}`);
     }

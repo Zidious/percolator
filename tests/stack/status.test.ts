@@ -8,7 +8,7 @@ import { prepareRun } from '../../src/run/prepare.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr, StackSeen } from '../../src/stack/file.ts';
-import { pendingText, stackJson } from '../../src/stack/status.ts';
+import { pendingCommand, pendingText, stackJson } from '../../src/stack/status.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
 import { FakeStackGit } from '../helpers/fake-stack-git.ts';
 import { setupRunEnv } from '../helpers/run-env.ts';
@@ -130,4 +130,22 @@ test('pendingText says who must answer a closed PR and a promote', async () => {
     `waiting for your answer on #5 (run ${promoteRun}): perc approve ${promoteRun}`,
   ]);
   await fx.e.cleanup();
+});
+
+test('pendingText for a stack no longer followed observes nothing and calls no gh', async () => {
+  const fx = await setup([pr(1), pr(2)], { followed: false, reason: 'dropped' });
+  const git = new FakeStackGit();
+  git.refs.set('origin/main', 'base1');
+  const before = fx.e.deps.gh.calls.length;
+  const lines = await pendingText({ deps: fx.e.deps, runDir: fx.dir, stack: fx.s, watcherAlive: false, git });
+  assert.deepEqual(lines, []);
+  assert.equal(fx.e.deps.gh.calls.length, before);
+  await fx.e.cleanup();
+});
+
+test('pendingCommand is the perc run line that handles a PR event', () => {
+  assert.equal(
+    pendingCommand('github.com/o/r#5', 'stack-restack', pr(2)),
+    'perc run github.com/o/r#5 --pipeline stack-restack --input pr=https://github.com/o/r/pull/12',
+  );
 });

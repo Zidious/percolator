@@ -9,7 +9,7 @@ import { runDir } from '../workspace/run-dir.ts';
 import { observeStack, stackActions } from './events.ts';
 import type { StackEvent } from './events.ts';
 import { readStack, readStackSeen } from './file.ts';
-import type { StackFile, StackPrState } from './file.ts';
+import type { StackFile, StackPr, StackPrState } from './file.ts';
 import { cliStackGit } from './git.ts';
 import type { StackGit } from './git.ts';
 
@@ -56,6 +56,10 @@ export async function stackJson(dir: string): Promise<StackJson | null> {
   }
 }
 
+/** The command that starts the run for an event on a PR. */
+export const pendingCommand = (ticket: string, pipeline: string, p: StackPr): string =>
+  `perc run ${ticket} --pipeline ${pipeline} --input pr=${p.url ?? `#${p.number}`}`;
+
 const exists = (p: string): Promise<boolean> => fs.stat(p).then(() => true, () => false);
 
 /**
@@ -65,7 +69,9 @@ const exists = (p: string): Promise<boolean> => fs.stat(p).then(() => true, () =
 export async function pendingText(o: { deps: DriverDeps; runDir: string; stack: StackFile; watcherAlive: boolean; git?: StackGit }): Promise<string[]> {
   const { deps, stack } = o;
   const lines: string[] = [];
-  if (o.watcherAlive) {
+  if (!stack.followed) {
+    // a stack nobody follows has no events to wait for
+  } else if (o.watcherAlive) {
     for (const e of (await readStackSeen(o.runDir))?.pending ?? []) lines.push(`pending: ${e.event} #${e.number} → ${e.command}`);
   } else {
     try {
@@ -85,7 +91,7 @@ export async function pendingText(o: { deps: DriverDeps; runDir: string; stack: 
         const p = stack.prs.find((x) => x.k === a.k);
         const pipeline = pipelineOf[a.event];
         if (p?.number === undefined || pipeline === undefined) continue;
-        lines.push(`pending: ${a.event} #${p.number} → perc run ${stack.ticket} --pipeline ${pipeline} --input pr=${p.url ?? `#${p.number}`}`);
+        lines.push(`pending: ${a.event} #${p.number} → ${pendingCommand(stack.ticket, pipeline, p)}`);
       }
     } catch (err) {
       lines.push(`pending: unknown (${(err as Error).message.split('\n')[0]})`);
