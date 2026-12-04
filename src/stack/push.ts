@@ -27,29 +27,29 @@ export function stackPush(o: StackEventOptions): StepHandler {
       if (file?.skip === true) return passWith(io, o.runDir, { pushed: 'nothing to push' });
 
       const view = await o.gh.prView(stack.repo, n);
-      let lease: string;
-      let onto: string | undefined;
-      if ((file?.state === 'rebased' || file?.state === 'conflicts') && file.from !== undefined && file.newBase !== undefined) {
-        lease = file.from;
-        onto = file.newBase;
-      } else {
-        // no restack in this run: the lease is the PR's head as the run started from it (the run's base)
-        const start = await git.mergeBase(wt, 'HEAD', o.base);
-        if (start !== pr.head && start !== file?.accepted && view.isDraft) {
-          await writeRebaseFile(o.runDir, { number: n, k: pr.k, accepted: start });
-          return escalate(
-            `stack.push: ${pr.branch} of PR #${n} has commits Percolator did not push (at ${sha7(start)}, expected ${sha7(pr.head)}); check them, then perc resume ${o.runId} to push on top of them`,
-          );
-        }
-        lease = start;
-        onto = pr.onto;
-      }
-
+      const restacked = (file?.state === 'rebased' || file?.state === 'conflicts') && file.from !== undefined && file.newBase !== undefined;
+      const onto = restacked ? file.newBase : pr.onto;
       const head = await git.revParse(wt, 'HEAD');
       if (head === undefined) return escalate(`stack.push: ${wt} has no HEAD commit (PR #${n}); check the worktree, then perc resume ${o.runId}`);
-      // a resume after the push went through: origin already has it, and the lease would read as someone else's push
-      if ((await git.remoteHead(wt, pr.branch)) !== head && (await git.pushLease(wt, pr.branch, lease)) === 'lease-failed') {
-        return escalate(`stack.push: someone pushed to ${pr.branch} (PR #${n}) since Percolator read it; check their commits, then perc resume ${o.runId}`);
+      // a resume after the push went through: origin already has HEAD; a lease (or the foreign-commits check) would read it as someone else's push
+      if ((await git.remoteHead(wt, pr.branch)) !== head) {
+        let lease: string;
+        if (restacked) {
+          lease = file.from!;
+        } else {
+          // no restack in this run: the lease is the PR's head as the run started from it (the run's base)
+          const start = await git.mergeBase(wt, 'HEAD', o.base);
+          if (start !== pr.head && start !== file?.accepted && view.isDraft) {
+            await writeRebaseFile(o.runDir, { number: n, k: pr.k, accepted: start });
+            return escalate(
+              `stack.push: ${pr.branch} of PR #${n} has commits Percolator did not push (at ${sha7(start)}, expected ${sha7(pr.head)}); check them, then perc resume ${o.runId} to push on top of them`,
+            );
+          }
+          lease = start;
+        }
+        if ((await git.pushLease(wt, pr.branch, lease)) === 'lease-failed') {
+          return escalate(`stack.push: someone pushed to ${pr.branch} (PR #${n}) since Percolator read it; check their commits, then perc resume ${o.runId}`);
+        }
       }
       const base = (await openPrBelow(o.gh, stack, pr))?.branch ?? stack.base;
       if (view.baseRefName !== base) await o.gh.retargetPr(stack.repo, n, base);

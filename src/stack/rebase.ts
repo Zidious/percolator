@@ -116,6 +116,8 @@ export function stackRebase(o: StackEventOptions): StepHandler {
 
       if ((await git.inProgress(wt)) === 'rebase') {
         const files = await git.unmerged(wt);
+        // a crash during `rebase --onto` left the file at planned: the rebase did start, so push must lease on `from`
+        if (file?.state === 'planned') await writeRebaseFile(o.runDir, { ...file, state: 'conflicts' });
         return passWith(io, o.runDir, conflictOutputs(files, `a rebase is in progress; conflicts in ${files.length} files`, file?.newBase ?? 'none'));
       }
       const rangeOutputs = async (from: string, onto: string, newBase: string): Promise<NodeOutcome> => {
@@ -123,7 +125,7 @@ export function stackRebase(o: StackEventOptions): StepHandler {
         return passWith(io, o.runDir, {
           conflicts: 'none',
           patch_changed: diff.changed ? 'true' : 'false',
-          range_diff: diff.changed && diff.text.trim() !== '' ? diff.text : "No change to the PR's own patch.",
+          range_diff: diff.changed ? diff.text : "No change to the PR's own patch.",
           new_base: newBase,
         });
       };

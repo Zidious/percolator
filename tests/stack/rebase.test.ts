@@ -235,3 +235,31 @@ test('a PR no stack lists escalates', async () => {
     await fx.cleanup();
   }
 });
+
+test('a re-run with a rebase in progress after a crash at planned records the conflicts state', async () => {
+  const fx = await stackFixture();
+  try {
+    await fx.writeRebaseFile({ number: 12, k: 2, from: 'head2', onto: 'head1', newBase: 'main0', state: 'planned' });
+    fx.git.inProgressState = 'rebase';
+    fx.git.unmergedFiles = ['src/a.ts'];
+    const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
+    assert.equal(r.outcome.status, 'pass');
+    assert.deepEqual(await fx.rebaseFile(), { number: 12, k: 2, from: 'head2', onto: 'head1', newBase: 'main0', state: 'conflicts' });
+    assert.equal(call(fx, 'resetHard'), undefined);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a changed range-diff with no text does not say the patch is unchanged', async () => {
+  const fx = await stackFixture();
+  try {
+    fx.git.changed = true;
+    fx.git.rangeText = '';
+    const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
+    assert.equal(await r.read('patch_changed'), 'true\n');
+    assert.notEqual(await r.read('range_diff'), "No change to the PR's own patch.\n");
+  } finally {
+    await fx.cleanup();
+  }
+});
