@@ -1,6 +1,23 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { runGit } from '../grounds/git.ts';
+import { promisify } from 'node:util';
+import { gitEnv, redactUrls, runGit } from '../grounds/git.ts';
+
+const execFileP = promisify(execFile);
+
+/** Like runGit, but a non-zero exit is returned (exit code and stderr) instead of thrown, so callers classify on those, never on the argv echoed in an error message. */
+async function runGitStatus(args: string[], cwd: string): Promise<{ code: number; stderr: string }> {
+  const platform = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+  try {
+    await execFileP('git', [...platform, ...args], { env: gitEnv(), cwd });
+    return { code: 0, stderr: '' };
+  } catch (err) {
+    const e = err as { code?: unknown; stderr?: string; message: string };
+    if (typeof e.code !== 'number') throw new Error(redactUrls(`git ${args.join(' ')} failed: ${e.message}`));
+    return { code: e.code, stderr: redactUrls((e.stderr ?? '').trim()) };
+  }
+}
 
 export interface StackGit {
   fetch(cwd: string): Promise<void>;
@@ -72,14 +89,11 @@ export const cliStackGit: StackGit = {
   async isAncestor(cwd, a, b) {
     assertRef(a);
     assertRef(b);
-    try {
-      await runGit(['merge-base', '--is-ancestor', a, b], cwd);
-      return true;
-    } catch (err) {
-      // exit 1 = not an ancestor (git prints nothing); a bad ref or repo prints fatal:/error:
-      if (/(fatal|error):/.test((err as Error).message)) throw err;
-      return false;
-    }
+    const { code, stderr } = await runGitStatus(['merge-base', '--is-ancestor', a, b], cwd);
+    if (code === 0) return true;
+    // exit 1 = not an ancestor; any other code (bad ref, not a repo) is a real failure
+    if (code === 1) return false;
+    throw new Error(`git merge-base --is-ancestor ${a} ${b} failed: ${stderr}`);
   },
   async mergeBase(cwd, a, b) {
     assertRef(a);
@@ -114,13 +128,11 @@ export const cliStackGit: StackGit = {
   },
   async pushLease(cwd, branch, expected) {
     assertRef(branch);
-    try {
-      await runGit(['push', '--quiet', `--force-with-lease=refs/heads/${branch}:${expected}`, 'origin', `HEAD:refs/heads/${branch}`], cwd);
-      return 'pushed';
-    } catch (err) {
-      if (/stale info|rejected/.test((err as Error).message)) return 'lease-failed';
-      throw err;
-    }
+    const args = ['push', '--quiet', `--force-with-lease=refs/heads/${branch}:${expected}`, 'origin', `HEAD:refs/heads/${branch}`];
+    const { code, stderr } = await runGitStatus(args, cwd);
+    if (code === 0) return 'pushed';
+    if (/stale info|\[rejected\]|rejected/.test(stderr)) return 'lease-failed';
+    throw new Error(`git ${args.join(' ')} failed: ${stderr}`);
   },
   async remoteHead(cwd, branch) {
     assertRef(branch);

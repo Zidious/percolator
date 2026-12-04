@@ -122,13 +122,44 @@ describe('cliStackGit', () => {
     // someone else pushes
     const other = path.join(path.dirname(cwd), 'other');
     await git(path.dirname(cwd), 'clone', '--quiet', env.origin, other);
-    await git(other, 'checkout', '--quiet', 'lease');
-    await commitFile(other, 'o.txt', 'o', 'theirs');
-    await git(other, 'push', '--quiet', 'origin', 'lease');
+    try {
+      await git(other, 'checkout', '--quiet', 'lease');
+      await commitFile(other, 'o.txt', 'o', 'theirs');
+      await git(other, 'push', '--quiet', 'origin', 'lease');
+    } finally {
+      await fs.rm(other, { recursive: true, force: true, maxRetries: 5 });
+    }
     await fs.appendFile(path.join(cwd, 'l.txt'), '2');
     await git(cwd, 'commit', '--quiet', '-am', 'l2');
     assert.equal(await cliStackGit.pushLease(cwd, 'lease', first), 'lease-failed');
     await git(cwd, 'checkout', '--quiet', 'main');
+  });
+
+  it('pushLease throws on a failure that is not a stale lease, whatever the branch is called', async () => {
+    const cwd = env.root;
+    await git(cwd, 'checkout', '--quiet', '-B', 'rejected-x', 'origin/main');
+    await git(cwd, 'remote', 'add', 'dead', path.join(path.dirname(cwd), 'no-such-remote.git'));
+    await git(cwd, 'remote', 'set-url', 'origin', path.join(path.dirname(cwd), 'no-such-remote.git'));
+    try {
+      await assert.rejects(cliStackGit.pushLease(cwd, 'rejected-x', ''), /no-such-remote/);
+    } finally {
+      await git(cwd, 'remote', 'set-url', 'origin', env.origin);
+      await git(cwd, 'remote', 'remove', 'dead');
+      await git(cwd, 'checkout', '--quiet', 'main');
+    }
+  });
+
+  it('isAncestor with a ref named like an error is not an ancestor, not a throw', async () => {
+    const { cwd, heads } = await stack();
+    await git(cwd, 'branch', 'error-fatal-x', heads[2]!);
+    assert.equal(await cliStackGit.isAncestor(cwd, heads[2]!, 'error-fatal-x'), true);
+    assert.equal(await cliStackGit.isAncestor(cwd, 'error-fatal-x', heads[0]!), false);
+  });
+
+  it('a failure that is not a conflict is rethrown by rebaseOnto and cherryPick', async () => {
+    const cwd = env.root;
+    await assert.rejects(cliStackGit.rebaseOnto(cwd, 'main', 'no-such-ref'), /no-such-ref/);
+    await assert.rejects(cliStackGit.cherryPick(cwd, 'no-such-ref', 'main'), /no-such-ref/);
   });
 
   it('remoteHead of a missing branch is undefined', async () => {
