@@ -17,6 +17,8 @@ import { validate } from '../validate.ts';
 import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { defaultWorktreeDir, ensureWorktree, excludeWorktreesDir, removeWorktree } from '../workspace/worktree.ts';
 import { writeRunGraph } from './graph-file.ts';
+import { findStackByPr } from '../stack/file.ts';
+import { stackPipelines } from '../config/pipelines.ts';
 import { checkRequest } from './request.ts';
 import { detectBase, driverName, liveRunOn, newRunId, spaceName, writeRunMeta } from './meta.ts';
 import { pipelineFor } from './pick-pipeline.ts';
@@ -154,7 +156,18 @@ export async function prepareRun(
   const now = (deps.now ?? (() => new Date()))();
   const runId = o.runId ?? newRunId({ ...(ref !== undefined ? { issue: ref.number } : {}), pipeline }, now);
   const branch = `percolator/${runId}`;
-  const base = o.base ?? v.pipeline.stack?.base ?? v.runtime?.base ?? (await detectBase(repoRoot));
+  // an event pipeline of a stack works on its PR's code; the fetch below brings origin/<branch> up to date
+  const prInput = inputs.pr;
+  const eventBase =
+    o.base === undefined && prInput !== undefined && stackPipelines(v.pipelines).has(pipeline)
+      ? await findStackByPr(deps.home, repo, prInput)
+      : undefined;
+  const base =
+    o.base ??
+    (eventBase !== undefined ? `origin/${eventBase.pr.branch}` : undefined) ??
+    v.pipeline.stack?.base ??
+    v.runtime?.base ??
+    (await detectBase(repoRoot));
   if (base === 'HEAD') {
     throw new Error(`cannot detect a base branch (HEAD is detached); set runtime.base in profile "${v.profile}"`);
   }

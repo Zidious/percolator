@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import { readRunMeta } from '../../src/run/meta.ts';
+import { writeStack } from '../../src/stack/file.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { readRunGraph, toRunGraph } from '../../src/run/graph-file.ts';
 import { validate } from '../../src/validate.ts';
@@ -508,6 +509,60 @@ test('a stack child records meta.stack and builds the child graph', async () => 
     assert.ok(whole.graph.steps.some((s) => s.id === 'stack'));
     assert.deepEqual(whole.stackChild, v.graph);
     assert.equal(v.stackChild, undefined);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+const EVENTS = [
+  '    pipelines:',
+  '      feature:',
+  '        stack: { on: { merged: stack-restack } }',
+  '      stack-restack:',
+  '        stages: [intake, deliver]',
+  '        exit: none',
+  '        inputs: { pr: { required: true } }',
+].join('\n');
+
+async function completedStackParent(e: RunEnv, branch: string): Promise<string> {
+  await e.writeConfig(EVENTS);
+  const parent = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+  const dir = path.join(e.home, '.percolator', 'runs', parent.runId);
+  await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
+  await writeStack(dir, {
+    version: 1, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: parent.repo, base: 'main', followed: true,
+    prs: [{ k: 1, title: 'One', runId: `${parent.runId}-p1`, branch, base: 'main', end: 'abc1234', number: 12, url: 'https://github.com/o/r/pull/12', state: 'ready' }],
+  });
+  return parent.runId;
+}
+
+test('an event pipeline run starts on its PR\'s branch, fetched first', async () => {
+  const e = await setup();
+  try {
+    await git(e.root, 'branch', 'percolator/x-p2');
+    await git(e.root, 'push', 'origin', 'percolator/x-p2');
+    // only a fetch can bring the branch back
+    await git(e.root, 'update-ref', '-d', 'refs/remotes/origin/percolator/x-p2');
+    await completedStackParent(e, 'percolator/x-p2');
+    const meta = await prepareRun(
+      { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/12' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+      e.deps,
+    );
+    assert.equal(meta.base, 'origin/percolator/x-p2');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('an event pipeline run for a PR no stack lists falls back to the usual base', async () => {
+  const e = await setup();
+  try {
+    await completedStackParent(e, 'percolator/x-p2');
+    const meta = await prepareRun(
+      { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/99' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+      e.deps,
+    );
+    assert.notEqual(meta.base, 'origin/percolator/x-p2');
   } finally {
     await e.cleanup();
   }

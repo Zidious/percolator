@@ -1,0 +1,260 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { listRuns } from '../run/meta.ts';
+import type { PrView } from '../tracker/gh.ts';
+import { writeFileAtomic } from '../util/fs.ts';
+import { runDir } from '../workspace/run-dir.ts';
+
+export type StackPrState = 'pending' | 'draft' | 'ready' | 'merged' | 'closed';
+export type StackPr = {
+  k: number;
+  title: string;
+  runId: string;
+  branch: string;
+  /** branch the PR targets, no origin/ */
+  base: string;
+  /** the parent's commit that ends this PR (from stack.md) */
+  end: string;
+  number?: number;
+  url?: string;
+  state: StackPrState;
+  /** base commit the branch was last built on */
+  onto?: string;
+  /** head Percolator last pushed */
+  head?: string;
+  promote?: 'asked' | 'approved' | 'declined';
+  /** the event run that asked (promote: 'asked'); asked again when that run is deleted */
+  promoteRun?: string;
+  /** closed, and the owner chose onto-base */
+  dropped?: true;
+};
+export type StackFile = {
+  version: 1;
+  parent: string;
+  pipeline: string;
+  ticket: string;
+  issue: number;
+  repo: string;
+  /** stack base branch, no origin/ */
+  base: string;
+  prs: StackPr[];
+  followed: boolean;
+  reason?: 'merged' | 'ticket closed' | 'dropped' | 'replanned' | 'closed';
+  closedAsk?: { k: number; number: number; commentUrl?: string; at: string };
+};
+export type PendingEvent = {
+  event: 'merged' | 'promote' | 'base_moved' | 'updated' | 'checks_failed' | 'closed';
+  number: number;
+  pipeline?: string;
+  command: string;
+};
+export type StackSeen = { version: 1; at: string; prs: Record<string, PrView>; issueState: string; pending: PendingEvent[] };
+
+const STACK_FILE = 'stack.json';
+const SEEN_FILE = 'stack-seen.json';
+const PR_STATES = new Set(['pending', 'draft', 'ready', 'merged', 'closed']);
+const REASONS = new Set(['merged', 'ticket closed', 'dropped', 'replanned', 'closed']);
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const isStr = (x: unknown): x is string => typeof x === 'string';
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+const optStr = (x: unknown): boolean => x === undefined || isStr(x);
+
+function badPr(p: unknown): boolean {
+  if (!isObj(p)) return true;
+  if (!isNum(p.k) || !isStr(p.title) || !isStr(p.runId) || !isStr(p.branch) || !isStr(p.base) || !isStr(p.end)) return true;
+  if (!isStr(p.state) || !PR_STATES.has(p.state)) return true;
+  if (p.number !== undefined && !isNum(p.number)) return true;
+  if (!optStr(p.url) || !optStr(p.onto) || !optStr(p.head) || !optStr(p.promoteRun)) return true;
+  if (p.promote !== undefined && p.promote !== 'asked' && p.promote !== 'approved' && p.promote !== 'declined') return true;
+  return p.dropped !== undefined && p.dropped !== true;
+}
+
+/** The first field that does not fit a StackFile, or undefined. */
+function badField(s: unknown): string | undefined {
+  if (!isObj(s)) return 'file';
+  if (s.version !== 1) return 'version';
+  for (const f of ['parent', 'pipeline', 'ticket', 'repo', 'base']) if (!isStr(s[f])) return f;
+  if (!isNum(s.issue)) return 'issue';
+  if (!Array.isArray(s.prs) || s.prs.some(badPr)) return 'prs';
+  if (typeof s.followed !== 'boolean') return 'followed';
+  if (s.reason !== undefined && (!isStr(s.reason) || !REASONS.has(s.reason))) return 'reason';
+  if (s.closedAsk !== undefined) {
+    const c = s.closedAsk;
+    if (!isObj(c) || !isNum(c.k) || !isNum(c.number) || !isStr(c.at) || !optStr(c.commentUrl)) return 'closedAsk';
+  }
+  return undefined;
+}
+
+export async function readStack(runDirPath: string): Promise<StackFile | undefined> {
+  const file = path.join(runDirPath, STACK_FILE);
+  let text: string;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // a truncated file: the first field a reader would miss is the PR list
+    throw new Error(`${file} is not a valid stack file: prs; restore it or delete the run`);
+  }
+  const bad = badField(parsed);
+  if (bad !== undefined) throw new Error(`${file} is not a valid stack file: ${bad}; restore it or delete the run`);
+  return parsed as StackFile;
+}
+
+export async function writeStack(runDirPath: string, s: StackFile): Promise<void> {
+  await writeFileAtomic(path.join(runDirPath, STACK_FILE), JSON.stringify(s, null, 2));
+}
+
+export async function readStackSeen(runDirPath: string): Promise<StackSeen | undefined> {
+  try {
+    const s: unknown = JSON.parse(await fs.readFile(path.join(runDirPath, SEEN_FILE), 'utf8'));
+    if (!isObj(s) || s.version !== 1 || !isStr(s.at) || !isObj(s.prs) || !isStr(s.issueState) || !Array.isArray(s.pending)) return undefined;
+    return s as StackSeen;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function writeStackSeen(runDirPath: string, s: StackSeen): Promise<void> {
+  await writeFileAtomic(path.join(runDirPath, SEEN_FILE), JSON.stringify(s, null, 2));
+}
+
+/** Runs `fn` holding `<runDir>/stack.json.lock`; every writer of stack.json but the stack step's first write goes through it. */
+export async function withStackLock<T>(
+  runDirPath: string,
+  fn: () => Promise<T>,
+  o: { waitMs?: number; staleMs?: number } = {},
+): Promise<T> {
+  const waitMs = o.waitMs ?? 10_000;
+  const staleMs = o.staleMs ?? 60_000;
+  const lock = path.join(runDirPath, `${STACK_FILE}.lock`);
+  const started = Date.now();
+  for (;;) {
+    try {
+      const h = await fs.open(lock, 'wx');
+      try {
+        await h.writeFile(JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+      } finally {
+        await h.close();
+      }
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    let held: { pid?: unknown; at?: unknown } = {};
+    try {
+      held = JSON.parse(await fs.readFile(lock, 'utf8')) as typeof held;
+    } catch {
+      // being written, or gone: judged by its mtime below
+    }
+    let since = typeof held.at === 'string' ? Date.parse(held.at) : NaN;
+    if (Number.isNaN(since)) since = await fs.stat(lock).then((s) => s.mtimeMs, () => Date.now());
+    if (Date.now() - since > staleMs) {
+      await fs.rm(lock, { force: true });
+      continue;
+    }
+    if (Date.now() - started >= waitMs) {
+      throw new Error(
+        `${lock} is held by process ${String(held.pid ?? 'unknown')} since ${typeof held.at === 'string' ? held.at : new Date(since).toISOString()}; if no perc process is using the stack, delete the file and try again`,
+      );
+    }
+    await sleep(50);
+  }
+  try {
+    return await fn();
+  } finally {
+    await fs.rm(lock, { force: true });
+  }
+}
+
+export async function updateStack(runDirPath: string, change: (s: StackFile) => StackFile): Promise<StackFile> {
+  return withStackLock(runDirPath, async () => {
+    const s = await readStack(runDirPath);
+    if (s === undefined) throw new Error(`${path.join(runDirPath, STACK_FILE)} does not exist; the run has not cut a stack`);
+    const next = change(s);
+    await writeStack(runDirPath, next);
+    return next;
+  });
+}
+
+export async function updateStackPr(runDirPath: string, k: number, patch: Partial<StackPr>): Promise<StackFile> {
+  return updateStack(runDirPath, (s) => {
+    if (!s.prs.some((p) => p.k === k)) throw new Error(`${path.join(runDirPath, STACK_FILE)} lists no PR ${k}; restore the file or delete the run`);
+    return { ...s, prs: s.prs.map((p) => (p.k === k ? { ...p, ...patch } : p)) };
+  });
+}
+
+const prFile = (runDirPath: string, number: number): string => path.join(runDirPath, 'stack-prs', `${number}.md`);
+
+export async function writePrDescription(runDirPath: string, number: number, text: string): Promise<void> {
+  await fs.mkdir(path.join(runDirPath, 'stack-prs'), { recursive: true });
+  await writeFileAtomic(prFile(runDirPath, number), text);
+}
+
+export async function readPrDescription(runDirPath: string, number: number): Promise<string> {
+  try {
+    return await fs.readFile(prFile(runDirPath, number), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw err;
+  }
+}
+
+/** The stack of a parent run, if it has one. */
+export async function stackOf(home: string, runId: string): Promise<StackFile | undefined> {
+  return readStack(runDir(home, runId));
+}
+
+/** The pull request number a URL, `#n` or `n` names. */
+function prNumber(ref: string): number | undefined {
+  const m = /\/pull\/(\d+)(?:[/?#].*)?$/.exec(ref) ?? /^#?(\d+)$/.exec(ref.trim());
+  return m === null ? undefined : Number(m[1]);
+}
+
+/** The stack (of a parent run in `repo`) that lists the PR; a broken stack.json is skipped. */
+export async function findStackByPr(
+  home: string,
+  repo: string,
+  prUrl: string,
+): Promise<{ runDir: string; stack: StackFile; pr: StackPr } | undefined> {
+  const want = prNumber(prUrl);
+  for (const r of await listRuns(home)) {
+    if (r.meta === undefined || r.meta.stack !== undefined || r.meta.repo !== repo) continue;
+    let stack: StackFile | undefined;
+    try {
+      stack = await readStack(r.dir);
+    } catch {
+      continue;
+    }
+    const pr = stack?.prs.find((p) => p.url === prUrl || (want !== undefined && p.number === want));
+    if (stack !== undefined && pr !== undefined) return { runDir: r.dir, stack, pr };
+  }
+  return undefined;
+}
+
+/** The stacks of completed parent runs of `pipeline` in `repo` that are still followed; a broken stack.json comes back as its error. */
+export async function followedStacks(
+  home: string,
+  repo: string,
+  pipeline: string,
+): Promise<{ runDir: string; stack?: StackFile; error?: string }[]> {
+  const out: { runDir: string; stack?: StackFile; error?: string }[] = [];
+  for (const r of await listRuns(home)) {
+    if (r.meta === undefined || r.meta.stack !== undefined || r.meta.repo !== repo || r.meta.pipeline !== pipeline) continue;
+    if (r.state?.status !== 'completed') continue;
+    try {
+      const stack = await readStack(r.dir);
+      if (stack !== undefined && stack.followed) out.push({ runDir: r.dir, stack });
+    } catch (err) {
+      out.push({ runDir: r.dir, error: (err as Error).message });
+    }
+  }
+  return out;
+}

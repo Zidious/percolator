@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { saveState, newState } from '../../src/engine/state.ts';
+import { writeRunMeta } from '../../src/run/meta.ts';
+import type { RunMeta } from '../../src/run/meta.ts';
+import {
+  findStackByPr, followedStacks, readPrDescription, readStack, updateStackPr, withStackLock, writePrDescription, writeStack,
+} from '../../src/stack/file.ts';
+import type { StackFile } from '../../src/stack/file.ts';
+
+const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'perc-stack-'));
+
+const stackOf = (over: Partial<StackFile> = {}): StackFile => ({
+  version: 1, parent: 'p', pipeline: 'feature', ticket: 'github.com/o/r#5', issue: 5, repo: 'github.com/o/r', base: 'main', followed: true,
+  prs: [
+    { k: 1, title: 'One', runId: 'p-p1', branch: 'percolator/p-p1', base: 'main', end: 'a1', number: 11, url: 'https://github.com/o/r/pull/11', state: 'ready' },
+    { k: 2, title: 'Two', runId: 'p-p2', branch: 'percolator/p-p2', base: 'percolator/p-p1', end: 'b2', number: 12, url: 'https://github.com/o/r/pull/12', state: 'draft' },
+  ],
+  ...over,
+});
+
+test('writeStack and readStack round-trip; absent is undefined', async () => {
+  const d = await tmp();
+  assert.equal(await readStack(d), undefined);
+  await writeStack(d, stackOf());
+  assert.deepEqual(await readStack(d), stackOf());
+});
+
+test('a truncated stack.json is named, with what to do', async () => {
+  const d = await tmp();
+  await fs.writeFile(path.join(d, 'stack.json'), '{"version":1,"parent":"p","prs":[');
+  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: prs; restore it or delete the run` });
+  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), followed: 'yes' }));
+  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: followed; restore it or delete the run` });
+});
+
+test('updateStackPr patches one entry', async () => {
+  const d = await tmp();
+  await writeStack(d, stackOf());
+  const s = await updateStackPr(d, 2, { state: 'ready', head: 'abc' });
+  assert.deepEqual(s.prs[1], { ...stackOf().prs[1]!, state: 'ready', head: 'abc' });
+  assert.deepEqual((await readStack(d))!.prs[0], stackOf().prs[0]);
+  await assert.rejects(updateStackPr(d, 9, {}), { message: `${path.join(d, 'stack.json')} lists no PR 9; restore the file or delete the run` });
+});
+
+test('two updateStackPr calls at once on different PRs keep both changes', async () => {
+  const d = await tmp();
+  await writeStack(d, stackOf());
+  await Promise.all([updateStackPr(d, 1, { head: 'h1' }), updateStackPr(d, 2, { head: 'h2' })]);
+  const s = (await readStack(d))!;
+  assert.deepEqual(s.prs.map((p) => p.head), ['h1', 'h2']);
+});
+
+test('a held lock makes the writer wait, then go on', async () => {
+  const d = await tmp();
+  await writeStack(d, stackOf());
+  const lock = path.join(d, 'stack.json.lock');
+  await fs.writeFile(lock, JSON.stringify({ pid: 1, at: new Date().toISOString() }));
+  setTimeout(() => void fs.rm(lock), 100);
+  const t = Date.now();
+  await updateStackPr(d, 1, { head: 'x' });
+  assert.ok(Date.now() - t >= 90);
+  assert.equal((await readStack(d))!.prs[0]!.head, 'x');
+  await assert.rejects(fs.stat(lock), { code: 'ENOENT' });
+});
+
+test('a stale lock is taken', async () => {
+  const d = await tmp();
+  await writeStack(d, stackOf());
+  await fs.writeFile(path.join(d, 'stack.json.lock'), JSON.stringify({ pid: 1, at: new Date(Date.now() - 120_000).toISOString() }));
+  await updateStackPr(d, 1, { head: 'x' });
+  assert.equal((await readStack(d))!.prs[0]!.head, 'x');
+});
+
+test('a lock held past waitMs throws the held text, and is left alone', async () => {
+  const d = await tmp();
+  const at = new Date().toISOString();
+  const lock = path.join(d, 'stack.json.lock');
+  await fs.writeFile(lock, JSON.stringify({ pid: 4242, at }));
+  await assert.rejects(withStackLock(d, async () => 1, { waitMs: 100 }), {
+    message: `${lock} is held by process 4242 since ${at}; if no perc process is using the stack, delete the file and try again`,
+  });
+  assert.ok((await fs.stat(lock)).isFile());
+});
+
+test('the lock is removed when the function throws', async () => {
+  const d = await tmp();
+  await assert.rejects(withStackLock(d, async () => { throw new Error('boom'); }), { message: 'boom' });
+  await assert.rejects(fs.stat(path.join(d, 'stack.json.lock')), { code: 'ENOENT' });
+});
+
+test('PR descriptions round-trip, absent is empty', async () => {
+  const d = await tmp();
+  assert.equal(await readPrDescription(d, 12), '');
+  await writePrDescription(d, 12, 'text\n');
+  assert.equal(await readPrDescription(d, 12), 'text\n');
+});
+
+async function addRun(home: string, runId: string, o: { stack?: StackFile | string; meta?: Partial<RunMeta>; status?: 'completed' | 'running' } = {}): Promise<string> {
+  const dir = path.join(home, '.percolator', 'runs', runId);
+  await fs.mkdir(dir, { recursive: true });
+  const meta: RunMeta = {
+    version: 2, runId, pipeline: 'feature', inputs: {}, ticket: 'github.com/o/r#5', issue: 5, repo: 'github.com/o/r', repoRoot: '/x',
+    configFile: '/c', profile: 'work', worktree: '/w', branch: `percolator/${runId}`, base: 'main', keepTerminals: false, driver: 'd',
+    createdAt: new Date().toISOString(), ...o.meta,
+  };
+  await writeRunMeta(dir, meta);
+  await saveState(dir, { ...newState({ runId, profile: 'work', groundVersions: {} }), status: o.status ?? 'completed' });
+  if (typeof o.stack === 'string') await fs.writeFile(path.join(dir, 'stack.json'), o.stack);
+  else if (o.stack !== undefined) await writeStack(dir, o.stack);
+  return dir;
+}
+
+test('findStackByPr finds by URL and by #n; a PR no stack lists is undefined', async () => {
+  const home = await tmp();
+  const dir = await addRun(home, 'p', { stack: stackOf() });
+  const byUrl = await findStackByPr(home, 'github.com/o/r', 'https://github.com/o/r/pull/12');
+  assert.equal(byUrl?.runDir, dir);
+  assert.equal(byUrl?.pr.k, 2);
+  assert.equal((await findStackByPr(home, 'github.com/o/r', '#11'))?.pr.k, 1);
+  assert.equal(await findStackByPr(home, 'github.com/o/r', 'https://github.com/o/r/pull/99'), undefined);
+  assert.equal(await findStackByPr(home, 'github.com/o/other', '#11'), undefined);
+});
+
+test('followedStacks lists completed followed parents, and reports a broken file', async () => {
+  const home = await tmp();
+  const good = await addRun(home, 'p', { stack: stackOf() });
+  await addRun(home, 'running', { stack: stackOf(), status: 'running' });
+  await addRun(home, 'p-p1', { stack: stackOf(), meta: { stack: { parent: 'p', k: 1, n: 2, title: 'One' } } });
+  await addRun(home, 'off', { stack: stackOf({ followed: false }) });
+  await addRun(home, 'other', { stack: stackOf(), meta: { pipeline: 'epic' } });
+  const bad = await addRun(home, 'bad', { stack: '{"version":1,' });
+  const got = await followedStacks(home, 'github.com/o/r', 'feature');
+  const byDir = new Map(got.map((g) => [g.runDir, g]));
+  assert.equal(got.length, 2);
+  assert.deepEqual(byDir.get(good)?.stack, stackOf());
+  assert.equal(byDir.get(bad)?.error, `${path.join(bad, 'stack.json')} is not a valid stack file: prs; restore it or delete the run`);
+});
