@@ -1,0 +1,62 @@
+import type { StepHandler } from '../runtime/herdr-runtime.ts';
+import { errText, escalate } from '../tracker/exits/latest.ts';
+import { updateStackPr } from './file.ts';
+import { cliStackGit } from './git.ts';
+import { openPrBelow, passWith, readRebaseFile, sha7, stackOfPr, writeRebaseFile } from './rebase.ts';
+import type { StackEventOptions } from './rebase.ts';
+
+/**
+ * `stack.push`: pushes the run's PR branch (input `pr`) with a lease on the head it was built from, retargets the
+ * PR when GitHub did not, and records `head`, `onto` and `base` in stack.json so the event that started the run
+ * stops firing. Never pushes a rebase or cherry-pick still in progress; pushes nothing when origin already has HEAD.
+ */
+export function stackPush(o: StackEventOptions): StepHandler {
+  const git = o.git ?? cliStackGit;
+  const wt = o.worktree;
+  return async (_step, _ctx, io) => {
+    try {
+      const found = await stackOfPr('stack.push', o);
+      if ('status' in found) return found;
+      const { stack, pr } = found;
+      const n = pr.number;
+      const busy = await git.inProgress(wt);
+      if (busy !== undefined) {
+        return escalate(`stack.push: a ${busy} is still in progress in ${wt} (PR #${n}); finish it (git ${busy} --continue) or abort it, then perc resume ${o.runId}`);
+      }
+      const file = await readRebaseFile(o.runDir);
+      if (file?.skip === true) return passWith(io, o.runDir, { pushed: 'nothing to push' });
+
+      const view = await o.gh.prView(stack.repo, n);
+      let lease: string;
+      let onto: string | undefined;
+      if ((file?.state === 'rebased' || file?.state === 'conflicts') && file.from !== undefined && file.newBase !== undefined) {
+        lease = file.from;
+        onto = file.newBase;
+      } else {
+        // no restack in this run: the lease is the PR's head as the run started from it (the run's base)
+        const start = await git.mergeBase(wt, 'HEAD', o.base);
+        if (start !== pr.head && start !== file?.accepted && view.isDraft) {
+          await writeRebaseFile(o.runDir, { number: n, k: pr.k, accepted: start });
+          return escalate(
+            `stack.push: ${pr.branch} of PR #${n} has commits Percolator did not push (at ${sha7(start)}, expected ${sha7(pr.head)}); check them, then perc resume ${o.runId} to push on top of them`,
+          );
+        }
+        lease = start;
+        onto = pr.onto;
+      }
+
+      const head = await git.revParse(wt, 'HEAD');
+      if (head === undefined) return escalate(`stack.push: ${wt} has no HEAD commit (PR #${n}); check the worktree, then perc resume ${o.runId}`);
+      // a resume after the push went through: origin already has it, and the lease would read as someone else's push
+      if ((await git.remoteHead(wt, pr.branch)) !== head && (await git.pushLease(wt, pr.branch, lease)) === 'lease-failed') {
+        return escalate(`stack.push: someone pushed to ${pr.branch} (PR #${n}) since Percolator read it; check their commits, then perc resume ${o.runId}`);
+      }
+      const base = (await openPrBelow(o.gh, stack, pr))?.branch ?? stack.base;
+      if (view.baseRefName !== base) await o.gh.retargetPr(stack.repo, n, base);
+      await updateStackPr(found.runDir, pr.k, { head, base, ...(onto !== undefined ? { onto } : {}) });
+      return passWith(io, o.runDir, { pushed: `${pr.branch} at ${sha7(head)}` });
+    } catch (err) {
+      return escalate(`stack.push: ${errText(err)}`);
+    }
+  };
+}

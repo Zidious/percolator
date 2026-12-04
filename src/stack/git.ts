@@ -31,6 +31,8 @@ export interface StackGit {
   /** `git rebase --onto <onto> <upstream>`; on a conflict the rebase stays in progress. */
   rebaseOnto(cwd: string, onto: string, upstream: string): Promise<{ conflicts: string[] }>;
   inProgress(cwd: string): Promise<'cherry-pick' | 'rebase' | undefined>;
+  /** The files a stopped cherry-pick or rebase left unmerged. */
+  unmerged(cwd: string): Promise<string[]>;
   rangeDiff(cwd: string, oldRange: string, newRange: string): Promise<{ changed: boolean; text: string }>;
   /** Push HEAD to `origin/<branch>` only if the remote still has `expected` ('' = the branch must not exist). */
   pushLease(cwd: string, branch: string, expected: string): Promise<'pushed' | 'lease-failed'>;
@@ -123,6 +125,7 @@ export const cliStackGit: StackGit = {
     if (todo.split('\n').some((l) => /^(pick|p) /.test(l))) return 'cherry-pick';
     return undefined;
   },
+  unmerged,
   async rangeDiff(cwd, oldRange, newRange) {
     assertRef(oldRange);
     assertRef(newRange);

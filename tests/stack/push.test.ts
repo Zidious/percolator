@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { stackPush } from '../../src/stack/push.ts';
+import { EVENT, REPO, branchOf, stackFixture } from '../helpers/stack-fixture.ts';
+import type { StackFx } from '../helpers/stack-fixture.ts';
+
+const call = (fx: StackFx, method: string): unknown[] | undefined => fx.git.calls.find((c) => c.method === method)?.args.slice(1);
+const ghCalls = (fx: StackFx, method: string): unknown[][] => fx.gh.calls.filter((c) => c.method === method).map((c) => c.args);
+
+/** PR 1 merged; PR 2 was rebased by stack.rebase from head2 onto main0 and is now at new2abcdef. */
+async function rebasedPr2(fx: StackFx): Promise<void> {
+  fx.gh.prs[0]!.state = 'MERGED';
+  await fx.writeRebaseFile({ number: 12, k: 2, from: 'head2', onto: 'head1', newBase: 'main0', state: 'rebased' });
+  fx.git.refs.set('HEAD', 'new2abcdef');
+}
+
+test('pushes with the lease and records head and onto', async () => {
+  const fx = await stackFixture();
+  try {
+    await rebasedPr2(fx);
+    fx.gh.prs[1]!.base = 'main'; // GitHub retargeted it when PR 1's branch went away
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.status, 'pass');
+    assert.equal(await r.read('pushed'), `${branchOf(2)} at new2abc\n`);
+    assert.deepEqual(call(fx, 'pushLease'), [branchOf(2), 'head2']);
+    assert.deepEqual(ghCalls(fx, 'retargetPr'), []);
+    const pr = (await fx.stack()).prs[1]!;
+    assert.deepEqual({ head: pr.head, onto: pr.onto, base: pr.base }, { head: 'new2abcdef', onto: 'main0', base: 'main' });
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('retargets PR 2 to the base when GitHub did not', async () => {
+  const fx = await stackFixture();
+  try {
+    await rebasedPr2(fx);
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.status, 'pass');
+    assert.deepEqual(ghCalls(fx, 'retargetPr'), [[REPO, 12, 'main']]);
+    assert.equal(fx.gh.prs[1]!.base, 'main');
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a PR with an open PR below keeps targeting its branch', async () => {
+  const fx = await stackFixture();
+  try {
+    await fx.writeRebaseFile({ number: 13, k: 3, from: 'head3', onto: 'head2', newBase: 'head2new', state: 'rebased' });
+    fx.git.refs.set('HEAD', 'new3abcdef');
+    const r = await fx.run(stackPush(fx.opts(3)), 'push');
+    assert.equal(r.outcome.status, 'pass');
+    assert.deepEqual(ghCalls(fx, 'retargetPr'), []);
+    const pr = (await fx.stack()).prs[2]!;
+    assert.deepEqual({ head: pr.head, onto: pr.onto, base: pr.base }, { head: 'new3abcdef', onto: 'head2new', base: branchOf(2) });
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a failed lease escalates', async () => {
+  const fx = await stackFixture();
+  try {
+    await rebasedPr2(fx);
+    fx.git.lease = 'lease-failed';
+    const before = await fx.stack();
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.deepEqual(r.outcome, {
+      status: 'escalate',
+      outputs: {},
+      reason: `stack.push: someone pushed to ${branchOf(2)} (PR #12) since Percolator read it; check their commits, then perc resume ${EVENT}`,
+    });
+    assert.deepEqual(await fx.stack(), before);
+    assert.deepEqual(ghCalls(fx, 'retargetPr'), []);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a rebase still in progress escalates and pushes nothing', async () => {
+  const fx = await stackFixture();
+  try {
+    await rebasedPr2(fx);
+    for (const what of ['rebase', 'cherry-pick'] as const) {
+      fx.git.inProgressState = what;
+      const r = await fx.run(stackPush(fx.opts(2)), `push-${what}`);
+      assert.deepEqual(r.outcome, {
+        status: 'escalate',
+        outputs: {},
+        reason: `stack.push: a ${what} is still in progress in ${fx.opts(2).worktree} (PR #12); finish it (git ${what} --continue) or abort it, then perc resume ${EVENT}`,
+      });
+    }
+    assert.equal(call(fx, 'pushLease'), undefined);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a resume after a successful push pushes nothing', async () => {
+  const fx = await stackFixture();
+  try {
+    await rebasedPr2(fx);
+    fx.git.refs.set(`origin/${branchOf(2)}`, 'new2abcdef');
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.status, 'pass');
+    assert.equal(call(fx, 'pushLease'), undefined);
+    assert.equal(await r.read('pushed'), `${branchOf(2)} at new2abc\n`);
+    assert.equal((await fx.stack()).prs[1]!.head, 'new2abcdef');
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a skipped restack pushes nothing', async () => {
+  const fx = await stackFixture();
+  try {
+    await fx.writeRebaseFile({ number: 12, k: 2, skip: true });
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.status, 'pass');
+    assert.equal(await r.read('pushed'), 'nothing to push\n');
+    assert.equal(call(fx, 'pushLease'), undefined);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('push without a rebase file on a ready PR that a human pushed to leases on their head', async () => {
+  const fx = await stackFixture();
+  try {
+    // the run started from origin/<branch> after a human pushed theirs1; the run's fix is on top of it
+    fx.git.mergeBases.set(`HEAD..origin/${branchOf(1)}`, 'theirs1');
+    fx.git.refs.set(`origin/${branchOf(1)}`, 'theirs1');
+    fx.git.refs.set('HEAD', 'fix1abcdef');
+    const r = await fx.run(stackPush(fx.opts(1)), 'push');
+    assert.equal(r.outcome.status, 'pass');
+    assert.deepEqual(call(fx, 'pushLease'), [branchOf(1), 'theirs1']);
+    const pr = (await fx.stack()).prs[0]!;
+    assert.deepEqual({ head: pr.head, onto: pr.onto, base: pr.base }, { head: 'fix1abcdef', onto: 'base0', base: 'main' });
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('push without a rebase file on a draft that someone pushed to escalates, and a resume accepts their commits', async () => {
+  const fx = await stackFixture();
+  try {
+    fx.git.mergeBases.set(`HEAD..origin/${branchOf(2)}`, 'theirs2abc');
+    fx.git.refs.set(`origin/${branchOf(2)}`, 'theirs2abc');
+    fx.git.refs.set('HEAD', 'fix2abcdef');
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.deepEqual(r.outcome, {
+      status: 'escalate',
+      outputs: {},
+      reason: `stack.push: ${branchOf(2)} of PR #12 has commits Percolator did not push (at theirs2, expected head2); check them, then perc resume ${EVENT} to push on top of them`,
+    });
+    assert.equal(call(fx, 'pushLease'), undefined);
+    assert.deepEqual(await fx.rebaseFile(), { number: 12, k: 2, accepted: 'theirs2abc' });
+    const again = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(again.outcome.status, 'pass');
+    assert.deepEqual(call(fx, 'pushLease'), [branchOf(2), 'theirs2abc']);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a PR no stack lists escalates', async () => {
+  const fx = await stackFixture();
+  try {
+    const r = await fx.run(stackPush({ ...fx.opts(2), inputs: { pr: '#99' } }), 'push');
+    assert.deepEqual(r.outcome, {
+      status: 'escalate',
+      outputs: {},
+      reason: 'stack.push: #99 is not a PR of any stack Percolator follows in github.com/o/r; pass a PR from the stack perc status shows',
+    });
+  } finally {
+    await fx.cleanup();
+  }
+});

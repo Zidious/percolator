@@ -14,6 +14,8 @@ export class FakeStackGit implements StackGit {
   rangeText = '';
   lease: 'pushed' | 'lease-failed' = 'pushed';
   inProgressState: 'cherry-pick' | 'rebase' | undefined;
+  /** what `unmerged` lists */
+  unmergedFiles: string[] = [];
 
   private record(method: string, ...args: unknown[]): void {
     this.calls.push({ method, args });
@@ -48,6 +50,10 @@ export class FakeStackGit implements StackGit {
   async inProgress(cwd: string): Promise<'cherry-pick' | 'rebase' | undefined> {
     this.record('inProgress', cwd);
     return this.inProgressState;
+  }
+  async unmerged(cwd: string): Promise<string[]> {
+    this.record('unmerged', cwd);
+    return this.unmergedFiles;
   }
   async rangeDiff(cwd: string, oldRange: string, newRange: string): Promise<{ changed: boolean; text: string }> {
     this.record('rangeDiff', cwd, oldRange, newRange);
