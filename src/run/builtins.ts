@@ -6,6 +6,7 @@ import { stackSeed } from '../stack/seed.ts';
 import { percolatorStack } from '../stack/step.ts';
 import { githubComment } from '../tracker/exits/comment.ts';
 import { githubOpenIssues } from '../tracker/exits/issues.ts';
+import { githubPrComment } from '../tracker/exits/pr-comment.ts';
 import { githubPrivateForkPr } from '../tracker/exits/private-fork.ts';
 import { githubRelease } from '../tracker/exits/release.ts';
 import { percolatorReport } from '../tracker/exits/report.ts';
@@ -26,12 +27,11 @@ import { routeHandoff, routeRules } from './route.ts';
 /** Builtins that may have no handler: a step running one escalates (`no builtin "<name>" is installed`). */
 type OptionalBuiltin =
   | 'percolator.seed'
-  | 'percolator.stack_seed'
-  | 'github.pr_comment';
+  | 'percolator.stack_seed';
 
 /**
  * A handler for every builtin; `percolator.seed` only in a fan-out pipeline, so a seed step elsewhere escalates.
- * `percolator.stack_seed` only in a PR run of a stack. `github.pr_comment` has no handler yet.
+ * `percolator.stack_seed` only in a PR run of a stack.
  */
 export type BuiltinHandlers = Record<Exclude<BuiltinName, OptionalBuiltin>, StepHandler> & Partial<Record<OptionalBuiltin, StepHandler>>;
 
@@ -112,6 +112,7 @@ export function builtinHandlers({
       inputs: meta.inputs,
     }),
     'github.pr_review': githubPrReview({ gh: deps.gh, runDir: dir, runId, inputs: meta.inputs, repo: meta.repo }),
+    'github.pr_comment': githubPrComment({ gh: deps.gh, runDir: dir, runId, inputs: meta.inputs, repo: meta.repo }),
     'percolator.route_rules': routeRules({
       gh: deps.gh,
       runDir: dir,

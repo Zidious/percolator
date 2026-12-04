@@ -17,8 +17,8 @@ function v(pipeline: object): ValidateResult {
   return { pipeline: { inputs: {}, ...pipeline }, pipelines: {}, profile: 'p' } as unknown as ValidateResult;
 }
 
-// stack_seed only in a PR run; github.pr_comment gets its handler in a later change, a step running one escalates until then
-const STACK_BUILTINS = ['percolator.stack_seed', 'github.pr_comment'];
+// stack_seed only in a PR run
+const STACK_BUILTINS = ['percolator.stack_seed'];
 
 test('builtinHandlers has a handler for every builtin but seed outside a fan-out pipeline', () => {
   const h = builtinHandlers({ deps, meta, v: v({}), dir: 'd', runId: 'r', now, gate });

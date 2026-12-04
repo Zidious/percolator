@@ -677,7 +677,7 @@
                   }
                 },
                 "exit": {
-                  "description": "How the pipeline ends: pr, comment, issue, none, release, pr_review, private_fork_pr, stack_promote; runs the matching builtin on the last stage when it is unbound.",
+                  "description": "How the pipeline ends: pr, comment, issue, none, release, pr_review, private_fork_pr, stack_promote, pr_comment; runs the matching builtin on the last stage when it is unbound.",
                   "type": "string",
                   "enum": [
                     "pr",
@@ -687,7 +687,8 @@
                     "release",
                     "pr_review",
                     "private_fork_pr",
-                    "stack_promote"
+                    "stack_promote",
+                    "pr_comment"
                   ]
                 },
                 "ticket": {

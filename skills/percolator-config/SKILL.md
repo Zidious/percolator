@@ -161,7 +161,7 @@ pipelines:
     outputs:
       gather: [evidence]             # the stage must write outputs/evidence.md
       diagnose: [diagnosis]
-    exit: none                       # how the run ends: pr, comment, issue, none, release, pr_review, private_fork_pr, stack_promote (see "Exits")
+    exit: none                       # how the run ends: pr, comment, issue, none, release, pr_review, private_fork_pr, stack_promote, pr_comment (see "Exits")
     bindings:
       gather: { agent: claude, model: sonnet, prompt: "Collect what {{input_alert_url}} points at into evidence.md." }
       diagnose: { agent: claude, model: opus }
@@ -192,6 +192,7 @@ The last stage of every pipeline is its exit: a builtin Percolator runs itself, 
 | `pr_review` | `github.pr_review` | `review` (required) | input `pr` | `review_url` |
 | `private_fork_pr` | `github.private_fork_pr` | `pr_body` (optional) | input `advisory` (a GHSA id) | `pr_url` |
 | `stack_promote` | `stack.promote` | | a ticket on every run; input `pr` (a PR of a stack) | `promoted` |
+| `pr_comment` | `github.pr_comment` | `comment` (required) | input `pr` | `comment_url` |
 
 `perc validate` refuses an exit whose needs are missing and says what to declare; an input an exit needs (`pr`, `advisory`) must be declared with `required: true`. `pr_review` posts a comment review only; it never approves or requests changes. `private_fork_pr` opens the PR in the advisory's temporary private fork, without `Closes #N`. `stack_promote` readies a stack's draft PR once it is the bottom of the stack: with the stacking pipeline's `stack.promote: ask` (default) it asks on the ticket like a gate first, and a reject keeps the draft and still ends the run done; `auto` readies it at once.
 

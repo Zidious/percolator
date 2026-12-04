@@ -497,7 +497,7 @@ test('a named pipeline lists its unbound stages', () => {
 test('a pipeline without an exit is refused', () => {
   throwsAt(
     () => buildGraph(hotfixWithout('exit')),
-    'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, stack.promote or set exit:',
+    'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, stack.promote, github.pr_comment or set exit:',
     'profiles.default.pipelines.hotfix',
   );
 });
@@ -505,7 +505,7 @@ test('a pipeline without an exit is refused', () => {
 test('a pipeline whose exit stage is bound to no exit builtin and sets no exit is refused', () => {
   throwsAt(
     () => buildGraph(hotfixWithout('exit', { deliver: { command: ['x'] } })),
-    'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, stack.promote or set exit:',
+    'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, stack.promote, github.pr_comment or set exit:',
     'profiles.default.pipelines.hotfix',
   );
 });
@@ -549,7 +549,7 @@ test('graph checks fail in order: stages, missing exit, unbound stages, exit bin
     ],
     [
       'c.yaml: profiles.default.pipelines.hotfix.stages.2: stage "fix" is listed twice in pipeline "hotfix"; list each stage once',
-      'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, stack.promote or set exit:',
+      'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" has no exit: bind its last stage "deliver" to one of github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, stack.promote, github.pr_comment or set exit:',
       'c.yaml: profiles.default.pipelines.hotfix: pipeline "hotfix" in profile "default" leaves stages unbound: fix; bind each under pipelines.hotfix.bindings:',
       'c.yaml: profiles.default.pipelines.hotfix.bindings.deliver: deliver cannot be an agent node: Percolator opens the PR itself (use { builtin: github.open_pr })',
       'c.yaml: profiles.default.pipelines.hotfix.nodes.lint.after: "after: groom" names no stage of pipeline "hotfix" (stages: intake, reproduce, fix, review, deliver); attach it to one of those or all',
@@ -1444,4 +1444,12 @@ test('exit stack_promote needs a ticket and input pr', () => {
     'profiles.default.pipelines.hotfix',
   );
   assert.equal(buildGraph(hotfix({ exit: 'stack_promote', inputs: { pr: { required: true } } })).exit, 'stack_promote');
+});
+
+test('exit pr_comment needs input pr', () => {
+  throwsAt(
+    () => buildGraph(hotfix({ exit: 'pr_comment' })),
+    'c.yaml: profiles.default.pipelines.hotfix: exit pr_comment needs input "pr" (the pull request to comment on); declare it under pipelines.hotfix.inputs',
+    'profiles.default.pipelines.hotfix',
+  );
 });

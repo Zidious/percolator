@@ -10,6 +10,7 @@ test('each exit declares what it needs from its pipeline, with what an input is 
       release: { tag: true },
       pr_review: { input: { name: 'pr', is: 'the pull request to review' }, output: 'review' },
       private_fork_pr: { input: { name: 'advisory', is: 'the GHSA id' } },
+      pr_comment: { input: { name: 'pr', is: 'the pull request to comment on' }, output: 'comment' },
       stack_promote: { ticket: true, input: { name: 'pr', is: 'the stacked pull request' } },
     },
   );
