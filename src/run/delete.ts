@@ -9,6 +9,7 @@ import { runGit } from '../grounds/git.ts';
 import type { Gh } from '../tracker/gh.ts';
 import { parseGateComment } from '../tracker/gate-comment.ts';
 import { sweepTerminals } from '../runtime/herdr-runtime.ts';
+import { readStack } from '../stack/file.ts';
 import { isInside } from '../util/paths.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { WORKTREES_DIR, removeWorktree, worktreeDirty } from '../workspace/worktree.ts';
@@ -268,6 +269,19 @@ export async function cleanRun(runId: string, force: boolean, deps: DriverDeps):
   return 0;
 }
 
+/** The PR numbers of the run's followed stack that are still open (draft or ready); a missing or broken stack.json has none. */
+async function openStackPrs(dir: string): Promise<number[]> {
+  try {
+    const stack = await readStack(dir);
+    if (stack === undefined || !stack.followed) return [];
+    return stack.prs.flatMap((p) => ((p.state === 'draft' || p.state === 'ready') && p.number !== undefined ? [p.number] : []));
+  } catch {
+    return [];
+  }
+}
+
+const prList = (numbers: number[]): string => numbers.map((n) => `#${n}`).join(', ');
+
 /** Where the failures of a multi-run delete go. */
 type Stderr = { stderr(s: string): void };
 
@@ -294,11 +308,18 @@ function deleteSummary(p: DeletePlan, deps: DriverDeps): void {
   deps.out(`  keeps branch ${p.meta?.branch ?? `percolator/${p.id}`}`);
 }
 
+/** `deleteRun`, with a second line when the run's stack still had open PRs: the watcher no longer follows them. */
+async function deleteRunNoting(plan: DeletePlan, deps: DriverDeps): Promise<void> {
+  const open = await openStackPrs(plan.dir);
+  deps.out(await deleteRun(plan, deps));
+  if (open.length > 0) deps.out(`run ${plan.id}'s stack (${prList(open)}) is no longer followed by perc watch`);
+}
+
 /** Deletes each plan, carrying on past a failure (one stderr line each); 1 when any failed. */
 async function deleteAll(plans: DeletePlan[], failed: number, deps: DriverDeps, io: Stderr): Promise<number> {
   for (const p of plans) {
     try {
-      deps.out(await deleteRun(p, deps));
+      await deleteRunNoting(p, deps);
     } catch (err) {
       failed++;
       io.stderr(`${(err as Error).message}
@@ -319,7 +340,13 @@ export async function deleteFinished(yes: boolean, deps: DriverDeps, io: Stderr)
       if (!(await fs.stat(l.dir).then(() => true, () => false))) continue;
       throw err;
     }
-    if (isFinished(p.status)) plans.push(p);
+    if (!isFinished(p.status)) continue;
+    const open = await openStackPrs(p.dir);
+    if (open.length > 0) {
+      deps.out(`kept run ${p.id}: its stack has open PRs (${prList(open)}); perc delete ${p.id} to delete it anyway`);
+      continue;
+    }
+    plans.push(p);
   }
   if (plans.length === 0) {
     deps.out('no finished runs');
@@ -343,7 +370,7 @@ export async function deleteIds(named: string[], yes: boolean, deps: DriverDeps,
       deleteSummary(plan, deps);
       await confirmed(deps, `delete run ${plan.id}? [y/N] `);
     }
-    deps.out(await deleteRun(plan, deps));
+    await deleteRunNoting(plan, deps);
     return 0;
   }
   const plans: DeletePlan[] = [];
