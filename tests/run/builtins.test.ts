@@ -14,8 +14,8 @@ function v(pipeline: object): ValidateResult {
   return { pipeline: { inputs: {}, ...pipeline }, pipelines: {}, profile: 'p' } as unknown as ValidateResult;
 }
 
-// the stack builtins get their handlers in later changes; a step running one escalates until then
-const STACK_BUILTINS = ['percolator.stack', 'percolator.stack_seed', 'stack.rebase', 'stack.push', 'stack.promote', 'github.pr_comment'];
+// the stack builtins but percolator.stack get their handlers in later changes; a step running one escalates until then
+const STACK_BUILTINS = ['percolator.stack_seed', 'stack.rebase', 'stack.push', 'stack.promote', 'github.pr_comment'];
 
 test('builtinHandlers has a handler for every builtin but seed outside a fan-out pipeline', () => {
   const h = builtinHandlers({ deps, meta, v: v({}), dir: 'd', runId: 'r', now });
