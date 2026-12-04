@@ -843,7 +843,7 @@
                   "type": "string"
                 },
                 "triggers": {
-                  "description": "What starts runs of this pipeline while perc watch runs: schedule, label, pr_opened, dependabot or check_failed.",
+                  "description": "What starts runs of this pipeline while perc watch runs: schedule, label, pr_opened, dependabot, check_failed or stack.",
                   "type": "array",
                   "items": {
                     "anyOf": [
@@ -964,6 +964,21 @@
                         ],
                         "additionalProperties": false,
                         "description": "Start a run when a check fails on a branch."
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "stack": {
+                            "type": "boolean",
+                            "const": true,
+                            "description": "true"
+                          }
+                        },
+                        "required": [
+                          "stack"
+                        ],
+                        "additionalProperties": false,
+                        "description": "Follow the stacks of this pipeline's runs: start its stack.on pipelines on their events."
                       }
                     ]
                   }
@@ -1009,6 +1024,61 @@
                     "slices"
                   ],
                   "additionalProperties": false
+                },
+                "stack": {
+                  "type": "object",
+                  "properties": {
+                    "base": {
+                      "description": "Branch PR 1 targets and the run works from; default runtime.base, else the repo's default branch.",
+                      "type": "string"
+                    },
+                    "first_pr": {
+                      "description": "How PR 1 opens: ready or draft; default ready. PRs 2… always open as drafts.",
+                      "type": "string",
+                      "enum": [
+                        "ready",
+                        "draft"
+                      ]
+                    },
+                    "promote": {
+                      "description": "Opening a draft for review once the PR below it merged: ask (a gate on the ticket) or auto; default ask.",
+                      "type": "string",
+                      "enum": [
+                        "ask",
+                        "auto"
+                      ]
+                    },
+                    "on": {
+                      "description": "The pipeline perc watch starts for each event of the stack: merged, base_moved, updated, checks_failed (each takes input pr and the stack's ticket); closed: ask.",
+                      "type": "object",
+                      "properties": {
+                        "merged": {
+                          "description": "Pipeline started when the PR below merged.",
+                          "type": "string"
+                        },
+                        "base_moved": {
+                          "description": "Pipeline started when the stack base moved on.",
+                          "type": "string"
+                        },
+                        "updated": {
+                          "description": "Pipeline started when the PR below was updated.",
+                          "type": "string"
+                        },
+                        "checks_failed": {
+                          "description": "Pipeline started when a check of a PR fails.",
+                          "type": "string"
+                        },
+                        "closed": {
+                          "description": "ask: a PR closed without merging asks the owner what to do.",
+                          "type": "string",
+                          "const": "ask"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "Open the PRs of this pipeline as a stack: one PR per section of implement's stack.md, each on the one below."
                 },
                 "next": {
                   "description": "Issue exit only: the pipeline each opened issue starts a linked run of; default none (the issues just stay open).",

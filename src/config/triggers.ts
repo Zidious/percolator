@@ -1,7 +1,7 @@
 import type { Trigger } from './schema.ts';
 
 /** The trigger kinds `perc watch` polls, as a trigger's config key names them. */
-export const TRIGGER_KINDS = ['schedule', 'label', 'pr_opened', 'dependabot', 'check_failed'] as const;
+export const TRIGGER_KINDS = ['schedule', 'label', 'pr_opened', 'dependabot', 'check_failed', 'stack'] as const;
 export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 
 /** The trigger config of one kind. */
@@ -17,6 +17,7 @@ export function triggerKind(t: Trigger): TriggerKind {
   if ('pr_opened' in t) return 'pr_opened';
   if ('dependabot' in t) return 'dependabot';
   if ('check_failed' in t) return 'check_failed';
+  if ('stack' in t) return 'stack';
   const none: never = t;
   throw new Error(`unknown trigger ${JSON.stringify(none)}`);
 }

@@ -133,6 +133,7 @@ export async function pollTriggers(o: {
         },
         pr_opened: (t) => pollPrs('pr_opened', (pr) => t.pr_opened === true || !(t.pr_opened.not_author ?? []).includes(pr.author)),
         dependabot: () => pollPrs('dependabot', (pr) => DEPENDABOT.has(pr.author)),
+        stack: async () => {},
         check_failed: async (t) => {
           const { branch, workflow } = t.check_failed;
           const runs = await gh.failedRuns(repo, workflow === undefined ? { branch } : { branch, workflow });

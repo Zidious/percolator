@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkGlobalStages, checkPipelines, defaultPipeline, pickPipeline, pipelineSpecs } from '../../src/config/pipelines.ts';
+import { checkGlobalStages, checkPipelines, defaultPipeline, pickPipeline, pipelineSpecs, stackPipelines } from '../../src/config/pipelines.ts';
 import type { PipelineSpec } from '../../src/config/pipelines.ts';
 import { mergePipelines } from '../../src/graph/merge.ts';
+import { UserConfigSchema } from '../../src/config/schema.ts';
 
 const where = { file: 'c.yaml', line: 7 };
 
@@ -184,6 +185,13 @@ const lines: Record<string, number> = {
   'profiles.work.pipelines.nightly.triggers.1.schedule': 16,
   'profiles.work.pipelines.nightly.triggers.1.timezone': 17,
   'profiles.work.pipelines.nightly.triggers.1.inputs': 18,
+  'profiles.work.pipelines.triage.stack': 20,
+  'profiles.work.pipelines.epic.stack': 21,
+  'profiles.work.pipelines.docs.stack': 22,
+  'profiles.work.pipelines.x.stack': 23,
+  'profiles.work.pipelines.feature.stack.on.merged': 24,
+  'profiles.work.pipelines.feature.stack.on.updated': 25,
+  'profiles.work.pipelines.hotfix.triggers.0': 26,
 };
 const layer = (pipelines: Record<string, unknown>, withFeature = true) =>
   mergePipelines([
@@ -456,4 +464,102 @@ test('next cannot form a cycle', () => {
     message:
       'c.yaml:12: profiles.work.pipelines.split.next: next of pipeline "split" leads back to it (split → other → split); remove next from one of them',
   });
+});
+
+// stack: PRs stacked on each other, one linked run per PR
+const stacker = (over: Record<string, unknown> = {}) => ({
+  x: { stages: ['intake', 'implement', 'deliver'], exit: 'pr', stack: {}, ...over },
+});
+const restack = (over: Record<string, unknown> = {}) => ({
+  'stack-restack': { stages: ['intake', 'deliver'], exit: 'none', inputs: { pr: { required: true } }, ...over },
+});
+const SP = 'profiles.work.pipelines';
+
+test('stack on a router is refused', () => {
+  assert.throws(() => check(profileWith(triage({ stack: {} }))), {
+    name: 'ConfigError',
+    message: `c.yaml:20: ${SP}.triage.stack: stack: router "triage" cannot stack PRs: a router hands its ticket on; remove stack`,
+  });
+});
+
+test('stack with fan_out is refused', () => {
+  const epic = { epic: { stages: ['intake', 'plan', 'implement', 'deliver'], exit: 'pr', stack: {}, fan_out: { stage: 'implement', slices: { from: 'plan', output: 'slices' } } } };
+  assert.throws(() => check(profileWith(epic)), {
+    message: `c.yaml:21: ${SP}.epic.stack: pipeline "epic" cannot set both stack and fan_out; remove one`,
+  });
+});
+
+test('stack without an implement stage followed by another is refused', () => {
+  const docs = (stages: string[]) => ({ docs: { stages, exit: 'pr', stack: {} } });
+  for (const stages of [['intake', 'plan', 'deliver'], ['intake', 'implement']]) {
+    assert.throws(() => check(profileWith(docs(stages))), {
+      message: `c.yaml:22: ${SP}.docs.stack: stack: pipeline "docs" needs an implement stage with a stage after it; add implement before its exit`,
+    });
+  }
+});
+
+test('stack needs a pr exit', () => {
+  assert.throws(() => check(profileWith(stacker({ exit: 'comment' }))), {
+    message: `c.yaml:23: ${SP}.x.stack: stack: needs a pr exit, but pipeline "x" ends in comment; end it with { builtin: github.open_pr } or remove stack`,
+  });
+});
+
+test('stack.on names an unknown pipeline', () => {
+  const feature = { feature: { stack: { on: { merged: 'nope' } } } };
+  assert.throws(() => check(profileWith({ ...feature, ...restack() })), {
+    message: `c.yaml:24: ${SP}.feature.stack.on.merged: stack.on.merged names no pipeline in profile "work" (pipelines: feature, hotfix, alert, stack-restack); use one of those`,
+  });
+});
+
+test('a stack.on pipeline without input pr is refused', () => {
+  const feature = { feature: { stack: { on: { merged: 'stack-restack' } } } };
+  const text = 'stack.on.merged: pipeline "stack-restack" must take input pr (the stacked pull request); declare pr with required: true under pipelines.stack-restack.inputs';
+  for (const inputs of [{}, { pr: {} }]) {
+    assert.throws(() => check(profileWith({ ...feature, ...restack({ inputs }) })), {
+      message: `c.yaml:24: ${SP}.feature.stack.on.merged: ${text}`,
+    });
+  }
+});
+
+test('a stack.on pipeline with ticket: none is refused', () => {
+  const feature = { feature: { stack: { on: { updated: 'stack-restack' } } } };
+  assert.throws(() => check(profileWith({ ...feature, ...restack({ ticket: 'none' }) })), {
+    message: `c.yaml:25: ${SP}.feature.stack.on.updated: stack.on.updated: pipeline "stack-restack" has ticket: none, but a stack's runs carry its ticket; set ticket: required or remove ticket`,
+  });
+});
+
+test('a stack trigger needs stack:', () => {
+  assert.throws(() => check(profileWith({ hotfix: { stages: ['intake', 'implement', 'deliver'], exit: 'pr', triggers: [{ stack: true }] } })), {
+    message: `c.yaml:26: ${SP}.hotfix.triggers.0: a stack trigger follows the stacks of pipeline "hotfix", which has no stack:; add stack: or drop the trigger`,
+  });
+});
+
+test('a valid stack config passes', () => {
+  const feature = { feature: { stack: { base: 'develop', on: { merged: 'stack-restack' } }, triggers: [{ stack: true }] } };
+  assert.doesNotThrow(() => check(profileWith({ ...feature, ...restack() })));
+});
+
+test('stackPipelines lists every pipeline a stack.on names', () => {
+  const feature = { feature: { stack: { on: { merged: 'stack-restack', updated: 'stack-restack', checks_failed: 'stack-checks' } } } };
+  const merged = profileWith({ ...feature, ...restack(), 'stack-checks': { stages: ['intake', 'deliver'], exit: 'none', inputs: { pr: { required: true } } } });
+  assert.deepEqual([...stackPipelines(pipelineSpecs(merged, 'work', where))].sort(), ['stack-checks', 'stack-restack']);
+  assert.deepEqual([...stackPipelines(pipelineSpecs(profileWith({}), 'work', where))], []);
+});
+
+const parsePipeline = (stack: unknown) =>
+  UserConfigSchema.safeParse({ version: 1, profiles: { work: { pipelines: { x: { stack } } } } });
+
+test('stack: first_pr other than ready or draft is a schema error naming first_pr', () => {
+  const r = parsePipeline({ first_pr: 'maybe' });
+  assert.equal(r.success, false);
+  assert.ok(r.error!.issues.some((i) => i.path.includes('first_pr')));
+  assert.equal(parsePipeline({ first_pr: 'draft', promote: 'auto', base: 'develop' }).success, true);
+});
+
+test('stack.on.closed accepts only ask', () => {
+  assert.equal(parsePipeline({ on: { closed: 'ask' } }).success, true);
+  const r = parsePipeline({ on: { closed: 'stack-restack' } });
+  assert.equal(r.success, false);
+  assert.ok(r.error!.issues.some((i) => i.path.includes('closed')));
+  assert.equal(parsePipeline({ on: { merged: 'a', nope: 'b' } }).success, false);
 });
