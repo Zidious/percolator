@@ -3,7 +3,11 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
+import type { RunContext } from '../../src/engine/runtime.ts';
 import { newState, saveState } from '../../src/engine/state.ts';
+import type { Step } from '../../src/graph/build.ts';
+import { githubGate } from '../../src/tracker/gate.ts';
+import { FakeGh } from '../helpers/fake-gh.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
 import { blockingRunOn, driverName, detectBase, listRuns, newRunId, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
@@ -268,11 +272,12 @@ async function liveRun(
   }
 }
 
-test('a run paused at a promote gate blocks only its own PR', async () => {
+test('a run waiting at a promote gate blocks only its own PR', async () => {
   const { dir: home, cleanup } = await tmp();
   try {
-    await liveRun(home, 'ev', 'paused', { promote: { number: 12, stepId: 'promote' }, waiting: 'promote' });
-    assert.deepEqual(await blockingRunOn(home, 'o/r#7', 12), { runId: 'ev', pipeline: 'stack-restack', status: 'paused' });
+    // a gate waits inside its step: the run is running while waiting.json names the step
+    await liveRun(home, 'ev', 'running', { promote: { number: 12, stepId: 'promote' }, waiting: 'promote' });
+    assert.deepEqual(await blockingRunOn(home, 'o/r#7', 12), { runId: 'ev', pipeline: 'stack-restack', status: 'running' });
     assert.equal(await blockingRunOn(home, 'o/r#7', 13), undefined);
   } finally {
     await cleanup();
@@ -282,7 +287,7 @@ test('a run paused at a promote gate blocks only its own PR', async () => {
 test('a running run blocks every PR', async () => {
   const { dir: home, cleanup } = await tmp();
   try {
-    // the gate is not waiting yet: the run is still running
+    // stack-promote.json is written, but the gate is not waiting (no waiting.json): the step is still working
     await liveRun(home, 'ev', 'running', { promote: { number: 12, stepId: 'promote' } });
     assert.deepEqual(await blockingRunOn(home, 'o/r#7', 13), { runId: 'ev', pipeline: 'stack-restack', status: 'running' });
   } finally {
@@ -304,8 +309,8 @@ test('a run paused for another reason blocks every PR', async () => {
 test('a stale stack-promote.json whose step is not the one waiting does not exempt the run', async () => {
   const { dir: home, cleanup } = await tmp();
   try {
-    await liveRun(home, 'ev', 'paused', { promote: { number: 12, stepId: 'promote' }, waiting: 'approve-fix' });
-    assert.deepEqual(await blockingRunOn(home, 'o/r#7', 13), { runId: 'ev', pipeline: 'stack-restack', status: 'paused' });
+    await liveRun(home, 'ev', 'running', { promote: { number: 12, stepId: 'promote' }, waiting: 'approve-fix' });
+    assert.deepEqual(await blockingRunOn(home, 'o/r#7', 13), { runId: 'ev', pipeline: 'stack-restack', status: 'running' });
   } finally {
     await cleanup();
   }
@@ -316,6 +321,44 @@ test('blockingRunOn exempts a linked child from its parent and siblings, like li
   try {
     await liveRun(home, 'p', 'running');
     assert.equal(await blockingRunOn(home, 'o/r#7', 13, { parent: 'p' }), undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a paused run whose waiting.json names its promote step is exempt too', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'ev', 'paused', { promote: { number: 12, stepId: 'promote' }, waiting: 'promote' });
+    assert.equal(await blockingRunOn(home, 'o/r#7', 13), undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('while the real gate waits in a running run, only its own PR is blocked', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'ev', 'running', { promote: { number: 12, stepId: 'promote' } });
+    const dir = path.join(home, '.percolator', 'runs', 'ev');
+    const sd = path.join(dir, 'steps', 'promote', '1');
+    const seen: unknown[] = [];
+    const gate = githubGate({
+      gh: new FakeGh(),
+      runDir: dir,
+      runId: 'ev',
+      now: () => 0,
+      sleep: async () => {
+        seen.push((await blockingRunOn(home, 'o/r#7', 13))?.runId, (await blockingRunOn(home, 'o/r#7', 12))?.runId);
+        await fs.writeFile(path.join(sd, 'decision.json'), JSON.stringify({ decision: 'approve', by: 'owner', via: 'local' }));
+      },
+    });
+    const step = { id: 'promote', def: { builtin: 'stack.promote' } } as unknown as Step;
+    const ctx = { state: { history: [] }, graph: { steps: [step] }, previousOutputs: {} } as unknown as RunContext;
+    await fs.mkdir(sd, { recursive: true });
+    const out = await gate(step, ctx, { stepDir: sd, outputsDir: path.join(sd, 'gate') });
+    assert.equal(out.status, 'pass');
+    assert.deepEqual(seen, [undefined, 'ev']);
   } finally {
     await cleanup();
   }

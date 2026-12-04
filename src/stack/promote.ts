@@ -43,7 +43,12 @@ export function stackPromote(o: StackPromoteOptions): StepHandler {
       if ('error' in found) return { escalate: found.error };
       const { stack, pr } = found;
       const n = pr.number;
-      const stays = (why: string) => ({ write: { promoted: `PR #${n} stays as it is: ${why}` } });
+      // nothing left to ask: an ask an earlier attempt recorded would make the watcher wait on it, or ask again
+      const stays = async (why: string) => {
+        await fs.rm(promoteFile(o.runDir), { force: true });
+        if (pr.promote === 'asked') await updateStackPr(found.runDir, pr.k, { promote: undefined, promoteRun: undefined });
+        return { write: { promoted: `PR #${n} stays as it is: ${why}` } };
+      };
 
       const view = await o.gh.prView(stack.repo, n);
       if ((await readRebaseFile(o.runDir))?.skip === true || view.state !== 'OPEN') {

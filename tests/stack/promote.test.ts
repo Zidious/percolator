@@ -242,3 +242,24 @@ test('a PR no stack lists escalates', async () => {
     await fx.cleanup();
   }
 });
+
+test('a PR left as it is drops a leftover stack-promote.json and the ask it recorded', async () => {
+  const fx = await stackFixture();
+  try {
+    bottom2(fx);
+    // an earlier attempt asked, then the owner marked the PR ready on GitHub
+    const stack = await fx.stack();
+    stack.prs[1] = { ...stack.prs[1]!, promote: 'asked', promoteRun: EVENT };
+    await fs.writeFile(path.join(fx.parentDir, 'stack.json'), JSON.stringify(stack));
+    await fs.writeFile(promoteFile(fx), JSON.stringify({ number: 12, stepId: 'promote' }));
+    fx.gh.prs[1]!.draft = false;
+    const r = await run(fx, promoteOf(fx, 2, 'ask'));
+    assert.equal(r.outcome.status, 'pass');
+    assert.equal(await r.read('promoted'), 'PR #12 stays as it is: it is already ready\n');
+    assert.equal(await exists(promoteFile(fx)), false);
+    const pr = (await fx.stack()).prs[1]!;
+    assert.deepEqual({ promote: pr.promote, promoteRun: pr.promoteRun }, { promote: undefined, promoteRun: undefined });
+  } finally {
+    await fx.cleanup();
+  }
+});

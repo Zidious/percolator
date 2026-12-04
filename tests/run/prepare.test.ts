@@ -584,7 +584,8 @@ async function waitingAtPromote(e: RunEnv): Promise<string> {
     e.deps,
   );
   const dir = path.join(e.home, '.percolator', 'runs', ev.runId);
-  await saveState(dir, { ...(await loadState(dir)), status: 'paused' });
+  // a gate waits inside its step, so the run stays running
+  await saveState(dir, { ...(await loadState(dir)), status: 'running' });
   await fs.writeFile(path.join(dir, 'stack-promote.json'), JSON.stringify({ number: 12, stepId: 'deliver' }));
   await fs.writeFile(path.join(dir, 'waiting.json'), JSON.stringify({ stepId: 'deliver', stepDir: path.join(dir, 'steps', 'deliver', '1'), since: 'x' }));
   return ev.runId;
@@ -613,7 +614,7 @@ test('an event run for the same PR is refused with the live-run text', async () 
         { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/12' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
         e.deps,
       ),
-      { message: `ticket github.com/o/r#5 already has a live run ${waiting} (pipeline stack-restack, paused); finish or delete it first (perc delete ${waiting})` },
+      { message: `ticket github.com/o/r#5 already has a live run ${waiting} (pipeline stack-restack, running); finish or delete it first (perc delete ${waiting})` },
     );
   } finally {
     await e.cleanup();
@@ -625,7 +626,7 @@ test('a run of a pipeline that is not a stack event is still blocked by a run wa
   try {
     const waiting = await waitingAtPromote(e);
     await assert.rejects(prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps), {
-      message: `ticket github.com/o/r#5 already has a live run ${waiting} (pipeline stack-restack, paused); finish or delete it first (perc delete ${waiting})`,
+      message: `ticket github.com/o/r#5 already has a live run ${waiting} (pipeline stack-restack, running); finish or delete it first (perc delete ${waiting})`,
     });
   } finally {
     await e.cleanup();

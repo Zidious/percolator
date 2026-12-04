@@ -197,12 +197,12 @@ async function readPromoteWaiting(runDir: string): Promise<PromoteWaiting | unde
 }
 
 /**
- * The live run on `ticket` that blocks work on PR `pr` of a stack: like liveRunOn, except that a run paused at a
- * promote gate (state paused, waiting.json's stepId === its stack-promote.json's stepId) blocks only its own PR.
+ * The live run on `ticket` that blocks work on PR `pr` of a stack: like liveRunOn, except that a run waiting at a
+ * promote gate (waiting.json's stepId === its stack-promote.json's stepId) blocks only its own PR. A gate waits
+ * inside its step, so such a run is usually `running`; one paused there (its driver stopped) counts the same.
  */
 export async function blockingRunOn(home: string, ticket: string, pr: number, except: { parent?: string } = {}): Promise<LiveRun | undefined> {
-  return firstLiveRun(home, ticket, except, async (l, status) => {
-    if (status !== 'paused') return false;
+  return firstLiveRun(home, ticket, except, async (l) => {
     const promote = await readPromoteWaiting(l.dir);
     if (promote === undefined || promote.number === pr) return false;
     const waiting = await readWaiting(l.dir).catch(() => undefined);
@@ -214,14 +214,14 @@ async function firstLiveRun(
   home: string,
   ticket: string,
   except: { parent?: string },
-  exempt: (l: RunListing, status: 'running' | 'paused') => Promise<boolean>,
+  exempt: (l: RunListing) => Promise<boolean>,
 ): Promise<LiveRun | undefined> {
   for (const l of await listRuns(home)) {
     const m = l.meta;
     const status = l.state?.status;
     if (m === undefined || m.ticket !== ticket || (status !== 'running' && status !== 'paused')) continue;
     if (except.parent !== undefined && (m.runId === except.parent || m.parent === except.parent)) continue;
-    if (await exempt(l, status)) continue;
+    if (await exempt(l)) continue;
     return { runId: m.runId, pipeline: m.pipeline, status };
   }
   return undefined;
