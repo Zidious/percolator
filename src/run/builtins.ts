@@ -1,4 +1,5 @@
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
+import { stackSeed } from '../stack/seed.ts';
 import { percolatorStack } from '../stack/step.ts';
 import { githubComment } from '../tracker/exits/comment.ts';
 import { githubOpenIssues } from '../tracker/exits/issues.ts';
@@ -29,7 +30,7 @@ type OptionalBuiltin =
 
 /**
  * A handler for every builtin; `percolator.seed` only in a fan-out pipeline, so a seed step elsewhere escalates.
- * The stack builtins but `percolator.stack` have no handler yet.
+ * `percolator.stack_seed` only in a PR run of a stack. The other stack builtins have no handler yet.
  */
 export type BuiltinHandlers = Record<Exclude<BuiltinName, OptionalBuiltin>, StepHandler> & Partial<Record<OptionalBuiltin, StepHandler>>;
 
@@ -107,6 +108,7 @@ export function builtinHandlers({
     ...(v.pipeline.fan_out !== undefined
       ? { 'percolator.seed': percolatorSeed({ runDir: dir, meta, home: deps.home, output: v.pipeline.fan_out.slices.output }) }
       : {}),
+    ...(meta.stack !== undefined ? { 'percolator.stack_seed': stackSeed({ runDir: dir, meta, home: deps.home }) } : {}),
     'github.private_fork_pr': githubPrivateForkPr({
       gh: deps.gh,
       runDir: dir,

@@ -14,7 +14,7 @@ function v(pipeline: object): ValidateResult {
   return { pipeline: { inputs: {}, ...pipeline }, pipelines: {}, profile: 'p' } as unknown as ValidateResult;
 }
 
-// the stack builtins but percolator.stack get their handlers in later changes; a step running one escalates until then
+// the stack builtins but percolator.stack (and stack_seed in a PR run) get their handlers in later changes; a step running one escalates until then
 const STACK_BUILTINS = ['percolator.stack_seed', 'stack.rebase', 'stack.push', 'stack.promote', 'github.pr_comment'];
 
 test('builtinHandlers has a handler for every builtin but seed outside a fan-out pipeline', () => {
@@ -26,4 +26,11 @@ test('builtinHandlers has a handler for every builtin but seed outside a fan-out
 test('builtinHandlers adds seed in a fan-out pipeline', () => {
   const h = builtinHandlers({ deps, meta, v: v({ fan_out: { slices: { output: 'plan' } } }), dir: 'd', runId: 'r', now });
   assert.deepEqual(Object.keys(h).sort(), BUILTIN_NAMES.filter((n) => !STACK_BUILTINS.includes(n)).sort());
+});
+
+test('builtinHandlers adds stack_seed in a PR run of a stack', () => {
+  const child = { ...meta, stack: { parent: 'p', k: 1, n: 2, title: 'One' } };
+  const h = builtinHandlers({ deps, meta: child, v: v({}), dir: 'd', runId: 'r', now });
+  assert.equal(typeof h['percolator.stack_seed'], 'function');
+  assert.equal(builtinHandlers({ deps, meta, v: v({}), dir: 'd', runId: 'r', now })['percolator.stack_seed'], undefined);
 });

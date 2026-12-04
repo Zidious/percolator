@@ -29,7 +29,7 @@ export async function readFanOut(runDir: string): Promise<FanOutFile | undefined
 }
 
 /** The latest file of each output key over a run's history (later records win). */
-function latestOutputs(state: RunState): Record<string, string> {
+export function latestOutputs(state: RunState): Record<string, string> {
   const out: Record<string, string> = {};
   for (const h of state.history) Object.assign(out, h.outputs);
   return out;
