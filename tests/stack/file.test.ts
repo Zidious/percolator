@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { saveState, newState } from '../../src/engine/state.ts';
 import { writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
@@ -11,7 +11,15 @@ import {
 } from '../../src/stack/file.ts';
 import type { StackFile } from '../../src/stack/file.ts';
 
-const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'perc-stack-'));
+const made: string[] = [];
+const tmp = async (): Promise<string> => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-stack-'));
+  made.push(d);
+  return d;
+};
+after(async () => {
+  for (const d of made) await fs.rm(d, { recursive: true, force: true, maxRetries: 5 });
+});
 
 const stackOf = (over: Partial<StackFile> = {}): StackFile => ({
   version: 1, parent: 'p', pipeline: 'feature', ticket: 'github.com/o/r#5', issue: 5, repo: 'github.com/o/r', base: 'main', followed: true,
@@ -138,4 +146,72 @@ test('followedStacks lists completed followed parents, and reports a broken file
   assert.equal(got.length, 2);
   assert.deepEqual(byDir.get(good)?.stack, stackOf());
   assert.equal(byDir.get(bad)?.error, `${path.join(bad, 'stack.json')} is not a valid stack file: prs; restore it or delete the run`);
+});
+
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('two waiters that judge the same lock stale never hold it together', async () => {
+  const d = await tmp();
+  await fs.writeFile(path.join(d, 'stack.json.lock'), JSON.stringify({ pid: 1, at: new Date(Date.now() - 120_000).toISOString() }));
+  let reached = 0;
+  let order = 0;
+  const barrier = async () => {
+    reached++;
+    while (reached < 2) await sleepMs(5);
+    // the first through takes over and creates its own lock before the second moves
+    if (order++ === 1) await sleepMs(60);
+  };
+  let holders = 0;
+  let most = 0;
+  const hold = async () => {
+    holders++;
+    most = Math.max(most, holders);
+    await sleepMs(150);
+    holders--;
+  };
+  await Promise.all([withStackLock(d, hold, { beforeTakeover: barrier }), withStackLock(d, hold, { beforeTakeover: barrier })]);
+  assert.equal(most, 1);
+  assert.deepEqual((await fs.readdir(d)).sort(), []);
+});
+
+test('an EPERM from creating the lock (delete pending on Windows) is retried', async () => {
+  const d = await tmp();
+  let calls = 0;
+  const open = async (p: string, flags: string) => {
+    if (calls++ === 0) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    return fs.open(p, flags);
+  };
+  assert.equal(await withStackLock(d, async () => 'ok', { open }), 'ok');
+  assert.equal(calls, 2);
+});
+
+test('removing the lock tolerates a brief EPERM', async () => {
+  const d = await tmp();
+  let calls = 0;
+  const rm = async (p: string, o: { force: boolean }) => {
+    if (calls++ === 0) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    return fs.rm(p, o);
+  };
+  await withStackLock(d, async () => 1, { rm });
+  assert.equal(calls, 2);
+  assert.deepEqual(await fs.readdir(d), []);
+});
+
+test('a lock whose contents cannot be written is removed', async () => {
+  const d = await tmp();
+  const open = async (p: string, flags: string) => {
+    const h = await fs.open(p, flags);
+    h.writeFile = async () => { throw new Error('disk full'); };
+    return h;
+  };
+  await assert.rejects(withStackLock(d, async () => 1, { open }), { message: 'disk full' });
+  assert.deepEqual(await fs.readdir(d), []);
+});
+
+test('a lock someone else took over meanwhile is left alone', async () => {
+  const d = await tmp();
+  const lock = path.join(d, 'stack.json.lock');
+  const theirs = JSON.stringify({ pid: 7, at: new Date().toISOString() });
+  await withStackLock(d, async () => { await fs.writeFile(lock, theirs); });
+  assert.equal(await fs.readFile(lock, 'utf8'), theirs);
 });

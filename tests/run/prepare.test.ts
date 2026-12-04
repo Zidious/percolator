@@ -562,7 +562,7 @@ test('an event pipeline run for a PR no stack lists falls back to the usual base
       { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/99' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
       e.deps,
     );
-    assert.notEqual(meta.base, 'origin/percolator/x-p2');
+    assert.equal(meta.base, 'origin/main');
   } finally {
     await e.cleanup();
   }
