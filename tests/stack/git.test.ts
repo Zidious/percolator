@@ -86,6 +86,27 @@ describe('cliStackGit', () => {
     await git(cwd, 'checkout', '--quiet', 'main');
   });
 
+  it('inProgress reports a cherry-pick whose current commit was committed but whose range is not finished', async () => {
+    const cwd = env.root;
+    await git(cwd, 'checkout', '--quiet', '-B', 'main', 'origin/main');
+    await git(cwd, 'checkout', '--quiet', '-B', 'src2');
+    const base = await git(cwd, 'rev-parse', 'HEAD');
+    await commitFile(cwd, 'e.txt', 'mine', 'mine');
+    await commitFile(cwd, 'f.txt', 'f', 'later');
+    const tip = await git(cwd, 'rev-parse', 'HEAD');
+    await git(cwd, 'checkout', '--quiet', '-B', 'dst2', 'main');
+    await commitFile(cwd, 'e.txt', 'theirs', 'theirs');
+    assert.deepEqual(await cliStackGit.cherryPick(cwd, base, tip), { conflicts: ['e.txt'] });
+    // the first commit resolved and committed by hand: CHERRY_PICK_HEAD is gone, the sequencer still holds the second
+    await fs.writeFile(path.join(cwd, 'e.txt'), 'resolved');
+    await git(cwd, 'add', '.');
+    await git(cwd, 'commit', '--quiet', '--no-edit');
+    assert.equal(await cliStackGit.inProgress(cwd), 'cherry-pick');
+    await git(cwd, 'cherry-pick', '--abort');
+    assert.equal(await cliStackGit.inProgress(cwd), undefined);
+    await git(cwd, 'checkout', '--quiet', 'main');
+  });
+
   it('cherryPick applies a clean range', async () => {
     const { cwd, heads } = await stack();
     await git(cwd, 'checkout', '--quiet', '-B', 'pick', 'main');

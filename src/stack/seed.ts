@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadState } from '../engine/state.ts';
-import { runGit } from '../grounds/git.ts';
 import { latestOutputs } from '../run/fan-out.ts';
 import { readRunMeta } from '../run/meta.ts';
 import type { RunMeta } from '../run/meta.ts';
@@ -12,22 +11,19 @@ import { exists, writeFileAtomic } from '../util/fs.ts';
 import { splitSections } from '../util/sections.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
 import { readStack } from './file.ts';
-import { cliStackGit } from './git.ts';
+import { cliStackGit, unmerged } from './git.ts';
 import type { StackGit } from './git.ts';
 
-async function unmergedFiles(worktree: string): Promise<string[]> {
-  const out = await runGit(['diff', '--name-only', '--diff-filter=U'], worktree);
-  return out.split('\n').map((l) => l.trim()).filter(Boolean);
-}
-
 const conflictFindings = (k: number, base: string, files: string[]): string =>
-  `## Cherry-pick conflict\n\nCherry-picking PR ${k}'s commits onto ${base} stopped on a conflict in ${files.join(', ')}. Resolve the conflicts in the worktree and run git cherry-pick --continue until every commit is applied (each later commit may conflict again), then go on with the PR. If you cannot resolve them, escalate.\n`;
+  files.length > 0
+    ? `## Cherry-pick conflict\n\nCherry-picking PR ${k}'s commits onto ${base} stopped on a conflict in ${files.join(', ')}. Resolve the conflicts in the worktree and run git cherry-pick --continue until every commit is applied (each later commit may conflict again), then go on with the PR. If you cannot resolve them, escalate.\n`
+    : `## Cherry-pick conflict\n\nCherry-picking PR ${k}'s commits onto ${base} stopped before all commits were applied. Run git cherry-pick --continue until every commit is applied (each later commit may conflict again), then go on with the PR. If you cannot, escalate.\n`;
 
 /**
  * A stacked PR's intake: copies the parent's latest outputs (but `findings`: a reject there would make
  * implement's guard hold) and its `issue.json` into this run, writes `slice.md` (this PR's `stack.md` section),
  * and cherry-picks the PR's commits from the parent's branch onto the worktree. A branch already ahead of its
- * base counts as seeded. A conflict, or a cherry-pick found in progress (a re-run after a crash), is left as it
+ * base counts as seeded. A conflict, or a cherry-pick found in progress, even between commits (a re-run after a crash), is left as it
  * is and passes with output `findings`, for the child's implement to resolve.
  */
 export function stackSeed(o: { runDir: string; meta: RunMeta; home: string; git?: StackGit }): StepHandler {
@@ -54,7 +50,7 @@ export function stackSeed(o: { runDir: string; meta: RunMeta; home: string; git?
       const worktree = o.meta.worktree;
       let conflicts: string[] | undefined;
       if ((await git.inProgress(worktree)) === 'cherry-pick') {
-        conflicts = await unmergedFiles(worktree);
+        conflicts = await unmerged(worktree);
       } else {
         const head = await git.revParse(worktree, 'HEAD');
         const base = await git.revParse(worktree, o.meta.base);
@@ -71,9 +67,10 @@ export function stackSeed(o: { runDir: string; meta: RunMeta; home: string; git?
           if (picked.conflicts.length > 0) conflicts = picked.conflicts;
         }
       }
-      if (conflicts !== undefined) {
-        await writeFileAtomic(path.join(io.outputsDir, 'findings.md'), conflictFindings(part.k, o.meta.base, conflicts));
-      }
+      const findings = path.join(io.outputsDir, 'findings.md');
+      // an earlier run's findings must not outlive the conflict they named
+      if (conflicts === undefined) await fs.rm(findings, { force: true });
+      else await writeFileAtomic(findings, conflictFindings(part.k, o.meta.base, conflicts));
       const collected = await collectOutputs(io.outputsDir, o.runDir);
       if ('error' in collected) return escalate(`percolator.stack_seed: ${collected.error}`);
       return { status: 'pass', outputs: collected.outputs };

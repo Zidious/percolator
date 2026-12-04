@@ -274,6 +274,50 @@ test('a re-run with a cherry-pick in progress writes the findings again and chan
   }
 });
 
+/** PR 1's first commit resolved and committed by hand, its second not applied yet: the sequencer is all that is left of the cherry-pick. */
+async function halfApplied(fx: Fx, child: RunMeta): Promise<void> {
+  await fs.writeFile(path.join(child.worktree, 'a.txt'), 'resolved\n');
+  await git(child.worktree, 'add', '.');
+  await git(child.worktree, 'commit', '--quiet', '--no-edit');
+  assert.equal(await cliStackGit.inProgress(child.worktree), 'cherry-pick');
+}
+
+test('a partially applied cherry-pick is not taken for a seeded branch', async () => {
+  const fx = await parentWithConflict();
+  try {
+    const child = await fx.child(1);
+    await seed(fx, child, fx.spy);
+    await halfApplied(fx, child);
+    const head = await git(child.worktree, 'rev-parse', 'HEAD');
+    const again = await seed(fx, child, fx.spy);
+    assert.deepEqual(fx.calls, ['cherryPick']);
+    assert.equal(await git(child.worktree, 'rev-parse', 'HEAD'), head);
+    assert.equal(
+      await again.read('steps/intake/1/outputs/findings.md'),
+      "## Cherry-pick conflict\n\nCherry-picking PR 1's commits onto origin/main stopped before all commits were applied. Run git cherry-pick --continue until every commit is applied (each later commit may conflict again), then go on with the PR. If you cannot, escalate.\n",
+    );
+    assert.equal(again.outcome.status, 'pass');
+  } finally {
+    await fx.e.cleanup();
+  }
+});
+
+test('a finished cherry-pick drops the findings an earlier run left', async () => {
+  const fx = await parentWithConflict();
+  try {
+    const child = await fx.child(1);
+    await seed(fx, child, fx.spy);
+    await halfApplied(fx, child);
+    await git(child.worktree, 'cherry-pick', '--continue');
+    assert.equal(await cliStackGit.inProgress(child.worktree), undefined);
+    const again = await seed(fx, child, fx.spy);
+    assert.ok(!('findings' in (again.outcome as { outputs: object }).outputs));
+    await assert.rejects(fs.access(path.join(again.cdir, 'steps/intake/1/outputs/findings.md')));
+  } finally {
+    await fx.e.cleanup();
+  }
+});
+
 test('a run that is not a PR of a stack escalates', async () => {
   const fx = await setup();
   try {

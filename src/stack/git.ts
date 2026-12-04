@@ -42,7 +42,8 @@ function assertRef(value: string): void {
   if (value.startsWith('-')) throw new Error(`git: ref must not start with "-": ${value}`);
 }
 
-async function unmerged(cwd: string): Promise<string[]> {
+/** The files a stopped cherry-pick or rebase left unmerged. */
+export async function unmerged(cwd: string): Promise<string[]> {
   const out = await runGit(['diff', '--name-only', '--diff-filter=U'], cwd);
   return out.split('\n').map((l) => l.trim()).filter(Boolean);
 }
@@ -117,6 +118,9 @@ export const cliStackGit: StackGit = {
   async inProgress(cwd) {
     if ((await exists(await gitPath(cwd, 'rebase-merge'))) || (await exists(await gitPath(cwd, 'rebase-apply')))) return 'rebase';
     if (await exists(await gitPath(cwd, 'CHERRY_PICK_HEAD'))) return 'cherry-pick';
+    // a range stopped between commits (the stopped one committed by hand, or the process died): only the sequencer is left
+    const todo = await fs.readFile(path.join(await gitPath(cwd, 'sequencer'), 'todo'), 'utf8').catch(() => '');
+    if (todo.split('\n').some((l) => /^(pick|p) /.test(l))) return 'cherry-pick';
     return undefined;
   },
   async rangeDiff(cwd, oldRange, newRange) {
