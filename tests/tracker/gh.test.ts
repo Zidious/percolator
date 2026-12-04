@@ -329,3 +329,48 @@ test('failedRuns lists failed workflow runs on a branch', async () => {
   await assert.rejects(gh.failedRuns(R, { branch: '-x' }), { message: 'gh run list: branch must not start with "-": -x' });
   await assert.rejects(gh.failedRuns(R, { branch: 'main', workflow: '-x' }), { message: 'gh run list: workflow must not start with "-": -x' });
 });
+
+test('prView asks for the PR json and maps it; an unknown mergeable becomes UNKNOWN', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, {
+    stdout: JSON.stringify({
+      number: 7, url: 'u', state: 'OPEN', isDraft: true, baseRefName: 'main', headRefName: 'h', headRefOid: 'abc', mergeable: 'WEIRD',
+    }),
+  });
+  const gh = cliGh({ exec: rec.exec });
+  assert.deepEqual(await gh.prView(R, 7), {
+    number: 7, url: 'u', state: 'OPEN', isDraft: true, baseRefName: 'main', headRefName: 'h', headRefOid: 'abc', mergeable: 'UNKNOWN',
+  });
+  assert.deepEqual(rec.calls[0]!.args, [
+    'pr', 'view', '--repo', R, '--json', 'number,url,state,isDraft,baseRefName,headRefName,headRefOid,mergeable', '--', '7',
+  ]);
+  const rec2 = new ExecRecorder();
+  rec2.respond(() => true, { stdout: JSON.stringify({ number: 8, state: 'MERGED', mergeable: 'CONFLICTING' }) });
+  const v = await cliGh({ exec: rec2.exec }).prView(R, 8);
+  assert.equal(v.state, 'MERGED');
+  assert.equal(v.mergeable, 'CONFLICTING');
+});
+
+test('readyPr, retargetPr and closePr pass their values after --', async () => {
+  const rec = new ExecRecorder();
+  const gh = cliGh({ exec: rec.exec });
+  await gh.readyPr(R, 3);
+  await gh.retargetPr(R, 3, 'main');
+  await gh.closePr(R, 3, 'because');
+  assert.deepEqual(rec.calls[0]!.args, ['pr', 'ready', '--repo', R, '--', '3']);
+  assert.deepEqual(rec.calls[1]!.args, ['pr', 'edit', '--repo', R, '--base', 'main', '--', '3']);
+  assert.deepEqual(rec.calls[2]!.args, ['pr', 'close', '--repo', R, '--comment', 'because', '--', '3']);
+});
+
+test('retargetPr refuses a dash-leading base', async () => {
+  const gh = cliGh({ exec: new ExecRecorder().exec });
+  await assert.rejects(gh.retargetPr(R, 3, '-x'), { message: 'gh pr edit: base must not start with "-": -x' });
+});
+
+test('createPr with draft adds --draft before --body-file', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: 'https://x/pull/9\n' });
+  const gh = cliGh({ exec: rec.exec });
+  await gh.createPr(R, { base: 'main', head: 'h', title: 'Ti', bodyFile: 'b.md', draft: true });
+  assert.deepEqual(rec.calls[0]!.args, ['pr', 'create', '--repo', R, '--base', 'main', '--head', 'h', '--title=Ti', '--draft', '--body-file', 'b.md']);
+});
