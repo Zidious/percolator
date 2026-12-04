@@ -12,6 +12,7 @@ import { githubIntake } from '../tracker/intake.ts';
 import { githubOpenPr } from '../tracker/pr.ts';
 import { parseTicket } from '../tracker/ticket.ts';
 import type { ValidateResult } from '../validate.ts';
+import { runDir as runDirOf } from '../workspace/run-dir.ts';
 import { startLinkedRun } from './child.ts';
 import { fanOut, percolatorSeed } from './fan-out.ts';
 import { newRunId } from './meta.ts';
@@ -81,6 +82,17 @@ export function builtinHandlers({
       pipeline: meta.pipeline,
       runId,
       ...(meta.fanOut !== undefined ? { slice: { title: meta.fanOut.title } } : {}),
+      ...(meta.stack !== undefined
+        ? {
+            stack: {
+              parentDir: runDirOf(deps.home, meta.stack.parent),
+              parent: meta.stack.parent,
+              k: meta.stack.k,
+              n: meta.stack.n,
+              firstPr: v.pipeline.stack?.first_pr ?? 'ready',
+            },
+          }
+        : {}),
     }),
     'github.comment': githubComment({ gh: deps.gh, runDir: dir, runId }),
     'percolator.report': percolatorReport({ runDir: dir }),

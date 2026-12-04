@@ -332,3 +332,149 @@ test('open_pr rerun keeps one notes section', async () => {
     await rm(s.runDir);
   }
 });
+
+// --- a PR of a stack (part k of n) ---
+
+import { readStack, writeStack } from '../../src/stack/file.ts';
+import type { StackFile } from '../../src/stack/file.ts';
+import { FakeStackGit } from '../helpers/fake-stack-git.ts';
+
+const PARENT = 'r1';
+const stackFile = (): StackFile => ({
+  version: 1,
+  parent: PARENT,
+  pipeline: 'feature',
+  ticket: issue.url,
+  issue: 7,
+  repo: REPO,
+  base: 'main',
+  followed: true,
+  prs: [1, 2, 3].map((k) => ({
+    k,
+    title: ['Add the key', 'Cut it', 'Watch it'][k - 1]!,
+    runId: `${PARENT}-p${k}`,
+    branch: `percolator/${PARENT}-p${k}`,
+    base: k === 1 ? 'main' : `percolator/${PARENT}-p${k - 1}`,
+    end: `end${k}`,
+    state: 'pending' as const,
+  })),
+});
+
+async function stackSetup(k: number, firstPr: 'ready' | 'draft' = 'ready') {
+  const s = await setup({ prBody: [{ step: 'pr-description', text: 'Adds X.\n' }] });
+  const parentDir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-pr-parent-'));
+  await writeStack(parentDir, stackFile());
+  const git = new FakeStackGit();
+  git.refs.set('HEAD', 'headsha');
+  git.refs.set(k === 1 ? 'origin/main' : `percolator/${PARENT}-p${k - 1}`, 'basesha');
+  const gh = new FakeGh({ readFile: readBody });
+  const h = githubOpenPr({
+    gh, runDir: s.runDir, worktree: '/wt', branch: `percolator/${PARENT}-p${k}`,
+    base: k === 1 ? 'origin/main' : `percolator/${PARENT}-p${k - 1}`, push: async () => {},
+    runId: `${PARENT}-p${k}`,
+    stack: { parentDir, parent: PARENT, k, n: 3, firstPr, git },
+  });
+  const cleanup = async () => { await rm(s.runDir); await rm(parentDir); };
+  return { s, gh, h, git, parentDir, cleanup };
+}
+
+test('PR 1 of 3 opens ready against the base with Ref', async () => {
+  const t = await stackSetup(1);
+  try {
+    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
+    const [, args] = t.gh.calls.find((c) => c.method === 'createPr')!.args as [string, { base: string; draft?: boolean; title: string }];
+    assert.equal(args.base, 'main');
+    assert.notEqual(args.draft, true);
+    assert.equal(args.title, 'Fix it (1/3): Add the key');
+    const body = t.gh.prs[0]!.body;
+    assert.ok(body.startsWith('Part 1 of 3 · Ref #7'), body);
+    assert.ok(body.endsWith(`<!-- percolator:stack run=${PARENT} k=1 n=3 -->\n`), body);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('PR 2 of 3 opens as a draft against PR 1\'s branch', async () => {
+  const t = await stackSetup(2);
+  try {
+    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
+    const [, args] = t.gh.calls.find((c) => c.method === 'createPr')!.args as [string, { base: string; draft?: boolean }];
+    assert.equal(args.base, `percolator/${PARENT}-p1`);
+    assert.equal(args.draft, true);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('PR 3 of 3 says Closes', async () => {
+  const t = await stackSetup(3);
+  try {
+    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
+    assert.ok(t.gh.prs[0]!.body.startsWith('Part 3 of 3 · Closes #7'));
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('first_pr: draft opens PR 1 as a draft', async () => {
+  const t = await stackSetup(1, 'draft');
+  try {
+    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
+    assert.equal(t.gh.prs[0]!.draft, true);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('a resume edits the open PR instead of opening another', async () => {
+  const t = await stackSetup(2);
+  try {
+    await t.h(step, t.s.ctx, t.s.io);
+    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
+    assert.equal(t.gh.calls.filter((c) => c.method === 'createPr').length, 1);
+    assert.equal(t.gh.calls.filter((c) => c.method === 'editPr').length, 1);
+    assert.equal(t.gh.prs.length, 1);
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('stack.json records the PR\'s number, url, state, head and onto', async () => {
+  const t = await stackSetup(2);
+  try {
+    await t.h(step, t.s.ctx, t.s.io);
+    const pr = (await readStack(t.parentDir))!.prs[1]!;
+    assert.deepEqual(
+      { number: pr.number, url: pr.url, state: pr.state, head: pr.head, onto: pr.onto },
+      { number: 1, url: `https://${REPO}/pull/1`, state: 'draft', head: 'headsha', onto: 'basesha' },
+    );
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('the description is saved in the parent run dir under the PR\'s number', async () => {
+  const t = await stackSetup(1);
+  try {
+    await t.h(step, t.s.ctx, t.s.io);
+    assert.equal(await fs.readFile(path.join(t.parentDir, 'stack-prs', '1.md'), 'utf8'), 'Adds X.');
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('a cherry-pick still in progress escalates and opens nothing', async () => {
+  const t = await stackSetup(1);
+  try {
+    t.git.inProgressState = 'cherry-pick';
+    const out = await t.h(step, t.s.ctx, t.s.io);
+    assert.equal(out.status, 'escalate');
+    assert.equal(
+      out.reason,
+      'github.open_pr: a cherry-pick is still in progress in /wt; finish it (git cherry-pick --continue), then perc resume r1-p1',
+    );
+    assert.equal(t.gh.calls.filter((c) => c.method === 'createPr').length, 0);
+  } finally {
+    await t.cleanup();
+  }
+});
