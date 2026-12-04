@@ -1634,6 +1634,8 @@ const BUILTIN_WORDS = {
   'github.release': 'Publish a release',
   'github.pr_review': 'Review the pull request',
   'github.private_fork_pr': 'Open a private fork pull request',
+  'stack.promote': 'Mark the stacked pull request ready',
+  'github.pr_comment': 'Comment on the pull request',
   'percolator.route_rules': 'Route by label',
   'percolator.route': 'Hand off to the picked pipeline',
   'percolator.fan_out': 'Fan out into slices',
@@ -1695,6 +1697,8 @@ const EXIT_WORDS = {
   release: 'ends with a release',
   pr_review: 'ends with a pull request review',
   private_fork_pr: 'ends with a private fork pull request',
+  stack_promote: 'ends by promoting a stacked pull request',
+  pr_comment: 'ends with a comment on a pull request',
 };
 const TICKET_WORDS = { required: 'needs a ticket', optional: 'ticket optional', none: 'no ticket' };
 
@@ -1726,7 +1730,7 @@ export function yamlish(value) {
   return lines(value, '').join('\n');
 }
 
-const EXIT_BUILTINS = ['github.open_pr', 'github.comment', 'github.open_issues', 'percolator.report', 'github.release', 'github.pr_review', 'github.private_fork_pr'];
+const EXIT_BUILTINS = ['github.open_pr', 'github.comment', 'github.open_issues', 'percolator.report', 'github.release', 'github.pr_review', 'github.private_fork_pr', 'stack.promote', 'github.pr_comment'];
 const PIPELINE_PILLS = ['exit', 'ticket', 'inputs'];
 const PIPELINE_FLOW_KEYS = ['bindings', 'nodes', 'rules', 'use', ...PIPELINE_PILLS];
 

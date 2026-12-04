@@ -2863,6 +2863,8 @@ test('builtinWords names every builtin in plain words', () => {
     'github.release': 'Publish a release',
     'github.pr_review': 'Review the pull request',
     'github.private_fork_pr': 'Open a private fork pull request',
+    'stack.promote': 'Mark the stacked pull request ready',
+    'github.pr_comment': 'Comment on the pull request',
     'percolator.route_rules': 'Route by label',
     'percolator.route': 'Hand off to the picked pipeline',
     'percolator.fan_out': 'Fan out into slices',
@@ -2904,6 +2906,8 @@ test('settingWords says exit, ticket and inputs plainly', () => {
     release: 'ends with a release',
     pr_review: 'ends with a pull request review',
     private_fork_pr: 'ends with a private fork pull request',
+    stack_promote: 'ends by promoting a stacked pull request',
+    pr_comment: 'ends with a comment on a pull request',
   };
   for (const [k, text] of Object.entries(exits)) assert.equal(settingWords('exit', k), text);
   assert.equal(settingWords('ticket', 'required'), 'needs a ticket');
@@ -3012,6 +3016,19 @@ test('configFlow branches guarded exits', () => {
   assert.equal(flow.exits[0].who, 'Open a pull request');
   assert.equal(flow.exits[1].when, 'otherwise');
   assert.equal(flow.exits[1].hollow, false);
+});
+
+test('configFlow puts the stack.promote and github.pr_comment exits in the exit tail', () => {
+  const view = flowView('p', [
+    { key: 'pipelines.p.stages', value: ['intake', 'work', 'promote', 'say'] },
+    { key: 'pipelines.p.bindings.intake', value: { builtin: 'github.intake' } },
+    { key: 'pipelines.p.bindings.work', value: { agent: 'claude' } },
+    { key: 'pipelines.p.bindings.promote', value: { builtin: 'stack.promote', when: { input: 'mode', is: 'promote' } } },
+    { key: 'pipelines.p.bindings.say', value: { builtin: 'github.pr_comment' } },
+  ]);
+  const flow = configFlow(view, 'p', SHOW_ALL);
+  assert.deepEqual(flow.stages.map((s) => s.name), ['intake', 'work']);
+  assert.deepEqual(flow.exits.map((s) => [s.name, s.who]), [['promote', 'Mark the stacked pull request ready'], ['say', 'Comment on the pull request']]);
 });
 
 test('configFlow ends a router with route', () => {

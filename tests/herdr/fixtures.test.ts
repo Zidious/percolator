@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig, runNextChoices } from '../../herdr/mods/percolator/model.js';
 import { readPipelines } from '../../herdr/mods/percolator/status.js';
+import { EXIT_KINDS } from '../../src/tracker/index.ts';
 
 function readFixture(name: string): any {
   return JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', name), 'utf8'));
@@ -247,4 +248,11 @@ test('the fixture has a run asking six questions with a file to read, for the tw
   assert.equal(t60.attention.asked.items.length, 6);
   assert.equal(t60.attention.review.length, 1);
   assert.ok(fs.existsSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', t60.attention.review[0].path)));
+});
+
+test("the config fixture's exit help lists every exit kind", () => {
+  const text = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', 'config.json'), 'utf8');
+  const helps = [...text.matchAll(/"help": "How the pipeline ends: ([^;]*);/g)].map((m) => m[1]);
+  assert.ok(helps.length > 0);
+  for (const h of helps) assert.equal(h, EXIT_KINDS.join(', '));
 });

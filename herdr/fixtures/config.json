@@ -61,7 +61,7 @@
       "file": null,
       "locked": false,
       "pipeline": "feature",
-      "help": "How the pipeline ends: pr, comment, issue, none, release, pr_review, private_fork_pr; runs the matching builtin on the last stage when it is unbound."
+      "help": "How the pipeline ends: pr, comment, issue, none, release, pr_review, private_fork_pr, stack_promote, pr_comment; runs the matching builtin on the last stage when it is unbound."
     },
     {
       "key": "pipelines.feature.ticket",
@@ -246,7 +246,7 @@
       "line": 30,
       "locked": false,
       "pipeline": "bugfix",
-      "help": "How the pipeline ends: pr, comment, issue, none, release, pr_review, private_fork_pr; runs the matching builtin on the last stage when it is unbound."
+      "help": "How the pipeline ends: pr, comment, issue, none, release, pr_review, private_fork_pr, stack_promote, pr_comment; runs the matching builtin on the last stage when it is unbound."
     },
     {
       "key": "pipelines.bugfix.ticket",
