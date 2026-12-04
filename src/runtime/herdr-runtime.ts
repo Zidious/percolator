@@ -17,6 +17,7 @@ import { buildSkillPlugins, findSkill, stepDir } from '../workspace/run-dir.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
 import { collectOutputs, readDone } from './outcome.ts';
 import { buildTask } from './task.ts';
+import type { StackTask } from './task.ts';
 
 export type Attention = { stepId: string; terminal: string; kind: 'blocked' | 'error' | 'idle' };
 export type StepIo = { stepDir: string; outputsDir: string };
@@ -41,6 +42,8 @@ export type HerdrRuntimeOptions = {
   inputs?: Record<string, string>;
   /** the inputs the pipeline declares: one the run was not given renders as '' in {{input_<name>}} */
   declaredInputs?: readonly string[];
+  /** a stacking pipeline's run: implement's brief describes the stack */
+  stack?: StackTask;
   /** absolute path of the perc CLI entry: a script with `stdout` runs through `perc capture`; default none */
   entry?: string;
   keepTerminals?: boolean;
@@ -224,6 +227,7 @@ export class HerdrRuntime implements Runtime {
         pipeline: o.pipeline ?? ctx.graph.pipeline,
         inputs: o.inputs ?? {},
         ...(o.declaredInputs !== undefined ? { declaredInputs: o.declaredInputs } : {}),
+        ...(o.stack !== undefined ? { stack: o.stack } : {}),
       });
       await writeFileAtomic(taskFile, text);
     }

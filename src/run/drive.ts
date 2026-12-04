@@ -71,6 +71,8 @@ async function driveHeld(
     pipeline: meta.pipeline,
     inputs: meta.inputs,
     declaredInputs: Object.keys(v.pipeline.inputs),
+    // the `{ part }` of a stack child waits for meta.stack (Task 5)
+    ...(v.pipeline.stack !== undefined ? { stack: { cut: true as const } } : {}),
     entry: deps.entry,
     runDir: dir,
     worktree: meta.worktree,

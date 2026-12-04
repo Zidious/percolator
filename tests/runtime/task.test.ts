@@ -391,3 +391,35 @@ test('the task file allows sub-agents inside the session and forbids what perc o
   );
   assert.ok(!t.includes('Do not start other agents.'));
 });
+
+const CUT_TEXT =
+  'If the change is big, split it into a stack of pull requests: write stack.md with one "## <title>" section per PR, in order, each listing the plan tasks it covers and ending with a line "commit: <sha>", the last commit of that PR on the current branch. Each PR must build on the one before it, and the last PR\'s commit must be HEAD. For a single PR, write no stack.md.';
+const PART_TEXT =
+  'This run is PR 2 of 3 of a stack; its scope is in slice.md. Fix only what belongs to this PR, on the current branch. If the findings report a cherry-pick conflict, resolve it and run git cherry-pick --continue until the cherry-pick is done; escalate only if you cannot.';
+
+const implementStep = () => step({ id: 'implement', stage: 'implement' });
+
+test('implement\'s brief describes the stack cut and ends with it after a blank line', () => {
+  const text = buildTask(input({ step: implementStep(), stack: { cut: true } }));
+  assert.ok(text.includes(`${STAGE_BRIEFS.implement}\n\n${CUT_TEXT}\n\n## Task`));
+});
+
+test('implement\'s brief names the part of a stack child', () => {
+  const text = buildTask(input({ step: implementStep(), stack: { part: { k: 2, n: 3 } } }));
+  assert.ok(text.includes(`${STAGE_BRIEFS.implement}\n\n${PART_TEXT}\n\n## Task`));
+  assert.ok(!text.includes('write stack.md'));
+});
+
+test('a custom pipeline\'s implement stage gets the stack text too', () => {
+  const text = buildTask(input({ step: implementStep(), pipeline: 'bugfix', stack: { cut: true } }));
+  assert.ok(text.includes(`Carry out the "implement" stage of pipeline bugfix.`));
+  assert.ok(text.includes(CUT_TEXT));
+});
+
+test('the stack text never reaches review, and nothing changes without stack', () => {
+  assert.ok(!buildTask(input({ stack: { cut: true } })).includes('stack.md'));
+  assert.ok(!buildTask(input({ stack: { part: { k: 1, n: 2 } } })).includes('slice.md'));
+  const plain = buildTask(input({ step: implementStep() }));
+  assert.ok(!plain.includes('stack'));
+  assert.equal(plain, buildTask(input({ step: implementStep() })));
+});
