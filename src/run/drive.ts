@@ -6,6 +6,7 @@ import type { RunState } from '../engine/state.ts';
 import type { Runtime } from '../engine/runtime.ts';
 import { HerdrRuntime, sweepTerminals } from '../runtime/herdr-runtime.ts';
 import type { Attention } from '../runtime/herdr-runtime.ts';
+import type { StackTask } from '../runtime/task.ts';
 import { githubGate } from '../tracker/gate.ts';
 import { sweepLeftovers, writeFileAtomic } from '../util/fs.ts';
 import type { ValidateResult } from '../validate.ts';
@@ -21,6 +22,12 @@ import { reusePriorGroom } from './reuse-groom.ts';
 import { prUrl } from './outputs.ts';
 import { checkResumable } from './resumable.ts';
 import { skipDecidedRoute } from './route.ts';
+
+/** What implement's brief says about a stack: a stack child's part, else the cut of a stacking pipeline. */
+export function stackTask(meta: Pick<RunMeta, 'stack'>, pipeline: { stack?: unknown }): { stack?: StackTask } {
+  if (meta.stack !== undefined) return { stack: { part: { k: meta.stack.k, n: meta.stack.n } } };
+  return pipeline.stack !== undefined ? { stack: { cut: true } } : {};
+}
 
 /**
  * Drive run `runId` from its saved state until it completes, fails or pauses, after `checkResumable`.
@@ -71,8 +78,7 @@ async function driveHeld(
     pipeline: meta.pipeline,
     inputs: meta.inputs,
     declaredInputs: Object.keys(v.pipeline.inputs),
-    // the `{ part }` of a stack child waits for meta.stack (Task 5)
-    ...(v.pipeline.stack !== undefined ? { stack: { cut: true as const } } : {}),
+    ...stackTask(meta, v.pipeline),
     entry: deps.entry,
     runDir: dir,
     worktree: meta.worktree,

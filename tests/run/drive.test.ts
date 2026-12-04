@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import { main } from '../../src/cli.ts';
-import { drive } from '../../src/run/drive.ts';
+import { drive, stackTask } from '../../src/run/drive.ts';
 import { checkResumable } from '../../src/run/resumable.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
@@ -1130,4 +1130,11 @@ test('a fan-out slice asking questions is answered by its own id, and its own dr
   } finally {
     await e.cleanup();
   }
+});
+
+test('stackTask: a stack child names its part, a stacking pipeline cuts, any other run says nothing', () => {
+  const stack = { parent: 'p', k: 2, n: 3, title: 'T' };
+  assert.deepEqual(stackTask({ stack }, { stack: {} }), { stack: { part: { k: 2, n: 3 } } });
+  assert.deepEqual(stackTask({}, { stack: {} }), { stack: { cut: true } });
+  assert.deepEqual(stackTask({}, {}), {});
 });
