@@ -11,10 +11,9 @@ export function stackPrBody(o: {
 }): string {
   const head = `Part ${o.k} of ${o.n} · ${o.k === o.n ? 'Closes' : 'Ref'} #${o.issue}`;
   const list = o.prs
-    .map((p, i) => {
-      if (i + 1 === o.k) return `${i + 1}. **${p.title} (this PR)**`;
-      return `${i + 1}. ${p.title}${p.url !== undefined ? ` (${p.url})` : ''}`;
-    })
+    .map((p, i) =>
+      i + 1 === o.k ? `${i + 1}. **${p.title} (this PR)**` : `${i + 1}. ${p.title}${p.url !== undefined ? ` (${p.url})` : ''}`,
+    )
     .join('\n');
   const parts = [head, `**Stack**\n${list}`];
   const rest = o.rest.trim();
@@ -26,12 +25,11 @@ export function stackPrBody(o: {
 /** The question posted on the ticket when PR k was closed without merging. */
 export function closedAskBody(o: { parent: string; k: number; n: number; closed: number; above: number[]; base: string; issue: number }): string {
   const all = o.above.map((x) => `#${x}`).join(', ');
-  const first = `#${o.above[0]}`;
   return [
     stackClosedMarker(o.parent, o.k),
     `PR #${o.closed} (part ${o.k} of ${o.n}) was closed without merging. What should happen to the PRs above it (${all})?`,
     '',
-    `- \`/percolator stack onto-base\`: move ${first} onto ${o.base} without #${o.closed}'s commits, and carry on`,
+    `- \`/percolator stack onto-base\`: move #${o.above[0]} onto ${o.base} without #${o.closed}'s commits, and carry on`,
     `- \`/percolator stack drop\`: close ${all} and stop following the stack`,
     `- \`/percolator stack replan\`: close ${all} and start a new run on this issue`,
     '',

@@ -100,7 +100,7 @@ export async function readStack(runDirPath: string): Promise<StackFile | undefin
   try {
     parsed = JSON.parse(text);
   } catch {
-    // a truncated file: the first field a reader would miss is the PR list
+    // a truncated file: the PR list is what a reader misses first
     throw new Error(`${file} is not a valid stack file: prs; restore it or delete the run`);
   }
   const bad = badField(parsed);
