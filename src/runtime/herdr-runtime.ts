@@ -390,8 +390,9 @@ export class HerdrRuntime implements Runtime {
       }
     }
 
+    const transcript = await this.#saveTranscript(n, io);
+    if (!isAgent && result.status === 'fail') await failureFindings(step.id, result.reason, transcript, io.outputsDir);
     const outcome = await this.#collect(result, io);
-    await this.#saveTranscript(n, io);
     if (!o.keepTerminals) {
       await hc.kill(n);
       await hc.rm(n);
@@ -439,4 +440,24 @@ export class HerdrRuntime implements Runtime {
     await writeFileAtomic(file, text);
     return file;
   }
+}
+
+/** Lines of a failed command's output its findings quote. */
+const FAILURE_TAIL_LINES = 50;
+
+/**
+ * A command step that fails without writing findings gets its failure as findings: the reason and the last lines
+ * of its output (from its saved transcript, when there is one), so the stage a loop goes back to learns what failed.
+ */
+async function failureFindings(stepId: string, reason: string | undefined, transcript: string, outputsDir: string): Promise<void> {
+  const file = path.join(outputsDir, 'findings.md');
+  const own = await fs.stat(file).then((st) => st.isFile() && st.size > 0, () => false);
+  if (own) return;
+  const lines = (await fs.readFile(transcript, 'utf8').catch(() => '')).split(/\r?\n/).map((l) => l.trimEnd());
+  while (lines.length > 0 && lines.at(-1) === '') lines.pop();
+  const tail = lines.slice(-FAILURE_TAIL_LINES);
+  const head = `## ${stepId} failed: ${reason ?? 'it failed'}\n`;
+  const quote = tail.length === 0 ? '' : `\nThe last ${tail.length} lines of its output:\n\n${'```'}\n${tail.join('\n')}\n${'```'}\n`;
+  await fs.mkdir(outputsDir, { recursive: true });
+  await writeFileAtomic(file, head + quote);
 }

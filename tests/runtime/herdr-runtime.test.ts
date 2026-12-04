@@ -515,7 +515,7 @@ test('undelivered first message escalates and removes the terminal', async () =>
 test('script step: exit code decides; placeholders are substituted', async () => {
   for (const [code, expected] of [
     [0, { status: 'pass', outputs: {} }],
-    [2, { status: 'fail', outputs: {}, reason: 'exit code 2' }],
+    [2, { status: 'fail', outputs: { findings: 'steps/lint/1/outputs/findings.md' }, reason: 'exit code 2' }],
   ] as const) {
     const e = await env((t) => {
       t.state = 'finished';
@@ -803,7 +803,7 @@ test('a terminal that vanishes during wait still returns its outcome; the transc
     e.hc.terminals.delete(t.name);
   });
   const s = step({ id: 'lint', name: 'lint', role: 'hook', slotLast: false, def: { command: ['node', 'x.js'] } as Step['def'] });
-  assert.deepEqual(await runtime(e).executeStep(s, ctx()), { status: 'fail', outputs: {}, reason: 'exit code null' });
+  assert.deepEqual(await runtime(e).executeStep(s, ctx()), { status: 'fail', outputs: { findings: 'steps/lint/1/outputs/findings.md' }, reason: 'exit code null' });
   await assert.rejects(fs.stat(path.join(e.runDir, 'steps', 'lint', '1', 'transcript.txt')), { code: 'ENOENT' });
 });
 
@@ -880,7 +880,7 @@ test('a finished script terminal is collected from its exit code on resume', asy
   const name = terminalName(RUN_ID, '#123', 'lint', 1);
   e.hc.add({ name, labels: ours, state: 'finished', exitCode: 3 });
   const out = await runtime(e).executeStep(s, ctx());
-  assert.deepEqual(out, { status: 'fail', outputs: {}, reason: 'exit code 3' });
+  assert.deepEqual(out, { status: 'fail', outputs: { findings: 'steps/lint/1/outputs/findings.md' }, reason: 'exit code 3' });
   assert.ok(!subs(e.hc).includes('run'));
   assert.deepEqual(subs(e.hc).slice(-2), ['kill', 'rm']);
 });
@@ -1139,4 +1139,45 @@ test('a codex step records no session', async () => {
   assert.ok(!run.argv.includes('--session-id'));
   assert.equal(run.labels['percolator.session'], undefined);
   assert.equal(await fs.stat(path.join(e.runDir, 'steps', 'plan', '1', 'sessions.json')).catch(() => undefined), undefined);
+});
+
+test('a failing script step that wrote no findings gets its failure and the last lines of its output as findings', async () => {
+  const screen = [...Array.from({ length: 60 }, (_, i) => `line ${i + 1}`), 'src/a.ts:3 error: unused x', '', ''].join('\n');
+  const e = await env((t) => {
+    t.state = 'finished';
+    t.exitCode = 2;
+    t.screen = screen;
+  });
+  const s = step({ id: 'lint', name: 'lint', role: 'hook', slotLast: false, def: { command: ['pnpm', 'lint'] } as Step['def'] });
+  const out = await runtime(e).executeStep(s, ctx());
+  assert.deepEqual(out, { status: 'fail', outputs: { findings: 'steps/lint/1/outputs/findings.md' }, reason: 'exit code 2' });
+  const tail = [...Array.from({ length: 49 }, (_, i) => `line ${i + 12}`), 'src/a.ts:3 error: unused x'].join('\n');
+  assert.equal(
+    await fs.readFile(path.join(e.runDir, 'steps', 'lint', '1', 'outputs', 'findings.md'), 'utf8'),
+    `## lint failed: exit code 2\n\nThe last 50 lines of its output:\n\n\`\`\`\n${tail}\n\`\`\`\n`,
+  );
+});
+
+test('a failing script step whose terminal vanished gets its failure alone as findings', async () => {
+  const e = await env((t) => {
+    e.hc.terminals.delete(t.name);
+  });
+  const s = step({ id: 'lint', name: 'lint', role: 'hook', slotLast: false, def: { command: ['node', 'x.js'] } as Step['def'] });
+  const out = await runtime(e).executeStep(s, ctx());
+  assert.deepEqual(out, { status: 'fail', outputs: { findings: 'steps/lint/1/outputs/findings.md' }, reason: 'exit code null' });
+  assert.equal(await fs.readFile(path.join(e.runDir, 'steps', 'lint', '1', 'outputs', 'findings.md'), 'utf8'), '## lint failed: exit code null\n');
+});
+
+test('a failing script step that wrote its own findings keeps them', async () => {
+  const e = await env(async (t) => {
+    const outputs = path.join(e.runDir, 'steps', 'lint', '1', 'outputs');
+    await fs.mkdir(outputs, { recursive: true });
+    await fs.writeFile(path.join(outputs, 'findings.md'), '## unused x\n\nsrc/a.ts:3\n');
+    t.state = 'finished';
+    t.exitCode = 1;
+  });
+  const s = step({ id: 'lint', name: 'lint', role: 'hook', slotLast: false, def: { command: ['pnpm', 'lint'] } as Step['def'] });
+  const out = await runtime(e).executeStep(s, ctx());
+  assert.deepEqual(out, { status: 'fail', outputs: { findings: 'steps/lint/1/outputs/findings.md' }, reason: 'exit code 1' });
+  assert.equal(await fs.readFile(path.join(e.runDir, 'steps', 'lint', '1', 'outputs', 'findings.md'), 'utf8'), '## unused x\n\nsrc/a.ts:3\n');
 });

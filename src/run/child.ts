@@ -26,7 +26,10 @@ export async function startLinkedRun(
     fanOut?: FanOutMeta;
     /** one PR's run of the parent's stack */
     stack?: StackMeta;
-    /** the child's base branch; default its parent's for a fan-out slice */
+    /**
+     * the child's base branch; default its parent's for a fan-out slice. A stack child's caller must pass it: its
+     * parent's base for PR 1, else the branch of the PR below it (`percolator/<parent>-p<k-1>`).
+     */
     base?: string;
   },
   deps: DriverDeps,
