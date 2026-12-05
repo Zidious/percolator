@@ -144,6 +144,12 @@ export async function writeStackSeen(runDirPath: string, s: StackSeen): Promise<
   await writeFileAtomic(path.join(runDirPath, SEEN_FILE), JSON.stringify(s, null, 2));
 }
 
+/** Whether the watcher's last observation saw PR `number` merged or closed (stack.json may not say so yet). */
+export function seenGone(seen: StackSeen | undefined, number: number | undefined): boolean {
+  const state = number === undefined ? undefined : seen?.prs[String(number)]?.state;
+  return state === 'MERGED' || state === 'CLOSED';
+}
+
 const BUSY = new Set(['EEXIST', 'EPERM', 'EACCES']);
 
 type LockOptions = {

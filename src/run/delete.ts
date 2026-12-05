@@ -9,7 +9,7 @@ import { runGit } from '../grounds/git.ts';
 import type { Gh } from '../tracker/gh.ts';
 import { parseGateComment } from '../tracker/gate-comment.ts';
 import { sweepTerminals } from '../runtime/herdr-runtime.ts';
-import { readStack } from '../stack/file.ts';
+import { readStack, readStackSeen, seenGone } from '../stack/file.ts';
 import { isInside } from '../util/paths.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { WORKTREES_DIR, removeWorktree, worktreeDirty } from '../workspace/worktree.ts';
@@ -274,7 +274,10 @@ async function openStackPrs(dir: string): Promise<number[]> {
   try {
     const stack = await readStack(dir);
     if (stack === undefined || !stack.followed) return [];
-    return stack.prs.flatMap((p) => ((p.state === 'draft' || p.state === 'ready') && p.number !== undefined ? [p.number] : []));
+    const seen = await readStackSeen(dir);
+    return stack.prs.flatMap((p) =>
+      (p.state === 'draft' || p.state === 'ready') && p.number !== undefined && !seenGone(seen, p.number) ? [p.number] : [],
+    );
   } catch {
     return [];
   }

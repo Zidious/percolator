@@ -5,7 +5,7 @@ import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
 import { answerClosed } from '../../src/stack/closed.ts';
-import { readStack, writeStack } from '../../src/stack/file.ts';
+import { readStack, writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
 import { setupRunEnv } from '../helpers/run-env.ts';
@@ -230,5 +230,14 @@ test('replan whose driver fails to launch keeps the stack followed and the ask i
   assert.equal(s.reason, undefined);
   assert.notEqual(s.closedAsk, undefined);
   fx.e.deps.hc.run = run;
+  await fx.e.cleanup();
+});
+
+test('drop skips a PR above that the watcher saw closed, even if stack.json still lists it open', async () => {
+  const fx = await setup();
+  const view = (state: string) => ({ state, isDraft: true, baseRefName: 'x', headRefName: 'b', headRefOid: 'h', mergeable: 'MERGEABLE', url: 'u' });
+  await writeStackSeen(fx.dir, { version: 1, at: new Date().toISOString(), issueState: 'OPEN', pending: [], prs: { 13: view('CLOSED') } as never });
+  await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'drop' });
+  assert.deepEqual(closes(fx), [14]);
   await fx.e.cleanup();
 });

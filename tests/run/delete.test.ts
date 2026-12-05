@@ -759,3 +759,18 @@ test('deleting the finished child runs of a kept stack leaves its descriptions',
     await e.cleanup();
   }
 });
+
+test('deleteFinished deletes a run whose open-looking stack PRs the watcher saw merged or closed', async () => {
+  const e = await setup();
+  try {
+    const m = await finishedStack(e, ['draft', 'ready']);
+    const view = (state: string) => ({ state, isDraft: false, baseRefName: 'main', headRefName: 'b', headRefOid: 'h', mergeable: 'MERGEABLE', url: 'u' });
+    await fs.writeFile(path.join(e.dir(m), 'stack-seen.json'), JSON.stringify({
+      version: 1, at: new Date().toISOString(), issueState: 'OPEN', pending: [], prs: { 11: view('MERGED'), 12: view('CLOSED') },
+    }));
+    assert.equal(await deleteFinished(true, e.deps, io()), 0);
+    await assertDeleted(e, m);
+  } finally {
+    await e.cleanup();
+  }
+});

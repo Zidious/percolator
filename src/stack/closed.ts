@@ -2,14 +2,17 @@ import { readRunMeta } from '../run/meta.ts';
 import { launchDriver, prepareRun } from '../run/prepare.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import { validate } from '../validate.ts';
-import { readStack, updateStack } from './file.ts';
-import type { StackFile } from './file.ts';
+import { readStack, readStackSeen, seenGone, updateStack } from './file.ts';
+import type { StackFile, StackPr, StackSeen } from './file.ts';
 
 export type ClosedAnswer = 'onto-base' | 'drop' | 'replan';
 
-/** The PRs above PR `k` that are still open (they have a number and are neither merged, closed nor dropped). */
-const openAbove = (s: StackFile, k: number) =>
-  s.prs.filter((p) => p.k > k && p.number !== undefined && p.state !== 'merged' && p.state !== 'closed' && p.dropped !== true);
+/** Whether a PR is still open: it has a number, is neither merged, closed nor dropped, and the watcher did not see it merged or closed. */
+const isOpen = (p: StackPr, seen: StackSeen | undefined): boolean =>
+  p.number !== undefined && p.state !== 'merged' && p.state !== 'closed' && p.dropped !== true && !seenGone(seen, p.number);
+
+/** The PRs above PR `k` that are still open. */
+const openAbove = (s: StackFile, k: number, seen: StackSeen | undefined) => s.prs.filter((p) => p.k > k && isOpen(p, seen));
 
 /**
  * Applies the owner's answer to a stack whose PR was closed without merging. Every step is resume-safe: a PR
@@ -25,7 +28,8 @@ export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack:
       `the stack of run ${stack.parent} is not waiting for an answer about a closed PR; perc status ${stack.parent} shows it`,
     );
   }
-  const above = openAbove(stack, ask.k);
+  const seen = await readStackSeen(runDir);
+  const above = openAbove(stack, ask.k, seen);
 
   if (o.answer === 'onto-base') {
     const first = above[0];
@@ -38,7 +42,7 @@ export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack:
     const meta = await readRunMeta(runDir);
     const v = await validate({ configFile: meta.configFile, cwd: meta.repoRoot, home: deps.home, profile: meta.profile, pipeline: stack.pipeline });
     const merged = v.pipeline.stack?.on?.merged;
-    const below = stack.prs.filter((p) => p.k < ask.k && p.number !== undefined && p.state !== 'merged' && p.state !== 'closed' && p.dropped !== true).at(-1);
+    const below = stack.prs.filter((p) => p.k < ask.k && isOpen(p, seen)).at(-1);
     await updateStack(runDir, (s) => {
       const { closedAsk: _gone, ...rest } = s;
       return { ...rest, prs: s.prs.map((p) => (p.k === ask.k ? { ...p, dropped: true as const } : p)) };

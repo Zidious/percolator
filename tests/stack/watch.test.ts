@@ -643,3 +643,24 @@ test('a state event whose start failed before its run existed fires again on a l
   await fx.e.cleanup();
   await fx2.e.cleanup();
 });
+
+test('the watcher records a PR it saw merged in stack.json, once', async () => {
+  const fx = await setup();
+  fx.ghPr(11).state = 'MERGED';
+  await poll(fx);
+  assert.equal((await readStack(fx.dir))!.prs[0]!.state, 'merged');
+  const before = await fs.readFile(path.join(fx.dir, 'stack.json'), 'utf8');
+  const mtime = (await fs.stat(path.join(fx.dir, 'stack.json'))).mtimeMs;
+  await poll(fx);
+  assert.equal(await fs.readFile(path.join(fx.dir, 'stack.json'), 'utf8'), before);
+  assert.equal((await fs.stat(path.join(fx.dir, 'stack.json'))).mtimeMs, mtime);
+  await fx.e.cleanup();
+});
+
+test('the watcher records a PR closed below open ones in stack.json', async () => {
+  const fx = await setup({ n: 4 });
+  fx.ghPr(12).state = 'CLOSED';
+  await poll(fx);
+  assert.equal((await readStack(fx.dir))!.prs[1]!.state, 'closed');
+  await fx.e.cleanup();
+});
