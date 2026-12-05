@@ -3,10 +3,18 @@ import path from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic } from '../util/fs.ts';
 import { commentIdOf } from './gh.ts';
+import { readItems } from './gate-items.ts';
+import type { ItemsFile } from './gate-items.ts';
 
 export type Decision = {
-  decision: 'approve' | 'reject';
+  decision: 'approve' | 'reject' | 'fix';
   feedback?: string;
+  /** a fix: the 1-based numbers of the ticked items */
+  agree?: number[];
+  /** a fix: item number -> the owner's note on it */
+  notes?: Record<string, string>;
+  /** a fix: item number -> the final reply to post for it */
+  replies?: Record<string, { text: string; post: boolean }>;
   /** a pick-pipeline gate's answer: `perc approve <run-id> --pipeline <name>` */
   pipeline?: string;
   by: string;
@@ -18,14 +26,22 @@ export type Waiting = { stepId: string; stepDir: string; since: string; commentU
 
 export const DecisionSchema = z
   .object({
-    decision: z.enum(['approve', 'reject']),
+    decision: z.enum(['approve', 'reject', 'fix']),
     feedback: z.string().optional(),
+    agree: z.array(z.number().int().positive()).optional(),
+    notes: z.record(z.string(), z.string()).optional(),
+    replies: z.record(z.string(), z.object({ text: z.string(), post: z.boolean() })).optional(),
     pipeline: z.string().optional(),
     by: z.string(),
     via: z.enum(['comment', 'local']),
     url: z.string().optional(),
   })
-  .passthrough();
+  .passthrough()
+  .superRefine((d, ctx) => {
+    if (d.decision === 'fix' && d.agree === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['agree'], message: 'a fix decision lists the ticked items' });
+    }
+  });
 
 const WaitingSchema = z.object({
   stepId: z.string(),
@@ -68,7 +84,7 @@ export async function readWaiting(runDir: string): Promise<Waiting | undefined> 
 
 export async function writeDecision(
   runDir: string,
-  d: { decision: 'approve' | 'reject'; feedback?: string; pipeline?: string; by: string },
+  d: Pick<Decision, 'decision' | 'feedback' | 'agree' | 'notes' | 'replies' | 'pipeline' | 'by'>,
 ): Promise<Waiting> {
   const waiting = await readWaiting(runDir);
   if (!waiting) throw new Error('run is not waiting at a gate');
@@ -106,6 +122,24 @@ export async function earlierGate(stepDir: string, round: number): Promise<Saved
   for (const a of attempts) {
     const g = await readGate(path.join(parent, a, 'gate.json'));
     if (g?.round === round) return g;
+  }
+  return undefined;
+}
+
+/** The newest earlier attempt dir of the step whose decision.json is a `fix`, with that dir's items.json. */
+export async function earlierDecision(stepDir: string): Promise<{ decision: Decision; items?: ItemsFile } | undefined> {
+  const parent = path.dirname(stepDir);
+  const self = path.basename(stepDir);
+  const attempts = (await fs.readdir(parent, { withFileTypes: true }))
+    .filter((d) => d.isDirectory() && /^\d+$/.test(d.name) && Number(d.name) < Number(self))
+    .map((d) => d.name)
+    .sort((a, b) => Number(b) - Number(a));
+  for (const a of attempts) {
+    const dir = path.join(parent, a);
+    const parsed = DecisionSchema.safeParse(await readJson(path.join(dir, 'decision.json')).catch(() => undefined));
+    if (!parsed.success || parsed.data.decision !== 'fix') continue;
+    const items = await readItems(dir);
+    return items === undefined ? { decision: parsed.data as Decision } : { decision: parsed.data as Decision, items };
   }
   return undefined;
 }

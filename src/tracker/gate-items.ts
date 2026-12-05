@@ -1,0 +1,128 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { findingItems } from '../run/answer.ts';
+import { writeFileAtomic } from '../util/fs.ts';
+import type { Decision } from './gate-store.ts';
+import { readJson } from './gate-store.ts';
+
+export type ItemTag = 'agree' | 'disagree' | 'owner';
+export type GateItem = {
+  text: string;
+  label: string;
+  id: string;
+  tag?: ItemTag;
+  author?: string;
+  bot?: boolean;
+  link?: string;
+  location?: string;
+  reply?: { fixed?: string; declined?: string };
+};
+/** Per item number (1-based, as a string): what the owner's earlier answer pre-sets. */
+export type Preset = Record<string, { ticked: boolean; note?: string; reply?: { text: string; post: boolean } }>;
+export type ItemsFile = { source?: string; items: GateItem[]; preset?: Preset };
+
+const TAG = /\s*\[(agree|disagree|owner)\]\s*$/i;
+
+/** The text under a `### <title>` subsection of an item, up to the next `###` or the end. */
+function subsection(text: string, title: string): string | undefined {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => new RegExp(`^###\\s+${title}\\s*$`, 'i').test(l));
+  if (start < 0) return undefined;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^###(\s|$)/.test(l));
+  const body = (end < 0 ? rest : rest.slice(0, end)).join('\n').trim();
+  return body === '' ? undefined : body;
+}
+
+const field = (text: string, name: string): string | undefined => {
+  const m = new RegExp(`^${name}:[ \\t]*(\\S.*?)[ \\t]*$`, 'im').exec(text);
+  return m?.[1];
+};
+
+/** One finding as the gate shows it: its tag, label and id, and the PR fields it carries. */
+export function gateItem(text: string): GateItem {
+  const heading = (text.split(/\r?\n/)[0] ?? '').replace(/^#{1,6}[ \t]*/, '').trim();
+  const tagged = TAG.exec(heading);
+  const label = tagged ? heading.slice(0, tagged.index).trim() : heading;
+  const item: GateItem = { text, label, id: label.split(/\s+/)[0] ?? '' };
+  if (tagged) item.tag = tagged[1]!.toLowerCase() as ItemTag;
+  const author = field(text, 'Author')?.replace(/^@/, '');
+  if (author) {
+    item.author = author;
+    if (author.endsWith('[bot]')) item.bot = true;
+  }
+  const link = field(text, 'Comment');
+  if (link) item.link = link;
+  const location = field(text, 'Location');
+  if (location) item.location = location;
+  const fixed = subsection(text, 'Reply if fixed');
+  const declined = subsection(text, 'Reply if declined');
+  if (fixed !== undefined || declined !== undefined) {
+    item.reply = {};
+    if (fixed !== undefined) item.reply.fixed = fixed;
+    if (declined !== undefined) item.reply.declined = declined;
+  }
+  return item;
+}
+
+export const gateItems = (markdown: string): GateItem[] => findingItems(markdown).map(gateItem);
+
+/** The text after a question's last `Recommended:`, which Agree fills the answer with. */
+export function questionRecommendation(text: string): string | undefined {
+  const all = [...text.matchAll(/recommended:/gi)];
+  const last = all[all.length - 1];
+  if (!last) return undefined;
+  const rec = text.slice(last.index + last[0].length).trim();
+  return rec === '' ? undefined : rec;
+}
+
+/** What an earlier fix answer pre-sets on the current items, matched by label (case-insensitive). */
+export function presetFrom(items: GateItem[], earlier: { items: GateItem[]; decision: Decision }): Preset {
+  const key = (s: string) => s.trim().toLowerCase();
+  const byLabel = new Map<string, number>();
+  earlier.items.forEach((it, i) => {
+    if (!byLabel.has(key(it.label))) byLabel.set(key(it.label), i + 1);
+  });
+  const { agree = [], notes = {}, replies = {} } = earlier.decision;
+  const preset: Preset = {};
+  items.forEach((it, i) => {
+    const n = byLabel.get(key(it.label));
+    if (n === undefined) return;
+    const note = notes[String(n)];
+    const p: Preset[string] = { ticked: agree.includes(n) || note !== undefined };
+    if (note !== undefined) p.note = note;
+    const reply = replies[String(n)];
+    if (reply !== undefined) p.reply = reply;
+    preset[String(i + 1)] = p;
+  });
+  return preset;
+}
+
+/** The reply an item's drafts give for its tick state; it posts unless a bot wrote the comment or there is no comment url. */
+export function defaultReply(item: GateItem, ticked: boolean): { text: string; post: boolean } | undefined {
+  const text = ticked ? item.reply?.fixed : item.reply?.declined;
+  if (text === undefined) return undefined;
+  return { text, post: !item.bot && item.link !== undefined };
+}
+
+export const itemsFile = (stepDir: string) => path.join(stepDir, 'items.json');
+
+export async function readItems(stepDir: string): Promise<ItemsFile | undefined> {
+  const file = itemsFile(stepDir);
+  const invalid = (why: string) => new Error(`Items file ${file} is invalid: ${why}; delete it and resume the run`);
+  let raw: unknown;
+  try {
+    raw = await readJson(file);
+  } catch (err) {
+    if (err instanceof SyntaxError) throw invalid(err.message);
+    throw err;
+  }
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as ItemsFile).items)) throw invalid('items: expected a list');
+  return raw as ItemsFile;
+}
+
+export async function writeItems(stepDir: string, f: ItemsFile): Promise<void> {
+  await fs.mkdir(stepDir, { recursive: true });
+  await writeFileAtomic(itemsFile(stepDir), `${JSON.stringify(f, null, 2)}\n`);
+}
