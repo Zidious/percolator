@@ -6,7 +6,6 @@ import { describe, test } from 'node:test';
 import type { RunContext } from '../../src/engine/runtime.ts';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunState } from '../../src/engine/state.ts';
-import { startLinkedRun } from '../../src/run/child.ts';
 import { deleteRun, planDelete } from '../../src/run/delete.ts';
 import { readRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';

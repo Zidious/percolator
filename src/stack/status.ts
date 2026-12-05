@@ -3,7 +3,7 @@ import path from 'node:path';
 import { readRunMeta } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { StackJson, StackPrJson } from '../run/status-json.ts';
-import type { FailedRun, PrView } from '../tracker/gh.ts';
+import type { PrView } from '../tracker/gh.ts';
 import { validate } from '../validate.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { latestOnHead, observeStack, stackActions } from './events.ts';
