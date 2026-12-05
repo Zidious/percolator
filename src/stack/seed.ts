@@ -65,8 +65,7 @@ export function stackSeed(o: { runDir: string; meta: RunMeta; home: string; git?
           }
           const parentMeta = await readRunMeta(parentDir);
           const start = part.k === 1 ? await git.mergeBase(worktree, parentMeta.base, parentMeta.branch) : stack.prs[part.k - 2]!.end;
-          if (head !== undefined) await writeFileAtomic(fromFile, `${head}
-`);
+          if (head !== undefined) await writeFileAtomic(fromFile, `${head}\n`);
           const picked = await git.cherryPick(worktree, start, pr.end);
           if (picked.conflicts.length > 0) conflicts = picked.conflicts;
         }
