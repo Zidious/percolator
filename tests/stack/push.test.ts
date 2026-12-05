@@ -60,7 +60,7 @@ test('a PR with an open PR below keeps targeting its branch', async () => {
   }
 });
 
-test('a failed lease escalates', async () => {
+test('a failed lease escalates, saying a resume would fail again and a new run builds on their commits', async () => {
   const fx = await stackFixture();
   try {
     await rebasedPr2(fx);
@@ -70,7 +70,7 @@ test('a failed lease escalates', async () => {
     assert.deepEqual(r.outcome, {
       status: 'escalate',
       outputs: {},
-      reason: `stack.push: someone pushed to ${branchOf(2)} (PR #12) since Percolator read it; check their commits, then perc resume ${EVENT}`,
+      reason: `stack.push: someone pushed to ${branchOf(2)} (PR #12) since Percolator read it, so a resume would fail again; perc delete ${EVENT}, and the next run on PR #12 builds on their commits (perc watch starts it again for any event but a failed check)`,
     });
     assert.deepEqual(await fx.stack(), before);
     assert.deepEqual(ghCalls(fx, 'retargetPr'), []);

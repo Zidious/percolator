@@ -48,7 +48,10 @@ export function stackPush(o: StackEventOptions): StepHandler {
           lease = start;
         }
         if ((await git.pushLease(wt, pr.branch, lease)) === 'lease-failed') {
-          return escalate(`stack.push: someone pushed to ${pr.branch} (PR #${n}) since Percolator read it; check their commits, then perc resume ${o.runId}`);
+          // a resume would take the same lease again: only a new run, started from origin's head, keeps their commits
+          return escalate(
+            `stack.push: someone pushed to ${pr.branch} (PR #${n}) since Percolator read it, so a resume would fail again; perc delete ${o.runId}, and the next run on PR #${n} builds on their commits (perc watch starts it again for any event but a failed check)`,
+          );
         }
       }
       const base = (await openPrBelow(o.gh, stack, pr))?.branch ?? stack.base;
