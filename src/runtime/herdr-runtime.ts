@@ -451,8 +451,12 @@ const FAILURE_TAIL_LINES = 50;
  */
 async function failureFindings(stepId: string, reason: string | undefined, transcript: string, outputsDir: string): Promise<void> {
   const file = path.join(outputsDir, 'findings.md');
-  const own = await fs.stat(file).then((st) => st.isFile() && st.size > 0, () => false);
-  if (own) return;
+  // Any non-empty findings.<ext> is the step's own: collectOutputs keys files by name without extension.
+  const names = await fs.readdir(outputsDir).catch(() => [] as string[]);
+  for (const name of names.filter((n) => path.parse(n).name === 'findings')) {
+    const own = await fs.lstat(path.join(outputsDir, name)).then((st) => st.isFile() && st.size > 0, () => false);
+    if (own) return;
+  }
   const lines = (await fs.readFile(transcript, 'utf8').catch(() => '')).split(/\r?\n/).map((l) => l.trimEnd());
   while (lines.length > 0 && lines.at(-1) === '') lines.pop();
   const tail = lines.slice(-FAILURE_TAIL_LINES);

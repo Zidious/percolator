@@ -1181,3 +1181,17 @@ test('a failing script step that wrote its own findings keeps them', async () =>
   assert.deepEqual(out, { status: 'fail', outputs: { findings: 'steps/lint/1/outputs/findings.md' }, reason: 'exit code 1' });
   assert.equal(await fs.readFile(path.join(e.runDir, 'steps', 'lint', '1', 'outputs', 'findings.md'), 'utf8'), '## unused x\n\nsrc/a.ts:3\n');
 });
+
+test('a failing script step that wrote its own findings under another extension keeps them', async () => {
+  const e = await env(async (t) => {
+    const outputs = path.join(e.runDir, 'steps', 'lint', '1', 'outputs');
+    await fs.mkdir(outputs, { recursive: true });
+    await fs.writeFile(path.join(outputs, 'findings.txt'), 'unused x at src/a.ts:3\n');
+    t.state = 'finished';
+    t.exitCode = 1;
+  });
+  const s = step({ id: 'lint', name: 'lint', role: 'hook', slotLast: false, def: { command: ['pnpm', 'lint'] } as Step['def'] });
+  const out = await runtime(e).executeStep(s, ctx());
+  assert.deepEqual(out, { status: 'fail', outputs: { findings: 'steps/lint/1/outputs/findings.txt' }, reason: 'exit code 1' });
+  assert.deepEqual(await fs.readdir(path.join(e.runDir, 'steps', 'lint', '1', 'outputs')), ['findings.txt']);
+});
