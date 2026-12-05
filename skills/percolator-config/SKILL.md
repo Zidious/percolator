@@ -170,7 +170,7 @@ pipelines:
         resolve: true              # and resolves the review threads of the applied items
 ```
 
-- An item's id is the first word of its heading (`F3`), which `commits.md` names; write `## F3 <title>`, not `## F3: <title>`. `{commit}` in a reply becomes that item's short sha, else the short `HEAD`.
+- An item's id is the first word of its heading, without trailing `:` `.` `)` `,` (`## F3 <title>` and `## F3: <title>` both give `F3`), which `commits.md` names. `{commit}` in a reply becomes that item's short sha, else the short `HEAD`.
 - `github.pr_reply` replies on the comment's thread (a `#discussion_r…` link) or as a PR comment starting `Re: <link>`; each reply carries a marker, so a resume never posts it twice. A bot's item (`Author:` ending `[bot]`) or one without a `Comment:` link (CI) gets no reply by default. It takes the PR from input `pr`, else the latest `pr_url`. `resolve: true` is allowed only on `github.pr_reply`.
 - `reply` has no `when`: after **Apply none**, the declined replies still go out.
 

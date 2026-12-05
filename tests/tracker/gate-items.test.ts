@@ -184,3 +184,11 @@ test('gateItems reads "No findings." as no items', () => {
   for (const text of ['No findings.', 'no findings', '  No Findings.\n']) assert.deepEqual(gateItems(text), []);
   assert.deepEqual(gateItems('No findings. But one thing:\n\n## A').map((i) => i.label), ['A']);
 });
+
+test('gateItem drops trailing punctuation from the id', () => {
+  assert.equal(gateItem('## F3: Rename it').id, 'F3');
+  assert.equal(gateItem('## F4. Rename it').id, 'F4');
+  assert.equal(gateItem('## 5) Rename it').id, '5');
+  assert.equal(gateItem('## F6, F7 Rename them').id, 'F6');
+  assert.equal(gateItem('## F3: Rename it').label, 'F3: Rename it');
+});

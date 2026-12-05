@@ -77,7 +77,7 @@ export function gateItem(text: string): GateItem {
   const heading = (text.split(/\r?\n/)[0] ?? '').replace(/^#{1,6}[ \t]*/, '').trim();
   const tagged = TAG.exec(heading);
   const label = tagged ? heading.slice(0, tagged.index).trim() : heading;
-  const item: GateItem = { text, label, id: label.split(/\s+/)[0] ?? '' };
+  const item: GateItem = { text, label, id: (label.split(/\s+/)[0] ?? '').replace(/[:.),]+$/, '') };
   if (tagged) item.tag = tagged[1]!.toLowerCase() as ItemTag;
   const author = field(text, 'Author')?.replace(/^@/, '');
   if (author) {

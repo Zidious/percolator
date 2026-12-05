@@ -289,7 +289,7 @@ Capped at 5 tries in {commit}.
 The caller already times out after 30 s.
 ```
 
-- A heading ending in `[agree]`, `[disagree]` or `[owner]` is tagged; the panel starts `[agree]` items ticked. The item's id is the first word of its heading (`F3`), which `commits.md` names.
+- A heading ending in `[agree]`, `[disagree]` or `[owner]` is tagged; the panel starts `[agree]` items ticked. The item's id is the first word of its heading without trailing `:` `.` `)` `,` (`## F3 …` and `## F3: …` both give `F3`), which `commits.md` names.
 - `Author:`, `Comment:` and `Location:` lines, before the first `###`, are optional: the panel shows them, and an author ending in `[bot]`, or no `Comment:` link (a CI item), means its reply is not posted.
 - `### Reply if fixed` and `### Reply if declined` are drafted replies, for a `ticked: forward` gate followed by `github.pr_reply`.
 
@@ -309,9 +309,10 @@ nodes:
 
 - **The PR** is input `pr` (`#123`, `owner/repo#123` or a pull request URL), else the latest `pr_url` (so it runs after `github.open_pr`). With neither, it escalates: `github.pr_reply: no PR to reply on; give the run --input pr=<n> or run it after github.open_pr`.
 - **Once:** each reply ends with `<!-- percolator:reply run=<run id> item=<item id> -->`; one already on the PR is not posted again, so `perc resume` after a failure posts only what is missing.
+- **A review comment link** (an item's `Comment:` with `#discussion_r<id>`) must point at the first comment of its thread: GitHub refuses a reply to a reply, and the step escalates. A link to another PR or an issue is skipped (`skipped: <link> is not a PR comment`).
 - **`resolve: true`** resolves the review thread of every applied item whose link is a review comment, posted or not.
-- **Output** `replies_posted`: one line per item, `<item id>: <reply link>` or `<item id>: skipped: <why>`, with ` (thread resolved)` when it resolved one. No `replies` output: it passes with `No replies to post.`.
-- A `replies.json` it cannot read escalates: `github.pr_reply: <path> is invalid: <why>; fix it and resume the run`; a `gh` failure escalates with the `github.pr_reply: ` prefix.
+- **Output** `replies_posted`: one line per item, `<item id>: <reply link>` or `<item id>: skipped: <why>`, with ` (thread resolved)` when it resolved one. No `replies` output: it passes with `No replies to post.`; a `replies` output whose file is gone escalates (`github.pr_reply: <path> is missing; restore it (or answer the gate again) and resume the run`).
+- A `replies.json` it cannot read escalates: `github.pr_reply: <path> is invalid: <why>; fix it and resume the run`; a `gh` failure, or `git rev-parse` failing for `{commit}`, escalates with the `github.pr_reply: ` prefix.
 
 ## Grounds: shared policy from git
 

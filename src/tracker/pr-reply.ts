@@ -69,8 +69,10 @@ export function githubPrReply(o: {
   const exec = o.exec ?? nodeExec;
   return defineExit('github.pr_reply', o.runDir, async (step, ctx, io) => {
     const rel = latestOutputRel(ctx, 'replies');
-    const text = rel === undefined ? undefined : await latestOutput(ctx, o.runDir, 'replies');
-    if (rel === undefined || text === undefined) return { write: { replies_posted: 'No replies to post.' } };
+    if (rel === undefined) return { write: { replies_posted: 'No replies to post.' } };
+    // a recorded replies output whose file is gone holds approved replies: never pass over them
+    const text = await latestOutput(ctx, o.runDir, 'replies');
+    if (text === undefined) return { escalate: `${rel} is missing; restore it (or answer the gate again) and resume the run` };
     const replies = parseReplies(text);
     if (!Array.isArray(replies)) return { escalate: `${rel} is invalid: ${replies.why}; fix it and resume the run` };
     if (replies.length === 0) return { write: { replies_posted: 'No replies to post.' } };
@@ -83,7 +85,7 @@ export function githubPrReply(o: {
     let head: Promise<string> | undefined;
     const shortHead = async (): Promise<string> => {
       const r = await exec('git', ['rev-parse', '--short', 'HEAD'], { cwd: o.worktree });
-      if (r.code !== 0) throw new Error(`git rev-parse --short HEAD failed in ${o.worktree}: ${r.stderr.trim()}`);
+      if (r.code !== 0) throw new Error(`git rev-parse --short HEAD failed in ${o.worktree}: ${r.stderr.trim()}; check the worktree and resume the run`);
       return r.stdout.trim();
     };
     const commitOf = async (id: string) => shas.get(id) ?? (await (head ??= shortHead()));
@@ -93,13 +95,23 @@ export function githubPrReply(o: {
     const existing = async () =>
       (onPr ??= [...(await o.gh.prReviewComments(pr.repo, pr.number)), ...(await o.gh.issue(pr.repo, pr.number)).comments]);
 
+    const onThisPr = (link: string): boolean => {
+      try {
+        const ref = parsePr(link);
+        return ref.repo === pr.repo && ref.number === pr.number;
+      } catch {
+        return false;
+      }
+    };
+
     const lines: string[] = [];
     for (const r of replies) {
-      const thread = r.comment === undefined ? undefined : DISCUSSION.exec(r.comment)?.[1];
+      const ours = r.comment !== undefined && onThisPr(r.comment);
+      const thread = ours ? DISCUSSION.exec(r.comment!)?.[1] : undefined;
       let line: string;
       if (!r.post) line = 'skipped: not to be posted';
       else if (r.comment === undefined) line = 'skipped: no comment to reply to';
-      else if (thread === undefined && !PR_COMMENT.test(r.comment)) line = `skipped: ${r.comment} is not a PR comment`;
+      else if (!ours || (thread === undefined && !PR_COMMENT.test(r.comment))) line = `skipped: ${r.comment} is not a PR comment`;
       else {
         const marker = replyMarker(o.runId, r.id);
         let url = (await existing()).find((c) => c.body.includes(marker))?.url;

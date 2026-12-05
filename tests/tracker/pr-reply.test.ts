@@ -237,3 +237,56 @@ test('pr_reply escalates a gh failure; the resume posts only what was not posted
     await rm(s.runDir);
   }
 });
+
+test('pr_reply escalates when git cannot read HEAD for {commit}', async () => {
+  const s = await setup({ replies: [REPLIES[0]!] });
+  try {
+    const exec = new ExecRecorder();
+    exec.respond((a) => a.join(' ') === 'rev-parse --short HEAD', { code: 128, stderr: 'fatal: not a git repository\n' });
+    const out = await mk(s, seeded(), { exec })(step(), s.ctx, s.io);
+    assert.deepEqual(out, {
+      status: 'escalate',
+      outputs: {},
+      reason: `github.pr_reply: git rev-parse --short HEAD failed in ${s.worktree}: fatal: not a git repository; check the worktree and resume the run`,
+    });
+  } finally {
+    await rm(s.runDir);
+  }
+});
+
+test('pr_reply escalates when the replies output was recorded but its file is gone', async () => {
+  const s = await setup({ replies: REPLIES });
+  try {
+    await fs.rm(path.join(s.runDir, 'steps/gate/1/outputs/replies.json'));
+    const gh = seeded();
+    const out = await mk(s, gh)(step(), s.ctx, s.io);
+    assert.deepEqual(out, {
+      status: 'escalate',
+      outputs: {},
+      reason: 'github.pr_reply: steps/gate/1/outputs/replies.json is missing; restore it (or answer the gate again) and resume the run',
+    });
+    assert.deepEqual(gh.calls, []);
+  } finally {
+    await rm(s.runDir);
+  }
+});
+
+test('pr_reply answers a review link with a PR comment starting Re: and skips a link that is not a PR comment', async () => {
+  const review = `${PR}#pullrequestreview-9`;
+  const other = `https://${REPO}/issues/3#issuecomment-5`;
+  const s = await setup({
+    replies: [
+      { n: 1, id: 'F1', comment: review, body: 'Thanks, done.', post: true, applied: true },
+      { n: 2, id: 'F2', comment: other, body: 'x', post: true, applied: true },
+    ],
+  });
+  try {
+    const gh = seeded();
+    assert.equal((await mk(s, gh)(step(), s.ctx, s.io)).status, 'pass');
+    const comments = (await gh.issue(REPO, 4)).comments;
+    assert.deepEqual(comments.map((c) => c.body), [`Re: ${review}\n\nThanks, done.\n\n${marker('F1')}\n`]);
+    assert.equal(await posted(s), `F1: ${comments[0]!.url}\nF2: skipped: ${other} is not a PR comment\n`);
+  } finally {
+    await rm(s.runDir);
+  }
+});
