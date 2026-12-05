@@ -1247,15 +1247,26 @@ test('status json reads runs four at a time, in listRuns order', async () => {
     }
     let inFlight = 0;
     let most = 0;
+    // a barrier, not a delay: every read waits until four are in flight, then all go on (later reads pass
+    // straight through), so the peak is four whatever the load; a limit below four would never fill it, and the
+    // fallback timer opens it so the test fails on `most` instead of hanging
+    let open: () => void = () => {};
+    const opened = new Promise<void>((r) => {
+      open = r;
+    });
+    const fallback = setTimeout(() => open(), 5000);
     const get = e.deps.hc.get.bind(e.deps.hc);
     e.deps.hc.get = async (name) => {
       inFlight++;
       most = Math.max(most, inFlight);
-      await new Promise((r) => setTimeout(r, 20));
+      // a moment more, so a fifth read a looser limit would let in arrives before the four go on
+      if (inFlight === 4) setTimeout(() => open(), 50);
+      await opened;
       inFlight--;
       return get(name);
     };
     const j = await statusJson(e.deps);
+    clearTimeout(fallback);
     assert.deepEqual(
       j.runs.map((r) => r.id),
       (await listRuns(e.home)).map((l) => l.meta!.runId),
