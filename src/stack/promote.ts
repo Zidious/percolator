@@ -51,9 +51,9 @@ export function stackPromote(o: StackPromoteOptions): StepHandler {
       };
 
       const view = await o.gh.prView(stack.repo, n);
-      if ((await readRebaseFile(o.runDir))?.skip === true || view.state !== 'OPEN') {
-        return stays(view.state === 'MERGED' ? 'it is merged' : 'it is closed');
-      }
+      if (view.state !== 'OPEN') return stays(view.state === 'MERGED' ? 'it is merged' : 'it is closed');
+      // open now, though the rebase step saw it merged or closed (reopened since)
+      if ((await readRebaseFile(o.runDir))?.skip === true) return stays('the rebase step skipped it');
       if (!view.isDraft) return stays('it is already ready');
       if (view.baseRefName !== stack.base) return stays('it is not at the bottom of the stack');
       // owner answer 7: a reject is final; only the owner readies it, on GitHub

@@ -139,12 +139,12 @@ test('a PR that is not at the bottom is left alone', async () => {
   }
 });
 
-test('a merged, closed or ready PR, or one the rebase skipped, stays as it is', async () => {
+test('a merged, closed or ready PR, or an open one the rebase skipped, stays as it is', async () => {
   const cases: [string, (fx: StackFx) => Promise<void> | void, string][] = [
     ['merged', (fx) => void (fx.gh.prs[1]!.state = 'MERGED'), 'it is merged'],
     ['closed', (fx) => void (fx.gh.prs[1]!.state = 'CLOSED'), 'it is closed'],
     ['ready', (fx) => void (fx.gh.prs[1]!.draft = false), 'it is already ready'],
-    ['skipped', (fx) => fx.writeRebaseFile({ number: 12, k: 2, skip: true }), 'it is closed'],
+    ['skipped', (fx) => fx.writeRebaseFile({ number: 12, k: 2, skip: true }), 'the rebase step skipped it'],
   ];
   for (const [name, arrange, why] of cases) {
     const fx = await stackFixture();
