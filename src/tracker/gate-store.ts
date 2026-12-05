@@ -119,7 +119,7 @@ export async function earlierGate(stepDir: string, round: number): Promise<Saved
   return undefined;
 }
 
-/** The newest earlier attempt dir of the step whose decision.json is a `fix`, with that dir's items.json. */
+/** The newest earlier attempt dir of the step that recorded a decision, when that decision is a `fix`, with that dir's items.json. */
 export async function earlierDecision(stepDir: string): Promise<{ decision: Decision; items?: ItemsFile } | undefined> {
   const parent = path.dirname(stepDir);
   const self = path.basename(stepDir);
@@ -130,7 +130,9 @@ export async function earlierDecision(stepDir: string): Promise<{ decision: Deci
   for (const a of attempts) {
     const dir = path.join(parent, a);
     const parsed = DecisionSchema.safeParse(await readJson(path.join(dir, 'decision.json')).catch(() => undefined));
-    if (!parsed.success || parsed.data.decision !== 'fix') continue;
+    // an attempt that escalated before anyone decided has none; a newer approve or reject replaced an older fix
+    if (!parsed.success) continue;
+    if (parsed.data.decision !== 'fix') return undefined;
     const items = await readItems(dir);
     return items === undefined ? { decision: parsed.data as Decision } : { decision: parsed.data as Decision, items };
   }

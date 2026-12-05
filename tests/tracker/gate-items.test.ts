@@ -135,21 +135,27 @@ test('DecisionSchema accepts a fix and refuses one without agree', () => {
   assert.equal(DecisionSchema.safeParse({ decision: 'approve', by: 'o', via: 'local' }).success, true);
 });
 
-test('earlierDecision finds the newest earlier fix, skipping the own attempt and approve/reject', async () => {
+test('earlierDecision stops at the newest earlier attempt that decided: a fix is returned, an approve or reject is not', async () => {
   const root = await tmp();
   try {
     const at = (n: number) => path.join(root, String(n));
-    for (const n of [1, 2, 3, 4]) await fs.mkdir(at(n));
+    for (const n of [1, 2, 3, 4, 5]) await fs.mkdir(at(n));
     const d = (decision: string, extra = {}) => JSON.stringify({ decision, by: 'o', via: 'local', ...extra });
     await fs.writeFile(path.join(at(1), 'decision.json'), d('fix', { agree: [1] }));
     await fs.writeFile(path.join(at(2), 'decision.json'), d('fix', { agree: [2] }));
     await writeItems(at(2), { items: gateItems('## One\n\n## Two\n') });
-    await fs.writeFile(path.join(at(3), 'decision.json'), d('reject', { feedback: 'x' }));
+    // attempt 3 escalated before anyone decided: it is skipped
+    await writeItems(at(3), { items: gateItems('## One\n') });
     await fs.writeFile(path.join(at(4), 'decision.json'), d('fix', { agree: [9] }));
     const got = await earlierDecision(at(4));
     assert.deepEqual(got?.decision.agree, [2]);
     assert.equal(got?.items?.items.length, 2);
     assert.equal(await earlierDecision(at(1)), undefined);
+    // a reject, or an approve, after the fix replaced that answer
+    for (const later of ['reject', 'approve']) {
+      await fs.writeFile(path.join(at(4), 'decision.json'), d(later, { via: 'comment', url: 'https://x/c' }));
+      assert.equal(await earlierDecision(at(5)), undefined, later);
+    }
   } finally {
     await rm(root);
   }

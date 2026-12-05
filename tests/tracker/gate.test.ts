@@ -157,6 +157,24 @@ test('reject carries the feedback to findings', async () => {
   }
 });
 
+test('a decision from a comment is recorded in decision.json, like a local one', async () => {
+  for (const [command, decision] of [['/percolator approve', 'approve'], ['/percolator reject  split it up ', 'reject']] as const) {
+    const e = await setup();
+    try {
+      e.onSleep.fn = () => {
+        e.gh.addComment(REPO, 7, OWNER, command);
+      };
+      await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(e.step, e.ctx, e.io);
+      const reply = (await e.gh.issue(REPO, 7)).comments[1]!;
+      const expected: Record<string, unknown> = { decision, by: OWNER, via: 'comment', url: reply.url };
+      if (decision === 'reject') expected['feedback'] = 'split it up';
+      assert.deepEqual(await readJsonFile(path.join(e.io.stepDir, 'decision.json')), expected);
+    } finally {
+      await rm(e.runDir);
+    }
+  }
+});
+
 test('ignores non-approvers, earlier comments and quoted commands', async () => {
   const e = await setup();
   try {
@@ -887,6 +905,31 @@ test('a ticked: forward, noted: back gate pre-sets the earlier fix answer on ite
     await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, io2);
     const items = await readJsonFile(path.join(io2.stepDir, 'items.json'));
     assert.deepEqual(items.preset, { '2': { ticked: true } });
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a ticked: forward, noted: back gate does not pre-set an answer that a later reject from a comment replaced', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e, { ticked: 'forward' });
+    const first = path.join(e.runDir, 'steps', 'approve-groom', '1');
+    await fsp.writeFile(path.join(first, 'items.json'), JSON.stringify({ items: [{ text: '## F2 Naming', label: 'f2 naming', id: 'F2' }] }));
+    await fsp.writeFile(path.join(first, 'decision.json'), JSON.stringify({ decision: 'fix', agree: [1], notes: { '1': 'shorter' }, by: OWNER, via: 'local' }));
+    // attempt 2: the owner rejects from GitHub
+    const io2 = await attemptIo(e, 2);
+    e.onSleep.fn = () => {
+      e.gh.addComment(REPO, 7, OWNER, '/percolator reject start over');
+    };
+    await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, io2);
+    // attempt 3 asks again: the reject came after the fix, so nothing is pre-set
+    const io3 = await attemptIo(e, 3);
+    e.onSleep.fn = async (n) => {
+      if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+    };
+    await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, io3);
+    assert.equal((await readJsonFile(path.join(io3.stepDir, 'items.json'))).preset, undefined);
   } finally {
     await rm(e.runDir);
   }

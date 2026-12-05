@@ -437,11 +437,12 @@ export function githubGate(o: {
             if (cmd.decision === 'fix') {
               const notes = Object.keys(cmd.notes).length === 0 ? {} : { notes: cmd.notes };
               decision = { decision: 'fix', agree: cmd.agree, ...notes, ...feedback, by: c.author, via: 'comment', url: c.url };
-              // a resume after the driver dies finds the fix here instead of asking again
-              await writeFileAtomic(decisionFile, `${JSON.stringify(decision, null, 2)}\n`);
             } else {
               decision = { decision: cmd.decision, ...feedback, by: c.author, via: 'comment', url: c.url };
             }
+            // a resume after the driver dies finds the decision here instead of asking again, and a later
+            // attempt of the step reads what the owner decided last
+            await writeFileAtomic(decisionFile, `${JSON.stringify(decision, null, 2)}\n`);
             break;
           }
         } catch {
