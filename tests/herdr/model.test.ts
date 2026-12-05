@@ -2075,6 +2075,15 @@ test('askOf gives what a run asks, keyed by run, step and attempt; null otherwis
   assert.equal(askOf(byId('t12')), null);
 });
 
+test('askOf keeps the backslashes of a Windows path in label and text', () => {
+  const WIN = String.raw`C:\Users\me\.percolator\runs\t95-x\steps\plan\1\artifacts\d.md`;
+  const run = JSON.parse(JSON.stringify(byId('t25'))) as Readable;
+  run.attention!.asked!.items = [`Read ${WIN}?`];
+  const item = askOf(run)!.items[0]!;
+  assert.equal(item.label, `Read ${WIN}?`);
+  assert.equal(item.text, `Read ${WIN}?`);
+});
+
 test('answerArgv builds perc answer from the form values', () => {
   const q = byId('t25');
   assert.deepEqual(answerArgv(q, ['Postgres', null]), ['answer', q.id, '--answer', '1=Postgres', '--na', '2']);

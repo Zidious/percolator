@@ -220,6 +220,26 @@ test('perc status prints a numbered ## finding with its number once', async () =
   }
 });
 
+test('windows path in a pause reason prints unchanged', async () => {
+  const e = await setup();
+  try {
+    const WIN = String.raw`C:\Users\me\.percolator\runs\t95-x\steps\plan\1\artifacts\d.md`;
+    const q = await e.asking({ ...QUESTIONS, items: [`Which of ${WIN}?`, 'Keep v1?'] });
+    const s = await loadState(e.dir(q.runId));
+    s.pausedReason = `escalate: see ${WIN}`;
+    await saveState(e.dir(q.runId), s);
+    const text = (await e.perc(['status', q.runId])).out;
+    assert.ok(text.includes(WIN), text);
+    for (const c of [String.fromCharCode(13), String.fromCharCode(9), String.fromCharCode(1)]) assert.ok(!text.includes(c), JSON.stringify(c));
+    const json = JSON.parse((await e.perc(['status', '--json'])).out);
+    const run = json.runs[0];
+    assert.equal(run.attention.asked.items[0], `Which of ${WIN}?`);
+    assert.ok(JSON.stringify(run).includes(JSON.stringify(WIN).slice(1, -1)));
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('perc status lists what the run asks and how to answer', async () => {
   const e = await setup();
   try {
