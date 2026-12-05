@@ -62,8 +62,8 @@ export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack:
     });
     return `closed ${closed.map((n) => `#${n}`).join(', ') || 'no PR'}; the stack of run ${stack.parent} is no longer followed`;
   }
-  // replan: the ask stays until the new run started, so a refusal (a live run) is only retried
-  await updateStack(runDir, (s) => ({ ...s, followed: false, reason }));
+  // replan: the stack stays followed and asking until the new run is launched, so a refusal (a live run) or a
+  // failed launch loses nothing and answering again only redoes what is left
   const meta = await readRunMeta(runDir);
   const started = await prepareRun(
     { ticket: stack.ticket, pipeline: stack.pipeline, repoDir: meta.repoRoot, configFile: meta.configFile, profile: meta.profile },
@@ -72,7 +72,7 @@ export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack:
   await launchDriver(started, deps);
   await updateStack(runDir, (s) => {
     const { closedAsk: _gone, ...rest } = s;
-    return rest;
+    return { ...rest, followed: false, reason };
   });
   return `started run ${started.runId}`;
 }

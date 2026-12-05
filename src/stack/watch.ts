@@ -265,6 +265,9 @@ async function act(
         .map((c) => parseStackCommand(c.body))
         .find((x) => x !== undefined);
       if (answer === undefined) return;
+      // replan starts a run of the pipeline without a `pr` input, which prepareRun refuses beside any live run on
+      // the ticket (a promote gate waiting too): it waits for none, instead of failing on every poll
+      if (answer === 'replan' && live) return;
       const said = await answerClosed({ deps: o.deps, runDir: dir, stack, answer });
       o.log(`${who}: ${answer}: ${said}`);
       return;

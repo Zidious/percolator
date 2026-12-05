@@ -414,7 +414,7 @@ PR #12 (part 2 of 3) was closed without merging. What should happen to the PRs a
 Or locally: `perc stack <run> onto-base|drop|replan`.
 ```
 
-An approver's reply (the first line of the comment) or `perc stack <run> <answer>` decides: `onto-base` marks the closed PR dropped, so the next poll starts `on.merged` for the PR above it, which rebases it onto what is below the closed PR; `drop` closes the PRs above with `Closed by Percolator: PR #12 below it was closed without merging (drop chosen on #95).` and stops following the stack; `replan` closes them the same way and starts a new run of the stacking pipeline on the ticket. `perc stack` on a stack not waiting for an answer says `the stack of run <run> is not waiting for an answer about a closed PR; perc status <run> shows it`.
+An approver's reply (the first line of the comment) or `perc stack <run> <answer>` decides: `onto-base` marks the closed PR dropped, so the next poll starts `on.merged` for the PR above it, which rebases it onto what is below the closed PR; `drop` closes the PRs above with `Closed by Percolator: PR #12 below it was closed without merging (drop chosen on #95).` and stops following the stack; `replan` closes them the same way and starts a new run of the stacking pipeline on the ticket; while any run on the ticket is live (a promote gate waiting too), `perc watch` holds a replan reply until none is, and the stack stays followed and asking until the new run has started, so a refused or failed start can simply be answered again. `perc stack` on a stack not waiting for an answer says `the stack of run <run> is not waiting for an answer about a closed PR; perc status <run> shows it`.
 
 **Status and delete.**
 

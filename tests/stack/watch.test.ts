@@ -597,3 +597,19 @@ test('a stack whose cutAt is after the watcher started fires for earlier failure
   assert.deepEqual((await poll(fx, { watchStarted })).map((f) => f.key), [`${fx.prefix}:checks_failed:#12:90`]);
   await fx.e.cleanup();
 });
+
+test('a replan answer waits while a run waits at a promote gate on the ticket, then goes ahead', async () => {
+  const fx = await asked();
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack replan');
+  // only a promote gate for another PR is live: events go on, but a new run of the pipeline would be refused
+  await poll(fx, { live: true, blocking: (pr) => pr === 99 });
+  assert.deepEqual(calls(fx, 'closePr'), []);
+  assert.deepEqual(fx.logs, []);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.followed, true);
+  assert.equal(s.closedAsk?.k, 2);
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'closePr').map((a) => a[1]), [13]);
+  assert.equal((await readStack(fx.dir))!.reason, 'replanned');
+  await fx.e.cleanup();
+});

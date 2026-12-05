@@ -155,7 +155,9 @@ test('replan with a live run on the ticket throws the live-run text and closes n
   );
   assert.deepEqual(closes(fx), [13, 14]);
   const s = (await readStack(fx.dir))!;
-  assert.equal(s.reason, 'replanned');
+  // nothing started: the stack is still followed and still asks
+  assert.equal(s.followed, true);
+  assert.equal(s.reason, undefined);
   assert.notEqual(s.closedAsk, undefined);
   await assert.rejects(answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: s, answer: 'replan' }), /already has a live run/);
   assert.deepEqual(closes(fx), [13, 14]);
@@ -213,5 +215,20 @@ test('drop with every PR above already closed closes no PR and still stops follo
   const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: s0, answer: 'drop' });
   assert.equal(msg, `closed no PR; the stack of run ${fx.parent.runId} is no longer followed`);
   assert.equal((await readStack(fx.dir))!.followed, false);
+  await fx.e.cleanup();
+});
+
+test('replan whose driver fails to launch keeps the stack followed and the ask in place', async () => {
+  const fx = await setup();
+  const run = fx.e.deps.hc.run.bind(fx.e.deps.hc);
+  fx.e.deps.hc.run = async () => {
+    throw new Error('hc is not running');
+  };
+  await assert.rejects(answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'replan' }), new Error('hc is not running'));
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.followed, true);
+  assert.equal(s.reason, undefined);
+  assert.notEqual(s.closedAsk, undefined);
+  fx.e.deps.hc.run = run;
   await fx.e.cleanup();
 });
