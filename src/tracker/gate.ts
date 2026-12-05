@@ -72,6 +72,18 @@ class Aborted {
   }
 }
 
+/** `<run dir>/gate-skipped.json`: ids of bare gate commands skipped as ambiguous; kept across attempts and steps. */
+const skippedFile = (runDir: string) => path.join(runDir, 'gate-skipped.json');
+
+async function readSkipped(runDir: string): Promise<Set<number>> {
+  try {
+    const ids: unknown = JSON.parse(await fs.readFile(skippedFile(runDir), 'utf8'));
+    return new Set(Array.isArray(ids) ? ids.filter((x): x is number => typeof x === 'number') : []);
+  } catch {
+    return new Set();
+  }
+}
+
 const msg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function githubGate(o: {
@@ -198,6 +210,7 @@ export function githubGate(o: {
     const postedMs = Date.parse(postedAt);
     let decision: Decision | undefined;
     let lastPoll: number | undefined;
+    let skipped: Set<number> | undefined;
     while (!decision) {
       if (await exists(decisionFile)) {
         const parsed = DecisionSchema.safeParse(await readJson(decisionFile).catch((e) => `unreadable: ${msg(e)}`));
@@ -221,8 +234,16 @@ export function githubGate(o: {
             if (cmd.runId !== undefined) {
               if (cmd.runId !== o.runId) continue;
             } else {
+              // ambiguous once is ambiguous for good: a bare command skipped while another gate waited is recorded
+              // and never taken later, when that gate has ended (it was meant for one of them, maybe the other)
+              skipped ??= await readSkipped(o.runDir);
+              if (skipped.has(c.id)) continue;
               others ??= (await o.otherGatesWaiting?.()) ?? false;
-              if (others) continue;
+              if (others) {
+                skipped.add(c.id);
+                await writeFileAtomic(skippedFile(o.runDir), `${JSON.stringify([...skipped])}\n`);
+                continue;
+              }
             }
             decision = {
               decision: cmd.decision,

@@ -806,3 +806,23 @@ test('a single gate on the ticket still answers a bare command, and skips one na
     await rm(e.runDir);
   }
 });
+
+test('a bare command skipped while another gate waited is never taken later, after that gate ended', async () => {
+  const e = await setup();
+  try {
+    let othersWaiting = true;
+    let named = '';
+    e.onSleep.fn = (n) => {
+      if (n === 1) e.gh.addComment(REPO, 7, OWNER, '/percolator approve');
+      // the other gate was answered by name and ended
+      if (n === 2) othersWaiting = false;
+      if (n === 4) named = e.gh.addComment(REPO, 7, OWNER, '/percolator reject r1 not yet').url;
+    };
+    const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts, otherGatesWaiting: async () => othersWaiting, trackerPollMs: 0 })(e.step, e.ctx, e.io);
+    assert.equal(out.status, 'fail');
+    assert.equal(await fsp.readFile(path.join(e.io.outputsDir, 'findings.md'), 'utf8'), `Rejected by @${OWNER}: not yet\n`);
+    assert.ok(named !== '');
+  } finally {
+    await rm(e.runDir);
+  }
+});
