@@ -85,10 +85,10 @@ export async function pollStacks(o: PollStacksOptions): Promise<Firing[]> {
 async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): Promise<Firing | undefined> {
   const obs = await observeStack({ gh: o.gh, git: o.git, repoRoot: o.repoRoot, stack, now: o.now, runExists: o.runExists });
   const on = o.spec.stack?.on ?? {};
+  stack = await recordObserved(dir, stack, obs);
   const actions = stackActions({
     stack, obs, keyPrefix: `stack:${o.repo}:${o.spec.name}:${stack.parent}`, ...(on.closed !== undefined ? { closed: on.closed } : {}),
   });
-  await recordObserved(dir, stack, obs);
   const pipelineOf = (e: StackEvent): string | undefined => on[ON_KEY[e]];
   const prOf = (k: number): StackPr => stack.prs.find((p) => p.k === k)!;
   const at = o.now.toISOString();
@@ -175,7 +175,7 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
  * closed PR with no open PR above it (the top) is left to its mark-closed action, which also re-renders the bodies,
  * even on a poll that stops before that action runs (an answer awaited, a fold).
  */
-async function recordObserved(dir: string, stack: StackFile, obs: StackObservation): Promise<void> {
+async function recordObserved(dir: string, stack: StackFile, obs: StackObservation): Promise<StackFile> {
   const openAbove = (k: number): boolean => stack.prs.some((x) => x.k > k && x.number !== undefined && obs.prs[x.number]?.state === 'OPEN');
   const seen = new Map<number, StackPrState>();
   for (const p of stack.prs) {
@@ -185,14 +185,23 @@ async function recordObserved(dir: string, stack: StackFile, obs: StackObservati
     else if (state === 'OPEN' && p.state === 'closed') seen.set(p.number!, view!.isDraft ? 'draft' : 'ready');
     else if (state === 'CLOSED' && p.state !== 'closed' && p.state !== 'merged' && openAbove(p.k)) seen.set(p.number!, 'closed');
   }
-  if (seen.size === 0) return;
-  await updateStack(dir, (s) => ({
-    ...s,
-    prs: s.prs.map((p) => {
-      const state = p.number === undefined ? undefined : seen.get(p.number);
-      return state === undefined ? p : { ...p, state };
-    }),
-  }));
+  // the PR the question is about is open again: nothing to answer, and the next close asks anew
+  const reopened = stack.closedAsk !== undefined && obs.prs[stack.closedAsk.number]?.state === 'OPEN';
+  if (seen.size === 0 && !reopened) return stack;
+  return updateStack(dir, (s) => {
+    const { closedAsk, ...rest } = s;
+    const n = closedAsk?.number;
+    const drop = reopened && n !== undefined && n === stack.closedAsk!.number;
+    return {
+      ...rest,
+      ...(closedAsk !== undefined && !drop ? { closedAsk } : {}),
+      ...(drop ? { closedRounds: { ...s.closedRounds, [n]: (s.closedRounds?.[n] ?? 0) + 1 } } : {}),
+      prs: s.prs.map((p) => {
+        const state = p.number === undefined ? undefined : seen.get(p.number);
+        return state === undefined ? p : { ...p, state };
+      }),
+    };
+  });
 }
 
 /**
@@ -271,15 +280,16 @@ async function act(
         .sort((x, y) => x.k - y.k)
         .filter((p) => p.k > a.k && p.number !== undefined && obs.prs[p.number]?.state === 'OPEN')
         .map((p) => p.number!);
-      const found = await o.gh.findComment(stack.repo, stack.issue, stackClosedMarker(stack.parent, closed.number!));
+      const round = stack.closedRounds?.[closed.number!] ?? 0;
+      const found = await o.gh.findComment(stack.repo, stack.issue, stackClosedMarker(stack.parent, closed.number!, round));
       let ask: { commentUrl: string; at: string };
       if (found !== undefined) ask = { commentUrl: found.url, at: found.createdAt };
       else {
-        const body = closedAskBody({ parent: stack.parent, k: a.k, n: stack.prs.length, closed: closed.number!, above, base: stack.base, issue: stack.issue });
+        const body = closedAskBody({ parent: stack.parent, k: a.k, n: stack.prs.length, closed: closed.number!, above, base: stack.base, issue: stack.issue, round });
         const file = await bodyFile(dir, `closed-${closed.number}.md`, body);
         const url = await o.gh.comment(stack.repo, stack.issue, file);
         // GitHub's time, which answers are compared with
-        const posted = await o.gh.findComment(stack.repo, stack.issue, stackClosedMarker(stack.parent, closed.number!));
+        const posted = await o.gh.findComment(stack.repo, stack.issue, stackClosedMarker(stack.parent, closed.number!, round));
         ask = posted !== undefined ? { commentUrl: posted.url, at: posted.createdAt } : { commentUrl: url, at: o.now.toISOString() };
       }
       await updateStack(dir, (s) => ({ ...s, closedAsk: { k: a.k, number: closed.number!, ...ask } }));

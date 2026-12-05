@@ -435,6 +435,35 @@ test('perc delete --finished keeps the run of a stack whose closed PR was reopen
   await fx.e.cleanup();
 });
 
+test('a closed PR that is reopened clears its question, and a later close asks anew without taking the old answer', async () => {
+  const fx = await setup({ n: 4 });
+  const comments = fx.gh.issues.get(`${fx.parent.repo}#5`)!.comments;
+  fx.ghPr(12).state = 'CLOSED';
+  await poll(fx);
+  assert.equal(comments.length, 1);
+  assert.equal((await readStack(fx.dir))!.closedAsk?.number, 12);
+  // answered, then reopened before the watcher carried the answer out
+  fx.gh.addComment(fx.parent.repo, 5, 'Owner', '/percolator stack drop');
+  fx.ghPr(12).state = 'OPEN';
+  await poll(fx);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.closedAsk, undefined);
+  assert.equal(s.followed, true);
+  assert.deepEqual(calls(fx, 'closePr'), []);
+  // closed again: a fresh question, which the answer posted before the reopen does not answer
+  fx.ghPr(12).state = 'CLOSED';
+  await poll(fx);
+  assert.equal(comments.length, 3);
+  assert.match(comments[2]!.body, /^<!-- percolator:stack-closed run=\S+ pr=12 round=1 -->\nPR #12 \(part 2 of 4\) was closed/);
+  assert.equal((await readStack(fx.dir))!.closedAsk?.commentUrl, comments[2]!.url);
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'closePr'), []);
+  fx.gh.addComment(fx.parent.repo, 5, 'Owner', '/percolator stack drop');
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'closePr').map((a) => a[1]), [13, 14]);
+  await fx.e.cleanup();
+});
+
 /** PR 2 closed and its question asked before the comments FakeGh makes (its clock starts 2026-01-01). */
 async function asked(o: { repo?: boolean } = {}): Promise<Fx> {
   const fx = await setup({ prs: { 2: { state: 'closed' } }, ...o });

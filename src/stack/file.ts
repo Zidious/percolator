@@ -53,6 +53,8 @@ export type StackRepair = { retarget?: { number: number; base: string }[]; rende
 export type PendingEvent = {
   event: 'merged' | 'promote' | 'base_moved' | 'updated' | 'checks_failed' | 'closed';
   number: number;
+  /** by PR number: how many times a PR's question was dropped because the PR was reopened; each round's question has its own marker */
+  closedRounds?: Record<string, number>;
   pipeline?: string;
   command: string;
 };
@@ -105,6 +107,7 @@ function badField(s: unknown): string | undefined {
   }
   return undefined;
 }
+  if (s.closedRounds !== undefined && (!isObj(s.closedRounds) || Object.values(s.closedRounds).some((n) => !isNum(n)))) return 'closedRounds';
 
 export async function readStack(runDirPath: string): Promise<StackFile | undefined> {
   const file = path.join(runDirPath, STACK_FILE);

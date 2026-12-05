@@ -23,10 +23,10 @@ export function stackPrBody(o: {
 }
 
 /** The question posted on the ticket when PR k was closed without merging. */
-export function closedAskBody(o: { parent: string; k: number; n: number; closed: number; above: number[]; base: string; issue: number }): string {
+export function closedAskBody(o: { parent: string; k: number; n: number; closed: number; above: number[]; base: string; issue: number; round?: number }): string {
   const all = o.above.map((x) => `#${x}`).join(', ');
   return [
-    stackClosedMarker(o.parent, o.closed),
+    stackClosedMarker(o.parent, o.closed, o.round),
     `PR #${o.closed} (part ${o.k} of ${o.n}) was closed without merging. What should happen to the PRs above it (${all})?`,
     '',
     `- \`/percolator stack onto-base\`: move #${o.above[0]} onto ${o.base} without #${o.closed}'s commits, and carry on`,
