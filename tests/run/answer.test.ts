@@ -224,6 +224,16 @@ test('checkGateAnswer: edited replies and --no-reply only, on items with a draft
   assert.deepEqual(checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ agree: ['3'], noReply: ['3'] })).replies, { '3': { text: 'Fixed lint.', post: false } });
 });
 
+test('checkGateAnswer: at a gate asked again, --no-reply keeps the earlier edited reply, not the draft', () => {
+  const preset = { '1': { ticked: true, reply: { text: 'Renamed it, thanks.', post: true } } };
+  assert.deepEqual(checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ agree: ['1'], noReply: ['1'] }), preset).replies, {
+    '1': { text: 'Renamed it, thanks.', post: false },
+  });
+  // an unedited earlier reply follows the tick: the draft for the new state
+  const unedited = { '1': { ticked: true, reply: { text: 'Renamed.', post: false } } };
+  assert.deepEqual(checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ noReply: ['1'] }), unedited).replies, { '1': { text: 'Keeping it.', post: false } });
+});
+
 function askingState(asking: Asking): RunState {
   const s = newState(init);
   s.status = 'paused';

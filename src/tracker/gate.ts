@@ -12,7 +12,7 @@ import type { Gh, IssueComment } from './gh.ts';
 import { cutLabel, fixFeedback, LABEL_MAX, parseGateComment, renderGateComment, withRejection } from './gate-comment.ts';
 import type { GateComment } from './gate-comment.ts';
 import { parseGateCommand } from './gate-command.ts';
-import { defaultReply, followStage, gateItems, outputBefore, presetFrom, readItems, withNote, writeItems } from './gate-items.ts';
+import { followStage, gateItems, outputBefore, presetFrom, presetReply, readItems, withNote, writeItems } from './gate-items.ts';
 import type { ItemsFile } from './gate-items.ts';
 import { DecisionSchema, earlierDecision, earlierGate, gateJson, readGate, readJson, waitingFile } from './gate-store.ts';
 import type { Decision, SavedGate, Waiting } from './gate-store.ts';
@@ -215,7 +215,7 @@ export function fixResult(step: Step, f: ItemsFile | undefined, d: Decision): Fi
   const replies = all.flatMap((it, i) => {
     const n = i + 1;
     const applied = nums.includes(n);
-    const reply = d.replies?.[String(n)] ?? defaultReply(it, applied);
+    const reply = d.replies?.[String(n)] ?? presetReply(it, f.preset?.[String(n)], applied);
     if (it.reply === undefined || reply === undefined) return [];
     return [{ n, id: it.id, ...(it.link === undefined ? {} : { comment: it.link }), body: reply.text, post: reply.post, applied }];
   });

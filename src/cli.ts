@@ -431,7 +431,7 @@ async function answerGate(runId: string, dir: string, flags: AnswerFlags, foregr
   }
   // the gate's own driver picks the decision up: there is nothing to drive here
   if (foreground) throw new UsageError('--foreground only applies to a run paused on questions or findings at a cap');
-  const a = checkGateAnswer(runId, waiting.stepId, f.items, flags);
+  const a = checkGateAnswer(runId, waiting.stepId, f.items, flags, f.preset);
   const notes = Object.keys(a.notes).length === 0 ? {} : { notes: a.notes };
   const replies = Object.keys(a.replies).length === 0 ? {} : { replies: a.replies };
   const by = await deciderLogin(deps.gh);

@@ -9,6 +9,7 @@ import type { Step } from '../../src/graph/build.ts';
 import { deciderLogin, githubGate, renderShown, showOutputs } from '../../src/tracker/gate.ts';
 import { readWaiting, writeDecision } from '../../src/tracker/gate-store.ts';
 import { parseGateComment, renderGateComment } from '../../src/tracker/gate-comment.ts';
+import { gateItems } from '../../src/tracker/gate-items.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 
 const REPO = 'github.com/o/r';
@@ -1379,6 +1380,100 @@ test('an approve on a ticked: forward gate with items goes on with none: every i
   }
 });
 
+
+const PR_TWO = `## F1 Speed
+
+Author: @alice
+Comment: https://github.com/o/r/pull/5#discussion_r11
+
+### Reply if fixed
+Fixed in {commit}.
+
+### Reply if declined
+Keeping it.
+
+## F2 Style
+
+Author: @bob
+Comment: https://github.com/o/r/pull/5#discussion_r13
+
+### Reply if fixed
+Fixed style.
+
+### Reply if declined
+Style stays.
+`;
+
+/** A ticked: forward gate asked again (attempt 2) after an answer that ticked both PR_TWO items, noted item 1, turned
+ *  item 1's reply off and edited item 2's; `decide` answers attempt 2. Returns its outcome and its replies.json. */
+async function askedAgain(e: Env, decide: (n: number) => unknown) {
+  const step = await findingsGate(e, { ticked: 'forward' }, PR_TWO);
+  await fsp.writeFile(path.join(e.io.stepDir, 'items.json'), JSON.stringify({ items: gateItems(PR_TWO) }));
+  await fsp.writeFile(
+    path.join(e.io.stepDir, 'decision.json'),
+    JSON.stringify({
+      decision: 'fix',
+      agree: [1, 2],
+      notes: { '1': 'faster' },
+      replies: { '1': { text: 'Fixed in {commit}.', post: false }, '2': { text: 'Style fixed, thanks.', post: true } },
+      by: OWNER,
+      via: 'local',
+    }),
+  );
+  const io2 = await attemptIo(e, 2);
+  e.onSleep.fn = decide as (n: number) => Promise<void>;
+  const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, io2);
+  return { out, replies: JSON.parse(await fsp.readFile(path.join(io2.outputsDir, 'replies.json'), 'utf8')) };
+}
+
+test('a /percolator fix at a gate asked again keeps the earlier answer\'s replies: one turned off, one edited', async () => {
+  const e = await setup();
+  try {
+    const { out, replies } = await askedAgain(e, (n) => {
+      if (n === 1) e.gh.addComment(REPO, 7, OWNER, '/percolator fix 1,2');
+    });
+    assert.equal(out.status, 'pass');
+    assert.deepEqual(replies, [
+      { n: 1, id: 'F1', comment: 'https://github.com/o/r/pull/5#discussion_r11', body: 'Fixed in {commit}.', post: false, applied: true },
+      { n: 2, id: 'F2', comment: 'https://github.com/o/r/pull/5#discussion_r13', body: 'Style fixed, thanks.', post: true, applied: true },
+    ]);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('perc approve at a gate asked again: an unedited earlier reply follows the new tick and stays off, an edited one stays', async () => {
+  const e = await setup();
+  try {
+    const { out, replies } = await askedAgain(e, async (n) => {
+      if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+    });
+    assert.equal(out.status, 'pass');
+    assert.deepEqual(replies, [
+      { n: 1, id: 'F1', comment: 'https://github.com/o/r/pull/5#discussion_r11', body: 'Keeping it.', post: false, applied: false },
+      { n: 2, id: 'F2', comment: 'https://github.com/o/r/pull/5#discussion_r13', body: 'Style fixed, thanks.', post: true, applied: false },
+    ]);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a reply the answer gives at a gate asked again wins over the earlier one', async () => {
+  const e = await setup();
+  try {
+    const { replies } = await askedAgain(e, async (n) => {
+      if (n === 1) {
+        await writeDecision(e.runDir, { decision: 'fix', agree: [1, 2], replies: { '1': { text: 'Fixed in {commit}.', post: true } }, by: OWNER });
+      }
+    });
+    assert.deepEqual(replies.map((r: { body: string; post: boolean }) => [r.body, r.post]), [
+      ['Fixed in {commit}.', true],
+      ['Style fixed, thanks.', true],
+    ]);
+  } finally {
+    await rm(e.runDir);
+  }
+});
 test('/percolator approve on a ticked: forward gate is recorded as an approval of none of the items', async () => {
   const e = await setup();
   try {

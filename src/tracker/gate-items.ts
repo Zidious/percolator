@@ -145,6 +145,19 @@ export function defaultReply(item: GateItem, ticked: boolean): { text: string; p
   return { text, post: replyPosts(item) };
 }
 
+/**
+ * The reply perc fills for an item the answer gives none for, once it is `ticked` or not: the earlier answer's reply
+ * `p` when the owner edited it away from the draft for its tick then, else the draft for `ticked` with the earlier post
+ * setting (the panel's rule); with no earlier reply, the draft.
+ */
+export function presetReply(item: GateItem, p: Preset[string] | undefined, ticked: boolean): { text: string; post: boolean } | undefined {
+  if (p?.reply === undefined) return defaultReply(item, ticked);
+  const then = p.ticked ? item.reply?.fixed : item.reply?.declined;
+  if (p.reply.text !== (then ?? '')) return p.reply;
+  const text = ticked ? item.reply?.fixed : item.reply?.declined;
+  return text === undefined ? undefined : { text, post: p.reply.post };
+}
+
 /** Whether an item's reply posts by default: not when a bot wrote the comment, or there is no comment url to reply on. */
 export const replyPosts = (item: GateItem): boolean => !item.bot && item.link !== undefined;
 

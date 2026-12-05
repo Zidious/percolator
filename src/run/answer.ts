@@ -3,8 +3,8 @@ import path from 'node:path';
 import { answerFindings, answerQuestions, saveState } from '../engine/state.ts';
 import type { Asking, RunState } from '../engine/state.ts';
 import type { Graph } from '../graph/build.ts';
-import { defaultReply, replyPosts, withNote } from '../tracker/gate-items.ts';
-import type { GateItem } from '../tracker/gate-items.ts';
+import { presetReply, replyPosts, withNote } from '../tracker/gate-items.ts';
+import type { GateItem, Preset } from '../tracker/gate-items.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { plural } from '../util/plural.ts';
@@ -159,9 +159,9 @@ function checkTicks(runId: string, who: string, count: number, flags: AnswerFlag
 /**
  * Check `flags` against the findings gate `gate` of run `runId` waits on (`items`, from its items.json). Replies hold
  * only what the owner changed: an edited reply (`--reply <n>=<text>`) or one not to post (`--no-reply <n>`); the gate
- * fills the rest from the drafts.
+ * fills the rest from the drafts, or from the earlier answer's replies (`preset`) at a gate asked again.
  */
-export function checkGateAnswer(runId: string, gate: string, items: readonly GateItem[], flags: AnswerFlags): GateAnswer {
+export function checkGateAnswer(runId: string, gate: string, items: readonly GateItem[], flags: AnswerFlags, preset?: Preset): GateAnswer {
   if (flags.na.length > 0) refuse(`run ${runId} is waiting at gate ${gate}; tick its findings with --agree <n>[,<n>…] (a note: --answer <n>=<note>)`);
   const { agree, notes } = checkTicks(runId, gate, items.length, flags);
   const item = (n: number, flag: string): GateItem => {
@@ -183,7 +183,7 @@ export function checkGateAnswer(runId: string, gate: string, items: readonly Gat
   for (const raw of flags.noReply) {
     if (!/^\d+$/.test(raw)) refuse(`run ${runId}: --no-reply needs an item number, got "${raw}"`);
     const n = Number(raw);
-    const text = replies[String(n)]?.text ?? defaultReply(item(n, '--no-reply'), ticked(n))?.text;
+    const text = replies[String(n)]?.text ?? presetReply(item(n, '--no-reply'), preset?.[String(n)], ticked(n))?.text;
     if (text === undefined) {
       refuse(`run ${runId}: item ${n} has no drafted reply ${ticked(n) ? 'if fixed' : 'if declined'}; leave out --no-reply ${n}`);
     }

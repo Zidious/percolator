@@ -10,6 +10,7 @@ import type { RunMeta } from '../../src/run/meta.ts';
 import type { DriverDeps } from '../../src/run/prepare.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
 import { gateItem, writeItems } from '../../src/tracker/gate-items.ts';
+import type { Preset } from '../../src/tracker/gate-items.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import { ENTRY, NOW, setupRunEnv } from '../helpers/run-env.ts';
@@ -156,7 +157,7 @@ test('perc answer on findings: ticked ones go back to implement, none moves on',
  * A prepared run waiting at gate approve-plan, after review in its graph with a loop back to implement; with `items`,
  * the gate wrote them to items.json from review's findings.
  */
-async function waitingGate(e: Env, items?: string[]): Promise<{ meta: RunMeta; stepDir: string }> {
+async function waitingGate(e: Env, items?: string[], preset?: Preset): Promise<{ meta: RunMeta; stepDir: string }> {
   const meta = await prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
   const graphFile = path.join(e.dir(meta.runId), 'graph.json');
   const g = JSON.parse(await fs.readFile(graphFile, 'utf8'));
@@ -165,7 +166,7 @@ async function waitingGate(e: Env, items?: string[]): Promise<{ meta: RunMeta; s
   await fs.writeFile(graphFile, JSON.stringify(g));
   const stepDir = path.join(e.dir(meta.runId), 'steps', 'approve-plan', '1');
   await fs.mkdir(stepDir, { recursive: true });
-  if (items !== undefined) await writeItems(stepDir, { source: 'steps/review/1/outputs/findings.md', items: items.map(gateItem) });
+  if (items !== undefined) await writeItems(stepDir, { source: 'steps/review/1/outputs/findings.md', items: items.map(gateItem), ...(preset ? { preset } : {}) });
   const waiting = { stepId: 'approve-plan', stepDir, since: NOW.toISOString(), commentUrl: 'u' };
   await fs.writeFile(path.join(e.dir(meta.runId), 'waiting.json'), `${JSON.stringify(waiting)}\n`);
   return { meta, stepDir };
@@ -194,6 +195,21 @@ test('perc answer on a gate with findings writes the decision, prints how many a
       )}\n`,
     );
     assert.deepEqual(runCalls(e.deps.hc), []);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer --no-reply at a gate asked again keeps the earlier edited reply', async () => {
+  const e = await setup();
+  try {
+    const preset = { '1': { ticked: true, reply: { text: 'Renamed it, thanks.', post: true } } };
+    const { meta, stepDir } = await waitingGate(e, GATE_FINDINGS, preset);
+    const r = await e.perc(['answer', meta.runId, '--agree', '1', '--no-reply', '1']);
+    assert.equal(r.err, '');
+    assert.equal(r.code, 0);
+    const d = JSON.parse(await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8'));
+    assert.deepEqual(d.replies, { '1': { text: 'Renamed it, thanks.', post: false } });
   } finally {
     await e.cleanup();
   }
