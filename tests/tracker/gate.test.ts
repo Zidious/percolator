@@ -1073,3 +1073,83 @@ test('/percolator fix on a gate without findings is refused, not read as a rejec
     await rm(e.runDir);
   }
 });
+
+test('a findings gate with no back-edge names the stage it follows as where a fix sends items', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e);
+    e.ctx.graph = {
+      ...e.ctx.graph,
+      steps: [{ id: 'intake', stage: 'intake', role: 'slot' } as Step, { id: 'groom', stage: 'groom', role: 'slot' } as Step, step],
+      failRoutes: {},
+      backEdges: {},
+    } as unknown as RunContext['graph'];
+    e.onSleep.fn = async (n) => {
+      if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+    };
+    await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+    assert.ok(e.gh.bodies[0]!.includes('`/percolator fix 1,3` to send those items back to groom ('), e.gh.bodies[0]);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a checklist leaving under 100 characters of room keeps the whole comment under the body cap', async () => {
+  const e = await setup();
+  try {
+    const frame = (labels: string[]) =>
+      renderGateComment({
+        runId: 'r1', stepId: 'approve-groom', round: 1, outputs: '', rejected: [],
+        items: labels.map((label, i) => ({ n: i + 1, label })), ticked: 'back', backTo: 'groom',
+      }).length;
+    const labels: string[] = [];
+    const label = (i: number, len: number) => `${String(i).padStart(4, '0')}${'z'.repeat(len - 4)}`;
+    while (frame([...labels, label(labels.length, 160)]) <= 64950 - 20) labels.push(label(labels.length, 160));
+    const rest = 64950 - frame([...labels, label(labels.length, 10)]);
+    labels.push(label(labels.length, 10 + rest));
+    assert.equal(frame(labels), 64950);
+    const step = await findingsGate(e, {}, labels.map((l) => `## ${l}`).join('\n\n'));
+    e.onSleep.fn = async (n) => {
+      if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+    };
+    await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+    const body = e.gh.bodies[0]!;
+    assert.ok(body.length <= 65000, `body is ${body.length} chars`);
+    assert.ok(body.includes(`\n${labels.length}. ${labels.at(-1)}\n`), 'the checklist is whole');
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a show gate with a long rejection history stays under the body cap', async () => {
+  const e = await setup();
+  try {
+    const rejected = [1, 2].map((round) => ({ round, by: OWNER, feedback: 'f'.repeat(5000) }));
+    e.gh.addComment(REPO, 7, OWNER, renderGateComment({ runId: 'r1', stepId: 'approve-groom', round: 2, outputs: 'old', rejected }));
+    e.ctx.state.history.push(record('fail', 1), record('fail', 2));
+    const frame = renderGateComment({ runId: 'r1', stepId: 'approve-groom', round: 3, outputs: '', rejected }).length;
+    const dir = path.join(e.runDir, 'steps', 'groom', '1', 'outputs');
+    await fsp.writeFile(path.join(dir, 'a.md'), 'x'.repeat(65000 - frame - '### a\n\n'.length));
+    e.ctx.previousOutputs.groom = { a: 'steps/groom/1/outputs/a.md' };
+    const step = { id: 'approve-groom', def: { kind: 'gate', show: ['a'] } } as unknown as Step;
+    e.onSleep.fn = () => {
+      e.gh.addComment(REPO, 7, OWNER, '/percolator approve');
+    };
+    const io3 = await attemptIo(e, 3);
+    await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, io3);
+    const body = e.gh.bodies[0]!;
+    assert.ok(body.length <= 65000, `body is ${body.length} chars`);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a show key whose file is gone renders as not written', async () => {
+  const e = await setup();
+  try {
+    const text = await renderShown(e.runDir, 'r1', [{ key: 'spec', rel: 'steps/groom/1/outputs/spec.md' }, { key: 'lost', rel: 'steps/groom/1/outputs/lost.md' }], 60000);
+    assert.equal(text, '### spec\n\nThe spec.\n\n### lost\n\n_Not written._');
+  } finally {
+    await rm(e.runDir);
+  }
+});

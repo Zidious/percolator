@@ -173,7 +173,6 @@ test('parse inverts render for findings gates', () => {
     FIX_BACK,
     { ...FIX_BACK, outputs: '' },
     { ...noBack, ticked: 'forward' as const },
-    noBack,
     { ...FIX_BACK, rejected: [{ round: 1, by: 'alice', feedback: 'fix 1, 2\n2="say \\"why\\""\n\nkeep it short' }] },
     { ...FIX_BACK, approvedBy: 'carol' },
     { ...FIX_BACK, items: { count: 900, see: 'steps/review/1/outputs/plan_review.md' } },

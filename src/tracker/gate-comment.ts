@@ -20,7 +20,7 @@ export type GateComment = {
   key?: string;
   /** what a fix does: send the ticked items back (default) or go on with only them */
   ticked?: 'back' | 'forward';
-  /** the stage a fix sends items back to */
+  /** the stage a fix sends items back to (set with ticked: back) */
   backTo?: string;
 };
 
@@ -37,7 +37,7 @@ const NONE_RE = /^_([a-z][a-z0-9_]*) has no items to tick\._$/;
 const MANY_RE = /^_(\d+) items: see (.+); answer by number\._$/;
 const FIX_PREFIX = `${REPLY_PREFIX} to continue, \`/percolator fix 1,3\` to `;
 const FIX_TAIL = ' (a note per item: `3="…"`; general feedback after a blank line), or `/percolator reject <what to change>` to send it back with free text.';
-const FIX_BACK_RE = /^send those items back(?: to (.+))?$/;
+const FIX_BACK_RE = /^send those items back to (.+)$/;
 const FIX_FORWARD = 'go on with only those items';
 /** A checklist label longer than this is cut, so the checklist always fits. */
 export const LABEL_MAX = 200;
@@ -71,7 +71,7 @@ export function renderGateComment(c: GateComment): string {
   if (c.items !== undefined) lines.push(checklist(c.items, c.key), '');
   if (c.outputs !== '') lines.push(c.outputs, '');
   if (c.items !== undefined && c.items !== 'none') {
-    const what = c.ticked === 'forward' ? FIX_FORWARD : `send those items back${c.backTo ? ` to ${c.backTo}` : ''}`;
+    const what = c.ticked === 'forward' ? FIX_FORWARD : `send those items back to ${c.backTo ?? ''}`;
     lines.push(
       `${FIX_PREFIX}${what}${FIX_TAIL}`,
       `Locally: \`perc answer ${c.runId} --agree 1,3 [--answer 3="<note>"]\`, \`perc approve ${c.runId}\` or \`perc reject ${c.runId} "<what to change>"\`.`,
@@ -132,7 +132,7 @@ function parseChecklist(replyLine: string, area: string): ChecklistFields | unde
   if (what === FIX_FORWARD) fields.ticked = 'forward';
   else if (back) {
     fields.ticked = 'back';
-    if (back[1] !== undefined) fields.backTo = back[1];
+    fields.backTo = back[1]!;
   } else return undefined;
   const many = MANY_RE.exec(first);
   if (many) return { ...fields, items: { count: Number(many[1]), see: many[2]! }, outputs: after(rest) };

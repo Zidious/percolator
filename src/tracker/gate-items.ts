@@ -66,7 +66,9 @@ export function gateItem(text: string): GateItem {
   return item;
 }
 
-export const gateItems = (markdown: string): GateItem[] => findingItems(markdown).map(gateItem);
+/** The findings as gate items; a file that is only "No findings." (a verify round with nothing left) has none. */
+export const gateItems = (markdown: string): GateItem[] =>
+  /^no findings\.?$/i.test(markdown.trim()) ? [] : findingItems(markdown).map(gateItem);
 
 /** The text after a question's last `Recommended:`, which Agree fills the answer with. */
 export function questionRecommendation(text: string): string | undefined {

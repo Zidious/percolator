@@ -179,3 +179,8 @@ test('writeDecision refuses, by type, a fix without agree', async () => {
   const bad = () => writeDecision('x', { decision: 'fix', by: 'o' });
   assert.equal(typeof bad, 'function');
 });
+
+test('gateItems reads "No findings." as no items', () => {
+  for (const text of ['No findings.', 'no findings', '  No Findings.\n']) assert.deepEqual(gateItems(text), []);
+  assert.deepEqual(gateItems('No findings. But one thing:\n\n## A').map((i) => i.label), ['A']);
+});

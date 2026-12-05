@@ -51,7 +51,11 @@ async function renderOutputs(runDir: string, runId: string, outputs: Record<stri
     const head = `${parts.length > 0 ? '\n\n' : ''}### ${key}\n\n`;
     // run-relative: a local absolute path would leak into a public comment
     const tail = `\n… (truncated; full text in ${toPosix(rel)} of run ${runId})`;
-    if (exact) budget -= head.length;
+    if (exact) {
+      // no room for even a heading and the truncation line: leave the rest out
+      if (budget < head.length + tail.length) break;
+      budget -= head.length;
+    }
     if (text.length > budget) {
       parts.push(`### ${key}\n\n${text.slice(0, Math.max(0, budget - (exact ? tail.length : 0)))}${tail}`);
       break;
@@ -106,11 +110,13 @@ export async function renderShown(runDir: string, runId: string, shown: { key: s
     return true;
   };
   for (const { key, rel } of shown) {
-    if (rel === undefined) {
+    // a file gone or unreadable is as good as never written
+    const read = rel === undefined ? undefined : await fs.readFile(path.resolve(runDir, rel), 'utf8').catch(() => undefined);
+    if (rel === undefined || read === undefined) {
       add(`### ${key}\n\n_Not written._`);
       continue;
     }
-    const text = (await fs.readFile(path.resolve(runDir, rel), 'utf8').catch(() => '')).trim();
+    const text = read.trim();
     const part = parts.length === 0 ? `### ${key}\n\n${text}` : `<details><summary>${key}</summary>\n\n${text}\n\n</details>`;
     // run-relative: a local absolute path would leak into a public comment
     if (!add(part)) add(`### ${key}\n\n_Too long for this comment (${text.length} characters): ${toPosix(rel)} in run ${runId}._`);
@@ -118,11 +124,11 @@ export async function renderShown(runDir: string, runId: string, shown: { key: s
   return parts.join('\n\n');
 }
 
-/** The items of the gate's findings output; "No findings." (a verify round with nothing left) has none. */
+/** The items of the gate's findings output, with the preset an earlier fix answer gives them. */
 async function findingsItems(step: Step, ctx: RunContext, runDir: string, stepDir: string): Promise<ItemsFile> {
   const rel = outputBefore(step, ctx, step.def!.findings!);
   const text = rel === undefined ? '' : (await fs.readFile(path.resolve(runDir, rel), 'utf8').catch(() => '')).trim();
-  const items = /^no findings\.?$/i.test(text) ? [] : gateItems(text);
+  const items = gateItems(text);
   const f: ItemsFile = { ...(rel === undefined ? {} : { source: toPosix(rel) }), items };
   if (step.def?.ticked === 'forward' && (step.def.noted ?? 'back') === 'back') {
     const earlier = await earlierDecision(stepDir);
@@ -134,19 +140,23 @@ async function findingsItems(step: Step, ctx: RunContext, runDir: string, stepDi
   return f;
 }
 
-/** The stage a gate's fail goes back to, through its back-edge. */
-function backStage(step: Step, ctx: RunContext): string | undefined {
+/** The stage a gate's fail goes back to: its back-edge's target, else the stage of the last stage step before it. */
+function backStage(step: Step, ctx: RunContext): string {
+  const steps = ctx.graph.steps;
   const route = ctx.graph.failRoutes?.[step.id];
   const edge = route === undefined ? undefined : ctx.graph.backEdges?.[route];
-  return edge === undefined ? undefined : ctx.graph.steps[edge.toStepIndex]?.stage;
+  const target = edge === undefined ? undefined : steps[edge.toStepIndex]?.stage;
+  if (target !== undefined) return target;
+  const at = steps.findIndex((s) => s.id === step.id);
+  return steps.slice(0, at < 0 ? steps.length : at).findLast((s) => s.role === 'slot')?.stage ?? step.stage;
 }
 
 /** The checklist fields of the gate comment: whole, else labels cut to 80, else a line naming the findings file. */
 function checklistFields(step: Step, ctx: RunContext, f: ItemsFile | undefined, fits: (g: Partial<GateComment>) => boolean): Partial<GateComment> {
   if (f === undefined) return {};
   if (f.items.length === 0) return { items: 'none', key: step.def!.findings! };
-  const backTo = backStage(step, ctx);
-  const base: Partial<GateComment> = { ticked: step.def?.ticked ?? 'back', ...(backTo === undefined ? {} : { backTo }) };
+  const ticked = step.def?.ticked ?? 'back';
+  const base: Partial<GateComment> = ticked === 'back' ? { ticked, backTo: backStage(step, ctx) } : { ticked };
   for (const max of [LABEL_MAX, 80]) {
     const g = { ...base, items: f.items.map((it, i) => ({ n: i + 1, label: cutLabel(it.label, max), ...(it.tag ? { tag: it.tag } : {}) })) };
     if (fits(g)) return g;
@@ -257,8 +267,8 @@ export function githubGate(o: {
     // GitHub refuses a body over 65536 chars: the header, every round's feedback and the checklist come first
     const frameLength = (g: Partial<GateComment>) => renderGateComment({ ...plain, ...g, outputs: '' }).length;
     const frame = { ...plain, ...checklistFields(step, ctx, items, (g) => frameLength(g) <= BODY_CAP) };
-    // the outputs go after the checklist, a blank line apart
-    const cap = Math.min(OUTPUT_CAP, BODY_CAP - frameLength(frame) - (frame.items === undefined ? 0 : 2));
+    // the outputs add themselves and a blank line; a plain gate keeps its old count, which left that line out
+    const cap = Math.min(OUTPUT_CAP, BODY_CAP - frameLength(frame) - (frame.items === undefined && step.def?.show === undefined ? 0 : 2));
     const outputs =
       step.def?.show === undefined
         ? await renderOutputs(o.runDir, o.runId, previousStepOutputs(step, ctx), cap, frame.items !== undefined)
