@@ -109,7 +109,19 @@ export function githubOpenPr(o: {
         bodyFile,
         ...(draft ? { draft: true } : {}),
       });
-      number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
+      const parsed = /\/pull\/(\d+)/.exec(url)?.[1];
+      if (parsed !== undefined) number = Number(parsed);
+      else {
+        // gh printed something else: the PR may still exist, so ask for it by its branch
+        const made = await o.gh.findPr(repo, o.branch);
+        if (!made) {
+          return {
+            escalate: `gh pr create printed "${url.trim().slice(0, 200)}", not a PR URL, and no open PR has the branch ${o.branch}; check the repository's PRs, then perc resume ${o.runId ?? ''}`,
+          };
+        }
+        url = made.url;
+        number = made.number;
+      }
     }
     if (sg !== undefined) {
       await writePrDescription(sg.parentDir, number, rest);

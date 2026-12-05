@@ -478,3 +478,53 @@ test('a cherry-pick still in progress escalates and opens nothing', async () => 
     await t.cleanup();
   }
 });
+
+// --- a createPr answer that is no PR URL ---
+
+class OddUrlGh extends FakeGh {
+  override async createPr(repo: string, o: { base: string; head: string; title: string; bodyFile: string; draft?: boolean }): Promise<string> {
+    await super.createPr(repo, o);
+    if (this.hide) this.prs.pop();
+    return 'created';
+  }
+  hide = false;
+}
+
+function oddStackSetup(hide: boolean) {
+  return stackSetup(1).then((t) => {
+    const gh = new OddUrlGh({ readFile: readBody });
+    gh.hide = hide;
+    const h = githubOpenPr({
+      gh, runDir: t.s.runDir, worktree: '/wt', branch: `percolator/${PARENT}-p1`, base: 'origin/main', push: async () => {},
+      runId: `${PARENT}-p1`, stack: { parentDir: t.parentDir, parent: PARENT, k: 1, n: 3, firstPr: 'ready', git: t.git },
+    });
+    return { ...t, gh, h };
+  });
+}
+
+test('a createPr answer without a PR URL: the PR is looked up by its branch and its number stored', async () => {
+  const t = await oddStackSetup(false);
+  try {
+    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
+    const pr = (await readStack(t.parentDir))!.prs[0]!;
+    assert.deepEqual({ number: pr.number, url: pr.url }, { number: 1, url: `https://${REPO}/pull/1` });
+    assert.equal(await fs.readFile(path.join(t.parentDir, 'stack-prs', '1.md'), 'utf8'), 'Adds X.');
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test('a createPr answer without a PR URL and no PR on the branch escalates and stores nothing', async () => {
+  const t = await oddStackSetup(true);
+  try {
+    const out = await t.h(step, t.s.ctx, t.s.io);
+    assert.equal(out.status, 'escalate');
+    assert.equal(
+      out.reason,
+      `github.open_pr: gh pr create printed "created", not a PR URL, and no open PR has the branch percolator/${PARENT}-p1; check the repository's PRs, then perc resume ${PARENT}-p1`,
+    );
+    assert.equal((await readStack(t.parentDir))!.prs[0]!.number, undefined);
+  } finally {
+    await t.cleanup();
+  }
+});
