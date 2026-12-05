@@ -1792,6 +1792,7 @@ const idsIn = (root: unknown): string[] => {
 };
 
 const TURN: string = '../../herdr/mods/percolator/turn.js'; // untyped too
+const { askOf: askOfCard, initialForm: firstFormOf } = await import('../../herdr/mods/percolator/model.js' as string);
 const { activeSlot, historyFold, turn } = await import(TURN);
 
 const PLAN = { step: 'plan', key: 'plan', path: 'C:/r/plan.md' };
@@ -1801,9 +1802,16 @@ function boxPanel(kind: 'questions' | 'findings', items = SIX, review: unknown[]
   const run: any = asking(kind);
   run.attention.asked.items = askedItems(items);
   run.attention.review = review;
+  run.attention.asked.tabs = review.length ? [{ label: 'plan.md', path: 'steps/plan/1/outputs/plan.md', file: 'C:/r/plan.md' }] : [];
   const made = panelAsking(run);
   made.p.syncAsks();
+  const ask = askOfCard(run);
+  const card = { form: firstFormOf(ask), tab: 'ask', cursor: 0, noting: null, focused: false };
   Object.assign(made.p, {
+    cardOf: () => card,
+    cardField: () => ({}),
+    readerMaxH: () => 300,
+    inWindow: () => false,
     area: 600,
     files: { 'C:/r/plan.md': '# Plan\n\nText.' },
     boxFile: review.length ? 'C:/r/plan.md' : null,
@@ -1811,7 +1819,7 @@ function boxPanel(kind: 'questions' | 'findings', items = SIX, review: unknown[]
     rejecting: false,
     feedback: {},
   });
-  return { ...made, run };
+  return { ...made, run, card };
 }
 /** `id`'s path from `root`, failing with the ids drawn when it is not there. */
 function must(root: unknown, id: string): Node[] {
@@ -1824,14 +1832,17 @@ const under = (path: Node[], id: string) => path.some((n) => n.calls.some((c) =>
 test('in two columns an asking box scrolls its questions and reader and keeps Submit and the error in view (#60)', async () => {
   const d = await drawTree();
   try {
-    const { p, run } = boxPanel('questions');
+    const { p, run, card } = boxPanel('questions');
     p.actError = 'Answer question 6 or mark it N/A';
     const root = turn(p, d.t, run, false, ['box'], true);
     const body = must(root, 'box-body').at(-1)!;
     assert.ok(callsOf(body).includes('overflow_y_scroll'), callsOf(body).join(' '));
-    assert.ok(under(must(root, 'na-6'), 'box-body'), 'the sixth N/A tick scrolls with the body');
-    assert.ok(under(must(root, 'box-reader-frame'), 'box-body'), 'the reader scrolls with the body');
-    const answer = must(root, 'act-answer');
+    assert.ok(under(must(root, 'card-na-6'), 'box-body'), 'the sixth N/A tick scrolls with the body');
+    card.tab = 'steps/plan/1/outputs/plan.md';
+    const read = turn(p, d.t, run, false, ['box'], true);
+    assert.ok(under(must(read, 'card-reader-frame'), 'box-body'), "a raw tab's reader scrolls with the body");
+    assert.ok(!under(must(read, 'card-tab-ask'), 'card-reader-frame'), 'the tabs stay above it');
+    const answer = must(root, 'card-btn-answer');
     assert.ok(under(answer, 'attention-box') && !under(answer, 'box-body'), 'Submit is in the box, outside the scroll');
     const box = must(root, 'attention-box').at(-1)!;
     assert.ok(callsOf(box).includes('min_h') && !callsOf(box).includes('flex_none'), callsOf(box).join(' '));
@@ -1851,7 +1862,7 @@ test('in two columns a box with little in it stays as tall as its content, the b
     assert.ok(!callsOf(box).includes('flex_1') && !callsOf(box).includes('flex_grow'), callsOf(box).join(' '));
     const at = box.kids.findIndex((k) => pathTo(k, 'box-body'));
     assert.ok(at >= 0, idsIn(root).join(' | '));
-    assert.ok(pathTo(box.kids[at + 1], 'act-answer'), 'the buttons come right after the body');
+    assert.ok(pathTo(box.kids[at + 1], 'card-btn-answer'), 'the buttons come right after the body');
   } finally {
     d.done();
   }
@@ -1862,8 +1873,8 @@ test('in two columns the findings ticks and a gate reader scroll while Submit, S
   try {
     const f = boxPanel('findings');
     const froot = turn(f.p, d.t, f.run, false, ['box'], true);
-    assert.ok(under(must(froot, 'finding-6'), 'box-body'), 'the sixth tick scrolls');
-    assert.ok(!under(must(froot, 'act-answer'), 'box-body'), 'Submit stays in view');
+    assert.ok(under(must(froot, 'card-tick-6'), 'box-body'), 'the sixth tick scrolls');
+    assert.ok(!under(must(froot, 'card-btn-answer'), 'box-body'), 'the buttons stay in view');
     const g = boxPanel('questions');
     g.run.attention = { kind: 'gate', message: 'groom is waiting for you', actions: ['approve', 'reject'], review: [PLAN] };
     g.p.rejecting = true;
@@ -1885,7 +1896,7 @@ test('in one column the asking box is drawn as before: no inner scroll, everythi
     const root = activeSlot(p, d.t, run, false);
     assert.equal(pathTo(root, 'box-body'), null);
     assert.ok(callsOf(must(root, 'attention-box').at(-1)!).includes('flex_none'));
-    for (const id of ['na-6', 'act-answer']) assert.ok(under(must(root, id), 'attention-box'), id);
+    for (const id of ['card-na-6', 'card-btn-answer']) assert.ok(under(must(root, id), 'attention-box'), id);
   } finally {
     d.done();
   }
@@ -1901,6 +1912,178 @@ test('a box whose detail names its transcript draws the text after the link with
       const root = activeSlot(p, d.t, run, false, fill);
       assert.ok(holdsText(root, 'saved screens'), `fill ${fill}`);
     }
+  } finally {
+    d.done();
+  }
+});
+
+// ── the card (#96): turn.js draws it from model.js and calls the panel's card handlers ──
+
+const { askOf: askOfRun, initialForm: firstForm } = await import(MODEL);
+
+const CARD_TABS = [
+  { label: 'plan.md', path: 'steps/plan/1/outputs/plan.md', file: 'C:/runs/x/steps/plan/1/outputs/plan.md' },
+  { label: 'pr_diff.md', path: 'pr_diff.md', missing: true },
+];
+const CARD_ITEMS = [
+  { text: '## F1 Skips the migration [agree]\n\nwhy', label: 'F1 Skips the migration', tag: 'agree' },
+  {
+    text: '## F2 Rename the flag',
+    label: 'F2 Rename the flag',
+    author: 'alice',
+    link: 'https://github.com/o/r/pull/9#discussion_r11',
+    location: 'src/a.ts:3',
+    reply: { fixed: 'Renamed.', declined: 'Keeping it.', post: true },
+  },
+  { text: '## F3 Lint [owner]', label: 'F3 Lint', tag: 'owner', author: 'ci[bot]', link: 'https://github.com/o/r/pull/9#discussion_r12', reply: { fixed: 'Fixed.', declined: 'No.', post: false } },
+];
+
+/** A run whose attention is `attention`, and a panel drawing its card: `state` is what cardOf gives, every handler
+ *  call is recorded in `calls`. */
+function cardPanel(attention: Record<string, unknown>, state: Record<string, unknown> = {}) {
+  const run: any = { id: 'r1', repo: 'C:/src/app', status: 'paused', createdAt: '2026-11-23T00:00:00Z', attention: { since: '2026-11-23T00:00:00Z', message: 'm', ...attention } };
+  const ask = askOfRun(run);
+  const calls: unknown[][] = [];
+  const rec = (name: string) => (...args: unknown[]) => void calls.push([name, ...args.slice(0, -1)]);
+  const card = { form: ask ? firstForm(ask) : null, tab: 'ask', cursor: 0, noting: null, focused: false, ...state };
+  const p: any = {
+    area: 600,
+    files: { 'C:/runs/x/steps/plan/1/outputs/plan.md': '# Plan' },
+    resolve: (x: string) => x,
+    readerMaxH: () => 300,
+    inWindow: () => false,
+    busy: null,
+    actError: null,
+    said: null,
+    rejecting: false,
+    feedback: {},
+    boxFile: null,
+    cardOf: (r: unknown) => (r === run ? card : null),
+    cardField: (kind: string, i: number) => ({ field: kind, i }),
+    ...Object.fromEntries(['cardFocus', 'cardTab', 'cardTick', 'cardNa', 'cardExpand', 'cardNote', 'cardPost', 'cardPress'].map((n) => [n, rec(n)])),
+  };
+  return { run, p, card, calls };
+}
+/** Clicks the element with id `id` under `root`. */
+function clickOn(root: unknown, id: string) {
+  const el = must(root, id).at(-1)!;
+  const on = el.calls.find((c) => c.name === 'on_click');
+  assert.ok(on, `${id} takes no click`);
+  (on.args[0] as (e: unknown, cx: unknown) => void)(null, { notify() {}, open_url() {} });
+}
+const clickable = (root: unknown, id: string) => must(root, id).at(-1)!.calls.some((c) => c.name === 'on_click');
+const GATE_FINDINGS = { kind: 'gate-findings', actions: ['answer', 'reject'], asked: { step: 'approve-plan', attempt: 1, items: CARD_ITEMS, tabs: CARD_TABS, ticked: 'back', backTo: 'plan' } };
+
+test('a findings gate draws one card: its tabs, each item with tick, tag, who and where, reply, and the buttons cardButtons gives', async () => {
+  const d = await drawTree();
+  try {
+    const { run, p } = cardPanel(GATE_FINDINGS);
+    const root = activeSlot(p, d.t, run, false);
+    for (const text of ['Concerns · 3', 'plan.md', 'pr_diff.md', '1. F1 Skips the migration', 'agree', 'owner', '@alice · src/a.ts:3', 'Post reply'])
+      assert.ok(holdsText(root, text), text);
+    for (const [id, label] of [['card-btn-answer', 'Send 1 back to plan'], ['card-btn-answer-none', 'Approve as is'], ['card-btn-reject', 'Reject…']])
+      assert.ok(must(root, id).at(-1)!.kids.includes(label), label);
+    assert.equal(pathTo(root, 'act-answer'), null, "the attention's own buttons give way to the card's");
+    assert.ok(must(root, 'card-reply-2'), 'a PR item shows its reply field');
+    assert.equal(pathTo(root, 'card-reply-1'), null, 'no reply without a drafted one');
+    assert.ok(clickable(root, 'card-post-2'));
+    assert.ok(!clickable(root, 'card-post-3'), "a bot's Post reply is not switchable (R19)");
+  } finally {
+    d.done();
+  }
+});
+
+test('clicking the card calls its handlers: focus, tab, tick, expand, note, post, buttons', async () => {
+  const d = await drawTree();
+  try {
+    const { run, p, calls } = cardPanel(GATE_FINDINGS);
+    const root = activeSlot(p, d.t, run, false);
+    for (const id of ['card', 'card-tab-steps/plan/1/outputs/plan.md', 'card-tick-2', 'card-label-2', 'card-note-2', 'card-post-2', 'card-btn-answer-none', 'card-btn-reject'])
+      clickOn(root, id);
+    assert.deepEqual(calls, [
+      ['cardFocus'],
+      ['cardTab', 'steps/plan/1/outputs/plan.md'],
+      ['cardTick', 1],
+      ['cardExpand', 1],
+      ['cardNote', 1],
+      ['cardPost', 1],
+      ['cardPress', { action: 'answer', label: 'Approve as is', none: true }],
+      ['cardPress', { action: 'reject', label: 'Reject…' }],
+    ]);
+  } finally {
+    d.done();
+  }
+});
+
+test('an item shows its full text expanded, and its note field while noted or being noted', async () => {
+  const d = await drawTree();
+  try {
+    const { run, p, card } = cardPanel(GATE_FINDINGS, { noting: 0 });
+    (card.form as any).expanded[1] = true;
+    (card.form as any).notes[2] = 'mine';
+    const root = activeSlot(p, d.t, run, false);
+    assert.ok(must(root, 'card-text-2'));
+    assert.equal(pathTo(root, 'card-text-1'), null);
+    assert.ok(must(root, 'card-note-field-1'), 'the note being written');
+    assert.ok(must(root, 'card-note-field-3'), 'a note written');
+    assert.equal(pathTo(root, 'card-note-field-2'), null);
+  } finally {
+    d.done();
+  }
+});
+
+test('a raw tab shows its file in the reader, a missing one says it was not written', async () => {
+  const d = await drawTree();
+  try {
+    const a = cardPanel(GATE_FINDINGS, { tab: 'steps/plan/1/outputs/plan.md' });
+    const shown = activeSlot(a.p, d.t, a.run, false);
+    assert.ok(must(shown, 'card-reader-frame'));
+    assert.equal(pathTo(shown, 'card-tick-1'), null, 'the items are on their own tab');
+    const b = cardPanel(GATE_FINDINGS, { tab: 'pr_diff.md' });
+    const missing = activeSlot(b.p, d.t, b.run, false);
+    assert.ok(holdsText(missing, 'pr_diff.md — not written'));
+    assert.equal(pathTo(missing, 'card-reader-frame'), null);
+  } finally {
+    d.done();
+  }
+});
+
+test('questions draw an answer field, its recommendation and N/A each, and Agree to all recommended', async () => {
+  const d = await drawTree();
+  try {
+    const items = [{ text: 'Which db?', label: 'Which db?', recommendation: 'Postgres' }, { text: 'Why?', label: 'Why?' }];
+    const { run, p, calls } = cardPanel({ kind: 'questions', actions: ['answer'], asked: { step: 'plan', attempt: 1, items, tabs: [] } });
+    const root = activeSlot(p, d.t, run, false);
+    for (const text of ['Questions · 2', 'Recommended: Postgres', 'Agree to all recommended', 'Submit']) assert.ok(holdsText(root, text), text);
+    assert.ok(must(root, 'card-input-1') && must(root, 'card-input-2'));
+    clickOn(root, 'card-na-2');
+    clickOn(root, 'card-btn-agree-all');
+    clickOn(root, 'card-btn-answer');
+    assert.deepEqual(calls, [['cardNa', 1], ['cardPress', { action: 'agree-all', label: 'Agree to all recommended' }], ['cardPress', { action: 'answer', label: 'Submit' }]]);
+  } finally {
+    d.done();
+  }
+});
+
+test('a plain gate with show draws only its tabs and Approve / Reject…; one without show keeps its reader', async () => {
+  const d = await drawTree();
+  try {
+    const { run, p, calls } = cardPanel(
+      { kind: 'gate', actions: ['approve', 'reject'], asked: { step: 'approve-groom', attempt: 1, items: [], tabs: CARD_TABS } },
+      { tab: 'steps/plan/1/outputs/plan.md' },
+    );
+    const root = activeSlot(p, d.t, run, false);
+    assert.ok(holdsText(root, 'plan.md') && holdsText(root, 'pr_diff.md'));
+    assert.ok(must(root, 'card-reader-frame'));
+    clickOn(root, 'card-btn-approve');
+    assert.deepEqual(calls, [['cardPress', { action: 'approve', label: 'Approve' }]]);
+    assert.equal(pathTo(root, 'act-approve'), null);
+    const old = cardPanel({ kind: 'gate', actions: ['approve', 'reject'], review: [PLAN] });
+    old.p.boxFile = 'C:/r/plan.md';
+    old.p.files['C:/r/plan.md'] = '# Plan';
+    const oroot = activeSlot(old.p, d.t, old.run, false);
+    assert.ok(must(oroot, 'box-reader-frame') && must(oroot, 'act-approve'));
+    assert.equal(pathTo(oroot, 'card'), null);
   } finally {
     d.done();
   }

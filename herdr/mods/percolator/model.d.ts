@@ -65,6 +65,22 @@ export declare function noneForm(ask: Ask, form: AskForm): AskForm;
 export declare function agreeAll(ask: Ask, form: AskForm): AskForm;
 /** perc answer's argv for a form; throws the reason it cannot go yet */
 export declare function answerArgv(run: RunStatusJson, form: AskForm): string[];
+/** An item as the card draws it (cardItems): a question's, or a finding's. */
+export type CardQuestion = { n: number; label: string; text: string; recommendation?: string; na: boolean; expanded: boolean };
+export type CardFinding = {
+  n: number;
+  label: string;
+  text: string;
+  tag: { label: 'agree' | 'disagree' | 'owner'; tone: 'done' | 'blocked' | 'accent' } | null;
+  ticked: boolean;
+  note: string;
+  expanded: boolean;
+  meta: string;
+  link?: string;
+  reply: { text: string; post: boolean; switchable: boolean } | null;
+};
+export type CardItem = CardQuestion | CardFinding;
+export declare function cardItems(ask: Ask, form: AskForm): CardItem[];
 export type CardTab = { key: string; label: string; file?: string; missing?: true };
 export declare function cardTabs(run: RunStatusJson | null | undefined): CardTab[];
 export type CardButton = { action: 'answer' | 'agree-all' | 'approve' | 'reject'; label: string; none?: true; disabled?: true };

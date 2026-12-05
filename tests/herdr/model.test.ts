@@ -26,6 +26,7 @@ import {
   askOf,
   agreeAll,
   cardButtons,
+  cardItems,
   cardTabs,
   initialForm,
   replyFor,
@@ -131,7 +132,7 @@ import {
   readPipelines,
 } from '../../herdr/mods/percolator/status.js';
 import type { RunStatusJson, StatusJson } from '../../src/run/status-json.ts';
-import type { Loop, PipeRow } from '../../herdr/mods/percolator/model.d.ts';
+import type { CardFinding, Loop, PipeRow } from '../../herdr/mods/percolator/model.d.ts';
 import { driverName } from '../../src/run/meta.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
 import {
@@ -3436,6 +3437,60 @@ test('cardButtons at a forward gate, at the cap, on questions and at a plain gat
     { action: 'approve', label: 'Approve' },
     { action: 'reject', label: 'Reject…' },
   ]);
+});
+
+test('cardItems draws each finding: tick, tag and its tone, note, expanded, who and where, and its reply', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  form.notes[2] = 'not a typo';
+  form.expanded[0] = true;
+  const rows = cardItems(ask, form) as CardFinding[];
+  assert.deepEqual(rows[0], {
+    n: 1,
+    label: 'F1 Plan skips the migration',
+    text: GATE_ITEMS[0]!.text,
+    tag: { label: 'agree', tone: 'done' },
+    ticked: true,
+    note: '',
+    expanded: true,
+    meta: '',
+    reply: null,
+  });
+  assert.deepEqual(rows[1], {
+    n: 2,
+    label: 'F2 Rename the flag',
+    text: F2_TEXT,
+    tag: null,
+    ticked: false,
+    note: '',
+    expanded: false,
+    meta: '@alice · src/a.ts:3',
+    link: 'https://github.com/o/r/pull/9#discussion_r11',
+    reply: { text: 'Keeping it: the flag is public.', post: true, switchable: true },
+  });
+  assert.deepEqual([rows[2]!.tag, rows[2]!.note], [{ label: 'disagree', tone: 'blocked' }, 'not a typo']);
+  assert.equal(rows[3]!.meta, '@bob');
+  const owner = structuredClone(GATE_ITEMS);
+  owner[2]!.tag = 'owner' as never;
+  assert.deepEqual((cardItems(askOf(gateRun({ items: owner }))!, form) as CardFinding[])[2]!.tag, { label: 'owner', tone: 'accent' });
+});
+
+test("cardItems shows a bot's or a CI item's Post reply off and not switchable (R19)", () => {
+  const items = structuredClone(GATE_ITEMS);
+  items[1]!.author = 'github-actions[bot]';
+  delete (items[3] as { link?: string }).link;
+  const ask = askOf(gateRun({ items }))!;
+  const rows = cardItems(ask, initialForm(ask)) as CardFinding[];
+  assert.deepEqual(rows[1]!.reply, { text: 'Keeping it: the flag is public.', post: false, switchable: false });
+  assert.deepEqual(rows[3]!.reply, { text: 'Later.', post: false, switchable: false });
+});
+
+test('cardItems draws each question: its text, its recommendation, N/A and expanded', () => {
+  const ask = askOf(questionsRun())!;
+  const form = { ...initialForm(ask), na: [false, true] };
+  const rows = cardItems(ask, form);
+  assert.deepEqual(rows[0], { n: 1, label: ask.items[0]!.label, text: ask.items[0]!.text, recommendation: 'Refuse it', na: false, expanded: false });
+  assert.deepEqual(rows[1], { n: 2, label: ask.items[1]!.label, text: ask.items[1]!.text, na: true, expanded: false });
 });
 
 test('noneForm: nothing ticked, no notes, unedited replies switched to their declined draft', () => {

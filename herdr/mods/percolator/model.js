@@ -344,6 +344,33 @@ export function answerArgv(run, form) {
   return [...argv, ...noReply];
 }
 
+/** The colour of a finding's triage tag. */
+const TAG_TONE = { agree: 'done', disagree: 'blocked', owner: 'accent' };
+
+/** What the card draws per item of `ask` in `form`. A question: its label, full text, recommendation, N/A, expanded. A
+ *  finding: its tick, tag (and tone), note, expanded, `@author · location` and link of a PR item, and its reply with
+ *  its Post reply tick: off and not switchable where perc never posts (a bot's or a CI item's, R19). */
+export function cardItems(ask, form) {
+  return ask.items.map((it, i) => {
+    const base = { n: it.n, label: it.label, text: it.text };
+    if (ask.kind === 'questions') {
+      return { ...base, ...(it.recommendation !== undefined ? { recommendation: it.recommendation } : {}), na: Boolean(form.na?.[i]), expanded: Boolean(form.expanded[i]) };
+    }
+    const r = form.replies[i];
+    const switchable = replyPosts(it);
+    return {
+      ...base,
+      tag: it.tag ? { label: it.tag, tone: TAG_TONE[it.tag] } : null,
+      ticked: Boolean(form.ticks[i]),
+      note: form.notes[i] ?? '',
+      expanded: Boolean(form.expanded[i]),
+      meta: [it.author !== undefined ? `@${it.author}` : null, it.location ?? null].filter(Boolean).join(' · '),
+      ...(it.link !== undefined ? { link: it.link } : {}),
+      reply: r ? { text: r.text, post: switchable && r.post, switchable } : null,
+    };
+  });
+}
+
 /** The name of a card's first tab, the one that asks. */
 const askTab = (ask) =>
   ask.kind === 'gate-findings' ? (ask.ticked === 'forward' ? 'Feedback' : 'Concerns') : ask.kind === 'findings' ? 'Findings' : 'Questions';
