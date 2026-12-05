@@ -16,7 +16,7 @@ Percolator is a deterministic software factory. Point `perc` at a GitHub issue a
 **Required**
 
 - **Node 24** or later, and **git**. Windows, Linux and macOS all work.
-- **[`gh`](https://cli.github.com)**, logged in (`gh auth login`). Intake reads the issue, the gate posts to it and the exit acts through it: it opens the PR, or posts the comment, opens the issues, publishes the release, posts the review or opens the PR in an advisory's private fork (see [Exits](docs/pipelines.md#exits)). `perc watch` polls issues, pull requests and workflow runs through it.
+- **[`gh`](https://cli.github.com)**, logged in (`gh auth login`). Intake reads the issue, the gate posts to it and the exit acts through it: it opens the PR, or posts the comment, opens the issues, publishes the release, posts the review, opens the PR in an advisory's private fork, comments on a PR or readies a stacked draft (see [Exits](docs/pipelines.md#exits)). `perc watch` polls issues, pull requests and workflow runs through it.
 - **`hc`**, Herdr's terminal CLI. Every step runs in a terminal it starts.
 - **The agent CLIs your config names:** `claude` for the [example config](docs/configuration.md#example-config), `codex`, or any command.
 
@@ -49,7 +49,7 @@ A run walks the stages of its pipeline in order. You choose what runs at each st
   <img alt="The feature pipeline's run train (other pipelines run their own stages, from intake to an exit): intake, groom, the approve-groom gate, plan, implement, an optional hook, review looping back to implement up to three times, the pr-description hook, then deliver opens a pull request." src="https://raw.githubusercontent.com/Zidious/percolator/main/assets/diagram-run-light.svg" width="100%">
 </picture>
 
-The diagram shows the [example config](docs/configuration.md#example-config) mid-run: intake and groom are done, and the run waits at the `approve-groom` gate. Rejecting with feedback re-runs groom. Review can send work back to implement for up to 3 rounds; after the third, the run pauses and lists the findings left; you tick the ones to fix, and it goes back for one more round with only those, or delivers when you tick none. Hooks, like the one after implement, are optional nodes you add `before` or `after` any stage, or `all`. The `pr-description` hook before deliver writes the pull request text.
+The diagram shows the [example config](docs/configuration.md#example-config) mid-run: intake and groom are done, and the run waits at the `approve-groom` gate. Rejecting with feedback re-runs groom. Review can send work back to implement for up to 3 rounds; after the third, the run pauses and lists the findings left; you tick the ones to fix, and it goes back for one more round with only those, or delivers when you tick none. Hooks, like the one after implement, are optional nodes you add `before` or `after` any stage, or `all`. The `pr-description` hook before deliver writes the pull request text. When implement judges the change too big for one pull request, the example config opens it as a stack of small ones instead, each reviewed in a run of its own and each on the one below, and `perc watch` keeps the stack up to date as they merge (see [Stacked PRs](docs/pipelines.md#stacked-prs)).
 
 | Stop | What can run there | Done when |
 |---|---|---|
@@ -62,7 +62,7 @@ The diagram shows the [example config](docs/configuration.md#example-config) mid
 
 - [How it works](docs/how-it-works.md): the engine, its run graph, worktrees, and why runs are deterministic and bounded.
 - [Configuration](docs/configuration.md): the config file, the example config, profiles, node fields, hooks, gates and loops, grounds, rules and locks.
-- [Pipelines](docs/pipelines.md): your own pipelines, exits, guards (`when`), starting a run, triage, triggers and `perc watch`, fan-out.
+- [Pipelines](docs/pipelines.md): your own pipelines, exits, guards (`when`), starting a run, triage, triggers and `perc watch`, fan-out, stacked PRs.
 - [Steering a run](docs/steering.md): what each status means and how to answer it, step dirs, clean and delete.
 - [Integrations](docs/integrations.md): the `perc status --json`, `perc pipelines --json` and `perc config show --json` contracts, and the Herdr panel.
 - [Local development](docs/development.md): running perc from a checkout, and contributing.

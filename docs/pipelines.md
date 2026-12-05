@@ -30,6 +30,7 @@ profiles:
 | `next` | On a pipeline with an `issue` exit: each issue it opens starts a linked run of this pipeline (see [Exits](#exits)). |
 | `triggers` | What starts runs of the pipeline while `perc watch` runs (see [Triggers and perc watch](#triggers-and-perc-watch)). |
 | `fan_out` | `{ stage, slices: { from, output }, max_parallel }`: run `stage` and every stage after it once per `## ` section of the `output` that the earlier stage `from` writes, each slice in its own linked run, at most `max_parallel` (default 3) at a time (see [Fan-out](#fan-out)). |
+| `stack` | `{ base, first_pr, promote, on }`: open a big change as stacked PRs, one per `## ` section of implement's `stack.md`, each on the one below and each from its own linked run; `perc watch` then keeps the stack up to date through the pipelines `on` names (see [Stacked PRs](#stacked-prs)). |
 | `default` | `true` on the pipeline `perc run` uses without `--pipeline`; at most one per profile. Without one, `feature` is the default. |
 | `description` | One line on what the pipeline is for. |
 | `rules` / `use` | Rules and mappings for this pipeline only. |
@@ -58,7 +59,7 @@ The last stage of a pipeline is its exit (a pipeline may have [more than one](#m
 
 | `exit` | Builtin | What it does | What it needs | Writes | Found again on resume by |
 |---|---|---|---|---|---|
-| `pr` | `github.open_pr` | Pushes the run branch and opens a PR against the base: `Closes #N`, then the `pr_body` output if a step wrote one, then the notes of any verify round (a round granted at a findings cap) under `## Noticed in <stage>, not fixed`. Its title is the `pr_title` output if a step wrote one, else the issue's title (`<pipeline>: <run id>` without a ticket). | Nothing | `pr_url` | The open PR for the run branch |
+| `pr` | `github.open_pr` | Pushes the run branch and opens a PR against the base: `Closes #N`, then the `pr_body` output if a step wrote one, then the notes of any verify round (a round granted at a findings cap) under `## Noticed in <stage>, not fixed`. Its title is the `pr_title` output if a step wrote one, else the issue's title (`<pipeline>: <run id>` without a ticket). In a PR run of a stack it opens part k of n instead, on the PR below, with the stack in its body (see [Stacked PRs](#stacked-prs)). | Nothing | `pr_url` | The open PR for the run branch |
 | `comment` | `github.comment` | Posts the `comment` output on the run's issue, then the notes of any verify round. | A ticket on every run (`ticket: none` or `optional` is refused); a stage before it writes `comment.md`, else the step escalates | `comment_url` | `<!-- percolator:exit run=<id> step=<step> -->` in the comment, which it then edits |
 | `issue` | `github.open_issues` | Opens one issue per `## <title>` section of the `issues` output, in the run's repo. With no `issues` output, or no sections, it opens nothing and the run ends done. A section with a bare `## ` heading escalates with `github.open_issues: draft <n> in issues.md has no title (a bare "## " heading); give it a title and resume`. | Nothing | `issue_urls` (one URL per line) | `<!-- percolator:issue run=<id> n=<i> -->` in each issue, and `created.json` in the step dir |
 | `none` | `percolator.report` | Nothing: the run ends, and its outputs stay in the run dir until `perc delete` removes them. | Nothing | `notes` when a verify round wrote notes, else nothing | Nothing to find |
@@ -182,7 +183,7 @@ perc run --pipeline dd-alert --input alert_url=https://app.datadoghq.com/…   #
 - The picked pipeline's preview (its stages, gates, hooks, loops and exit) sits below the picker, and to its right in a window from 720px wide.
 - The Herdr commands `percolator.new` (or `percolator.new/<pipeline>`, with that pipeline picked), `percolator.next` and `percolator.start` do the same from a key binding. With the panel's fixtures, Start only says `Fixture: would run perc run …`.
 
-A ticket has at most one live run (`running` or `paused`): starting another pipeline on it is refused until that run finishes or is deleted. The run a router starts on its ticket is linked to the router's run, so it is not refused while that one is still live; neither are a fan-out's slice runs, beside their parent and each other. A run on `feature` has the id `t<n>-<date>-<time>-<rand>`, on another pipeline `t<n>-<pipeline>-…`, without a ticket `<pipeline>-…`, and a fan-out's slice `<parent>-s<i>`.
+A ticket has at most one live run (`running` or `paused`): starting another pipeline on it is refused until that run finishes or is deleted. The run a router starts on its ticket is linked to the router's run, so it is not refused while that one is still live; neither are a fan-out's slice runs, beside their parent and each other, nor a stack's PR runs beside their parent. A run of a stack's event pipeline (one a `stack.on` names, given the `pr` of a stack) is refused only by a live run on its ticket that blocks that PR: a run waiting at another PR's promote gate does not (see [Stacked PRs](#stacked-prs)). A run on `feature` has the id `t<n>-<date>-<time>-<rand>`, on another pipeline `t<n>-<pipeline>-…`, without a ticket `<pipeline>-…`, a fan-out's slice `<parent>-s<i>`, and a stack's PR run `<parent>-p<k>`.
 
 ## Triage
 
@@ -251,6 +252,7 @@ pipelines:                # only the keys triggers need; stages, bindings and ex
 | `pr_opened: true` or `{ not_author: [<login>…] }` | On each open pull request (skipping those authors). | Input `pr`: the PR's URL. | `ticket: none` or `optional`, and input `pr`. |
 | `dependabot: true` | On each open Dependabot pull request. | Input `pr`. | `ticket: none` or `optional`, and input `pr`. |
 | `check_failed: { branch, workflow? }` | On each failed workflow run on the branch (of that workflow file only, when set), and again when a re-run of it fails. | Inputs `branch` and `run_url`. | `ticket: none` or `optional`, and inputs `branch` and `run_url`. |
+| `stack: true` | Runs of the pipelines its `stack.on` names, on each event of the stacks this pipeline's runs opened (a PR below merged or changed, the base moved, a check failed), and asks on the ticket when a PR is closed without merging (see [Stacked PRs](#stacked-prs)). | The stack's ticket, and input `pr`: the PR's URL. | `stack:`; `perc validate` refuses the trigger without it (`a stack trigger follows the stacks of pipeline "<name>", which has no stack:; add stack: or drop the trigger`). |
 
 `perc validate` refuses a pull request or check trigger on a pipeline that needs a ticket, for example:
 
@@ -309,3 +311,112 @@ review → implement (max 3, ask)
 ```
 
 To send only big tickets through fan-out, keep it on its own pipeline and point a [router](#triage) at it, with a `routes` rule such as `{ label: epic, to: epic }` or `epic` in `choose.from`.
+
+## Stacked PRs
+
+`stack:` lets a run open a big change as a stack of pull requests: PR 1 on the base, each next PR on the branch of the one below it, each small enough to review on its own. The `feature` pipeline that `perc init` writes stacks, and comes with the two pipelines that keep its stacks up to date after the run, `stack-restack` and `stack-checks` (see the [example config](configuration.md#example-config)):
+
+```yaml
+pipelines:
+  feature:
+    bindings:
+      implement: { …, prompt: "Aim for about 500 net changed lines per pull request. … Small work stays one PR." }
+    stack:
+      first_pr: ready
+      promote: ask
+      on: { merged: stack-restack, base_moved: stack-restack, updated: stack-restack, checks_failed: stack-checks, closed: ask }
+    triggers:
+      - { stack: true }              # perc watch follows the stacks of feature's runs
+```
+
+| `stack` key | What it does |
+|---|---|
+| `base` | The branch PR 1 targets and the run works from (a run of the pipeline that ends in one PR targets it too). Default `runtime.base`, else the repo's default branch. |
+| `first_pr` | `ready` (default) or `draft`: how PR 1 opens. PRs 2… always open as drafts. |
+| `promote` | `ask` (default): a draft that comes to the bottom of the stack becomes ready for review only once you approve on the ticket; `auto`: at once. |
+| `on.merged` | The pipeline `perc watch` starts on a PR whose PR below merged (or was dropped), and on a draft at the bottom whose promote was never asked. |
+| `on.base_moved` | The pipeline started when the bottom PR conflicts with the stack base. |
+| `on.updated` | The pipeline started when the PR below got new commits. |
+| `on.checks_failed` | The pipeline started when a check fails on a PR of the stack (once per failed workflow run, and again when a re-run fails). |
+| `on.closed` | `ask`: a PR closed without merging, with open PRs above it, asks on the ticket what to do with them. |
+
+Each `on` pipeline runs on the stack's ticket with input `pr` (the PR's URL). An event whose key is not set is listed as pending (`perc status <id>`) and starts nothing.
+
+**Split.** Implement decides. Its brief tells it, when the change is big, to write `stack.md`: one `## <title>` section per PR, in order, each ending with a line `commit: <sha>`, the last commit of that PR on the run branch; the last PR ends at HEAD. The template's implement prompt says how big: about 500 net changed lines per PR, cut at a behaviour change, every PR merging cleanly on the one below, small work one PR. No `stack.md`, or one section, and the run goes on exactly as without `stack:`: review, then one PR.
+
+**The run.** Right after implement (and its after-hooks), a built-in `stack` step reads `stack.md` and records the cut in `stack.json` in the run dir; a resume reuses it and never cuts again. A `stack.md` it cannot use pauses the run, naming the PR and what to fix: `percolator.stack: PR 2 "<title>" in stack.md has no "commit: <sha>" line; add the commit that ends it and resume`, and likewise for a bare `## ` heading, a commit not on the branch, PRs out of order, a PR with no commits of its own, or a last PR that does not end at HEAD. Then the step runs each PR in a linked run of its own, `<run>-p<k>` on branch `percolator/<run>-p<k>`, bottom first, each starting where the one below ended:
+
+- **A PR run** starts with a seed step: it copies the parent's outputs and issue, writes `slice.md` (the PR's title and section) and cherry-picks the PR's commits from the parent's branch. Then it runs the pipeline from implement on: review reads the PR's own commits, and implement runs only in a fix round (after findings), so review's loop is that PR's own, up to its cap, and at the cap you answer per PR run (`perc answer <run>-p<k>`). A cherry-pick that conflicts is not an escalation: the seed leaves it in progress and writes findings naming the files, so implement runs first, resolves them and finishes the cherry-pick, escalating only if it cannot. The exit then opens the PR.
+- **Each PR** targets the branch of the PR below (PR 1 the stack base), PR 1 per `first_pr`, the rest as drafts. Its title is `<issue title> (<k>/<n>): <section title>` unless a step wrote `pr_title`, and its body names the stack: PRs 1…n−1 say `Ref #N` and only the last `Closes #N`, so the issue closes when the whole stack has merged:
+
+  ```text
+  Part 2 of 3 · Ref #95
+
+  **Stack**
+  1. Add the config key (https://github.com/o/r/pull/11)
+  2. **Cut the stack (this PR)**
+  3. Watch the stack
+
+  <description>
+
+  <notes>
+
+  <!-- percolator:stack run=t95-20261204-042211-d6f4 k=2 n=3 -->
+  ```
+
+  A PR run saves its description in the parent's run dir (`stack-prs/<number>.md`), so every later re-render of the bodies keeps it, even after the PR runs are deleted.
+- **When every PR is open**, the stack step writes every body again with the whole list and links, writes `stack_prs` (`<k>. <title> → <url>`, one line per PR) and completes the run: the steps after it (the parent's review and exit) are skipped, with `stack: each PR opened by its own run`.
+- **A PR run that stops** stops the parent: `percolator.stack: PR run <run>-p2 paused; answer it (perc status <run>-p2), then perc resume <run>`; a failed one: `… failed; perc delete <run>-p2 (its branch stays), then perc resume <run> to run it again`; one deleted while running: `… deleted while running; perc resume <run> to start it again`.
+
+`perc validate` refuses `stack:` on a router, on a `ticket: none` pipeline (`stack: pipeline "<name>" has ticket: none, but each PR of a stack refers to its ticket; set ticket: required or remove stack`), beside `fan_out`, without an implement stage followed by another stage, without a `pr` exit, with a `when` on implement's binding (each PR run guards implement itself), and with a loop from implement or later back before implement (`implement loops back to plan, which runs before implement, where each PR of a stack starts; loop back to implement or later`). Each `stack.on` pipeline must exist in the profile, take a ticket and take input `pr` with `required: true`.
+
+**After the run: perc watch.** With `triggers: [{ stack: true }]` on the stacking pipeline, `perc watch` follows the stacks of its completed runs. Each poll it reads every PR of a followed stack, the stack base on `origin` and failed workflow runs on each open PR, then acts on the first thing it finds, at most one event run per stack per poll:
+
+| Event | When | What happens |
+|---|---|---|
+| merged | The PR below merged (squash, merge commit or rebase alike) or was dropped. | `on.merged` (`stack-restack`) on this PR: it rebases onto the stack base, or onto the next open PR below, without the merged commits, and its push retargets the PR. |
+| promote | A draft is at the bottom of the stack and its promote was never asked, or was asked by a run since deleted. | `on.merged` (`stack-restack`) on that draft: the rebase is a no-op when it is current, then its promote gate asks. |
+| base_moved | The bottom PR conflicts with the stack base. | `on.base_moved` (`stack-restack`): rebase onto the base, conflicts go to resolve. |
+| updated | The PR below has a head the PR was not built on (it was restacked, fixed or pushed to). | `on.updated` (`stack-restack`), which cascades up the stack, one PR per event. |
+| checks_failed | A workflow run fails on an open PR of the stack (failures already there when the watcher started are only recorded). | `on.checks_failed` (`stack-checks`). |
+| PR merged into the PR below | A PR was merged into the branch of the PR below it instead of the base. | The stack folds: the merged PR leaves the list, the PRs are renumbered, the PR above is retargeted and every open body says `of <n−1>` (with its description kept). Waits while any run on the ticket is live. |
+| PR closed, PRs above still open | Closed without merging. | With `on.closed: ask`, the watcher posts the question below on the ticket, once, and does nothing else on that stack until it is answered. |
+| Top PR closed, PRs below still open | Closed without merging, nothing open above it. | It is recorded closed; the rest of the stack carries on. |
+| No PR open | Every PR merged, closed or dropped. | The stack is no longer followed (`merged` when every PR not dropped merged, else `closed`). |
+| Ticket closed | The issue was closed by hand. | The stack is no longer followed (`ticket closed`). |
+
+- **Who blocks.** An event waits while a live run on the ticket (running or paused) could clash with it, as for any run on a ticket, with one exception: a run waiting at a promote gate blocks only events for its own PR, so the rest of the stack keeps moving while you decide. `perc run <ticket> --pipeline stack-restack --input pr=<url>` by hand follows the same rule.
+- **Ledger.** Each event goes in the firing ledger before its run starts, keyed by PR number (a fold renumbers parts) and by what it is about: `stack:<repo>:<pipeline>:<run>:merged:#<n>:<base branch>`, `…:promote:#<n>`, `…:updated:#<n>:<head below>`, `…:base_moved:#<n>:<base sha>`, `…:checks_failed:#<n>:<run id>[.<attempt>]`. A promote or merged event whose run you deleted fires again while it still holds (the key gains `:<deleted run id>`), so a deleted promote run is asked again.
+- **What the watcher saw** goes to `stack-seen.json` beside `stack.json`: its last observation and each event still waiting, with the `perc run` line that would start it. `stack.json` is changed only by the stack's own runs and the watcher's built-in actions, each change under a lock.
+
+**Event runs.** A run of an `on` pipeline given the `pr` of a stack (by the watcher or by hand) starts on that PR's code: its base is `origin/<PR branch>`, fetched first. The template's `stack-restack` walks:
+
+1. **rebase** (`stack.rebase`): fetches, then `git rebase --onto <new base> <onto>`, where `onto` is the commit the PR was last built on and the new base is `origin/<stack base>` when no open PR is below it, else the head of the PR below. Writes `conflicts` (the files, or `none`), `patch_changed` (`true` when the PR's own patch differs after the rebase), `range_diff` and `new_base` (the commit it rebased onto). A merged or closed PR is left alone. Run again, it never resets work: a rebase still in progress is reported as it is.
+2. **resolve** (an agent): resolves the conflicts and runs `git rebase --continue`, fixes review findings and failed tests, and writes `patch_changed.md` with `true` when it changed code. A guard reads the latest output of a key, so review then looks at its change too.
+3. **review**, only `when: { output: patch_changed, is: "true" }`: reviews only the PR's own patch (`range_diff`, and `git diff <new_base>...HEAD`), never the commits that came from the base; its findings go back to resolve, 3 rounds.
+4. **verify** (`pnpm test`; use your repo's tests): a failure goes back to resolve with what failed as its findings (see [Script steps](#script-steps-stdout-and-inputs)), 3 rounds.
+5. **push** (`stack.push`): pushes with a lease on the head it read, retargets the PR when GitHub did not, and records the PR's new head and base in `stack.json`, which stops the event from firing again. It never pushes a rebase or cherry-pick still in progress, and pushes nothing when `origin` already has HEAD.
+6. **promote** (`stack.promote`, the exit): readies the PR when it is a draft at the bottom of the stack: asking first on the ticket with `promote: ask`, like any gate (`/percolator approve`, `perc approve`). A reject keeps the draft; the run ends done and is not asked again (mark it ready on GitHub yourself). A PR that is merged, closed, already ready or not at the bottom is left as it is.
+
+`stack-checks` walks triage (writes `cause`: `known`, `related` or `unrelated`, and `comment`: the verdict with its evidence), the `approve-fix` gate (only when `related`; a reject goes back to triage, which writes `cause: declined`), investigate, fix and push (only when `related`), then posts the latest `comment` on the PR (`github.pr_comment`), so a known or unrelated failure gets its verdict on the PR too.
+
+A draft whose foreign commits Percolator did not push stops the run: `stack.rebase: <branch> of PR #12 has commits Percolator did not push (at 1a2b3c4, expected 5d6e7f8); check them, then perc resume <run> to restack on top of them` (and `stack.push: …` alike); `perc resume` accepts them. On a ready PR, someone else's push is taken as the PR's head. See [Steering](steering.md) for every stop of a stack run.
+
+**A PR closed without merging** with open PRs above it gets this question on the ticket:
+
+```text
+PR #12 (part 2 of 3) was closed without merging. What should happen to the PRs above it (#13)?
+
+- `/percolator stack onto-base`: move #13 onto main without #12's commits, and carry on
+- `/percolator stack drop`: close #13 and stop following the stack
+- `/percolator stack replan`: close #13 and start a new run on this issue
+
+Or locally: `perc stack <run> onto-base|drop|replan`.
+```
+
+An approver's reply (the first line of the comment) or `perc stack <run> <answer>` decides: `onto-base` marks the closed PR dropped, so the next poll starts `on.merged` for the PR above it, which rebases it onto what is below the closed PR; `drop` closes the PRs above with `Closed by Percolator: PR #12 below it was closed without merging (drop chosen on #95).` and stops following the stack; `replan` closes them the same way and starts a new run of the stacking pipeline on the ticket. `perc stack` on a stack not waiting for an answer says `the stack of run <run> is not waiting for an answer about a closed PR; perc status <run> shows it`.
+
+**Status and delete.**
+
+- `perc status <run>` lists the stack under the parent: `stack (base main):`, then one line per PR (`2. Cut the stack: #12 draft (<run>-p2, onto percolator/<run>-p1)`), each pending event with the command that starts it (from the watcher's last poll; when the watcher is not running, observed through `gh`), and what waits for you (`waiting for your answer on #95: perc stack <run> onto-base|drop|replan`, `waiting for your answer on #95 (run <id>): perc approve <id>`). `perc status --json` gives the parent's `stack` (`base`, `followed`, `reason`, `prs`, `pending`, `seenAt`, `asking`) and each PR run's entry in `children` its `part` (see [Integrations](integrations.md)). The Herdr panel shows one row per PR under the parent's implement stage, `→ 3 PRs · 2 open` on the parent and `↳ PR 2 of 3 of #95: <title>` on a PR run.
+- `perc delete --finished` keeps a parent whose stack still has open PRs and names them; `perc delete <run>` deletes it anyway and says its stack is no longer followed, since the stack lives in the parent's run dir. Deleting PR runs or event runs loses nothing of the stack.
