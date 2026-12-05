@@ -388,21 +388,30 @@ test('resolveReviewThread leaves a resolved thread alone and names a missing one
     { message: 'gh api review thread: repo must not start with "-": -x/o/r' });
 });
 
-test('reviewThreadRoot returns the first comment of the thread holding the comment, searching every comment of each thread', async () => {
+test('reviewThreadRoot reads the comment itself: the comment it replies to, else its own id, however long the thread', async () => {
   const rec = new ExecRecorder();
-  rec.respond(() => true, { stdout: '10\n' });
-  assert.equal(await cliGh({ exec: rec.exec }).reviewThreadRoot(R, 4, 12), 10);
-  const a = rec.calls[0]!.args;
-  assert.deepEqual(a.slice(0, 4), ['api', '--hostname', 'github.com', 'graphql']);
-  assert.ok(a.includes('--paginate'));
-  for (const kv of ['owner=o', 'name=r', 'number=4']) assert.ok(a.includes(kv), kv);
-  assert.ok(a.some((x) => x.startsWith('query=') && x.includes('comments(first: 100)') && x.includes('$endCursor')));
-  assert.ok(a.some((x) => x.includes('databaseId==12') && x.includes('any(')));
-  const none = new ExecRecorder();
-  none.respond(() => true, { stdout: '' });
-  assert.equal(await cliGh({ exec: none.exec }).reviewThreadRoot(R, 4, 12), undefined);
-  await assert.rejects(cliGh({ exec: none.exec }).reviewThreadRoot('-x/o/r', 4, 12),
+  rec.respond(() => true, { stdout: '10\thttps://api.github.com/repos/o/r/pulls/4\n' });
+  assert.equal(await cliGh({ exec: rec.exec }).reviewThreadRoot(R, 4, 312), 10);
+  assert.deepEqual(rec.calls[0]!.args, [
+    'api', '--hostname', 'github.com', 'repos/o/r/pulls/comments/312', '--jq', '[(.in_reply_to_id // .id), .pull_request_url]|@tsv',
+  ]);
+  const root = new ExecRecorder();
+  root.respond(() => true, { stdout: '12\thttps://api.github.com/repos/O/R/pulls/4\n' });
+  assert.equal(await cliGh({ exec: root.exec }).reviewThreadRoot(R, 4, 12), 12);
+  await assert.rejects(cliGh({ exec: root.exec }).reviewThreadRoot('-x/o/r', 4, 12),
     { message: 'gh api review thread: repo must not start with "-": -x/o/r' });
+});
+
+test('reviewThreadRoot is undefined for a comment on another PR or no review comment, and fails on any other gh error', async () => {
+  const other = new ExecRecorder();
+  other.respond(() => true, { stdout: '10\thttps://api.github.com/repos/o/r/pulls/40\n' });
+  assert.equal(await cliGh({ exec: other.exec }).reviewThreadRoot(R, 4, 12), undefined);
+  const missing = new ExecRecorder();
+  missing.respond(() => true, { code: 1, stderr: 'gh: Not Found (HTTP 404)\n' });
+  assert.equal(await cliGh({ exec: missing.exec }).reviewThreadRoot(R, 4, 12), undefined);
+  const down = new ExecRecorder();
+  down.respond(() => true, { code: 1, stderr: 'gh: Server Error (HTTP 502)\n' });
+  await assert.rejects(cliGh({ exec: down.exec }).reviewThreadRoot(R, 4, 12), { message: 'gh api review thread failed: gh: Server Error (HTTP 502)' });
 });
 
 test('prComments lists a PR conversation through the REST issues endpoint, not gh issue view, joining pages', async () => {

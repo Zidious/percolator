@@ -317,14 +317,16 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
     },
     async reviewThreadRoot(repo, n, commentId) {
       const { host, slug } = apiRepo('api review thread', repo);
-      const [owner, name] = slug.split('/') as [string, string];
-      // a thread holds up to 100 comments in the query; --paginate runs the jq filter per page: one first-comment id per match
-      const found = await call('api review thread', [
-        'api', ...host, 'graphql', '--paginate', '-f', `query=${THREADS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`,
-        '--jq', `.data.repository.pullRequest.reviewThreads.nodes[]|select(any(.comments.nodes[]; .databaseId==${commentId}))|.comments.nodes[0].databaseId`,
-      ]);
-      const first = (found.split('\n').find((l) => l.trim() !== '') ?? '').trim();
-      return first === '' ? undefined : Number(first);
+      // a reply's in_reply_to_id is its thread's first comment; reading the comment itself works however long the thread
+      const r = await exec(bin, [
+        'api', ...host, `repos/${slug}/pulls/comments/${commentId}`, '--jq', '[(.in_reply_to_id // .id), .pull_request_url]|@tsv',
+      ], { env: GH_ENV });
+      if (r.code !== 0) {
+        if (/HTTP 404/.test(r.stderr)) return undefined;
+        throw new GhError('api review thread', r.stderr.trim().slice(0, 500));
+      }
+      const [root = '', pr = ''] = r.stdout.trim().split('\t');
+      return pr.toLowerCase().endsWith(`/repos/${slug}/pulls/${n}`.toLowerCase()) && root !== '' ? Number(root) : undefined;
     },
     async replyToReviewComment(repo, n, commentId, bodyFile) {
       const { host, slug } = apiRepo('api review reply', repo);
