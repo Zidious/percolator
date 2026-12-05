@@ -2,6 +2,7 @@ import path from 'node:path';
 import { STAGES } from '../config/schema.ts';
 import type { FeatureStage } from '../config/schema.ts';
 import type { LoopRound, RunContext, VerifyRound } from '../engine/runtime.ts';
+import { gateVerifyOf } from '../engine/engine.ts';
 import type { Step } from '../graph/build.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
 
@@ -79,23 +80,6 @@ export function verifyBrief(stage: string, v: VerifyRound): string {
 /** The stage contract of the round after an owner's fix at a verify_only gate: verify the ticked items only. */
 export function gateVerifyBrief(gate: string, key: string): string {
   return `This round follows the owner's fix at gate ${gate}: verify the items the owner ticked, do not review everything again. They are findings (from ${gate}) in the inputs. Check that each ticked item is addressed and that addressing it broke nothing nearby. Write to ${key}.md only a ticked item that is not addressed or a regression its fix caused, one "## <title>" section per item. If there are none, write "No findings.". Write any other problem you notice to notes.md, never to ${key}.md: notes are not ticked and do not start another round. Leave notes.md out if there are none. Where the task below asks for a full review, this contract wins.`;
-}
-
-/**
- * The verify_only gate whose latest record is a fix (it wrote `ticked`) and whose findings `step` wrote: the nearest
- * step before the gate whose latest outputs hold the gate's findings key.
- */
-export function gateVerifyOf(step: Step, ctx: RunContext): { gate: string; key: string } | undefined {
-  const steps = ctx.graph.steps;
-  for (const [i, g] of steps.entries()) {
-    const key = g.def?.findings;
-    const latest = ctx.previousOutputs[g.id];
-    if (g.def?.kind !== 'gate' || g.def.verify_only !== true || key === undefined) continue;
-    if (latest?.ticked === undefined || latest.findings === undefined) continue;
-    const from = steps.slice(0, i).findLast((s) => ctx.previousOutputs[s.id]?.[key] !== undefined);
-    if (from?.id === step.id) return { gate: g.id, key };
-  }
-  return undefined;
 }
 
 /**

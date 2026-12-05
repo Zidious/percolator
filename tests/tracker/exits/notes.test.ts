@@ -9,7 +9,7 @@ import { noticedNotes } from '../../../src/tracker/exits/notes.ts';
 
 const rm = (d: string) => fs.rm(d, { recursive: true, force: true, maxRetries: 5 });
 
-type Entry = { stepId: string; round?: number; status?: StepRecord['status']; notes?: string; text?: string };
+type Entry = { stepId: string; round?: number; gate?: string; status?: StepRecord['status']; notes?: string; text?: string };
 
 /** A run dir with one history entry per `entries` item; `text` is written to that entry's notes file. */
 async function setup(entries: Entry[], stages: Record<string, string> = {}) {
@@ -32,6 +32,7 @@ async function setup(entries: Entry[], stages: Record<string, string> = {}) {
       status: e.status ?? 'pass',
       outputs,
       ...(e.round === undefined ? {} : { verifyRound: e.round }),
+      ...(e.gate === undefined ? {} : { gateVerify: e.gate }),
     });
   }
   const ids = [...new Set(entries.map((e) => e.stepId))];
@@ -128,6 +129,41 @@ test('a non-review stage names itself, and several nodes name their step', async
     assert.equal(
       await noticedNotes(ctx, runDir),
       '## Noticed in audit, not fixed\n\nA.\n\n## Noticed in review, not fixed\n\n### review.0, review round 4 (after the cap)\n\nR0.\n\n### review.1, review round 4 (after the cap)\n\nR1.',
+    );
+  } finally {
+    await rm(runDir);
+  }
+});
+
+test("the notes of a gate's verify round count, under the stage of the step that wrote them", async () => {
+  const { runDir, ctx } = await setup(
+    [
+      { stepId: 'plan-advice', notes: rel('plan-advice', 1), text: 'Not a verify round.' },
+      { stepId: 'plan-advice', gate: 'approve-plan', notes: rel('plan-advice', 2), text: 'The plan skips Windows.' },
+    ],
+    { 'plan-advice': 'plan' },
+  );
+  try {
+    assert.equal(await noticedNotes(ctx, runDir), '## Noticed in plan, not fixed\n\nThe plan skips Windows.');
+  } finally {
+    await rm(runDir);
+  }
+});
+
+test("several verify rounds after a gate's fixes are each headed by the gate, beside a cap's rounds", async () => {
+  const { runDir, ctx } = await setup(
+    [
+      { stepId: 'plan-advice', gate: 'approve-plan', notes: rel('plan-advice', 2), text: 'A.' },
+      { stepId: 'plan-advice', gate: 'approve-plan', notes: rel('plan-advice', 3), text: 'B.' },
+      { stepId: 'plan', gate: 'approve-plan', notes: rel('plan', 2), text: 'C.' },
+      { stepId: 'plan', round: 4, notes: rel('plan', 4), text: 'D.' },
+    ],
+    { 'plan-advice': 'plan' },
+  );
+  try {
+    assert.equal(
+      await noticedNotes(ctx, runDir),
+      '## Noticed in plan, not fixed\n\n### plan-advice, plan (after the fix at approve-plan)\n\nA.\n\n### plan-advice, plan (after the fix at approve-plan, pass 2)\n\nB.\n\n### Plan (after the fix at approve-plan)\n\nC.\n\n### Plan round 4 (after the cap)\n\nD.',
     );
   } finally {
     await rm(runDir);

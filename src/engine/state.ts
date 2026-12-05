@@ -15,6 +15,8 @@ export type StepRecord = {
   skipReason?: string;
   /** the round, when the step ran in a round granted at a findings loop's cap (`RunContext.verify`) */
   verifyRound?: number;
+  /** the gate, when the step ran in the round after the owner's fix at that verify_only gate (`gateVerifyOf`) */
+  gateVerify?: string;
 };
 
 /** What a paused run asks the owner: a step's questions, or which findings left at a stage loop's cap to fix. */

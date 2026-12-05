@@ -102,6 +102,8 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
 
     const verify = verifyRoundOf(graph, state, step);
     const ctx: RunContext = { state, graph, ...roundAt(i), ...(verify ? { verify } : {}), previousOutputs: latestOutputs(state) };
+    // the round after an owner's fix at a verify_only gate (its task says so too)
+    const gateVerify = verify ? undefined : gateVerifyOf(step, ctx);
     const startedAt = now();
     const outcome = await deps.runtime.executeStep(step, ctx);
     const endedAt = now();
@@ -123,6 +125,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
       status: missing.length > 0 ? 'contract_error' : outcome.status,
       outputs: outcome.outputs,
       ...(verify ? { verifyRound: verify.round } : {}),
+      ...(gateVerify ? { gateVerify: gateVerify.gate } : {}),
     });
 
     if (missing.length > 0) {
@@ -343,6 +346,24 @@ export function verifyRoundOf(graph: Graph, state: RunState, step: Step): Verify
   const granted = state.granted?.[edge.id] ?? 0;
   if (granted <= 0) return undefined;
   return { edgeId: edge.id, round: edge.maxRounds + granted, maxRounds: edge.maxRounds };
+}
+
+/**
+ * The verify_only gate whose latest record is a fix (it wrote `ticked`) and whose findings `step` wrote: the nearest
+ * step before the gate whose latest outputs hold the gate's findings key. That step's next round verifies the ticked
+ * items only (its task says so) and its record is marked (`gateVerify`), so its notes reach the deliverables.
+ */
+export function gateVerifyOf(step: Step, ctx: Pick<RunContext, 'graph' | 'previousOutputs'>): { gate: string; key: string } | undefined {
+  const steps = ctx.graph.steps;
+  for (const [i, g] of steps.entries()) {
+    const key = g.def?.findings;
+    const latest = ctx.previousOutputs[g.id];
+    if (g.def?.kind !== 'gate' || g.def.verify_only !== true || key === undefined) continue;
+    if (latest?.ticked === undefined || latest.findings === undefined) continue;
+    const from = steps.slice(0, i).findLast((s) => ctx.previousOutputs[s.id]?.[key] !== undefined);
+    if (from?.id === step.id) return { gate: g.id, key };
+  }
+  return undefined;
 }
 
 export function graphFingerprint(graph: Graph): string {

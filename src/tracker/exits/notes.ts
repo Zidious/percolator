@@ -3,10 +3,10 @@ import path from 'node:path';
 import type { RunContext } from '../../engine/runtime.ts';
 
 /**
- * The notes of every verify round (history entries with `verifyRound` and a `notes` output), one
+ * The notes of every verify round (history entries with `verifyRound` or `gateVerify` and a `notes` output), one
  * `## Noticed in <stage>, not fixed` section per stage in order of first appearance, one
- * `### <Stage> round <n> (after the cap)` per round (`### <step>, <stage> round <n> (after the cap)` for a stage of
- * several nodes). When only one round of the stage wrote notes there is no round heading, and the note's headings sit
+ * `### <Stage> round <n> (after the cap)` per round granted at a cap and `### <Stage> (after the fix at <gate>)` per
+ * round after a fix at a verify_only gate (`### <step>, <stage> …` for a step that is not named for its stage). When only one round of the stage wrote notes there is no round heading, and the note's headings sit
  * directly under the section.
  * Only pass and fail entries count, so an escalated attempt is not repeated; a round granted again after an enclosing
  * loop jumped back keeps its place in history order, headed `(after the cap, pass <n>)`. Line endings are read as LF.
@@ -16,7 +16,7 @@ export async function noticedNotes(ctx: RunContext, runDir: string): Promise<str
   const byStage = new Map<string, { heading: string; text: string }[]>();
   const passes = new Map<string, number>();
   for (const h of ctx.state.history) {
-    if (h.verifyRound === undefined || (h.status !== 'pass' && h.status !== 'fail')) continue;
+    if ((h.verifyRound === undefined && h.gateVerify === undefined) || (h.status !== 'pass' && h.status !== 'fail')) continue;
     const rel = h.outputs['notes'];
     if (typeof rel !== 'string') continue;
     const file = path.join(runDir, rel);
@@ -30,12 +30,13 @@ export async function noticedNotes(ctx: RunContext, runDir: string): Promise<str
     }
     if (text.trim() === '') continue;
     const stage = ctx.graph.steps.find((s) => s.id === h.stepId)?.stage ?? h.stepId;
-    const key = `${h.stepId}\n${h.verifyRound}`;
+    const key = `${h.stepId}\n${h.verifyRound ?? `gate ${h.gateVerify}`}`;
     const pass = (passes.get(key) ?? 0) + 1;
     passes.set(key, pass);
-    const round = `${stage} round ${h.verifyRound}`;
+    const round = h.verifyRound === undefined ? stage : `${stage} round ${h.verifyRound}`;
     const name = h.stepId === stage ? round.charAt(0).toUpperCase() + round.slice(1) : `${h.stepId}, ${round}`;
-    const heading = `### ${name} (after the cap${pass === 1 ? '' : `, pass ${pass}`})`;
+    const after = h.verifyRound === undefined ? `after the fix at ${h.gateVerify}` : 'after the cap';
+    const heading = `### ${name} (${after}${pass === 1 ? '' : `, pass ${pass}`})`;
     const parts = byStage.get(stage) ?? [];
     parts.push({ heading, text: text.trim() });
     byStage.set(stage, parts);

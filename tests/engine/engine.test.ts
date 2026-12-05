@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { graphFingerprint, runGraph, verifyRoundOf } from '../../src/engine/engine.ts';
+import { gateVerifyOf, graphFingerprint, runGraph, verifyRoundOf } from '../../src/engine/engine.ts';
 import { answerFindings, answerQuestions, grantRound, newState } from '../../src/engine/state.ts';
 import type { RunState } from '../../src/engine/state.ts';
 import type { GraphFragment, Pipeline } from '../../src/config/schema.ts';
@@ -8,7 +8,6 @@ import { buildGraph } from '../../src/graph/build.ts';
 import { mergeLayers, mergePipelines } from '../../src/graph/merge.ts';
 import { ask, esc, fail, FakeRuntime, pass } from '../helpers/fake-runtime.ts';
 import type { NodeOutcome } from '../../src/engine/runtime.ts';
-import { gateVerifyOf } from '../../src/runtime/task.ts';
 import { gateItems } from '../../src/tracker/gate-items.ts';
 
 const init = { runId: 'r1', ticket: 'T-1', profile: 'default', groundVersions: {} };
@@ -1274,6 +1273,8 @@ test('a gate fix goes back to plan; the findings step then verifies only the tic
   assert.equal(gateVerifyOf(step('plan-advice'), ctxAt(advices[0]!)), undefined);
   assert.deepEqual(gateVerifyOf(step('plan-advice'), ctxAt(advices[1]!)), { gate: 'approve-plan', key: 'plan_review' });
   assert.equal(gateVerifyOf(step('plan.0'), ctxAt(at + 1)), undefined);
+  // the verify round is marked, so its notes reach the deliverables
+  assert.deepEqual(s.history.filter((h) => h.stepId === 'plan-advice').map((h) => h.gateVerify), [undefined, 'approve-plan']);
   // the verify round wrote "No findings.": the gate, run again, has no items to tick but still asks
   assert.deepEqual(gateItems('No findings.\n'), []);
   assert.equal(rt.calls.filter((id) => id === 'approve-plan').length, 2);
