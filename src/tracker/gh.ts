@@ -50,7 +50,7 @@ export interface Gh {
   postReview(repo: string, n: number, bodyFile: string): Promise<string>;
   /** The inline review comments of PR `n` (replies too), oldest first; `id` is the REST id, `url` ends `#discussion_r<id>`. */
   prReviewComments(repo: string, n: number): Promise<IssueComment[]>;
-  /** The conversation comments of PR `n` (not its inline review comments), oldest first; read through the REST issues endpoint, which does not need the repo's Issues feature. */
+  /** The conversation comments of PR `n` (not its inline review comments), oldest first; read through the REST issues endpoint, which serves PRs too. */
   prComments(repo: string, n: number): Promise<IssueComment[]>;
   /** Posts a conversation comment on PR `n` (`gh pr comment`); returns its URL. */
   prComment(repo: string, n: number, bodyFile: string): Promise<string>;

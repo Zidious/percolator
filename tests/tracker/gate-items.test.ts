@@ -200,6 +200,14 @@ test('gateItem drops trailing punctuation from the id', () => {
   assert.equal(gateItem('## F3: Rename it').label, 'F3: Rename it');
 });
 
+test('gateItem takes the id from the heading without markdown emphasis', () => {
+  assert.equal(gateItem('## **F1** Rename it').id, 'F1');
+  assert.equal(gateItem('## `F2` Typo').id, 'F2');
+  assert.equal(gateItem('## __F3__: Rename it').id, 'F3');
+  assert.equal(gateItem('## **F4:** Rename it [agree]').id, 'F4');
+  assert.equal(gateItem('## 5) Rename it').id, '5');
+});
+
 test('gateItems labels a numbered, bold findings file without the list marker or **', () => {
   const items = gateItems('1. **Missing test** [agree]\n   no test covers x\n2. __Rename__ the flag\n');
   assert.deepEqual(

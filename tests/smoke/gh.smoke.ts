@@ -3,8 +3,8 @@
 //     READ-ONLY: calls only `issue()` (no comments, no PRs) and prints the parsed issue as JSON to verify the field shapes.
 //   node tests/smoke/gh.smoke.ts --pr <owner/repo#n | PR URL>
 //     READ-ONLY: calls only `prReviewComments()`, `reviewThreadRoot()` and `prComments()` (what github.pr_reply reads through gh api:
-//     the REST review comments, the GraphQL review threads, and the conversation comments via the issues endpoint, which needs no
-//     Issues feature) and prints each review comment with the first comment of its thread, then the conversation comments.
+//     the REST review comments, the GraphQL review threads, and the conversation comments via the REST issues endpoint, never
+//     `gh issue`) and prints each review comment with the first comment of its thread, then the conversation comments.
 //     It never posts, replies or resolves; the writing calls (`replyToReviewComment`, `resolveReviewThread`, `prComment`) have no smoke.
 //   node tests/smoke/gh.smoke.ts --advisory <GHSA-xxxx-xxxx-xxxx> --repo <owner/repo>
 //     WRITES: calls `advisoryFork()`, which asks GitHub to create the advisory's temporary private fork

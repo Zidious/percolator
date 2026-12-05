@@ -73,12 +73,16 @@ export function followStage(steps: readonly { id: string; role: string; stage: s
   return steps.slice(0, at < 0 ? steps.length : at).findLast((s) => s.role === 'slot' || s.role === 'core')?.stage ?? steps[at]?.stage;
 }
 
+/** The id of a heading: its first word, without the emphasis (`**`, `__`, backticks) or the trailing punctuation around it. */
+const idOf = (heading: string): string =>
+  (heading.split(/\s+/)[0] ?? '').replace(/\*\*|__|`/g, '').replace(/[:.),]+$/, '');
+
 /** One finding as the gate shows it: its tag, label and id, and the PR fields it carries. */
 export function gateItem(text: string): GateItem {
   const heading = (text.split(/\r?\n/)[0] ?? '').replace(/^#{1,6}[ \t]*/, '').trim();
   const tagged = TAG.exec(heading);
   const label = withoutTag(itemLine(text)).trim();
-  const item: GateItem = { text, label, id: ((tagged ? heading.slice(0, tagged.index).trim() : heading).split(/\s+/)[0] ?? '').replace(/[:.),]+$/, '') };
+  const item: GateItem = { text, label, id: idOf(tagged ? heading.slice(0, tagged.index).trim() : heading) };
   if (tagged) item.tag = tagged[1]!.toLowerCase() as ItemTag;
   const author = field(text, 'Author')?.replace(/^@/, '');
   if (author) {

@@ -115,7 +115,7 @@ async function gateDecision(ctx: RunContext, runDir: string): Promise<Pick<Decis
   try {
     return JSON.parse(await fs.readFile(file, 'utf8')) as Decision;
   } catch {
-    // approved by a comment: no decision.json, so no pipeline; approval.md names the approver
+    // no readable decision.json: approval.md names the approver
     const text = await fs.readFile(path.join(runDir, rel), 'utf8').catch(() => '');
     const by = /^Approved by @(\S+) via /.exec(text)?.[1];
     return by === undefined ? undefined : { by };
