@@ -169,15 +169,17 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
 
 /**
  * The key an event fires under, or the run it already fired as. A state event (not a failed check) whose run
- * was deleted while it still holds fires again, keyed by that run's id.
+ * does not exist while it still holds fires again, keyed by that run's id: the run was deleted, or its start
+ * failed before the run existed (the watch loop logs each failure, so a start that keeps failing is retried and
+ * logged on every poll).
  */
 async function resolveKey(o: PollStacksOptions, a: EventAction): Promise<{ key?: string; run?: string }> {
   let key = a.key;
   for (;;) {
     const f = o.ledger.fired[key];
     if (f === undefined) return { key };
-    const deleted = a.event !== 'checks_failed' && f.runId !== '' && f.prepared === true && !(await o.runExists(f.runId));
-    if (!deleted) return { run: f.runId };
+    const gone = a.event !== 'checks_failed' && f.runId !== '' && !(await o.runExists(f.runId));
+    if (!gone) return { run: f.runId };
     key = `${a.key}:${f.runId}`;
   }
 }

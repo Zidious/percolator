@@ -626,3 +626,20 @@ test('a failed check already in the ledger, seeded or fired, is left out of the 
   assert.deepEqual((await readStackSeen(fx.dir))!.pending.map((p) => `${p.event} #${p.number}`), ['checks_failed #13']);
   await fx.e.cleanup();
 });
+
+test('a state event whose start failed before its run existed fires again on a later poll', async () => {
+  const fx = await setup();
+  fx.ghPr(11).state = 'MERGED';
+  const key = `${fx.prefix}:merged:#12:main`;
+  // fired, never prepared: prepareRun threw before the run dir was written
+  fx.ledger.fired[key] = { runId: 'never-started', at: NOW.toISOString() };
+  const firings = await poll(fx, { gone: new Set(['never-started']) });
+  assert.deepEqual(firings.map((f) => f.key), [`${key}:never-started`]);
+  // a failed check is not retried that way: it fires once
+  const fx2 = await setup();
+  failRun(fx2, 2, 76);
+  fx2.ledger.fired[`${fx2.prefix}:checks_failed:#12:76`] = { runId: 'never-started', at: NOW.toISOString() };
+  assert.deepEqual(await poll(fx2, { gone: new Set(['never-started']) }), []);
+  await fx.e.cleanup();
+  await fx2.e.cleanup();
+});
