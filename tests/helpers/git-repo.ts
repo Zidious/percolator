@@ -51,6 +51,9 @@ const repoTemplate = templateDir(
     await fs.mkdir(root);
     await git(base, 'init', '--quiet', '--bare', '-b', 'main', origin);
     await git(root, 'init', '--quiet', '-b', 'main');
+    // Code under test commits (cherry-pick, rebase) without `-c`: CI runners have no global identity.
+    await git(root, 'config', 'user.name', 't');
+    await git(root, 'config', 'user.email', 't@t');
     await fs.writeFile(path.join(root, 'a.txt'), 'a');
     await git(root, 'add', '.');
     await git(root, 'commit', '--quiet', '-m', 'init');
