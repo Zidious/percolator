@@ -236,6 +236,13 @@ function checkStack(spec: PipelineSpec, merged: MergedPipeline, specs: Record<st
       at('.stack'),
     );
   }
+  // A PR run whose guarded non-PR exit ran would complete without its PR, and the parent would take that as done.
+  if (kinds.some((k) => k !== 'pr')) {
+    throw fail(
+      `stack: needs a pr exit, but pipeline "${p}" ends in ${kinds.join(', ')}; each PR run must open its PR, so end it only with { builtin: github.open_pr } or remove stack`,
+      at('.stack'),
+    );
+  }
   for (const key of STACK_EVENT_KEYS) {
     const x = stack.on?.[key];
     if (x === undefined) continue;
@@ -249,6 +256,10 @@ function checkStack(spec: PipelineSpec, merged: MergedPipeline, specs: Record<st
         `stack.on.${key}: pipeline "${x}" must take input pr (the stacked pull request); declare pr with required: true under pipelines.${x}.inputs`,
         where,
       );
+    }
+    const other = requiredInputs(t).find((k) => k !== 'pr');
+    if (other !== undefined) {
+      throw fail(`stack.on.${key}: a stack event passes only input pr, but pipeline "${x}" needs input ${other}; make it optional or name another pipeline`, where);
     }
     if (t.ticket === 'none') {
       throw fail(`stack.on.${key}: pipeline "${x}" has ticket: none, but a stack's runs carry its ticket; set ticket: required or remove ticket`, where);

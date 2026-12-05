@@ -504,6 +504,17 @@ test('stack needs a pr exit', () => {
   });
 });
 
+test('stack needs every exit of its tail to open the PR', () => {
+  const tail = {
+    exit: undefined,
+    stages: ['intake', 'implement', 'note', 'deliver'],
+    bindings: { note: { when: { output: 'comment' }, builtin: 'github.comment' }, deliver: { builtin: 'github.open_pr' } },
+  };
+  assert.throws(() => check(profileWith(stacker(tail))), {
+    message: `c.yaml:23: ${SP}.x.stack: stack: needs a pr exit, but pipeline "x" ends in comment, pr; each PR run must open its PR, so end it only with { builtin: github.open_pr } or remove stack`,
+  });
+});
+
 test('stack on a pipeline without ticket: required is refused', () => {
   for (const ticket of ['none', 'optional']) {
     assert.throws(() => check(profileWith(stacker({ ticket }))), {
@@ -527,6 +538,14 @@ test('a stack.on pipeline without input pr is refused', () => {
       message: `c.yaml:24: ${SP}.feature.stack.on.merged: ${text}`,
     });
   }
+});
+
+test('a stack.on pipeline that needs an input other than pr is refused', () => {
+  const feature = { feature: { stack: { on: { merged: 'stack-restack' } } } };
+  const inputs = { pr: { required: true }, scope: { required: true } };
+  assert.throws(() => check(profileWith({ ...feature, ...restack({ inputs }) })), {
+    message: `c.yaml:24: ${SP}.feature.stack.on.merged: stack.on.merged: a stack event passes only input pr, but pipeline "stack-restack" needs input scope; make it optional or name another pipeline`,
+  });
 });
 
 test('a stack.on pipeline with ticket: none is refused', () => {
