@@ -7,7 +7,7 @@ import type { PipelineSpec } from '../../src/config/pipelines.ts';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
-import { readStack, readStackSeen, writePrDescription, writeStack } from '../../src/stack/file.ts';
+import { readStack, readStackSeen, writePrDescription, writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { pollStacks } from '../../src/stack/watch.ts';
 import type { Ledger } from '../../src/watch/ledger.ts';
@@ -85,6 +85,8 @@ async function setup(o: { n?: number; prs?: Record<number, Partial<StackPr>> } =
     followed: true,
   };
   await writeStack(dir, stack);
+  // a stack the watcher already polled once: its failed checks are no longer seeded
+  await writeStackSeen(dir, { version: 1, at: '2026-12-01T00:00:00.000Z', prs: {}, issueState: 'OPEN', pending: [], seeded: true });
   gh.addIssue(parent.repo, 5);
   for (const p of stack.prs) {
     gh.prs.push({
@@ -118,6 +120,7 @@ type PollOpts = {
   blocking?: (pr: number) => boolean;
   gone?: Set<string>;
   approvers?: string[];
+  logged?: Set<string>;
 };
 
 function poll(fx: Fx, o: PollOpts = {}): Promise<Firing[]> {
@@ -138,6 +141,7 @@ function poll(fx: Fx, o: PollOpts = {}): Promise<Firing[]> {
     runExists: async (id) => !(o.gone?.has(id) ?? false),
     deps: fx.e.deps,
     log: (s) => fx.logs.push(s),
+    ...(o.logged !== undefined ? { logged: o.logged } : {}),
   });
 }
 
@@ -354,7 +358,9 @@ test('closing PR 2 posts the question once', async () => {
       '',
     ].join('\n'),
   );
-  assert.deepEqual((await readStack(fx.dir))!.closedAsk, { k: 2, number: 12, commentUrl: asks[0]!.url, at: NOW.toISOString() });
+  // when GitHub says it was posted, so an answer is compared with GitHub's clock
+  assert.deepEqual((await readStack(fx.dir))!.closedAsk, { k: 2, number: 12, commentUrl: asks[0]!.url, at: asks[0]!.createdAt });
+  assert.notEqual(asks[0]!.createdAt, NOW.toISOString());
   // an ask lost from stack.json (a crash after posting) is found by its marker, not posted again
   await writeStack(fx.dir, { ...(await readStack(fx.dir))!, closedAsk: undefined });
   await poll(fx);
@@ -393,8 +399,7 @@ test('an answer that fails is logged and the stack keeps waiting', async () => {
   fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack drop');
   fx.gh.fail('closePr', 'HTTP 502');
   await poll(fx);
-  assert.equal(fx.logs.length, 1);
-  assert.match(fx.logs[0]!, new RegExp(`^stack of run ${fx.parent.runId}: .*HTTP 502`));
+  assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId}: gh closePr failed: HTTP 502`]);
   const s = (await readStack(fx.dir))!;
   assert.equal(s.followed, true);
   assert.equal(s.closedAsk?.k, 2);
@@ -422,12 +427,74 @@ test('checks that failed before the watcher started are not acted on', async () 
   await fx.e.cleanup();
 });
 
-test('a broken stack.json is logged and skipped', async () => {
+test('a broken stack.json is logged once and skipped', async () => {
   const fx = await setup();
   await fs.writeFile(path.join(fx.dir, 'stack.json'), '{"version": 1, "prs": [');
   fx.gh.calls = [];
-  assert.deepEqual(await poll(fx), []);
+  const logged = new Set<string>();
+  assert.deepEqual(await poll(fx, { logged }), []);
+  assert.deepEqual(await poll(fx, { logged }), []);
   assert.deepEqual(fx.logs, [`${path.join(fx.dir, 'stack.json')} is not a valid stack file: prs; restore it or delete the run`]);
   assert.deepEqual(fx.gh.calls, []);
+  await fx.e.cleanup();
+});
+
+test('a fold whose retarget failed is repaired on the next poll', async () => {
+  const fx = await setup({ n: 4 });
+  fx.ghPr(13).state = 'MERGED';
+  for (const n of [11, 12, 14]) await writePrDescription(fx.dir, n, `What #${n} does.\n`);
+  fx.gh.fail('retargetPr', 'HTTP 502');
+  await poll(fx);
+  assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId}: gh retargetPr failed: HTTP 502`]);
+  assert.deepEqual((await readStack(fx.dir))!.repair, { retarget: [{ number: 14, base: fx.stack.prs[1]!.branch }], render: true });
+  // still owed while a run on the ticket is live
+  fx.gh.heal('retargetPr');
+  fx.gh.calls = [];
+  await poll(fx, { live: true, blocking: () => false });
+  assert.deepEqual(calls(fx, 'retargetPr'), []);
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'retargetPr'), [[fx.parent.repo, 14, fx.stack.prs[1]!.branch]]);
+  assert.deepEqual(calls(fx, 'editPr').map((a) => a[1]), [11, 12, 14]);
+  assert.match(fx.ghPr(14).body, /^Part 3 of 3 · Closes #5\n/);
+  assert.equal((await readStack(fx.dir))!.repair, undefined);
+  // once repaired, nothing is owed
+  fx.gh.calls = [];
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'retargetPr'), []);
+  assert.deepEqual(calls(fx, 'editPr'), []);
+  await fx.e.cleanup();
+});
+
+test('a closed top PR whose bodies failed to render is rendered on the next poll', async () => {
+  const fx = await setup();
+  fx.ghPr(13).state = 'CLOSED';
+  fx.gh.fail('editPr', 'HTTP 502');
+  await poll(fx);
+  assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId}: gh editPr failed: HTTP 502`]);
+  assert.deepEqual((await readStack(fx.dir))!.repair, { render: true });
+  fx.gh.heal('editPr');
+  fx.gh.calls = [];
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'editPr').map((a) => a[1]), [11, 12]);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.repair, undefined);
+  assert.deepEqual(s.prs.map((p) => p.state), ['ready', 'draft', 'closed']);
+  await fx.e.cleanup();
+});
+
+test('a stack whose first poll failed still seeds the checks that failed before it', async () => {
+  const fx = await setup();
+  await fs.rm(path.join(fx.dir, 'stack-seen.json'));
+  failRun(fx, 2, 90);
+  fx.gh.fail('failedRuns', 'HTTP 502');
+  assert.deepEqual(await poll(fx, { first: true }), []);
+  fx.gh.heal('failedRuns');
+  // the repo's next poll is not its first, but this stack's is
+  assert.deepEqual(await poll(fx), []);
+  assert.deepEqual(fx.ledger.fired, { [`${fx.prefix}:checks_failed:#12:90`]: { runId: '', at: NOW.toISOString() } });
+  assert.equal((await readStackSeen(fx.dir))!.seeded, true);
+  // a failure after that fires
+  failRun(fx, 2, 91);
+  assert.deepEqual((await poll(fx)).map((f) => f.key), [`${fx.prefix}:checks_failed:#12:91`]);
   await fx.e.cleanup();
 });

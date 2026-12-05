@@ -54,7 +54,7 @@ function polled(specs: Record<string, PipelineSpec>, at = '2026-11-22T09:00:00.0
 
 type Opts = {
   h: string; gh: FakeGh; specs: Record<string, PipelineSpec>; ledger: Ledger; now: Date; live?: Set<string>; first?: boolean;
-  runsHome?: string; git?: FakeStackGit;
+  runsHome?: string; git?: FakeStackGit; logs?: string[]; logged?: Set<string>;
 };
 
 const depsOf = (o: Opts): DriverDeps => ({ hc: new FakeHc(), app: new FakeHerdrApp(), gh: o.gh, home: o.runsHome ?? o.h, out: () => {}, entry: 'cli.js' });
@@ -75,7 +75,8 @@ function poll(o: Opts): Promise<Firing[]> {
     git: o.git ?? new FakeStackGit(),
     blockingRunOn: async (ref) => o.live?.has(ref) ?? false,
     deps: depsOf(o),
-    log: () => {},
+    log: (s) => o.logs?.push(s),
+    ...(o.logged !== undefined ? { stacksLogged: o.logged } : {}),
   });
 }
 
@@ -468,5 +469,25 @@ test('a stack trigger adds the stack firings', async () => {
       trigger: { kind: 'stack', detail: 'merged #12' },
     },
   ]);
+  await fx.cleanup();
+});
+
+test("a stack trigger logs a broken stack.json once per watcher", async () => {
+  const fx = await stackFixture();
+  await saveState(fx.parentDir, { ...newState({ runId: PARENT, ticket: `${STACK_REPO}#5`, profile: 'work', groundVersions: {} }), status: 'completed' });
+  await fs.writeFile(path.join(fx.parentDir, 'stack.json'), '{');
+  const specs: Record<string, PipelineSpec> = {
+    feature: {
+      name: 'feature', stages: ['intake', 'implement', 'deliver'], exit: 'pr', ticket: 'required', inputs: {}, default: true,
+      triggers: [{ stack: true }], stack: { on: { merged: 'stack-restack' } },
+    },
+  };
+  const logs: string[] = [];
+  const logged = new Set<string>();
+  const ledger = polled(specs);
+  for (let i = 0; i < 2; i++) {
+    await poll({ h: fx.home, runsHome: fx.home, gh: fx.gh, git: fx.git, specs, ledger, now: new Date('2026-11-22T10:00:00Z'), logs, logged });
+  }
+  assert.deepEqual(logs, [`${path.join(fx.parentDir, 'stack.json')} is not a valid stack file: prs; restore it or delete the run`]);
   await fx.cleanup();
 });

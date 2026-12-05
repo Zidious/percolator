@@ -86,6 +86,11 @@ export class FakeGh implements Gh {
     this.failures.set(method, message);
   }
 
+  /** Undo `fail(method)`. */
+  heal(method: FakeGhMethod): void {
+    this.failures.delete(method);
+  }
+
   private enter(method: FakeGhMethod, args: unknown[]): void {
     this.calls.push({ method, args });
     const f = this.failures.get(method);

@@ -45,6 +45,15 @@ test('a truncated stack.json is named, with what to do', async () => {
   await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: followed; restore it or delete the run` });
 });
 
+test('a stack.json with a repair the watcher owes round-trips; a malformed one is named', async () => {
+  const d = await tmp();
+  const owed = { ...stackOf(), repair: { retarget: [{ number: 14, base: 'percolator/p-p2' }], render: true as const } };
+  await writeStack(d, owed);
+  assert.deepEqual(await readStack(d), owed);
+  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), repair: { retarget: [{ number: '14' }] } }));
+  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: repair; restore it or delete the run` });
+});
+
 test('updateStackPr patches one entry', async () => {
   const d = await tmp();
   await writeStack(d, stackOf());

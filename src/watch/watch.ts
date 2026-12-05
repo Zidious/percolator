@@ -95,8 +95,9 @@ export async function watchLoop(o: WatchOptions, deps: DriverDeps & { signal?: A
   // a repo's poll, and every run it fires, always finishes: a stop is honoured only between repos
   const stopped = async (): Promise<boolean> => deps.signal?.aborted === true || (byRequest = await asked());
   // repos not yet recovered after the restart, and not yet polled once since it: kept per repo, so a repo
-  // whose first poll fails (validate, origin, gh) still gets both on its first poll that gets that far
-  const fresh = { recover: new Set(o.repos), seed: new Set(o.repos) };
+  // whose first poll fails (validate, origin, gh) still gets both on its first poll that gets that far; and the
+  // run dirs whose broken stack.json this watcher already logged
+  const fresh = { recover: new Set(o.repos), seed: new Set(o.repos), stacksLogged: new Set<string>() };
   // beat before the first pass and after each repo, so a long pass (recovery, slow grounds) never looks dead
   const polls: Record<string, PollResult> = {};
   const beat = (): Promise<void> => writeHeartbeat(deps, o, startedAt, now(), polls);
@@ -128,7 +129,7 @@ async function pollRepo(
   o: WatchOptions,
   deps: DriverDeps,
   ledger: Ledger,
-  fresh: { recover: Set<string>; seed: Set<string> },
+  fresh: { recover: Set<string>; seed: Set<string>; stacksLogged: Set<string> },
 ): Promise<{ error?: string }> {
   const now = (deps.now ?? (() => new Date()))();
   const ledgerHome = percDir(deps.home);
@@ -244,6 +245,8 @@ async function pollRepo(
       blockingRunOn: async (ref, pr) => (await blockingRunOn(deps.home, formatTicket(parseTicket(ref, repo)), pr)) !== undefined,
       deps,
       log,
+      // a broken stack.json is logged once while this watcher runs
+      stacksLogged: fresh.stacksLogged,
     });
   } catch (err) {
     ledger.lastPoll = marks;

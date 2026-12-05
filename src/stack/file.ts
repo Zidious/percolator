@@ -43,14 +43,21 @@ export type StackFile = {
   followed: boolean;
   reason?: 'merged' | 'ticket closed' | 'dropped' | 'replanned' | 'closed';
   closedAsk?: { k: number; number: number; commentUrl?: string; at: string };
+  /** GitHub work the watcher owes after changing this file (a fold, a PR marked closed), done on its next poll if it failed */
+  repair?: StackRepair;
 };
+export type StackRepair = { retarget?: { number: number; base: string }[]; render?: true };
 export type PendingEvent = {
   event: 'merged' | 'promote' | 'base_moved' | 'updated' | 'checks_failed' | 'closed';
   number: number;
   pipeline?: string;
   command: string;
 };
-export type StackSeen = { version: 1; at: string; prs: Record<string, PrView>; issueState: string; pending: PendingEvent[] };
+export type StackSeen = {
+  version: 1; at: string; prs: Record<string, PrView>; issueState: string; pending: PendingEvent[];
+  /** a poll of this stack succeeded once: the failed checks it found then were recorded as seen */
+  seeded?: true;
+};
 
 const STACK_FILE = 'stack.json';
 const SEEN_FILE = 'stack-seen.json';
@@ -84,6 +91,13 @@ function badField(s: unknown): string | undefined {
   if (s.closedAsk !== undefined) {
     const c = s.closedAsk;
     if (!isObj(c) || !isNum(c.k) || !isNum(c.number) || !isStr(c.at) || !optStr(c.commentUrl)) return 'closedAsk';
+  }
+  if (s.repair !== undefined) {
+    const r = s.repair;
+    const badRetarget = (x: unknown): boolean => !isObj(x) || !isNum(x.number) || !isStr(x.base);
+    if (!isObj(r) || (r.render !== undefined && r.render !== true) || (r.retarget !== undefined && (!Array.isArray(r.retarget) || r.retarget.some(badRetarget)))) {
+      return 'repair';
+    }
   }
   return undefined;
 }

@@ -74,6 +74,8 @@ export async function pollTriggers(o: {
   runExists?: (runId: string) => Promise<boolean>;
   deps: DriverDeps;
   log: (s: string) => void;
+  /** run dirs whose broken stack.json this watcher already logged */
+  stacksLogged?: Set<string>;
 }): Promise<Firing[]> {
   const { repo, gh, ledger } = o;
   const out: Firing[] = [];
@@ -167,6 +169,7 @@ export async function pollTriggers(o: {
             runExists: o.runExists ?? ((id) => exists(runDir(o.runsHome, id))),
             deps: o.deps,
             log: o.log,
+            ...(o.stacksLogged !== undefined ? { logged: o.stacksLogged } : {}),
           });
           for (const f of firings) add(f);
           ledger.lastPoll[mark] = o.now.toISOString();

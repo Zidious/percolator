@@ -14,8 +14,8 @@ import { closedAskBody, parseStackCommand, stackPrBody } from './body.ts';
 import { answerClosed } from './closed.ts';
 import { observeStack, stackActions } from './events.ts';
 import type { StackAction, StackEvent, StackObservation } from './events.ts';
-import { followedStacks, readPrDescription, updateStack, writeStackSeen } from './file.ts';
-import type { PendingEvent, StackFile, StackPr } from './file.ts';
+import { followedStacks, readPrDescription, readStackSeen, updateStack, writeStackSeen } from './file.ts';
+import type { PendingEvent, StackFile, StackPr, StackRepair } from './file.ts';
 import type { StackGit } from './git.ts';
 import { pendingCommand } from './status.ts';
 
@@ -37,6 +37,8 @@ export type PollStacksOptions = {
   runExists: (runId: string) => Promise<boolean>;
   deps: DriverDeps;
   log: (s: string) => void;
+  /** run dirs whose broken stack.json was already logged (keep one per watcher process); default: log it each poll */
+  logged?: Set<string>;
 };
 
 type EventAction = Extract<StackAction, { kind: 'event' }>;
@@ -59,9 +61,12 @@ export async function pollStacks(o: PollStacksOptions): Promise<Firing[]> {
   const out: Firing[] = [];
   for (const f of await followedStacks(o.home, o.repo, o.spec.name)) {
     if (f.stack === undefined) {
-      o.log(f.error ?? `${path.join(f.runDir, 'stack.json')}: unreadable`);
+      if (o.logged?.has(f.runDir) !== true) o.log(f.error ?? `${path.join(f.runDir, 'stack.json')}: unreadable`);
+      o.logged?.add(f.runDir);
       continue;
     }
+    // readable again: a later break is logged again
+    o.logged?.delete(f.runDir);
     try {
       const firing = await pollStack(o, f.runDir, f.stack);
       if (firing !== undefined) out.push(firing);
@@ -79,10 +84,12 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
   const pipelineOf = (e: StackEvent): string | undefined => on[ON_KEY[e]];
   const prOf = (k: number): StackPr => stack.prs.find((p) => p.k === k)!;
   const at = o.now.toISOString();
+  // a stack never polled successfully seeds its failed checks, whatever the repo's poll is
+  const first = o.first || (await readStackSeen(dir))?.seeded !== true;
 
   const keys = new Map<EventAction, { key?: string; run?: string }>();
   for (const a of actions) if (a.kind === 'event') keys.set(a, await resolveKey(o, a));
-  if (o.first) {
+  if (first) {
     // failures already there when the watcher started are seen, never acted on (whatever blocks them now)
     for (const [a, r] of keys) {
       if (a.event !== 'checks_failed' || r.key === undefined) continue;
@@ -105,12 +112,16 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
         : `set pipelines.${o.spec.name}.stack.on.${ON_KEY[a.event]} to start a run for it`,
     });
   }
-  await writeStackSeen(dir, { version: 1, at: obs.at, prs: Object.fromEntries(Object.entries(obs.prs)), issueState: obs.issueState, pending });
+  await writeStackSeen(dir, { version: 1, at: obs.at, prs: Object.fromEntries(Object.entries(obs.prs)), issueState: obs.issueState, pending, seeded: true });
 
   // with no live run on the ticket nothing is blocked
   const live = await o.liveRunOn(stack.ticket);
   const blocks = async (pr: number): Promise<boolean> => live && (await o.blockingRunOn(stack.ticket, pr));
   const ticketBlocked = await blocks(0);
+  if (stack.repair !== undefined && !((stack.repair.retarget ?? []).length > 0 ? live : ticketBlocked)) {
+    // owed since an earlier poll changed stack.json and then failed on GitHub (a retarget renumbers like a fold)
+    await repair(o, dir, stack, obs);
+  }
   for (const a of actions) {
     if (a.kind === 'event') {
       const p = prOf(a.k);
@@ -171,19 +182,21 @@ async function act(o: PollStacksOptions, dir: string, stack: StackFile, obs: Sta
       o.log(`${who} ended: ${a.reason}`);
       return;
     case 'mark-closed': {
-      const next = await updateStack(dir, (s) => ({ ...s, prs: s.prs.map((p) => (p.k === a.k ? { ...p, state: 'closed' as const } : p)) }));
-      await renderBodies(o, dir, next, obs);
+      const next = await updateStack(dir, (s) => ({
+        ...s, prs: s.prs.map((p) => (p.k === a.k ? { ...p, state: 'closed' as const } : p)), repair: { ...s.repair, render: true },
+      }));
+      await repair(o, dir, next, obs);
       return;
     }
     case 'fold': {
       const merged = stack.prs.find((p) => p.k === a.merged)!.number;
       const into = stack.prs.find((p) => p.k === a.into)!;
       const keptHead = obs.prs[into.number!]!.headRefOid;
-      let retarget: StackPr | undefined;
       const next = await updateStack(dir, (s) => {
         const gone = s.prs.find((p) => p.number === merged);
         // folded already (by an earlier poll that failed after writing)
         if (gone === undefined) return s;
+        const retarget: { number: number; base: string }[] = [];
         const prs = s.prs
           .filter((p) => p !== gone)
           .map((p) => {
@@ -191,16 +204,15 @@ async function act(o: PollStacksOptions, dir: string, stack: StackFile, obs: Sta
             if (p.k < gone.k) return p;
             const moved = { ...p, k: p.k - 1 };
             if (p.k !== gone.k + 1) return moved;
-            retarget = { ...moved, base: into.branch };
-            return retarget;
+            if (p.number !== undefined) retarget.push({ number: p.number, base: into.branch });
+            return { ...moved, base: into.branch };
           });
-        return { ...s, prs };
+        // what GitHub is owed is recorded with the change, so a failure below is repaired on the next poll
+        const owed: StackRepair = { ...s.repair, render: true, ...(retarget.length > 0 ? { retarget: [...(s.repair?.retarget ?? []), ...retarget] } : {}) };
+        return { ...s, prs, repair: owed };
       });
       // gh only once the lock is released
-      if (retarget?.number !== undefined && obs.prs[retarget.number]?.state === 'OPEN') {
-        await o.gh.retargetPr(next.repo, retarget.number, retarget.base);
-      }
-      await renderBodies(o, dir, next, obs);
+      await repair(o, dir, next, obs);
       o.log(`${who}: PR #${merged} was merged into PR #${into.number}; the stack has ${next.prs.length} PRs now`);
       return;
     }
@@ -216,7 +228,10 @@ async function act(o: PollStacksOptions, dir: string, stack: StackFile, obs: Sta
       else {
         const body = closedAskBody({ parent: stack.parent, k: a.k, n: stack.prs.length, closed: closed.number!, above, base: stack.base, issue: stack.issue });
         const file = await bodyFile(dir, `closed-${a.k}.md`, body);
-        ask = { commentUrl: await o.gh.comment(stack.repo, stack.issue, file), at: o.now.toISOString() };
+        const url = await o.gh.comment(stack.repo, stack.issue, file);
+        // GitHub's time, which answers are compared with
+        const posted = await o.gh.findComment(stack.repo, stack.issue, stackClosedMarker(stack.parent, a.k));
+        ask = posted !== undefined ? { commentUrl: posted.url, at: posted.createdAt } : { commentUrl: url, at: o.now.toISOString() };
       }
       await updateStack(dir, (s) => ({ ...s, closedAsk: { k: a.k, number: closed.number!, ...ask } }));
       o.log(`${who}: PR #${closed.number} was closed without merging; asked on #${stack.issue}`);
@@ -236,6 +251,20 @@ async function act(o: PollStacksOptions, dir: string, stack: StackFile, obs: Sta
       return;
     }
   }
+}
+
+/** Does the GitHub work stack.json says is owed (retargets, then every open body), then clears it; each gh call is idempotent. */
+async function repair(o: PollStacksOptions, dir: string, stack: StackFile, obs: StackObservation): Promise<void> {
+  const owed = stack.repair;
+  if (owed === undefined) return;
+  for (const r of owed.retarget ?? []) {
+    if (obs.prs[r.number]?.state === 'OPEN') await o.gh.retargetPr(stack.repo, r.number, r.base);
+  }
+  if (owed.render === true) await renderBodies(o, dir, stack, obs);
+  await updateStack(dir, (s) => {
+    const { repair: _done, ...rest } = s;
+    return rest;
+  });
 }
 
 /** Every open PR's body with the stack as it is now and the description its run saved in the parent. */
