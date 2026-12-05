@@ -43,6 +43,8 @@ export type StackFile = {
   followed: boolean;
   reason?: 'merged' | 'ticket closed' | 'dropped' | 'replanned' | 'closed';
   closedAsk?: { k: number; number: number; commentUrl?: string; at: string };
+  /** when the stack step cut the stack (ISO); written once, kept by every later write; absent in older files */
+  cutAt?: string;
   /** GitHub work the watcher owes after changing this file (a fold, a PR marked closed), done on its next poll if it failed */
   repair?: StackRepair;
 };
@@ -87,6 +89,7 @@ function badField(s: unknown): string | undefined {
   if (!isNum(s.issue)) return 'issue';
   if (!Array.isArray(s.prs) || s.prs.some(badPr)) return 'prs';
   if (typeof s.followed !== 'boolean') return 'followed';
+  if (!optStr(s.cutAt)) return 'cutAt';
   if (s.reason !== undefined && (!isStr(s.reason) || !REASONS.has(s.reason))) return 'reason';
   if (s.closedAsk !== undefined) {
     const c = s.closedAsk;

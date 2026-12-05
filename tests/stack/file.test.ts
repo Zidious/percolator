@@ -54,6 +54,14 @@ test('a stack.json with a repair the watcher owes round-trips; a malformed one i
   await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: repair; restore it or delete the run` });
 });
 
+test('cutAt is optional, and a string when present', async () => {
+  const d = await tmp();
+  await writeStack(d, { ...stackOf(), cutAt: '2026-12-01T00:00:00.000Z' });
+  assert.equal((await readStack(d))?.cutAt, '2026-12-01T00:00:00.000Z');
+  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), cutAt: 5 }));
+  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: cutAt; restore it or delete the run` });
+});
+
 test('updateStackPr patches one entry', async () => {
   const d = await tmp();
   await writeStack(d, stackOf());

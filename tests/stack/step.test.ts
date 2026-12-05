@@ -197,6 +197,8 @@ test('three sections write stack.json and start only PR 1', async () => {
         { k: 3, title: TITLES[2], runId: `${id}-p3`, branch: `percolator/${id}-p3`, base: `percolator/${id}-p2`, end: SHA.c, state: 'pending' },
       ],
       followed: true,
+      // when it was cut (the run's clock), kept by every later write
+      cutAt: '2026-03-04T05:06:07.000Z',
     });
     const p1 = await readRunMeta(runDir(fx.e.home, pid(fx, 1)));
     assert.deepEqual(
@@ -314,8 +316,9 @@ test('a resume reuses stack.json and starts no PR run twice', async () => {
     });
     assert.equal((await run(fx)).status, 'pass');
     assert.deepEqual(fx.drivers(), [pid(fx, 2), pid(fx, 3)]);
-    const after = JSON.parse(await fs.readFile(path.join(fx.dir, 'stack.json'), 'utf8')) as { prs: { end: string }[] };
+    const after = JSON.parse(await fs.readFile(path.join(fx.dir, 'stack.json'), 'utf8')) as { prs: { end: string }[]; cutAt?: string };
     assert.deepEqual(after.prs.map((p) => p.end), (JSON.parse(before) as { prs: { end: string }[] }).prs.map((p) => p.end));
+    assert.equal(after.cutAt, '2026-03-04T05:06:07.000Z');
   } finally {
     await fx.e.cleanup();
   }

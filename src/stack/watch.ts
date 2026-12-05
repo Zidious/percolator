@@ -93,7 +93,7 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
   const at = o.now.toISOString();
   // a stack the watcher found already cut, and never polled successfully, seeds its failed checks whatever the
   // repo's poll is; one cut while the watcher runs acts on every failure it finds
-  const first = o.first || ((await readStackSeen(dir))?.seeded !== true && (await cutBefore(dir, o.watchStarted)));
+  const first = o.first || ((await readStackSeen(dir))?.seeded !== true && (await cutBefore(dir, stack, o.watchStarted)));
 
   const keys = new Map<EventAction, { key?: string; run?: string }>();
   for (const a of actions) if (a.kind === 'event') keys.set(a, await resolveKey(o, a));
@@ -296,11 +296,18 @@ async function repair(o: PollStacksOptions, dir: string, stack: StackFile, obs: 
   await save(left(false, can.retarget ? [] : retarget));
 }
 
-/** Whether `<dir>/stack.json` was written before the watcher started (no start time: yes). */
-async function cutBefore(dir: string, started: Date | undefined): Promise<boolean> {
+/**
+ * Whether the stack was cut before the watcher started (no start time: yes): its `cutAt`, which no later write
+ * changes; for a file written before `cutAt` existed, stack.json's birthtime (its mtime where the filesystem keeps none),
+ * only an approximation since every atomic write makes a new file.
+ */
+async function cutBefore(dir: string, stack: StackFile, started: Date | undefined): Promise<boolean> {
   if (started === undefined) return true;
-  const written = await fs.stat(path.join(dir, 'stack.json')).then((st) => st.mtimeMs, () => 0);
-  return written < started.getTime();
+  const cut = stack.cutAt !== undefined ? Date.parse(stack.cutAt) : NaN;
+  const at = Number.isNaN(cut)
+    ? await fs.stat(path.join(dir, 'stack.json')).then((st) => (st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs), () => 0)
+    : cut;
+  return at < started.getTime();
 }
 
 /** Every open PR's body with the stack as it is now and the description its run saved in the parent. */

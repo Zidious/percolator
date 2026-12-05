@@ -79,6 +79,7 @@ export function percolatorStack(o: {
           base,
           prs,
           followed: true,
+          cutAt: (o.deps.now ?? (() => new Date()))().toISOString(),
         };
         // the first write: no other run of this stack exists yet, so no lock
         await writeStack(runDir, stack);

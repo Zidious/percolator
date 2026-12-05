@@ -572,3 +572,28 @@ test('closing PR 2 without stack.on.closed: ask stops following the stack and as
   assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId} ended: closed`]);
   await fx.e.cleanup();
 });
+
+test('a stack cut before the watcher started stays old when its stack.json is rewritten after', async () => {
+  const fx = await setup();
+  await fs.rm(path.join(fx.dir, 'stack-seen.json'));
+  const watchStarted = new Date(Date.now() - 60_000);
+  // cut long before; the file itself was (re)written after the watcher started
+  await writeStack(fx.dir, { ...fx.stack, cutAt: '2026-01-01T00:00:00.000Z' });
+  failRun(fx, 2, 90);
+  fx.gh.fail('failedRuns', 'HTTP 502');
+  assert.deepEqual(await poll(fx, { first: true, watchStarted }), []);
+  fx.gh.heal('failedRuns');
+  assert.deepEqual(await poll(fx, { watchStarted }), []);
+  assert.deepEqual(fx.ledger.fired, { [`${fx.prefix}:checks_failed:#12:90`]: { runId: '', at: NOW.toISOString() } });
+  await fx.e.cleanup();
+});
+
+test('a stack whose cutAt is after the watcher started fires for earlier failures', async () => {
+  const fx = await setup();
+  await fs.rm(path.join(fx.dir, 'stack-seen.json'));
+  const watchStarted = new Date(Date.now() + 60_000);
+  await writeStack(fx.dir, { ...fx.stack, cutAt: new Date(watchStarted.getTime() + 1000).toISOString() });
+  failRun(fx, 2, 90);
+  assert.deepEqual((await poll(fx, { watchStarted })).map((f) => f.key), [`${fx.prefix}:checks_failed:#12:90`]);
+  await fx.e.cleanup();
+});
