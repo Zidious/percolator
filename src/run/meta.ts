@@ -227,6 +227,19 @@ async function firstLiveRun(
   return undefined;
 }
 
+/** The live runs on `ticket` other than `except` whose gate waits (they have a waiting.json): a bare `/percolator approve` is ambiguous then. */
+export async function gatesWaitingOn(home: string, ticket: string, except: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const l of await listRuns(home)) {
+    const m = l.meta;
+    const status = l.state?.status;
+    if (m === undefined || m.ticket !== ticket || m.runId === except || (status !== 'running' && status !== 'paused')) continue;
+    // an unreadable waiting.json still means a gate waits there
+    if ((await readWaiting(l.dir).catch(() => true)) !== undefined) out.push(m.runId);
+  }
+  return out;
+}
+
 export type RunListing = { dir: string; meta?: RunMeta; state?: RunState; error?: string };
 
 /** Every dir under `<home>/.percolator/runs`, newest first; broken runs come last with their error. */

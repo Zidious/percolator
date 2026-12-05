@@ -9,7 +9,7 @@ import type { Step } from '../../src/graph/build.ts';
 import { githubGate } from '../../src/tracker/gate.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
-import { blockingRunOn, driverName, detectBase, listRuns, newRunId, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
+import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { makeRepo, git } from '../helpers/git-repo.ts';
 
@@ -359,6 +359,23 @@ test('while the real gate waits in a running run, only its own PR is blocked', a
     const out = await gate(step, ctx, { stepDir: sd, outputsDir: path.join(sd, 'gate') });
     assert.equal(out.status, 'pass');
     assert.deepEqual(seen, [undefined, 'ev']);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('gatesWaitingOn lists the other live runs on the ticket whose gate waits', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'a', 'running', { waiting: 'promote' });
+    await liveRun(home, 'b', 'paused', { waiting: 'approve-fix' });
+    await liveRun(home, 'c', 'running');
+    const done = path.join(home, '.percolator', 'runs', 'd');
+    await liveRun(home, 'd', 'running', { waiting: 'promote' });
+    await saveState(done, { ...newState({ runId: 'd', ticket: 'o/r#7', profile: 'work', groundVersions: {} }), status: 'completed' });
+    assert.deepEqual((await gatesWaitingOn(home, 'o/r#7', 'a')).sort(), ['b']);
+    assert.deepEqual((await gatesWaitingOn(home, 'o/r#7', 'x')).sort(), ['a', 'b']);
+    assert.deepEqual(await gatesWaitingOn(home, 'o/r#8', 'a'), []);
   } finally {
     await cleanup();
   }

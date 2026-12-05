@@ -16,6 +16,7 @@ import { numberFindings } from './answer.ts';
 import { builtinHandlers } from './builtins.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
+import { gatesWaitingOn } from './meta.ts';
 import type { RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { reusePriorGroom } from './reuse-groom.ts';
@@ -78,6 +79,7 @@ async function driveHeld(
     ...(v.tracker?.approvers !== undefined ? { approvers: v.tracker.approvers } : {}),
     ...(sleep !== undefined ? { sleep } : {}),
     now: nowMs,
+    ...(meta.ticket !== undefined ? { otherGatesWaiting: async () => (await gatesWaitingOn(deps.home, meta.ticket!, runId)).length > 0 } : {}),
     onWaiting: (stepId, url) =>
       deps.out(`${stepId}: waiting for approval: ${url ?? `perc approve ${runId} | perc reject ${runId} <feedback>`}`),
   });

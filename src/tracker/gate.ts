@@ -83,6 +83,8 @@ export function githubGate(o: {
   trackerPollMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** whether another run's gate waits on this run's ticket: a command naming no run then answers neither (default: none) */
+  otherGatesWaiting?: () => Promise<boolean>;
   /** called once the gate is waiting, with its comment url (undefined when it waits only locally) */
   onWaiting?: (stepId: string, commentUrl: string | undefined) => void;
 }): StepHandler {
@@ -212,9 +214,16 @@ export function githubGate(o: {
           const candidates: IssueComment[] = issue.comments
             .filter((c) => Date.parse(c.createdAt) > postedMs && approvers.includes(c.author.toLowerCase()))
             .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+          let others: boolean | undefined;
           for (const c of candidates) {
-            const cmd = parseCommand(c.body);
+            const cmd = parseCommand(c.body, o.runId);
             if (!cmd) continue;
+            if (cmd.runId !== undefined) {
+              if (cmd.runId !== o.runId) continue;
+            } else {
+              others ??= (await o.otherGatesWaiting?.()) ?? false;
+              if (others) continue;
+            }
             decision = {
               decision: cmd.decision,
               ...(cmd.feedback === '' ? {} : { feedback: cmd.feedback }),

@@ -3,10 +3,11 @@ import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { loadState, saveState } from '../../src/engine/state.ts';
+import { loadState, newState, saveState } from '../../src/engine/state.ts';
 import { main } from '../../src/cli.ts';
 import { drive, stackTask } from '../../src/run/drive.ts';
 import { checkResumable } from '../../src/run/resumable.ts';
+import { writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
 import { statusJson } from '../../src/run/status.ts';
@@ -1138,3 +1139,33 @@ test('stackTask: a stack child names its part, a stacking pipeline cuts, any oth
   assert.deepEqual(stackTask({}, { stack: {} }), { stack: { cut: true } });
   assert.deepEqual(stackTask({}, {}), {});
 });
+
+test('with another run gate waiting on the ticket a bare approve is ignored; one naming the run answers it', async () => {
+  const e = await setup(TRACKER);
+  try {
+    const meta = await e.prepare();
+    const driver = e.deps.hc.add({ name: meta.driver, labels: { 'percolator.run': meta.runId, 'percolator.role': 'driver' } });
+    const otherId = 't5-stack-restack-20260101-000000-abcd';
+    const other = path.join(e.deps.home, '.percolator', 'runs', otherId);
+    await fs.mkdir(other, { recursive: true });
+    await writeRunMeta(other, { ...meta, runId: otherId, pipeline: 'stack-restack', createdAt: '2020-01-01T00:00:00.000Z' });
+    await saveState(other, { ...newState({ runId: otherId, ticket: meta.ticket!, profile: 'work', groundVersions: {} }), status: 'running' });
+    await fs.writeFile(path.join(other, 'waiting.json'), JSON.stringify({ stepId: 'promote', stepDir: path.join(other, 'steps', 'promote', '1'), since: 'x' }));
+    let n = 0;
+    e.onSleep.fn = () => {
+      if (gateComments(e).length === 0) return;
+      n++;
+      if (n === 1) e.deps.gh.addComment(REPO, 5, 'alice', '/percolator approve');
+      if (n === 3) e.deps.gh.addComment(REPO, 5, 'alice', `/percolator approve ${meta.runId}`);
+    };
+    const state = await drive(meta.runId, { ...e.deps, selfTerminal: driver.address });
+    assert.equal(state.status, 'completed');
+    const approval = await fs.readFile(path.join(e.runDir(meta), 'steps', 'approve-groom', '1', 'outputs', 'approval.md'), 'utf8');
+    const named = gateCommentsAll(e).find((c) => c.body === `/percolator approve ${meta.runId}`)!;
+    assert.equal(approval, `Approved by @alice via comment ${named.url}.\n`);
+    assert.match(gateComments(e)[0]!.body, new RegExp(`^Reply \`/percolator approve ${meta.runId}\` to continue`, 'm'));
+  } finally {
+    await e.cleanup();
+  }
+});
+const gateCommentsAll = (e: Env) => e.deps.gh.issues.get(`${REPO}#5`)!.comments;

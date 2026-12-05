@@ -250,7 +250,7 @@ profiles:
 
 `extends` starts a profile from another one: that profile's pipelines, bindings, nodes, rules and `use` come first as their own layer, so this profile replaces a stage's binding or a node by name (as a whole: restate any key it should keep) and adds mappings, and a `required: true` there still locks. `tracker` and `runtime` are inherited unless this profile sets them, each as a whole block. `match` and `trust_repo_config` are never inherited. One level only: a profile cannot extend one that extends another.
 
-`tracker.approvers` lists the GitHub logins whose `/percolator approve` or `/percolator reject` comments count at a gate. Without it, only the GitHub user running `perc` counts. Local `perc approve`/`reject` record your `gh` login (the OS user if gh is not logged in).
+`tracker.approvers` lists the GitHub logins whose `/percolator approve <run-id>` or `/percolator reject <run-id> …` comments count at a gate (the run id may be left out while only one gate waits on the issue; see [Steering](steering.md)). Without it, only the GitHub user running `perc` counts. Local `perc approve`/`reject` record your `gh` login (the OS user if gh is not logged in).
 
 | `runtime` key | What it does |
 |---|---|

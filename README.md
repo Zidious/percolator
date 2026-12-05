@@ -55,7 +55,7 @@ The diagram shows the [example config](docs/configuration.md#example-config) mid
 |---|---|---|
 | **intake** | builtin `github.intake` | The issue is read and the run has a ticket. |
 | **groom … review** | an `agent`, `script` or `builtin` node, or a list of them | The step wrote `done.json` and its `outputs/<key>.md`. |
-| **approve-groom** | `gate`, built in and locked, after groom (in `feature` only; a `feature` whose own `stages` leave out groom has none) | You approve, locally or with a `/percolator approve` comment on the issue. The gate keeps one comment on the issue and edits it each round; rejected rounds stay in a collapsed history, and approval adds "Approved by @you". A rejection re-runs groom, 3 times at most. |
+| **approve-groom** | `gate`, built in and locked, after groom (in `feature` only; a `feature` whose own `stages` leave out groom has none) | You approve, locally or with a `/percolator approve <run-id>` comment on the issue. The gate keeps one comment on the issue and edits it each round; rejected rounds stay in a collapsed history, and approval adds "Approved by @you". A rejection re-runs groom, 3 times at most. |
 | **deliver** | builtin `github.open_pr` | The branch is pushed and the PR is open. Its body is `Closes #N`, followed by the `pr_body` output if a step wrote one. |
 
 ## Where next
