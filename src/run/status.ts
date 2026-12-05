@@ -8,7 +8,7 @@ import { latestOutputs } from '../engine/engine.ts';
 import { CORE_GROOM_GATE, PICK_GATE } from '../graph/core.ts';
 import { openedIssues } from '../tracker/exits/issues.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
-import { defaultReply, gateItem, outputBefore, questionRecommendation, readItems, withoutTag } from '../tracker/gate-items.ts';
+import { defaultReply, followStage, gateItem, outputBefore, questionRecommendation, readItems, withoutTag } from '../tracker/gate-items.ts';
 import type { GateItem, Preset } from '../tracker/gate-items.ts';
 import { itemLine } from '../util/sections.ts';
 import type { Waiting } from '../tracker/gate-store.ts';
@@ -269,12 +269,6 @@ function findingsStepOf(gate: string, steps: RunGraphStep[], state: RunState, so
   return before ?? (source === undefined ? undefined : /^steps\/([^/]+)\/\d+\//.exec(toPosix(source))?.[1]);
 }
 
-/** The stage a gate's fail goes back to when it has no loop: the stage of the last core step before it, else its own. */
-function followStage(gate: string, steps: RunGraphStep[]): string | undefined {
-  const at = steps.findIndex((s) => s.id === gate);
-  return steps.slice(0, at < 0 ? steps.length : at).findLast((s) => s.role === 'core')?.stage ?? steps[at]?.stage;
-}
-
 /** The run's live terminals by step (`driver` for the driver), and by step the `percolator.session` label of each. */
 type LiveTerminals = { names: Record<string, string>; sessions: Record<string, string>; driverSpace?: string };
 
@@ -388,7 +382,7 @@ const gateFindings: AttentionCheck = async (o) => {
   if (f === undefined) return undefined;
   const ticked = o.steps.find((s) => s.id === waiting.stepId)?.ticked ?? 'back';
   const back = gateBackTo(waiting.stepId, o.steps, o.loops, state.rounds);
-  const backTo = back.backTo ?? followStage(waiting.stepId, o.steps);
+  const backTo = back.backTo ?? followStage(o.steps, waiting.stepId);
   const findingsStep = findingsStepOf(waiting.stepId, o.steps, state, f.source) ?? waiting.stepId;
   const x: Partial<YourTurnInput> =
     ticked === 'back' ? { findingsStep, ticked, ...back, ...(backTo !== undefined ? { backTo } : {}) } : { findingsStep, ticked };

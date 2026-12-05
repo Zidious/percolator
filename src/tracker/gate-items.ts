@@ -62,6 +62,16 @@ export function outputBefore(
   return undefined;
 }
 
+/**
+ * The stage a gate's fail goes back to when no back-edge names one: the stage of the last stage step before gate
+ * `gateId` in `steps` (role `slot` in a graph, `core` in a run's graph.json), else the gate's own stage; undefined only
+ * when neither is known (the gate is not in `steps` and no stage step is).
+ */
+export function followStage(steps: readonly { id: string; role: string; stage: string }[], gateId: string): string | undefined {
+  const at = steps.findIndex((s) => s.id === gateId);
+  return steps.slice(0, at < 0 ? steps.length : at).findLast((s) => s.role === 'slot' || s.role === 'core')?.stage ?? steps[at]?.stage;
+}
+
 /** One finding as the gate shows it: its tag, label and id, and the PR fields it carries. */
 export function gateItem(text: string): GateItem {
   const heading = (text.split(/\r?\n/)[0] ?? '').replace(/^#{1,6}[ \t]*/, '').trim();

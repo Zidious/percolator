@@ -12,7 +12,7 @@ import type { Gh, IssueComment } from './gh.ts';
 import { cutLabel, fixFeedback, LABEL_MAX, parseGateComment, renderGateComment, withRejection } from './gate-comment.ts';
 import type { GateComment } from './gate-comment.ts';
 import { parseGateCommand } from './gate-command.ts';
-import { defaultReply, gateItems, outputBefore, presetFrom, readItems, withNote, writeItems } from './gate-items.ts';
+import { defaultReply, followStage, gateItems, outputBefore, presetFrom, readItems, withNote, writeItems } from './gate-items.ts';
 import type { ItemsFile } from './gate-items.ts';
 import { DecisionSchema, earlierDecision, earlierGate, gateJson, readGate, readJson, waitingFile } from './gate-store.ts';
 import type { Decision, SavedGate, Waiting } from './gate-store.ts';
@@ -140,8 +140,7 @@ function backStage(step: Step, ctx: RunContext): string {
   const edge = route === undefined ? undefined : ctx.graph.backEdges?.[route];
   const target = edge === undefined ? undefined : steps[edge.toStepIndex]?.stage;
   if (target !== undefined) return target;
-  const at = steps.findIndex((s) => s.id === step.id);
-  return steps.slice(0, at < 0 ? steps.length : at).findLast((s) => s.role === 'slot')?.stage ?? step.stage;
+  return followStage(steps, step.id) ?? step.stage;
 }
 
 /** The checklist fields of the gate comment: whole, else labels cut to 80, else a line naming the findings file. */

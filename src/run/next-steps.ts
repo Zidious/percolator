@@ -106,20 +106,23 @@ export function yourTurn(a: YourTurnInput): { message: string; detail?: string; 
           `perc reject ${a.runId} "<what to change>"`,
         ],
       };
-    case 'gate-findings':
+    case 'gate-findings': {
+      // a gate the run's graph does not place has no known stage to name
+      const to = a.backTo === undefined ? '' : ` to ${a.backTo}`;
       return {
         message:
           a.ticked === 'forward'
             ? `tick the items of ${a.findingsStep} to go on with`
-            : `tick the findings of ${a.findingsStep} to send back to ${a.backTo}`,
+            : `tick the findings of ${a.findingsStep} to send back${to}`,
         detail:
           a.ticked === 'forward'
             ? 'Ticked items go on, with your notes; the others are declined.'
             : a.capRounds !== undefined
-              ? `Ticked items go back to ${a.backTo}, with your notes; on this last round that pauses the run at its cap (${plural(a.capRounds, 'round')}). With none ticked, the run goes on.`
-              : `Ticked items go back to ${a.backTo} for one more round, with your notes; with none ticked, the run goes on.`,
+              ? `Ticked items go back${to}, with your notes; on this last round that pauses the run at its cap (${plural(a.capRounds, 'round')}). With none ticked, the run goes on.`
+              : `Ticked items go back${to} for one more round, with your notes; with none ticked, the run goes on.`,
         next: [`perc answer ${a.runId} --agree <n>[,<n>…] [--answer <n>="<note>"]`, `perc approve ${a.runId}`, `perc reject ${a.runId} "<what to change>"`],
       };
+    }
     case 'cap':
       return {
         message: `${a.step} hit its cap (${a.reason})`,

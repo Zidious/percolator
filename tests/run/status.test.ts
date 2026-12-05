@@ -2777,6 +2777,40 @@ test('questions carry the recommendation each one ends with', async () => {
   }
 });
 
+test('a gate with items that no stage precedes and the graph does not know says only send back, never undefined', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { findings: 'plan_review', items: ['## F1 x'] });
+    const file = path.join(e.dir(m), 'graph.json');
+    const g = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...g, steps: [{ id: 'plan-advice', stage: 'plan', role: 'node', kind: 'agent' }], loops: [] }));
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.equal(a.message, 'tick the findings of plan-advice to send back');
+    assert.equal(a.detail, 'Ticked items go back for one more round, with your notes; with none ticked, the run goes on.');
+    assert.equal('backTo' in a.asked!, false);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a gate with items that no stage precedes sends ticked items back to its own stage', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { findings: 'plan_review', items: ['## F1 x'] });
+    const file = path.join(e.dir(m), 'graph.json');
+    const g = JSON.parse(await fs.readFile(file, 'utf8'));
+    const keep = new Set(['plan-advice', 'approve-plan']);
+    await fs.writeFile(file, JSON.stringify({ ...g, steps: g.steps.filter((s: { id: string }) => keep.has(s.id)), loops: [] }));
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.equal(a.message, 'tick the findings of plan-advice to send back to plan');
+    assert.equal(a.asked?.backTo, 'plan');
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('yourTurn gate-findings names the findings step and where ticked items go, and attentionNext agrees', () => {
   const back = yourTurn({ ...TURN, kind: 'gate-findings', step: 'approve-plan', findingsStep: 'plan-advice', ticked: 'back', backTo: 'plan' });
   assert.deepEqual(back, {

@@ -152,9 +152,17 @@ test('perc answer on findings: ticked ones go back to implement, none moves on',
   }
 });
 
-/** A prepared run waiting at gate approve-plan; with `items`, the gate wrote them to items.json. */
+/**
+ * A prepared run waiting at gate approve-plan, after review in its graph with a loop back to implement; with `items`,
+ * the gate wrote them to items.json from review's findings.
+ */
 async function waitingGate(e: Env, items?: string[]): Promise<{ meta: RunMeta; stepDir: string }> {
   const meta = await prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+  const graphFile = path.join(e.dir(meta.runId), 'graph.json');
+  const g = JSON.parse(await fs.readFile(graphFile, 'utf8'));
+  g.steps.splice(g.steps.findIndex((s: { id: string }) => s.id === 'review') + 1, 0, { id: 'approve-plan', stage: 'review', role: 'node', kind: 'gate', findings: 'findings' });
+  g.loops.push({ id: 'approve-plan', from: 'approve-plan', to: 'implement', max: 3, atCap: 'escalate' });
+  await fs.writeFile(graphFile, JSON.stringify(g));
   const stepDir = path.join(e.dir(meta.runId), 'steps', 'approve-plan', '1');
   await fs.mkdir(stepDir, { recursive: true });
   if (items !== undefined) await writeItems(stepDir, { source: 'steps/review/1/outputs/findings.md', items: items.map(gateItem) });
@@ -455,7 +463,7 @@ test('perc status on a gate with items lists them with their tags and how to ans
     const { meta } = await waitingGate(e, ['## F1 Rename the flag [agree]\n\nwhy', '## F2 Typo  [OWNER]', '## F3 Lint']);
     const out = (await e.perc(['status', meta.runId])).out.split('\n');
     const i = out.findIndex((l) => l.startsWith('your turn: '));
-    assert.equal(out[i], 'your turn: tick the findings of review to send back to deliver');
+    assert.equal(out[i], 'your turn: tick the findings of review to send back to implement');
     const j = out.indexOf('  1. F1 Rename the flag [agree]');
     assert.deepEqual(out.slice(j, j + 6), [
       '  1. F1 Rename the flag [agree]',
