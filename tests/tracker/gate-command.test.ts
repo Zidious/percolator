@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseGateCommand } from '../../src/tracker/gate-command.ts';
+
+test('a comment that is no gate command is undefined', () => {
+  assert.equal(parseGateCommand('looks good to me', 7), undefined);
+  assert.equal(parseGateCommand('thanks\n/percolator fix 1', 7), undefined);
+  assert.equal(parseGateCommand('/percolator merge', 7), undefined);
+});
+
+test('approve and reject keep their feedback', () => {
+  assert.deepEqual(parseGateCommand('/percolator approve', 7), { decision: 'approve', feedback: '' });
+  assert.deepEqual(parseGateCommand('/percolator reject too wide\nsplit it', 0), { decision: 'reject', feedback: 'too wide\nsplit it' });
+});
+
+test('fix lists the items to fix', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 1,3', 7), { decision: 'fix', agree: [1, 3], notes: {}, feedback: '' });
+});
+
+test('a note ticks its item; numbers are sorted and unique', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 1, 3 7="block only its own PR"', 7), {
+    decision: 'fix',
+    agree: [1, 3, 7],
+    notes: { '7': 'block only its own PR' },
+    feedback: '',
+  });
+  assert.deepEqual(parseGateCommand('/percolator fix 3,1,3', 7), { decision: 'fix', agree: [1, 3], notes: {}, feedback: '' });
+});
+
+test('a note can escape a quote', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 2="say \\"hi\\" first"', 7), {
+    decision: 'fix',
+    agree: [2],
+    notes: { '2': 'say "hi" first' },
+    feedback: '',
+  });
+});
+
+test('general feedback follows the first blank line, CRLF included', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 1\r\n\r\nAlso mind the docs.\r\nThanks', 7), {
+    decision: 'fix',
+    agree: [1],
+    notes: {},
+    feedback: 'Also mind the docs.\nThanks',
+  });
+});
+
+test('a number past the list is invalid', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 9', 7), { decision: 'invalid', why: 'there is no item 9 (the gate lists 1–7)' });
+  assert.deepEqual(parseGateCommand('/percolator fix 0', 7), { decision: 'invalid', why: 'there is no item 0 (the gate lists 1–7)' });
+});
+
+test('no items is invalid', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix', 7), { decision: 'invalid', why: 'it names no items' });
+});
+
+test('a note without quotes is invalid', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 3=oops', 7), { decision: 'invalid', why: 'cannot read the note after 3=' });
+  assert.deepEqual(parseGateCommand('/percolator fix 3="open', 7), { decision: 'invalid', why: 'cannot read the note after 3=' });
+});
+
+test('stray text is invalid', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 1 and 2', 7), { decision: 'invalid', why: 'cannot read "and 2"' });
+});
+
+test('a gate without items refuses fix', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 1', 0), {
+    decision: 'invalid',
+    why: 'this gate has no items to tick; reply /percolator approve or /percolator reject <what to change>',
+  });
+});

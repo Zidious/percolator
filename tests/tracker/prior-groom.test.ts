@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { IssueComment } from '../../src/tracker/gh.ts';
 import { renderGateComment } from '../../src/tracker/gate-comment.ts';
 import type { GateComment } from '../../src/tracker/gate-comment.ts';
-import { findPriorGroom } from '../../src/tracker/prior-groom.ts';
+import { findPriorGroom, parseCommand } from '../../src/tracker/prior-groom.ts';
 
 let n = 0;
 const c = (author: string, body: string): IssueComment => ({
@@ -188,4 +188,8 @@ test('an edited comment takes its groomed ticket from its outputs, not its rejec
     approvedBy: 'gabe',
   }));
   assert.equal(findPriorGroom([g], ['gabe']), undefined);
+});
+
+test('parseCommand reads a fix as a reject with the whole text as feedback', () => {
+  assert.deepEqual(parseCommand('/percolator fix 1, 3 7="x"\n\nmore'), { decision: 'reject', feedback: '1, 3 7="x"\n\nmore' });
 });
