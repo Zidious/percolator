@@ -36,7 +36,8 @@ export type RunEnv = {
  * A repo whose origin url is `github.com/o/r.git`: a relative path to a bare repo inside the clone,
  * so `normalizeRemote` gives `github.com/o/r` and `git fetch origin` still works offline from the clone.
  * A `pushInsteadOf` maps that url to the bare repo's absolute path, so a push from a worktree (another cwd)
- * reaches it too; `git remote get-url origin` is unaffected.
+ * reaches it too; `git remote get-url origin` is unaffected. Linked worktrees also fetch from it (an `includeIf`
+ * on their gitdir maps the url with `insteadOf`).
  */
 export async function setupRunEnv(o: { hc?: FakeHc; gh?: FakeGh; bindings?: string[]; extra?: string } = {}): Promise<RunEnv> {
   const repo = await makeRepo();
@@ -45,6 +46,11 @@ export async function setupRunEnv(o: { hc?: FakeHc; gh?: FakeGh; bindings?: stri
   await fs.rename(repo.origin, bare);
   await git(repo.root, 'remote', 'set-url', 'origin', 'github.com/o/r.git');
   await git(repo.root, 'config', `url.${bare}.pushInsteadOf`, 'github.com/o/r.git');
+  // a fetch from a linked worktree (another cwd) resolves the relative url there: map it to the bare repo in
+  // linked worktrees only, since `git remote get-url origin` expands insteadOf and the clone must keep its url
+  const remap = path.join(path.dirname(repo.root), 'worktree-origin.gitconfig');
+  await fs.writeFile(remap, `[url "${bare.replaceAll('\\', '/')}"]\n\tinsteadOf = github.com/o/r.git\n`);
+  await git(repo.root, 'config', `includeIf.gitdir/i:${repo.root.replaceAll('\\', '/')}/.git/worktrees/**.path`, remap.replaceAll('\\', '/'));
   const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'perc-home-')));
   const cfgDir = path.join(home, 'cfg');
   await fs.mkdir(path.join(cfgDir, 'team', 'policies'), { recursive: true });

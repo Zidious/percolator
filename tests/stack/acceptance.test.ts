@@ -36,7 +36,10 @@ const BINDINGS = [
   "      review: { command: [review-script, '{outputs_dir}'] }",
   '      deliver: { builtin: github.open_pr }',
 ];
-/** The template's stacking feature and its stack-restack event pipeline, with scripts in place of the agents. */
+/**
+ * The template's stacking feature and its stack-restack event pipeline: scripts in place of the feature's agents;
+ * the restack's resolve and review stay agents (`agent: command`), so they get a brief with their inputs.
+ */
 const EXTRA = [
   '    tracker: { kind: github, approvers: [alice] }',
   '    pipelines:',
@@ -55,8 +58,8 @@ const EXTRA = [
   '          rebase: [conflicts, patch_changed, range_diff, new_base]',
   '        bindings:',
   '          rebase: { builtin: stack.rebase }',
-  "          resolve: { command: [resolve-script, '{outputs_dir}'] }",
-  "          review: { when: { output: patch_changed, is: 'true' }, command: [restack-review-script, '{outputs_dir}'], max_rounds: 3 }",
+  '          resolve: { agent: command, command: [resolve-agent] }',
+  "          review: { when: { output: patch_changed, is: 'true' }, agent: command, command: [restack-review-agent], max_rounds: 3 }",
   "          verify: { command: [verify-script, '{outputs_dir}'], on_fail: { back_to: resolve, max_rounds: 3 } }",
   '          push: { builtin: stack.push }',
   '          promote: { builtin: stack.promote }',
@@ -65,7 +68,10 @@ const EXTRA = [
 const TITLES = ['Add the config key', 'Cut the stack', 'Watch the stack'];
 const CONTRACT: Record<string, string> = { groom: 'groomed_ticket', plan: 'plan', implement: 'summary', review: 'findings' };
 
-/** A script step: what it does in its worktree (`t.cwd`) and outputs dir; returns its exit code (default 0). */
+/**
+ * A script or agent step: what it does in its worktree (`t.cwd`) and outputs dir; returns its exit code (default 0;
+ * an agent then finishes with done.json status pass, else fail).
+ */
 type Script = (t: FakeTerminal, out: string, n: number) => Promise<number | void>;
 
 type Env = RunEnv & {
@@ -106,11 +112,18 @@ async function setup(): Promise<Env> {
     const step = t.labels['percolator.step']!;
     const w = who(t.labels['percolator.run']!);
     ran.push(`${w}:${step}`);
-    const out = t.argv.at(-1)!;
+    const agent = /^Your task is in /.test(t.argv.at(-1) ?? '');
+    const out = agent ? path.join(path.dirname(hc.taskFileOf(t)), 'outputs') : t.argv.at(-1)!;
+    if (agent) await fs.mkdir(out, { recursive: true });
     const script = scripts[w]?.[step];
     let code: number | void = 0;
     if (script !== undefined) code = await script(t, out, n);
     else if (CONTRACT[step] !== undefined) await write(out, `${CONTRACT[step]}.md`, `${step} output\n`);
+    if (agent) {
+      // an agent finishes with done.json; its terminal stays live
+      await write(path.dirname(out), 'done.json', JSON.stringify({ status: (code ?? 0) === 0 ? 'pass' : 'fail' }));
+      return;
+    }
     t.state = 'finished';
     t.exitCode = code ?? 0;
   });
@@ -227,8 +240,13 @@ async function rerun(e: Env, runId: string, stepId: string): Promise<NodeOutcome
 }
 
 /** PR 1 squash-merged on GitHub: main gets one commit with PR 1's changes; GitHub leaves PR 2 on PR 1's branch. */
-async function squashMergePr1(e: Env): Promise<string> {
+async function squashMergePr1(e: Env, edit: Record<string, string> = {}): Promise<string> {
   await git(e.root, 'merge', '--squash', '-q', branchOf(e, 1));
+  // what the merger changed while merging
+  for (const [f, text] of Object.entries(edit)) {
+    await write(e.root, f, text);
+    await git(e.root, 'add', '--', f);
+  }
   await git(e.root, 'commit', '-q', '-m', `${TITLES[0]} (#1)`);
   await git(e.root, 'push', '-q', 'origin', 'main');
   e.deps.gh.prs.find((p) => p.number === 1)!.state = 'MERGED';
@@ -265,9 +283,6 @@ async function driveFiring(e: Env, f: Firing): Promise<{ meta: RunMeta; state: R
     { ...(f.ticket !== undefined ? { ticket: f.ticket } : {}), pipeline: f.pipeline, inputs: f.inputs, ...(f.trigger !== undefined ? { trigger: f.trigger } : {}), repoDir: e.root, configFile: e.configFile, profile: 'work' },
     e.deps,
   );
-  // origin's url is relative to the clone (run-env); the event run fetches from its worktree, so map it there too
-  await git(meta.worktree, 'config', 'extensions.worktreeConfig', 'true');
-  await git(meta.worktree, 'config', '--worktree', `url.${e.bare}.insteadOf`, 'github.com/o/r.git');
   return { meta, state: await drive(meta.runId, e.deps) };
 }
 
@@ -370,6 +385,57 @@ test("squash-merging PR 1: watch retargets and rebases PR 2 without PR 1's commi
     // PR 3 still sits on PR 2's branch: the next poll restacks it (PR 2 changed under it)
     const next = await poll(e, ledger);
     assert.deepEqual(next.map((f) => f.trigger?.detail), ['updated #3']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a restack that conflicts is resolved, reviewed against the new base, pushed and promoted', async () => {
+  const e = await setup();
+  try {
+    const { meta } = await runStack(e);
+    const p2 = branchOf(e, 2);
+    const from = await git(e.bare, 'rev-parse', p2);
+    // the merger changed shared.txt while squashing PR 1: PR 2's own change to it no longer applies
+    const main = await squashMergePr1(e, { 'shared.txt': 'merged\n' });
+    let resolved: string[] = [];
+    e.scripts.event = {
+      resolve: async (t, out) => {
+        resolved = (await git(t.cwd, 'diff', '--name-only', '--diff-filter=U')).split('\n').filter(Boolean);
+        await write(t.cwd, 'shared.txt', 'merged two\n');
+        await git(t.cwd, 'add', '--', 'shared.txt');
+        await git(t.cwd, '-c', 'core.editor=true', 'rebase', '--continue');
+        await write(out, 'patch_changed.md', 'true\n');
+      },
+    };
+    const ev = await driveFiring(e, (await poll(e, { version: 1, fired: {}, lastPoll: {} }))[0]!);
+    assert.equal(ev.state.status, 'completed', ev.state.pausedReason);
+    const evDir = runDir(e.home, ev.meta.runId);
+    const rebaseOut = (key: string) => fs.readFile(path.join(evDir, 'steps', 'rebase', '1', 'outputs', `${key}.md`), 'utf8');
+    assert.equal(await rebaseOut('conflicts'), 'shared.txt\n');
+    assert.equal(await rebaseOut('new_base'), `${main}\n`);
+    assert.deepEqual(resolved, ['shared.txt']);
+    // the patch changed, so review ran, briefed with the rebase's range_diff and new_base
+    assert.equal(statusOf(ev.state, 'review'), 'pass');
+    assert.ok(e.ran.includes('event:review'));
+    const brief = await fs.readFile(path.join(evDir, 'steps', 'review', '1', 'task.md'), 'utf8');
+    for (const key of ['range_diff', 'new_base']) {
+      assert.ok(brief.includes(`${key} (from rebase): ${path.join(evDir, 'steps', 'rebase', '1', 'outputs', `${key}.md`)}`), brief);
+    }
+    assert.equal(statusOf(ev.state, 'verify'), 'pass');
+    // pushed with the lease on the head it rebased from: origin has the resolved commit on the new main
+    assert.equal(await git(e.bare, 'show', `${p2}:shared.txt`), 'merged two');
+    assert.deepEqual(await subjects(e, `main..${p2}`), [TITLES[1]]);
+    assert.equal(await git(e.bare, 'merge-base', 'main', p2), main);
+    assert.equal(await git(e.bare, 'rev-parse', `${p2}@{1}`), from);
+    assert.deepEqual(calls(e, 'retargetPr').map((c) => c.args), [[REPO, 2, 'main']]);
+    const pr2 = e.deps.gh.prs[1]!;
+    assert.deepEqual({ base: pr2.base, draft: pr2.draft }, { base: 'main', draft: false });
+    const rec = (await readStack(runDir(e.home, meta.runId)))!.prs.find((p) => p.number === 2)!;
+    assert.deepEqual(
+      { onto: rec.onto, head: rec.head, promote: rec.promote },
+      { onto: main, head: await git(e.bare, 'rev-parse', p2), promote: 'approved' },
+    );
   } finally {
     await e.cleanup();
   }
