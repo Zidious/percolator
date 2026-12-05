@@ -93,6 +93,87 @@ nodes:
 
 The run waits there until the user answers, the same way as `approve-groom`. A rejection sends the run back, with the feedback, to the stage the gate follows: `after: X` to X, `before: X` to the stage before X, and a gate in a stage's binding to that stage after another node of it, else to the stage before. A stage with no agent (intake, a script-only stage) cannot act on the feedback, so the reject goes back to the nearest earlier stage with one instead (a gate after a script-only `plan` goes back to `groom`). That is 3 rounds at most (clamped by `max_rounds_ceiling`), then the run escalates. A gate after a looping stage's work (`after: review`, or after a node in the binding of `review` or a stage with `max_rounds`) counts its reject as a round of that loop, so it is refused when that loop goes back to a stage with no agent (implement a script: give the gate an `on_fail` or attach it `before: review`); one before it (`before: review`) goes back at once, before the stage runs. Give the gate an `on_fail` to send it elsewhere (`{ back_to: implement, max_rounds: 2 }`; `back_to` must be the gate's stage or an earlier one). A gate without `on_fail` that has nowhere to go back to is refused by `perc validate`: `before: all`, `after: all` (give it an `on_fail`), `before: intake`, a gate with no stage that has an agent at or before it (`after: intake` when intake is `github.intake`), and a gate after the exit stage (`after: deliver`, `after: route` in a router), since a reject would deliver again: attach it before the exit stage or give it an `on_fail`. Nodes on the same hook point run in the order they appear in the YAML.
 
+**A gate where the owner ticks findings** (an advisor's concerns, review comments to act on), instead of retyping them in a reject. The recommended config (`perc init`) carries this one commented out:
+
+```yaml
+nodes:
+  plan-advice:                     # an agent after plan that writes plan_review.md
+    agent: claude
+    model: opus
+    after: plan
+    prompt: |
+      Review the plan in the inputs against the groomed ticket. Then triage each concern with evidence from the ticket, the plan or the code: write plan_review.md with one "## <short title> [agree]" section per concern (tag it [agree] when the evidence shows it is real, [disagree] when it does not, [owner] when only the owner can decide). With no concerns, write "No findings.".
+  approve-plan:
+    kind: gate
+    after: plan                    # after plan-advice: same hook point, YAML order
+    findings: plan_review          # one numbered item per "## " section
+    show: [plan_review, plan]      # posted in the gate comment (first in full, the rest folded) and tabs in the panel
+    verify_only: true              # after a fix, plan-advice checks only the ticked items
+```
+
+Gate-only keys (`perc validate` refuses them on any other kind):
+
+- `findings: <output key>`: the output whose `## ` sections the owner ticks. A heading ending in `[agree]`, `[disagree]` or `[owner]` shows that tag, and `[agree]` items start ticked in the panel. An output that is only `No findings.` has no items: the gate asks a plain approve or reject.
+- `show: [<key>, …]`: outputs to post and show as tabs, in order. A gate without `findings` may have `show` too.
+- `ticked: back` (default) or `forward`. `back`: the ticked items, with the owner's notes and general feedback, go back to the gate's `on_fail.back_to` (else the stage it follows), whose task says to address exactly these; ticking nothing approves. `forward`: the run goes on with only the ticked items (outputs `ticked`, `declined`, and `replies` when items carry drafted replies); an approve goes on with none.
+- `noted: back` (default) or `forward`, only with `ticked: forward`: `back` sends the whole answer back when any ticked item has a note, and the gate asks again with the earlier answer pre-set; `forward` lets each item go on with its note.
+- `verify_only: true`, only with `findings` and `ticked: back`: the round after a fix verifies only the ticked items, and anything else it notices goes to `notes.md`.
+
+The owner answers with `/percolator fix 1,3 3="<note>"` on the issue (general feedback after a blank line), `perc answer <run-id> --agree 1,3 --answer 3="<note>"`, or the panel's card; `/percolator approve` and `/percolator reject <what to change>` still work. A fix that goes back counts as a round of the gate's loop, like a reject.
+
+**Act on PR review comments the owner picks, then reply on the PR** (a `pr-feedback` pipeline): a `ticked: forward` gate over the proposed fixes, and `github.pr_reply` after the push. The PR diff tab is an output the pipeline writes itself (here `pr_diff`, from a script) and lists in `show`:
+
+```yaml
+pipelines:
+  pr-feedback:
+    description: Act on a PR's review comments the owner picks, then reply on the PR
+    ticket: none
+    inputs:
+      pr: { required: true, description: "#123 or a PR URL" }
+    stages: [intake, collect, propose, apply, push, done]
+    outputs:
+      collect: [feedback]
+      apply: [outcome]
+    bindings:
+      collect: { agent: claude, model: sonnet, prompt: "Gather every review comment and failing check of {{input_pr}} into feedback.md. Do not change or post anything." }
+      propose:
+        agent: claude
+        model: opus
+        prompt: |
+          For each item in feedback.md, check the claim against the code and write proposal.md: one "## F<n> <short title> [agree|disagree|owner]" section per item (agree: sound; disagree: unsound or already handled; owner: a matter of taste),
+          with lines "Author: @<login>", "Comment: <url of the comment>", "Location: <file>:<line>", the evidence and the proposed diff, then "### Reply if fixed" (may use {commit}) and "### Reply if declined".
+      apply:
+        agent: claude
+        model: opus
+        prompt: Apply the fixes in ticked.md (from approve-fixes; follow each owner's note), one commit each, and write commits.md with one "<item id> <sha>" line per commit (F3 1a2b3c4), and outcome.md with "applied", or "none" when nothing was ticked.
+      push:
+        when: { output: outcome, is: applied }
+        agent: claude
+        model: sonnet
+        prompt: Push HEAD to the head branch of {{input_pr}} (gh pr view {{input_pr}} --json headRefName); never --force.
+      done: { builtin: percolator.report }
+    nodes:
+      pr-diff:                     # the PR diff tab
+        command: [gh, pr, diff, "{input_pr}"]
+        stdout: pr_diff
+        after: collect
+      approve-fixes:
+        kind: gate
+        after: propose
+        findings: proposal
+        show: [proposal, feedback, pr_diff]
+        ticked: forward            # buttons: Apply N / Apply none
+        noted: back                # a note sends the answer back to propose, to redraft
+      reply:
+        builtin: github.pr_reply   # posts the replies the owner left: fixed for ticked items, declined for the rest
+        after: push
+        resolve: true              # and resolves the review threads of the applied items
+```
+
+- An item's id is the first word of its heading (`F3`), which `commits.md` names; write `## F3 <title>`, not `## F3: <title>`. `{commit}` in a reply becomes that item's short sha, else the short `HEAD`.
+- `github.pr_reply` replies on the comment's thread (a `#discussion_r…` link) or as a PR comment starting `Re: <link>`; each reply carries a marker, so a resume never posts it twice. A bot's item (`Author:` ending `[bot]`) or one without a `Comment:` link (CI) gets no reply by default. It takes the PR from input `pr`, else the latest `pr_url`. `resolve: true` is allowed only on `github.pr_reply`.
+- `reply` has no `when`: after **Apply none**, the declined replies still go out.
+
 **Run a step only when a condition holds** (`when`, on any binding entry, hook, gate or exit; one guard per step):
 
 ```yaml

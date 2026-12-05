@@ -182,3 +182,10 @@ test('the percolator-config skill frontmatter is valid YAML', async () => {
   assert.equal(fm.name, 'percolator-config');
   assert.ok(fm.description.startsWith('Use when the user wants to create or modify a Percolator config (perc):'));
 });
+
+test('the config skill covers gates that tick findings and github.pr_reply', async () => {
+  const text = await fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
+  for (const key of ['findings:', 'show:', 'ticked:', 'noted:', 'verify_only:', 'github.pr_reply', 'resolve: true', 'pr_diff', '/percolator fix']) {
+    assert.ok(text.includes(key), `the skill must cover ${key}`);
+  }
+});

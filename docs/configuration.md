@@ -52,6 +52,24 @@ profiles:
               List the grounds the run was built under, from groundVersions in {{run_dir}}/state.json.
               Do not write "Closes #…": Percolator adds it. Do not push, open the PR or comment on the issue; Percolator opens the PR with this text.
               Finish with status pass, even if you could not write a description; Percolator then opens the PR with only "Closes #…".
+          # A second opinion on every plan round, and a gate where you tick the concerns that go back to plan.
+          # It costs an extra agent per round. Uncomment both, then: perc validate --pipeline feature
+          # plan-advice:
+          #   agent: claude
+          #   model: opus
+          #   after: plan
+          #   prompt: |
+          #     Review the plan in the inputs against the groomed ticket: does it cover every acceptance criterion, in a workable order, without risky, missing or over-built work?
+          #     Then triage each concern with evidence from the ticket, the plan or the code: write plan_review.md with one "## <short title> [agree]" section per concern
+          #     (tag it [agree] when the evidence shows it is real, [disagree] when it does not, [owner] when only the owner can decide),
+          #     each with what is wrong, the evidence, and what to change. With no concerns, write "No findings.".
+          #     Do not change the plan or any code, and finish with status pass: the owner decides at approve-plan.
+          # approve-plan:
+          #   kind: gate
+          #   after: plan                  # after plan-advice: nodes on one hook point run in this order
+          #   findings: plan_review        # one tick box per "## " section; [agree] ones start ticked in the panel
+          #   show: [plan_review, plan]    # posted in the gate comment, and tabs in the panel
+          #   verify_only: true            # after a fix, plan-advice checks only the ticked concerns
 
       # A second pipeline: stages you name, ending in an exit. Uncomment and adapt it, then
       # check it with: perc validate --pipeline dd-alert
@@ -248,6 +266,34 @@ profiles:
 - `back_to` must point to an earlier stage. A `before: all` hook cannot loop.
 - `before`/`after` must name a stage of the node's own pipeline, or `all`.
 - Any step that writes a `pr_body` output sets the PR description; the last one in run order wins.
+
+### A gate that ticks findings
+
+The example config's commented `plan-advice` and `approve-plan` nodes add a second opinion on every plan and a gate where you tick the concerns that go back to plan, instead of retyping them in a reject. Each `## ` section of the `findings` output is an item (an output that is only `No findings.` has none):
+
+```markdown
+## F3 Retry loop never gives up [agree]
+
+Author: @reviewer
+Comment: https://github.com/o/r/pull/12#discussion_r123
+Location: src/retry.ts:40
+
+The loop has no cap; give it one.
+
+### Reply if fixed
+
+Capped at 5 tries in {commit}.
+
+### Reply if declined
+
+The caller already times out after 30 s.
+```
+
+- A heading ending in `[agree]`, `[disagree]` or `[owner]` is tagged; the panel starts `[agree]` items ticked. The item's id is the first word of its heading (`F3`), which `commits.md` names.
+- `Author:`, `Comment:` and `Location:` lines, before the first `###`, are optional: the panel shows them, and an author ending in `[bot]`, or no `Comment:` link (a CI item), means its reply is not posted.
+- `### Reply if fixed` and `### Reply if declined` are drafted replies, for a `ticked: forward` gate followed by `github.pr_reply`.
+
+How you answer it (`/percolator fix`, `perc answer`, the panel's card) is in [Answering a gate with findings](steering.md#answering-a-gate-with-findings).
 
 ### Replying on the PR: `github.pr_reply`
 
