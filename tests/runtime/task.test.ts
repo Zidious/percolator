@@ -407,6 +407,21 @@ test('a stage a gate fix sends back to is told to address exactly the ticked ite
   assert.ok(!task.includes('rejected the last round'));
 });
 
+test('a stage a noted-back gate sends its answer back to redoes the noted items and keeps the others', () => {
+  const g = built({ 'approve-plan': { kind: 'gate', after: 'plan', findings: 'plan_review', ticked: 'forward' } });
+  const outs = {
+    'approve-plan': { findings: 'steps/approve-plan/1/outputs/findings.md', ticked: 'steps/approve-plan/1/outputs/ticked.md' },
+  };
+  const task = taskOf(g, 'plan', outs);
+  assert.ok(
+    task.includes(
+      '## Feedback\n\nGate approve-plan sent its answer back. Redo the items under "# Redo" in findings (from approve-plan) in the inputs as the owner\'s notes ask, then write plan_review.md again in full: keep the items under "# Approved" and "# Declined" unchanged, with the same "## " headings.',
+    ),
+    task,
+  );
+  assert.ok(!task.includes('Address exactly these'));
+});
+
 test('gateVerifyBrief text', () => {
   assert.equal(
     gateVerifyBrief('approve-plan', 'plan_review'),

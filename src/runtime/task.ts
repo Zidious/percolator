@@ -199,11 +199,14 @@ export function buildTask(t: TaskInput): string {
       })
     : [];
   if (rejectedBy.length > 0) {
-    // a fix also writes ticked; a reject writes only findings
+    // a fix also writes ticked; a reject writes only findings. A ticked: forward gate that failed sent its whole
+    // answer back for the noted items (noted: back): the rest must survive the redo.
     const lines = rejectedBy.map((g) =>
-      typeof ctx.previousOutputs[g.id]?.ticked === 'string'
-        ? `Gate ${g.id} sent back the items the owner ticked. Address exactly these, nothing else: findings (from ${g.id}) in the inputs.`
-        : `Gate ${g.id} rejected the last round. Address its feedback: findings (from ${g.id}) in the inputs.`,
+      typeof ctx.previousOutputs[g.id]?.ticked !== 'string'
+        ? `Gate ${g.id} rejected the last round. Address its feedback: findings (from ${g.id}) in the inputs.`
+        : g.def?.ticked === 'forward' && g.def.findings !== undefined
+          ? `Gate ${g.id} sent its answer back. Redo the items under "# Redo" in findings (from ${g.id}) in the inputs as the owner's notes ask, then write ${g.def.findings}.md again in full: keep the items under "# Approved" and "# Declined" unchanged, with the same "## " headings.`
+          : `Gate ${g.id} sent back the items the owner ticked. Address exactly these, nothing else: findings (from ${g.id}) in the inputs.`,
     );
     sections.push(`## Feedback\n\n${lines.join('\n')}`);
   }

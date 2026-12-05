@@ -1346,7 +1346,7 @@ test('a note on a ticked: forward, noted: back gate sends the answer back to red
     assert.equal(out.status, 'fail');
     assert.equal(
       await readOut(e, 'findings.md'),
-      `@${OWNER} sent approve-groom's answer back: redo the noted items, keep the others as they are.\n\n## Redo\n\n${F1}\n\n**Owner's note:** faster please\n\n## Approved\n\n${F2}\n\n## Declined\n\n${F3}\n`,
+      `@${OWNER} sent approve-groom's answer back: redo the items under # Redo as the owner's notes ask, then write findings.md again in full, keeping the items under # Approved and # Declined unchanged, with the same headings.\n\n# Redo\n\n${F1}\n\n**Owner's note:** faster please\n\n# Approved\n\n${F2}\n\n# Declined\n\n${F3}\n`,
     );
     assert.equal(await readOut(e, 'ticked.md'), `${F1}\n\n**Owner's note:** faster please\n\n${F2}\n`);
     assert.deepEqual(Object.keys(out.outputs).sort(), ['findings', 'ticked']);

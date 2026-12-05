@@ -199,10 +199,11 @@ export function fixResult(step: Step, f: ItemsFile | undefined, d: Decision): Fi
   if (nums.length > 0) files['ticked.md'] = block(nums.map(noted));
   const redo = nums.filter((n) => notes[String(n)] !== undefined);
   if ((step.def?.noted ?? 'back') === 'back' && redo.length > 0) {
+    // h1 groups above the items' own `## ` headings, so the stage tells them apart and keeps the others as they are
     const section = (title: string, ns: number[], fmt: (n: number) => string) =>
-      `## ${title}\n\n${ns.length === 0 ? 'None.' : ns.map(fmt).join('\n\n')}`;
+      `# ${title}\n\n${ns.length === 0 ? 'None.' : ns.map(fmt).join('\n\n')}`;
     files['findings.md'] = block([
-      `@${by} sent ${step.id}'s answer back: redo the noted items, keep the others as they are.`,
+      `@${by} sent ${step.id}'s answer back: redo the items under # Redo as the owner's notes ask, then write ${step.def.findings}.md again in full, keeping the items under # Approved and # Declined unchanged, with the same headings.`,
       section('Redo', redo, noted),
       section('Approved', nums.filter((n) => !redo.includes(n)), text),
       section('Declined', unticked, text),
