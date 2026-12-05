@@ -88,7 +88,7 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
   const actions = stackActions({
     stack, obs, keyPrefix: `stack:${o.repo}:${o.spec.name}:${stack.parent}`, ...(on.closed !== undefined ? { closed: on.closed } : {}),
   });
-  await recordObserved(dir, stack, obs, actions);
+  await recordObserved(dir, stack, obs);
   const pipelineOf = (e: StackEvent): string | undefined => on[ON_KEY[e]];
   const prOf = (k: number): StackPr => stack.prs.find((p) => p.k === k)!;
   const at = o.now.toISOString();
@@ -171,15 +171,16 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
 /**
  * Writes into stack.json each PR state GitHub shows merged or closed that the file does not say yet, in one write
  * and only when something changed, so `perc status`, `perc delete` and `perc stack` read them without a watcher. A
- * top PR closed is left to its mark-closed action, which also re-renders the bodies.
+ * closed PR with no open PR above it (the top) is left to its mark-closed action, which also re-renders the bodies,
+ * even on a poll that stops before that action runs (an answer awaited, a fold).
  */
-async function recordObserved(dir: string, stack: StackFile, obs: StackObservation, actions: StackAction[]): Promise<void> {
-  const markClosed = new Set(actions.flatMap((a) => (a.kind === 'mark-closed' ? [a.k] : [])));
+async function recordObserved(dir: string, stack: StackFile, obs: StackObservation): Promise<void> {
+  const openAbove = (k: number): boolean => stack.prs.some((x) => x.k > k && x.number !== undefined && obs.prs[x.number]?.state === 'OPEN');
   const seen = new Map<number, 'merged' | 'closed'>();
   for (const p of stack.prs) {
     const state = p.number === undefined ? undefined : obs.prs[p.number]?.state;
     if (state === 'MERGED' && p.state !== 'merged') seen.set(p.number!, 'merged');
-    else if (state === 'CLOSED' && p.state !== 'closed' && p.state !== 'merged' && !markClosed.has(p.k)) seen.set(p.number!, 'closed');
+    else if (state === 'CLOSED' && p.state !== 'closed' && p.state !== 'merged' && openAbove(p.k)) seen.set(p.number!, 'closed');
   }
   if (seen.size === 0) return;
   await updateStack(dir, (s) => ({

@@ -664,3 +664,11 @@ test('the watcher records a PR closed below open ones in stack.json', async () =
   assert.equal((await readStack(fx.dir))!.prs[1]!.state, 'closed');
   await fx.e.cleanup();
 });
+test('a top PR closed while the stack waits for an answer is left to mark-closed, not recorded directly', async () => {
+  const fx = await asked();
+  fx.ghPr(13).state = 'CLOSED';
+  await poll(fx);
+  // wait-closed returned early: no mark-closed ran, so the file must not already say closed
+  assert.equal((await readStack(fx.dir))!.prs[2]!.state, 'draft');
+  await fx.e.cleanup();
+});
