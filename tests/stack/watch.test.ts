@@ -836,3 +836,23 @@ test('a top PR closed while the stack waits for an answer is left to mark-closed
   assert.equal((await readStack(fx.dir))!.prs[2]!.state, 'draft');
   await fx.e.cleanup();
 });
+
+test('a fold while a closed-PR question waits renumbers it, so onto-base drops the closed PR', async () => {
+  const fx = await setup({ n: 4 });
+  fx.ghPr(13).state = 'CLOSED';
+  await poll(fx);
+  assert.equal((await readStack(fx.dir))!.closedAsk?.k, 3);
+  // #12 merged into #11's branch while the question waits: #13 moves to k=2, #14 to k=3
+  fx.ghPr(12).state = 'MERGED';
+  fx.ghPr(11).headSha = 'head1-with-2';
+  await poll(fx);
+  const folded = (await readStack(fx.dir))!;
+  assert.deepEqual(folded.prs.map((p) => [p.k, p.number]), [[1, 11], [2, 13], [3, 14]]);
+  assert.equal(folded.closedAsk?.k, 2);
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack onto-base');
+  await poll(fx);
+  const s = (await readStack(fx.dir))!;
+  assert.deepEqual(s.prs.map((p) => [p.number, p.dropped === true]), [[11, false], [13, true], [14, false]]);
+  assert.equal(s.closedAsk, undefined);
+  await fx.e.cleanup();
+});

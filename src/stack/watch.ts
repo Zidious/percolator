@@ -267,7 +267,10 @@ async function act(
           });
         // what GitHub is owed is recorded with the change, so a failure below is repaired on the next poll
         const owed: StackRepair = { ...s.repair, render: true, ...(retarget.length > 0 ? { retarget: [...(s.repair?.retarget ?? []), ...retarget] } : {}) };
-        return { ...s, prs, repair: owed };
+        // a question about a closed PR above the merged one follows its PR to the new position
+        const ask = s.closedAsk;
+        const closedAsk = ask !== undefined && ask.k > gone.k ? { closedAsk: { ...ask, k: ask.k - 1 } } : {};
+        return { ...s, prs, repair: owed, ...closedAsk };
       });
       // gh only once the lock is released (a fold runs only with no live run)
       await repair(o, dir, next, obs, { retarget: true });
