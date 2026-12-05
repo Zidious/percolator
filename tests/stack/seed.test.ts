@@ -194,6 +194,26 @@ describe('stack seed', { concurrency: true }, () => {
     }
   });
 
+  test('a seeded branch is not picked again when the base ref moved after the pick', async () => {
+    const fx = await setup();
+    try {
+      const child = await fx.child(1);
+      await seed(fx, child, fx.spy);
+      assert.deepEqual(fx.calls, ['cherryPick']);
+      const head = await git(child.worktree, 'rev-parse', 'HEAD');
+      // a fetch moves origin/main to a commit that is not an ancestor of the seeded HEAD
+      const old = await git(child.worktree, 'rev-parse', child.base);
+      const moved = await git(child.worktree, 'commit-tree', `${old}^{tree}`, '-p', old, '-m', 'upstream');
+      await git(child.worktree, 'update-ref', `refs/remotes/${child.base}`, moved);
+      const again = await seed(fx, child, fx.spy);
+      assert.deepEqual(fx.calls, ['cherryPick']);
+      assert.equal(await git(child.worktree, 'rev-parse', 'HEAD'), head);
+      assert.equal(again.outcome.status, 'pass');
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
+
   test('a clean seed writes no findings', async () => {
     const fx = await setup();
     try {
