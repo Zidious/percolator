@@ -5,7 +5,7 @@ import type {
 
 export type FakeGhMethod =
   | 'issue' | 'comment' | 'editComment' | 'deleteComment' | 'user' | 'findPr' | 'createPr' | 'editPr'
-  | 'createIssue' | 'myIssues' | 'findComment' | 'release' | 'createRelease' | 'prReviews' | 'postReview' | 'prReviewComments' | 'replyToReviewComment' | 'resolveReviewThread' | 'advisoryFork'
+  | 'createIssue' | 'myIssues' | 'findComment' | 'release' | 'createRelease' | 'prReviews' | 'postReview' | 'prReviewComments' | 'prComments' | 'prComment' | 'reviewThreadRoot' | 'replyToReviewComment' | 'resolveReviewThread' | 'advisoryFork'
   | 'listIssues' | 'listPrs' | 'failedRuns';
 export type FakePr = {
   number: number; url: string; repo: string; base: string; head: string; title: string; body: string;
@@ -16,7 +16,8 @@ export type FakeRun = FailedRun & { repo: string; branch: string; workflow?: str
 export type FakeRelease = { repo: string; tag: string; target: string; notes: string; url: string };
 export type FakeReview = { repo: string; number: number; body: string; url: string };
 
-export type FakeReviewComment = IssueComment & { repo: string; number: number };
+/** `root` is the id of the first comment of the comment's thread (its own id for a thread's first comment). */
+export type FakeReviewComment = IssueComment & { repo: string; number: number; root: number };
 
 /** In-memory `Gh`: issues with comments, a PR list, recorded `calls`, and `fail(method, message)`. */
 export class FakeGh implements Gh {
@@ -232,19 +233,39 @@ export class FakeGh implements Gh {
   }
 
   /** Seed an inline review comment on a PR; `id` defaults to the next free one. */
-  addReviewComment(repo: string, n: number, c: Partial<IssueComment> = {}): IssueComment {
+  addReviewComment(repo: string, n: number, c: Partial<IssueComment> & { root?: number } = {}): IssueComment {
     const id = c.id ?? Math.max(0, ...this.reviewComments.map((x) => x.id)) + 1;
     const rc: FakeReviewComment = {
-      id, author: 'someone', body: '', createdAt: this.now().toISOString(), url: `https://${repo}/pull/${n}#discussion_r${id}`, ...c, repo, number: n,
+      id, author: 'someone', body: '', createdAt: this.now().toISOString(), url: `https://${repo}/pull/${n}#discussion_r${id}`, ...c, repo, number: n, root: c.root ?? id,
     };
     this.reviewComments.push(rc);
     return { id: rc.id, author: rc.author, body: rc.body, createdAt: rc.createdAt, url: rc.url };
   }
 
-  private requireReviewComment(method: FakeGhMethod, repo: string, n: number, id: number): void {
-    if (!this.reviewComments.some((c) => c.repo === repo && c.number === n && c.id === id)) {
-      throw new GhError(method, `review comment ${id} not found on pull request ${n}`);
-    }
+  /** The first comment of a thread: GitHub refuses a reply to, and a resolve through, any other comment of it. */
+  private requireThreadRoot(method: FakeGhMethod, repo: string, n: number, id: number): void {
+    const c = this.reviewComments.find((x) => x.repo === repo && x.number === n && x.id === id);
+    if (!c) throw new GhError(method, `review comment ${id} not found on pull request ${n}`);
+    if (c.root !== c.id) throw new GhError(method, `review comment ${id} is a reply; use the first comment of its thread, ${c.root}`);
+  }
+
+  async prComments(repo: string, n: number): Promise<IssueComment[]> {
+    this.enter('prComments', [repo, n]);
+    const i = this.issues.get(this.key(repo, n));
+    if (!i) throw new GhError('api pr comments', `no pull request ${repo}#${n}`);
+    return structuredClone(i.comments);
+  }
+
+  async prComment(repo: string, n: number, bodyFile: string): Promise<string> {
+    this.enter('prComment', [repo, n, bodyFile]);
+    const body = this.readFile(bodyFile);
+    this.bodies.push(body);
+    return this.push(repo, n, this.userLogin, body).url;
+  }
+
+  async reviewThreadRoot(repo: string, n: number, commentId: number): Promise<number | undefined> {
+    this.enter('reviewThreadRoot', [repo, n, commentId]);
+    return this.reviewComments.find((c) => c.repo === repo && c.number === n && c.id === commentId)?.root;
   }
 
   async prReviewComments(repo: string, n: number): Promise<IssueComment[]> {
@@ -255,15 +276,15 @@ export class FakeGh implements Gh {
 
   async replyToReviewComment(repo: string, n: number, commentId: number, bodyFile: string): Promise<string> {
     this.enter('replyToReviewComment', [repo, n, commentId, bodyFile]);
-    this.requireReviewComment('replyToReviewComment', repo, n, commentId);
+    this.requireThreadRoot('replyToReviewComment', repo, n, commentId);
     const body = this.readFile(bodyFile);
     this.bodies.push(body);
-    return this.addReviewComment(repo, n, { author: this.userLogin, body }).url;
+    return this.addReviewComment(repo, n, { author: this.userLogin, body, root: commentId }).url;
   }
 
   async resolveReviewThread(repo: string, n: number, commentId: number): Promise<void> {
     this.enter('resolveReviewThread', [repo, n, commentId]);
-    this.requireReviewComment('resolveReviewThread', repo, n, commentId);
+    this.requireThreadRoot('resolveReviewThread', repo, n, commentId);
     this.resolvedThreads.push({ repo, number: n, commentId });
   }
 

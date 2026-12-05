@@ -98,7 +98,7 @@ export function githubPrReply(o: {
     // what is already on the PR, so a resume finds the replies it posted before instead of posting them again
     let onPr: IssueComment[] | undefined;
     const existing = async () =>
-      (onPr ??= [...(await o.gh.prReviewComments(pr.repo, pr.number)), ...(await o.gh.issue(pr.repo, pr.number)).comments]);
+      (onPr ??= [...(await o.gh.prReviewComments(pr.repo, pr.number)), ...(await o.gh.prComments(pr.repo, pr.number))]);
 
     const onThisPr = (link: string): boolean => {
       try {
@@ -109,10 +109,29 @@ export function githubPrReply(o: {
       }
     };
 
+    const linkOf = (r: Reply): { ours: boolean; id: string | undefined } => {
+      const ours = r.comment !== undefined && onThisPr(r.comment);
+      return { ours, id: ours ? DISCUSSION.exec(r.comment!)?.[1] : undefined };
+    };
+
+    // a link may point at any comment of a thread; GitHub replies and resolves through the thread's first one.
+    // Map every link before posting, so one on no thread escalates before anything is posted.
+    const roots = new Map<string, number>();
+    for (const r of replies) {
+      const id = linkOf(r).id;
+      if (id === undefined || roots.has(id) || !(r.post || (step.def?.resolve === true && r.applied))) continue;
+      const root = await o.gh.reviewThreadRoot(pr.repo, pr.number, Number(id));
+      if (root === undefined) {
+        return {
+          escalate: `comment ${id} of item ${r.id} is on no review thread of ${pr.repo}#${pr.number}; fix its Comment: link in ${rel} (or leave the item unposted) and resume the run`,
+        };
+      }
+      roots.set(id, root);
+    }
+
     const lines: string[] = [];
     for (const r of replies) {
-      const ours = r.comment !== undefined && onThisPr(r.comment);
-      const thread = ours ? DISCUSSION.exec(r.comment!)?.[1] : undefined;
+      const { ours, id: thread } = linkOf(r);
       let line: string;
       if (!r.post) line = 'skipped: not to be posted';
       else if (r.comment === undefined) line = 'skipped: no comment to reply to';
@@ -125,16 +144,16 @@ export function githubPrReply(o: {
           const bodyFile = path.join(io.stepDir, `reply-${r.n}.md`);
           if (thread !== undefined) {
             await writeFileAtomic(bodyFile, `${body.trim()}\n\n${marker}\n`);
-            url = await o.gh.replyToReviewComment(pr.repo, pr.number, Number(thread), bodyFile);
+            url = await o.gh.replyToReviewComment(pr.repo, pr.number, roots.get(thread)!, bodyFile);
           } else {
             await writeFileAtomic(bodyFile, `Re: ${r.comment}\n\n${body.trim()}\n\n${marker}\n`);
-            url = await o.gh.comment(pr.repo, pr.number, bodyFile);
+            url = await o.gh.prComment(pr.repo, pr.number, bodyFile);
           }
         }
         line = url;
       }
       if (step.def?.resolve === true && r.applied && thread !== undefined) {
-        await o.gh.resolveReviewThread(pr.repo, pr.number, Number(thread));
+        await o.gh.resolveReviewThread(pr.repo, pr.number, roots.get(thread)!);
         line += ' (thread resolved)';
       }
       lines.push(`${r.id}: ${line}`);

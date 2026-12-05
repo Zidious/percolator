@@ -170,3 +170,26 @@ test('FakeGh keeps posted review replies, lists them and resolves threads', asyn
   await assert.rejects(gh.resolveReviewThread(R, 4, 999),
     { message: 'gh resolveReviewThread failed: review comment 999 not found on pull request 4' });
 });
+
+test('FakeGh models threads: a reply joins its thread, a reply to a reply is refused, the root of any comment is found', async () => {
+  const R = 'github.com/o/r';
+  const gh = new FakeGh({ readFile: () => 'ok' });
+  gh.addReviewComment(R, 4, { id: 11, author: 'rev', body: 'rename this' });
+  const reply = await gh.replyToReviewComment(R, 4, 11, 'r.md');
+  assert.equal(reply, 'https://github.com/o/r/pull/4#discussion_r12');
+  assert.equal(await gh.reviewThreadRoot(R, 4, 12), 11);
+  assert.equal(await gh.reviewThreadRoot(R, 4, 11), 11);
+  assert.equal(await gh.reviewThreadRoot(R, 4, 999), undefined);
+  await assert.rejects(gh.replyToReviewComment(R, 4, 12, 'r.md'),
+    { message: 'gh replyToReviewComment failed: review comment 12 is a reply; use the first comment of its thread, 11' });
+  await assert.rejects(gh.resolveReviewThread(R, 4, 12),
+    { message: 'gh resolveReviewThread failed: review comment 12 is a reply; use the first comment of its thread, 11' });
+});
+
+test('FakeGh prComment and prComments post and list the conversation of a PR', async () => {
+  const R = 'github.com/o/r';
+  const gh = new FakeGh({ readFile: () => 'hello' });
+  gh.addIssue(R, 4);
+  const url = await gh.prComment(R, 4, 'c.md');
+  assert.deepEqual((await gh.prComments(R, 4)).map((c) => [c.url, c.author, c.body]), [[url, 'perc-bot', 'hello']]);
+});

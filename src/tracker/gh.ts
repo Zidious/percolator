@@ -50,7 +50,13 @@ export interface Gh {
   postReview(repo: string, n: number, bodyFile: string): Promise<string>;
   /** The inline review comments of PR `n` (replies too), oldest first; `id` is the REST id, `url` ends `#discussion_r<id>`. */
   prReviewComments(repo: string, n: number): Promise<IssueComment[]>;
-  /** Replies on the review thread of comment `commentId`; returns the reply's URL. */
+  /** The conversation comments of PR `n` (not its inline review comments), oldest first; read through the REST issues endpoint, which does not need the repo's Issues feature. */
+  prComments(repo: string, n: number): Promise<IssueComment[]>;
+  /** Posts a conversation comment on PR `n` (`gh pr comment`); returns its URL. */
+  prComment(repo: string, n: number, bodyFile: string): Promise<string>;
+  /** The id of the first comment of the review thread holding comment `commentId` (a reply's id too), or undefined when no thread holds it. */
+  reviewThreadRoot(repo: string, n: number, commentId: number): Promise<number | undefined>;
+  /** Replies on the review thread whose first comment is `commentId` (GitHub refuses a reply to a reply); returns the reply's URL. */
   replyToReviewComment(repo: string, n: number, commentId: number, bodyFile: string): Promise<string>;
   /** Resolves the review thread whose first comment is `commentId`; a resolved one is left alone. */
   resolveReviewThread(repo: string, n: number, commentId: number): Promise<void>;
@@ -77,7 +83,7 @@ export const ISSUE_LIST_LIMIT = 100;
 export const PR_LIST_LIMIT = 100;
 
 const GH_ENV = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' };
-const THREADS_QUERY = 'query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100, after: $endCursor) { nodes { id isResolved comments(first: 1) { nodes { databaseId } } } pageInfo { hasNextPage endCursor } } } } }';
+const THREADS_QUERY = 'query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100, after: $endCursor) { nodes { id isResolved comments(first: 100) { nodes { databaseId } } } pageInfo { hasNextPage endCursor } } } } }';
 const RESOLVE_MUTATION = 'mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }';
 const GHSA = /^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/;
 
@@ -250,6 +256,33 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
         id: Number(c['id']), author: String(c['author'] ?? ''), body: String(c['body'] ?? ''),
         createdAt: String(c['createdAt'] ?? ''), url: String(c['url'] ?? ''),
       }));
+    },
+    async prComments(repo, n) {
+      const { host, slug } = apiRepo('api pr comments', repo);
+      const out = await call('api pr comments', [
+        'api', ...host, '--paginate', `repos/${slug}/issues/${n}/comments`,
+        '--jq', '[.[]|{id,author:.user.login,body,createdAt:.created_at,url:.html_url}]',
+      ]);
+      const pages = out.split('\n').filter((l) => l.trim() !== '').map((l) => list(parseJson('api pr comments', l)));
+      return pages.flat().map((c) => ({
+        id: Number(c['id']), author: String(c['author'] ?? ''), body: String(c['body'] ?? ''),
+        createdAt: String(c['createdAt'] ?? ''), url: String(c['url'] ?? ''),
+      }));
+    },
+    async prComment(repo, n, bodyFile) {
+      const out = await call('pr comment', ['pr', 'comment', '--repo', repo, '--body-file', bodyFile, '--', String(n)]);
+      return out.trim();
+    },
+    async reviewThreadRoot(repo, n, commentId) {
+      const { host, slug } = apiRepo('api review thread', repo);
+      const [owner, name] = slug.split('/') as [string, string];
+      // a thread holds up to 100 comments in the query; --paginate runs the jq filter per page: one first-comment id per match
+      const found = await call('api review thread', [
+        'api', ...host, 'graphql', '--paginate', '-f', `query=${THREADS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`,
+        '--jq', `.data.repository.pullRequest.reviewThreads.nodes[]|select(any(.comments.nodes[]; .databaseId==${commentId}))|.comments.nodes[0].databaseId`,
+      ]);
+      const first = (found.split('\n').find((l) => l.trim() !== '') ?? '').trim();
+      return first === '' ? undefined : Number(first);
     },
     async replyToReviewComment(repo, n, commentId, bodyFile) {
       const { host, slug } = apiRepo('api review reply', repo);

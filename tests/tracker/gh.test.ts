@@ -387,3 +387,44 @@ test('resolveReviewThread leaves a resolved thread alone and names a missing one
   await assert.rejects(cliGh({ exec: none.exec }).resolveReviewThread('-x/o/r', 4, 11),
     { message: 'gh api review thread: repo must not start with "-": -x/o/r' });
 });
+
+test('reviewThreadRoot returns the first comment of the thread holding the comment, searching every comment of each thread', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: '10\n' });
+  assert.equal(await cliGh({ exec: rec.exec }).reviewThreadRoot(R, 4, 12), 10);
+  const a = rec.calls[0]!.args;
+  assert.deepEqual(a.slice(0, 4), ['api', '--hostname', 'github.com', 'graphql']);
+  assert.ok(a.includes('--paginate'));
+  for (const kv of ['owner=o', 'name=r', 'number=4']) assert.ok(a.includes(kv), kv);
+  assert.ok(a.some((x) => x.startsWith('query=') && x.includes('comments(first: 100)') && x.includes('$endCursor')));
+  assert.ok(a.some((x) => x.includes('databaseId==12') && x.includes('any(')));
+  const none = new ExecRecorder();
+  none.respond(() => true, { stdout: '' });
+  assert.equal(await cliGh({ exec: none.exec }).reviewThreadRoot(R, 4, 12), undefined);
+  await assert.rejects(cliGh({ exec: none.exec }).reviewThreadRoot('-x/o/r', 4, 12),
+    { message: 'gh api review thread: repo must not start with "-": -x/o/r' });
+});
+
+test('prComments lists a PR conversation through the REST issues endpoint, not gh issue view, joining pages', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, {
+    stdout: '[{"id":5,"author":"a","body":"x","createdAt":"t1","url":"u1"}]\n[{"id":6,"author":"b","body":"y","createdAt":"t2","url":"u2"}]\n',
+  });
+  assert.deepEqual(await cliGh({ exec: rec.exec }).prComments(R, 4), [
+    { id: 5, author: 'a', body: 'x', createdAt: 't1', url: 'u1' },
+    { id: 6, author: 'b', body: 'y', createdAt: 't2', url: 'u2' },
+  ]);
+  assert.deepEqual(rec.calls[0]!.args, [
+    'api', '--hostname', 'github.com', '--paginate', 'repos/o/r/issues/4/comments',
+    '--jq', '[.[]|{id,author:.user.login,body,createdAt:.created_at,url:.html_url}]',
+  ]);
+  await assert.rejects(cliGh({ exec: rec.exec }).prComments('-x/o/r', 4),
+    { message: 'gh api pr comments: repo must not start with "-": -x/o/r' });
+});
+
+test('prComment posts through gh pr comment, not gh issue comment, and returns the url', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: 'https://x/pull/4#issuecomment-8\n' });
+  assert.equal(await cliGh({ exec: rec.exec }).prComment(R, 4, 'f.md'), 'https://x/pull/4#issuecomment-8');
+  assert.deepEqual(rec.calls[0]!.args, ['pr', 'comment', '--repo', R, '--body-file', 'f.md', '--', '4']);
+});

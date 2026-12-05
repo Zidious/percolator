@@ -240,14 +240,14 @@ test('pr_reply escalates a gh failure; the resume posts only what was not posted
   const s = await setup({ replies: REPLIES, commits: 'F1 abcdef0\nF3 1234567\n' });
   try {
     const gh = seeded();
-    gh.fail('comment', 'HTTP 502');
+    gh.fail('prComment', 'HTTP 502');
     const out = await mk(s, gh)(step(), s.ctx, s.io);
-    assert.deepEqual(out, { status: 'escalate', outputs: {}, reason: 'github.pr_reply: gh comment failed: HTTP 502' });
+    assert.deepEqual(out, { status: 'escalate', outputs: {}, reason: 'github.pr_reply: gh prComment failed: HTTP 502' });
     const fresh = new FakeGh({ readFile: readBody });
     Object.assign(fresh, { issues: gh.issues, reviewComments: gh.reviewComments });
     assert.equal((await mk(s, fresh)(step(), s.ctx, s.io)).status, 'pass');
     assert.deepEqual(fresh.calls.filter((c) => c.method === 'replyToReviewComment'), []);
-    assert.equal(fresh.calls.filter((c) => c.method === 'comment').length, 1);
+    assert.equal(fresh.calls.filter((c) => c.method === 'prComment').length, 1);
     assert.equal(gh.reviewComments.filter((c) => c.author === 'perc-bot').length, 2);
   } finally {
     await rm(s.runDir);
@@ -302,6 +302,45 @@ test('pr_reply answers a review link with a PR comment starting Re: and skips a 
     const comments = (await gh.issue(REPO, 4)).comments;
     assert.deepEqual(comments.map((c) => c.body), [`Re: ${review}\n\nThanks, done.\n\n${marker('F1')}\n`]);
     assert.equal(await posted(s), `F1: ${comments[0]!.url}\nF2: skipped: ${other} is not a PR comment\n`);
+  } finally {
+    await rm(s.runDir);
+  }
+});
+
+test('pr_reply replies on and resolves the first comment of the thread when the link points at a reply inside it', async () => {
+  const link = `${PR}#discussion_r12`;
+  const s = await setup({ replies: [{ n: 1, id: 'F1', comment: link, body: 'Fixed.', post: true, applied: true }] });
+  try {
+    const gh = seeded();
+    gh.addReviewComment(REPO, 4, { id: 12, author: 'alice', body: 'Still wrong.', root: 10 });
+    assert.equal((await mk(s, gh)(step(true), s.ctx, s.io)).status, 'pass');
+    assert.deepEqual(gh.calls.filter((c) => c.method === 'replyToReviewComment').map((c) => c.args.slice(0, 3)), [[REPO, 4, 10]]);
+    assert.deepEqual(gh.resolvedThreads, [{ repo: REPO, number: 4, commentId: 10 }]);
+    assert.equal(gh.reviewComments.filter((c) => c.author === 'perc-bot').every((c) => c.root === 10), true);
+    const before = gh.reviewComments.length;
+    assert.equal((await mk(s, gh)(step(true), s.ctx, s.io)).status, 'pass');
+    assert.equal(gh.reviewComments.length, before);
+  } finally {
+    await rm(s.runDir);
+  }
+});
+
+test('pr_reply escalates a discussion link on no review thread before posting anything, naming the PR and the id', async () => {
+  const s = await setup({
+    replies: [
+      { n: 1, id: 'F1', comment: `${PR}#discussion_r10`, body: 'Fixed.', post: true, applied: true },
+      { n: 2, id: 'F2', comment: `${PR}#discussion_r99`, body: 'Fixed too.', post: true, applied: true },
+    ],
+  });
+  try {
+    const gh = seeded();
+    const out = await mk(s, gh)(step(true), s.ctx, s.io);
+    assert.deepEqual(out, {
+      status: 'escalate',
+      outputs: {},
+      reason: `github.pr_reply: comment 99 of item F2 is on no review thread of ${REPO}#4; fix its Comment: link in steps/gate/1/outputs/replies.json (or leave the item unposted) and resume the run`,
+    });
+    assert.deepEqual(gh.calls.filter((c) => c.method === 'replyToReviewComment' || c.method === 'resolveReviewThread'), []);
   } finally {
     await rm(s.runDir);
   }
