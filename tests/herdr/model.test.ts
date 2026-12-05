@@ -2254,6 +2254,8 @@ test('triggerLine names the trigger that started the run, with its detail', () =
   assert.equal(line({ kind: 'pr_opened', detail: '#12' }), 'Started by PR #12');
   assert.equal(line({ kind: 'dependabot', detail: '#12' }), 'Started by Dependabot PR #12');
   assert.equal(line({ kind: 'check_failed', detail: 'main' }), 'Started by failed check on main');
+  assert.equal(line({ kind: 'stack', detail: 'merged #12' }), 'Started by stack event merged #12');
+  assert.equal(line({ kind: 'stack' }), 'Started by stack event');
   assert.equal(line({ kind: 'label' }), 'Started by label');
   assert.equal(line({ kind: 'check_failed' }), 'Started by failed check');
   assert.equal(line(null), null);

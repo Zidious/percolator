@@ -260,7 +260,7 @@ export type Pipeline = {
 /** A trigger in plain words; a schedule carries its next time (ISO) and that time on its zone's wall clock. */
 export type TriggerEntry = {
   id: string;
-  kind: 'schedule' | 'label' | 'pr_opened' | 'dependabot' | 'check_failed';
+  kind: 'schedule' | 'label' | 'pr_opened' | 'dependabot' | 'check_failed' | 'stack';
   text: string;
   next?: string;
   nextText?: string;

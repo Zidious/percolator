@@ -1570,6 +1570,7 @@ const TRIGGER_WORDS = {
   pr_opened: 'PR',
   dependabot: 'Dependabot PR',
   check_failed: 'failed check on',
+  stack: 'stack event',
 };
 
 /** The header's line for a run a trigger started ("Started by label ready"); null for a manual run. */
