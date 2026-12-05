@@ -153,3 +153,29 @@ test('earlierDecision finds the newest earlier fix, skipping the own attempt and
     await rm(root);
   }
 });
+
+test('gateItem reads PR fields only before the reply sections', () => {
+  const i = gateItem(
+    [
+      '## F4 x',
+      '',
+      'Comment: https://github.com/o/r/pull/1#discussion_r7',
+      '',
+      '### Reply if fixed',
+      'Comment: https://example.com/not-the-field',
+      'Author: @mallory',
+      'Location: nowhere:1',
+    ].join('\n'),
+  );
+  assert.equal(i.link, 'https://github.com/o/r/pull/1#discussion_r7');
+  assert.equal(i.author, undefined);
+  assert.equal(i.location, undefined);
+  assert.equal(gateItem('## F5 y\n\n### Reply if fixed\nComment: https://x.y/z').link, undefined);
+});
+
+test('writeDecision refuses, by type, a fix without agree', async () => {
+  const { writeDecision } = await import('../../src/tracker/gate-store.ts');
+  // @ts-expect-error a fix decision must list the ticked items
+  const bad = () => writeDecision('x', { decision: 'fix', by: 'o' });
+  assert.equal(typeof bad, 'function');
+});

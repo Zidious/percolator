@@ -1,9 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { findingItems } from '../run/answer.ts';
-import { writeFileAtomic } from '../util/fs.ts';
+import { readJson, writeFileAtomic } from '../util/fs.ts';
 import type { Decision } from './gate-store.ts';
-import { readJson } from './gate-store.ts';
 
 export type ItemTag = 'agree' | 'disagree' | 'owner';
 export type GateItem = {
@@ -34,8 +33,10 @@ function subsection(text: string, title: string): string | undefined {
   return body === '' ? undefined : body;
 }
 
+/** A `Name: value` line of the item's own text, before its first `###` subsection (a reply body is not a field). */
 const field = (text: string, name: string): string | undefined => {
-  const m = new RegExp(`^${name}:[ \\t]*(\\S.*?)[ \\t]*$`, 'im').exec(text);
+  const head = text.split(/^###(?:\s|$)/m)[0] ?? text;
+  const m = new RegExp(`^${name}:[ \\t]*(\\S.*?)[ \\t]*$`, 'im').exec(head);
   return m?.[1];
 };
 

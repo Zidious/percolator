@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { writeFileAtomic } from '../util/fs.ts';
+import { readJson, writeFileAtomic } from '../util/fs.ts';
 import { commentIdOf } from './gh.ts';
 import { readItems } from './gate-items.ts';
 import type { ItemsFile } from './gate-items.ts';
@@ -21,6 +21,9 @@ export type Decision = {
   via: 'comment' | 'local';
   url?: string;
 };
+/** What a caller may write: a fix always lists its ticked items, so the file passes DecisionSchema. */
+export type DecisionInput = Pick<Decision, 'feedback' | 'notes' | 'replies' | 'pipeline' | 'by'> &
+  ({ decision: 'approve' | 'reject'; agree?: number[] } | { decision: 'fix'; agree: number[] });
 /** `commentUrl` is absent when the run has no issue: the gate then waits only for `perc approve`/`perc reject`. */
 export type Waiting = { stepId: string; stepDir: string; since: string; commentUrl?: string };
 
@@ -50,18 +53,8 @@ const WaitingSchema = z.object({
   commentUrl: z.string().optional(),
 });
 
+export { readJson };
 export const waitingFile = (runDir: string) => path.join(runDir, 'waiting.json');
-
-export async function readJson(file: string): Promise<unknown | undefined> {
-  let text: string;
-  try {
-    text = await fs.readFile(file, 'utf8');
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw err;
-  }
-  return JSON.parse(text);
-}
 
 export async function readWaiting(runDir: string): Promise<Waiting | undefined> {
   const file = waitingFile(runDir);
@@ -84,7 +77,7 @@ export async function readWaiting(runDir: string): Promise<Waiting | undefined> 
 
 export async function writeDecision(
   runDir: string,
-  d: Pick<Decision, 'decision' | 'feedback' | 'agree' | 'notes' | 'replies' | 'pipeline' | 'by'>,
+  d: DecisionInput,
 ): Promise<Waiting> {
   const waiting = await readWaiting(runDir);
   if (!waiting) throw new Error('run is not waiting at a gate');
