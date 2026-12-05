@@ -15,7 +15,7 @@ import { AnswerRefused, answerClosed } from './closed.ts';
 import { observeStack, stackActions } from './events.ts';
 import type { StackAction, StackEvent, StackObservation } from './events.ts';
 import { followedStacks, readPrDescription, readStackSeen, updateStack, writeStackSeen } from './file.ts';
-import type { PendingEvent, StackFile, StackPr, StackRepair } from './file.ts';
+import type { PendingEvent, StackFile, StackPr, StackPrState, StackRepair } from './file.ts';
 import type { StackGit } from './git.ts';
 import { pendingCommand } from './status.ts';
 
@@ -169,17 +169,20 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
 }
 
 /**
- * Writes into stack.json each PR state GitHub shows merged or closed that the file does not say yet, in one write
+ * Writes into stack.json each PR state GitHub shows merged or closed that the file does not say yet, and a PR
+ * recorded closed that GitHub shows open again (draft or ready as it shows; a merged PR never reopens), in one write
  * and only when something changed, so `perc status`, `perc delete` and `perc stack` read them without a watcher. A
  * closed PR with no open PR above it (the top) is left to its mark-closed action, which also re-renders the bodies,
  * even on a poll that stops before that action runs (an answer awaited, a fold).
  */
 async function recordObserved(dir: string, stack: StackFile, obs: StackObservation): Promise<void> {
   const openAbove = (k: number): boolean => stack.prs.some((x) => x.k > k && x.number !== undefined && obs.prs[x.number]?.state === 'OPEN');
-  const seen = new Map<number, 'merged' | 'closed'>();
+  const seen = new Map<number, StackPrState>();
   for (const p of stack.prs) {
-    const state = p.number === undefined ? undefined : obs.prs[p.number]?.state;
+    const view = p.number === undefined ? undefined : obs.prs[p.number];
+    const state = view?.state;
     if (state === 'MERGED' && p.state !== 'merged') seen.set(p.number!, 'merged');
+    else if (state === 'OPEN' && p.state === 'closed') seen.set(p.number!, view!.isDraft ? 'draft' : 'ready');
     else if (state === 'CLOSED' && p.state !== 'closed' && p.state !== 'merged' && openAbove(p.k)) seen.set(p.number!, 'closed');
   }
   if (seen.size === 0) return;

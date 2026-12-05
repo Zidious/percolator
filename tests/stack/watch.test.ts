@@ -389,6 +389,33 @@ test('a different PR closed at the same position after a fold is asked about ane
   await fx.e.cleanup();
 });
 
+test('a PR recorded closed that GitHub shows open again is restored, as a draft or ready per GitHub', async () => {
+  const fx = await setup({ n: 4 });
+  fx.ghPr(12).state = 'CLOSED';
+  fx.ghPr(13).state = 'CLOSED';
+  await poll(fx);
+  assert.equal((await readStack(fx.dir))!.prs.find((p) => p.number === 12)!.state, 'closed');
+  fx.ghPr(12).state = 'OPEN';
+  fx.ghPr(12).draft = true;
+  fx.ghPr(13).state = 'OPEN';
+  fx.ghPr(13).draft = false;
+  await poll(fx);
+  const states = (await readStack(fx.dir))!.prs.map((p) => p.state);
+  assert.deepEqual(states.slice(1, 3), ['draft', 'ready']);
+  await fx.e.cleanup();
+});
+
+test('a merged PR stays merged whatever GitHub shows later', async () => {
+  const fx = await setup({ n: 3 });
+  fx.ghPr(11).state = 'MERGED';
+  await poll(fx);
+  assert.equal((await readStack(fx.dir))!.prs[0]!.state, 'merged');
+  fx.ghPr(11).state = 'OPEN';
+  await poll(fx);
+  assert.equal((await readStack(fx.dir))!.prs[0]!.state, 'merged');
+  await fx.e.cleanup();
+});
+
 /** PR 2 closed and its question asked before the comments FakeGh makes (its clock starts 2026-01-01). */
 async function asked(o: { repo?: boolean } = {}): Promise<Fx> {
   const fx = await setup({ prs: { 2: { state: 'closed' } }, ...o });
