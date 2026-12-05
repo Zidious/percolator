@@ -48,6 +48,12 @@ export interface Gh {
   prReviews(repo: string, n: number): Promise<PrReview[]>;
   /** Posts an `event=COMMENT` review; returns its URL. */
   postReview(repo: string, n: number, bodyFile: string): Promise<string>;
+  /** The inline review comments of PR `n` (replies too), oldest first; `id` is the REST id, `url` ends `#discussion_r<id>`. */
+  prReviewComments(repo: string, n: number): Promise<IssueComment[]>;
+  /** Replies on the review thread of comment `commentId`; returns the reply's URL. */
+  replyToReviewComment(repo: string, n: number, commentId: number, bodyFile: string): Promise<string>;
+  /** Resolves the review thread whose first comment is `commentId`; a resolved one is left alone. */
+  resolveReviewThread(repo: string, n: number, commentId: number): Promise<void>;
   /** Creates the temporary private fork of a security advisory. */
   advisoryFork(repo: string, ghsa: string): Promise<AdvisoryFork>;
   /** Open issues carrying `label` (up to 100). */
@@ -71,6 +77,8 @@ export const ISSUE_LIST_LIMIT = 100;
 export const PR_LIST_LIMIT = 100;
 
 const GH_ENV = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' };
+const THREADS_QUERY = 'query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100, after: $endCursor) { nodes { id isResolved comments(first: 1) { nodes { databaseId } } } pageInfo { hasNextPage endCursor } } } } }';
+const RESOLVE_MUTATION = 'mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }';
 const GHSA = /^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/;
 
 /** Refuses anything but a GitHub security advisory id. */
@@ -230,6 +238,38 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
         'api', ...host, '-X', 'POST', `repos/${slug}/pulls/${n}/reviews`, '-f', 'event=COMMENT', '-F', `body=@${bodyFile}`, '--jq', '.html_url',
       ]);
       return out.trim();
+    },
+    async prReviewComments(repo, n) {
+      const { host, slug } = apiRepo('api pr review comments', repo);
+      const out = await call('api pr review comments', [
+        'api', ...host, '--paginate', `repos/${slug}/pulls/${n}/comments`,
+        '--jq', '[.[]|{id,author:.user.login,body,createdAt:.created_at,url:.html_url}]',
+      ]);
+      const pages = out.split('\n').filter((l) => l.trim() !== '').map((l) => list(parseJson('api pr review comments', l)));
+      return pages.flat().map((c) => ({
+        id: Number(c['id']), author: String(c['author'] ?? ''), body: String(c['body'] ?? ''),
+        createdAt: String(c['createdAt'] ?? ''), url: String(c['url'] ?? ''),
+      }));
+    },
+    async replyToReviewComment(repo, n, commentId, bodyFile) {
+      const { host, slug } = apiRepo('api review reply', repo);
+      const out = await call('api review reply', [
+        'api', ...host, '-X', 'POST', `repos/${slug}/pulls/${n}/comments/${commentId}/replies`, '-F', `body=@${bodyFile}`, '--jq', '.html_url',
+      ]);
+      return out.trim();
+    },
+    async resolveReviewThread(repo, n, commentId) {
+      const { host, slug } = apiRepo('api review thread', repo);
+      const [owner, name] = slug.split('/') as [string, string];
+      // --paginate runs the jq filter per page: one "<thread id>\t<isResolved>" line per match
+      const found = await call('api review thread', [
+        'api', ...host, 'graphql', '--paginate', '-f', `query=${THREADS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`,
+        '--jq', `.data.repository.pullRequest.reviewThreads.nodes[]|select(.comments.nodes[0].databaseId==${commentId})|[.id,.isResolved]|@tsv`,
+      ]);
+      const [id, resolved] = (found.split('\n').find((l) => l.trim() !== '') ?? '').trim().split('\t');
+      if (!id) throw new Error(`gh api review thread: no review thread starts with comment ${commentId} on ${slug}#${n}`);
+      if (resolved === 'true') return;
+      await call('api review thread', ['api', ...host, 'graphql', '-f', `query=${RESOLVE_MUTATION}`, '-f', `id=${id}`]);
     },
     async advisoryFork(repo, ghsa) {
       checkGhsa(ghsa);

@@ -329,3 +329,61 @@ test('failedRuns lists failed workflow runs on a branch', async () => {
   await assert.rejects(gh.failedRuns(R, { branch: '-x' }), { message: 'gh run list: branch must not start with "-": -x' });
   await assert.rejects(gh.failedRuns(R, { branch: 'main', workflow: '-x' }), { message: 'gh run list: workflow must not start with "-": -x' });
 });
+
+test('prReviewComments lists review comments with REST ids through gh api, joining pages', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, {
+    stdout: '[{"id":11,"author":"rev","body":"a","createdAt":"t1","url":"u1"}]\n[{"id":12,"author":"me","body":"b","createdAt":"t2","url":"u2"}]\n',
+  });
+  assert.deepEqual(await cliGh({ exec: rec.exec }).prReviewComments(R, 4), [
+    { id: 11, author: 'rev', body: 'a', createdAt: 't1', url: 'u1' },
+    { id: 12, author: 'me', body: 'b', createdAt: 't2', url: 'u2' },
+  ]);
+  assert.deepEqual(rec.calls[0]!.args, [
+    'api', '--hostname', 'github.com', '--paginate', 'repos/o/r/pulls/4/comments',
+    '--jq', '[.[]|{id,author:.user.login,body,createdAt:.created_at,url:.html_url}]',
+  ]);
+  await assert.rejects(cliGh({ exec: rec.exec }).prReviewComments('-x/o/r', 4),
+    { message: 'gh api pr review comments: repo must not start with "-": -x/o/r' });
+});
+
+test('replyToReviewComment posts to the thread and returns the reply url', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: 'https://github.com/o/r/pull/4#discussion_r99\n' });
+  assert.equal(await cliGh({ exec: rec.exec }).replyToReviewComment('o/r', 4, 11, 'r.md'), 'https://github.com/o/r/pull/4#discussion_r99');
+  assert.deepEqual(rec.calls[0]!.args, [
+    'api', '-X', 'POST', 'repos/o/r/pulls/4/comments/11/replies', '-F', 'body=@r.md', '--jq', '.html_url',
+  ]);
+  await assert.rejects(cliGh({ exec: rec.exec }).replyToReviewComment('-x/o/r', 4, 11, 'r.md'),
+    { message: 'gh api review reply: repo must not start with "-": -x/o/r' });
+});
+
+test('resolveReviewThread finds the thread of the comment and resolves it', async () => {
+  const rec = new ExecRecorder();
+  rec.respond((a) => a.includes('--paginate'), { stdout: 'PRRT_abc\tfalse\n' });
+  await cliGh({ exec: rec.exec }).resolveReviewThread(R, 4, 11);
+  assert.equal(rec.calls.length, 2);
+  const find = rec.calls[0]!.args;
+  assert.deepEqual(find.slice(0, 4), ['api', '--hostname', 'github.com', 'graphql']);
+  assert.ok(find.includes('--paginate'));
+  for (const kv of ['owner=o', 'name=r', 'number=4']) assert.ok(find.includes(kv), kv);
+  assert.ok(find.some((x) => x.startsWith('query=') && x.includes('reviewThreads') && x.includes('$endCursor')));
+  assert.ok(find.some((x) => x.includes('databaseId==11')));
+  const mutate = rec.calls[1]!.args;
+  assert.deepEqual(mutate.slice(0, 4), ['api', '--hostname', 'github.com', 'graphql']);
+  assert.ok(mutate.includes('id=PRRT_abc'));
+  assert.ok(mutate.some((x) => x.startsWith('query=') && x.includes('resolveReviewThread')));
+});
+
+test('resolveReviewThread leaves a resolved thread alone and names a missing one', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: 'PRRT_abc\ttrue\n' });
+  await cliGh({ exec: rec.exec }).resolveReviewThread(R, 4, 11);
+  assert.equal(rec.calls.length, 1);
+  const none = new ExecRecorder();
+  none.respond(() => true, { stdout: '' });
+  await assert.rejects(cliGh({ exec: none.exec }).resolveReviewThread(R, 4, 11),
+    { message: 'gh api review thread: no review thread starts with comment 11 on o/r#4' });
+  await assert.rejects(cliGh({ exec: none.exec }).resolveReviewThread('-x/o/r', 4, 11),
+    { message: 'gh api review thread: repo must not start with "-": -x/o/r' });
+});

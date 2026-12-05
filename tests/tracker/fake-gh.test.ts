@@ -152,3 +152,21 @@ test('FakeGh failedRuns filters by repo, branch and workflow', async () => {
   assert.deepEqual(await gh.failedRuns(R, { branch: 'main', workflow: 'ci.yml' }), [{ ...ci, attempt: 2 }]);
   assert.throws(() => gh.rerun(99), { message: 'FakeGh: no run 99' });
 });
+
+test('FakeGh keeps posted review replies, lists them and resolves threads', async () => {
+  const R = 'github.com/o/r';
+  const body = 'fixed <!-- percolator:reply run=r1 item=1 -->';
+  const gh = new FakeGh({ readFile: () => body });
+  gh.addReviewComment(R, 4, { id: 11, author: 'rev', body: 'rename this' });
+  const url = await gh.replyToReviewComment(R, 4, 11, 'r.md');
+  assert.equal(url, 'https://github.com/o/r/pull/4#discussion_r12');
+  const all = await gh.prReviewComments(R, 4);
+  assert.deepEqual(all.map((c) => [c.id, c.author, c.body]), [[11, 'rev', 'rename this'], [12, 'perc-bot', body]]);
+  assert.deepEqual(await gh.prReviewComments(R, 5), []);
+  await gh.resolveReviewThread(R, 4, 11);
+  assert.deepEqual(gh.resolvedThreads, [{ repo: R, number: 4, commentId: 11 }]);
+  await assert.rejects(gh.replyToReviewComment(R, 4, 999, 'r.md'),
+    { message: 'gh replyToReviewComment failed: review comment 999 not found on pull request 4' });
+  await assert.rejects(gh.resolveReviewThread(R, 4, 999),
+    { message: 'gh resolveReviewThread failed: review comment 999 not found on pull request 4' });
+});

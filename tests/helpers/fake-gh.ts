@@ -5,7 +5,7 @@ import type {
 
 export type FakeGhMethod =
   | 'issue' | 'comment' | 'editComment' | 'deleteComment' | 'user' | 'findPr' | 'createPr' | 'editPr'
-  | 'createIssue' | 'myIssues' | 'findComment' | 'release' | 'createRelease' | 'prReviews' | 'postReview' | 'advisoryFork'
+  | 'createIssue' | 'myIssues' | 'findComment' | 'release' | 'createRelease' | 'prReviews' | 'postReview' | 'prReviewComments' | 'replyToReviewComment' | 'resolveReviewThread' | 'advisoryFork'
   | 'listIssues' | 'listPrs' | 'failedRuns';
 export type FakePr = {
   number: number; url: string; repo: string; base: string; head: string; title: string; body: string;
@@ -16,6 +16,8 @@ export type FakeRun = FailedRun & { repo: string; branch: string; workflow?: str
 export type FakeRelease = { repo: string; tag: string; target: string; notes: string; url: string };
 export type FakeReview = { repo: string; number: number; body: string; url: string };
 
+export type FakeReviewComment = IssueComment & { repo: string; number: number };
+
 /** In-memory `Gh`: issues with comments, a PR list, recorded `calls`, and `fail(method, message)`. */
 export class FakeGh implements Gh {
   calls: { method: FakeGhMethod; args: unknown[] }[] = [];
@@ -23,6 +25,8 @@ export class FakeGh implements Gh {
   prs: FakePr[] = [];
   releases: FakeRelease[] = [];
   reviews: FakeReview[] = [];
+  reviewComments: FakeReviewComment[] = [];
+  resolvedThreads: { repo: string; number: number; commentId: number }[] = [];
   forks: ({ repo: string; ghsa: string } & AdvisoryFork)[] = [];
   runs: FakeRun[] = [];
   private nextRun = 1;
@@ -225,6 +229,42 @@ export class FakeGh implements Gh {
     const url = `https://${repo}/pull/${n}#pullrequestreview-${this.nextReview++}`;
     this.reviews.push({ repo, number: n, body, url });
     return url;
+  }
+
+  /** Seed an inline review comment on a PR; `id` defaults to the next free one. */
+  addReviewComment(repo: string, n: number, c: Partial<IssueComment> = {}): IssueComment {
+    const id = c.id ?? Math.max(0, ...this.reviewComments.map((x) => x.id)) + 1;
+    const rc: FakeReviewComment = {
+      id, author: 'someone', body: '', createdAt: this.now().toISOString(), url: `https://${repo}/pull/${n}#discussion_r${id}`, ...c, repo, number: n,
+    };
+    this.reviewComments.push(rc);
+    return { id: rc.id, author: rc.author, body: rc.body, createdAt: rc.createdAt, url: rc.url };
+  }
+
+  private requireReviewComment(method: FakeGhMethod, repo: string, n: number, id: number): void {
+    if (!this.reviewComments.some((c) => c.repo === repo && c.number === n && c.id === id)) {
+      throw new GhError(method, `review comment ${id} not found on pull request ${n}`);
+    }
+  }
+
+  async prReviewComments(repo: string, n: number): Promise<IssueComment[]> {
+    this.enter('prReviewComments', [repo, n]);
+    return this.reviewComments.filter((c) => c.repo === repo && c.number === n)
+      .map((c) => ({ id: c.id, author: c.author, body: c.body, createdAt: c.createdAt, url: c.url }));
+  }
+
+  async replyToReviewComment(repo: string, n: number, commentId: number, bodyFile: string): Promise<string> {
+    this.enter('replyToReviewComment', [repo, n, commentId, bodyFile]);
+    this.requireReviewComment('replyToReviewComment', repo, n, commentId);
+    const body = this.readFile(bodyFile);
+    this.bodies.push(body);
+    return this.addReviewComment(repo, n, { author: this.userLogin, body }).url;
+  }
+
+  async resolveReviewThread(repo: string, n: number, commentId: number): Promise<void> {
+    this.enter('resolveReviewThread', [repo, n, commentId]);
+    this.requireReviewComment('resolveReviewThread', repo, n, commentId);
+    this.resolvedThreads.push({ repo, number: n, commentId });
   }
 
   async advisoryFork(repo: string, ghsa: string): Promise<AdvisoryFork> {
