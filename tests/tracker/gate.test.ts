@@ -1222,6 +1222,20 @@ test('approve and reject on a findings gate behave as today', async () => {
   }
 });
 
+test('the approve perc answer writes at a findings gate with no items passes, ticked back or forward', async () => {
+  for (const def of [{}, { ticked: 'forward' }]) {
+    const e = await setup();
+    try {
+      const out = await decideLocally(e, def, { decision: 'approve', by: OWNER }, 'No findings.\n');
+      assert.equal(out.status, 'pass');
+      assert.equal(await readOut(e, 'approval.md'), `Approved by @${OWNER} via perc approve.\n`);
+      assert.deepEqual(Object.keys(out.outputs), ['approval']);
+    } finally {
+      await rm(e.runDir);
+    }
+  }
+});
+
 const PR_FINDINGS = `## F1 Speed
 
 Author: @alice

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { answerFindings, answerQuestions, saveState } from '../engine/state.ts';
 import type { Asking, RunState } from '../engine/state.ts';
 import type { Graph } from '../graph/build.ts';
-import { defaultReply } from '../tracker/gate-items.ts';
+import { defaultReply, replyPosts, withNote } from '../tracker/gate-items.ts';
 import type { GateItem } from '../tracker/gate-items.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
@@ -24,8 +24,6 @@ export type AnswerFlags = { answer: string[]; na: string[]; agree: string[]; rep
 
 /** The owner's answer to a gate with findings: ticks, notes (a noted item is ticked), and the replies they edited or turned off. */
 export type GateAnswer = { agree: number[]; notes: Record<string, string>; replies: Record<string, { text: string; post: boolean }> };
-
-export { findingItems };
 
 /** An answer that does not fit what the run asks: a usage error (exit 2). */
 export class AnswerError extends UsageError {}
@@ -121,14 +119,17 @@ export function checkAnswer(runId: string, asking: Asking, items: readonly strin
   return { kind: 'findings', ...checkTicks(runId, asking.stepId, items.length, flags) };
 }
 
+/** Refuses finding number `f` unless `who` wrote that many findings. */
+function checkFinding(runId: string, who: string, count: number, f: number): void {
+  if (count === 0) refuse(`run ${runId}: ${who} wrote no findings to tick; answer without --agree to move on past it`);
+  if (f < 1 || f > count) {
+    refuse(`run ${runId}: there is no finding ${f} (it lists ${count === 1 ? '1' : `1–${count}`}); tick them by the numbers perc status ${runId} lists`);
+  }
+}
+
 /** The findings `--agree` ticks and the notes `--answer <n>=<note>` gives (each ticks its item), checked against `count` items of `who`. */
 function checkTicks(runId: string, who: string, count: number, flags: AnswerFlags): { agree: number[]; notes: Record<string, string> } {
-  const inRange = (f: number) => {
-    if (count === 0) refuse(`run ${runId}: ${who} wrote no findings to tick; answer without --agree to move on past it`);
-    if (f < 1 || f > count) {
-      refuse(`run ${runId}: there is no finding ${f} (it lists ${count === 1 ? '1' : `1–${count}`}); tick them by the numbers perc status ${runId} lists`);
-    }
-  };
+  const inRange = (f: number) => checkFinding(runId, who, count, f);
   const agree = new Set<number>();
   for (const raw of flags.agree) {
     for (const part of raw.split(',')) {
@@ -161,9 +162,7 @@ export function checkGateAnswer(runId: string, gate: string, items: readonly Gat
   if (flags.na.length > 0) refuse(`run ${runId} is waiting at gate ${gate}; tick its findings with --agree <n>[,<n>…] (a note: --answer <n>=<note>)`);
   const { agree, notes } = checkTicks(runId, gate, items.length, flags);
   const item = (n: number, flag: string): GateItem => {
-    if (n < 1 || n > items.length) {
-      refuse(`run ${runId}: there is no finding ${n} (it lists ${items.length === 1 ? '1' : `1–${items.length}`}); tick them by the numbers perc status ${runId} lists`);
-    }
+    checkFinding(runId, gate, items.length, n);
     const it = items[n - 1]!;
     if (it.reply === undefined) refuse(`run ${runId}: item ${n} has no drafted reply; leave out ${flag} ${n}`);
     return it;
@@ -176,7 +175,7 @@ export function checkGateAnswer(runId: string, gate: string, items: readonly Gat
     const n = Number(m[1]);
     const it = item(n, '--reply');
     if (m[2]!.trim() === '') refuse(`run ${runId}: reply ${n} is empty; give text or use --no-reply ${n}`);
-    replies[String(n)] = { text: m[2]!, post: !it.bot && it.link !== undefined };
+    replies[String(n)] = { text: m[2]!, post: replyPosts(it) };
   }
   for (const raw of flags.noReply) {
     if (!/^\d+$/.test(raw)) refuse(`run ${runId}: --no-reply needs an item number, got "${raw}"`);
@@ -228,10 +227,7 @@ export async function applyAnswer(dir: string, state: RunState, graph: Graph, a:
       const agreed: Record<string, string> = {};
       // a failing step none of whose findings is ticked gets an empty file, so the loop start does not see them
       for (const src of sources) {
-        const noted = (n: number) => (a.notes[String(n)] === undefined ? items[n - 1]! : `${items[n - 1]!.trim()}
-
-**Owner's note:** ${a.notes[String(n)]}`);
-      const mine = a.agree.filter((n) => itemSteps[n - 1] === src.stepId).map(noted);
+        const mine = a.agree.filter((n) => itemSteps[n - 1] === src.stepId).map((n) => withNote(items[n - 1]!, a.notes[String(n)]));
         const srcDir = stepDir(dir, src.stepId, src.attempt);
         const file = path.join(srcDir, 'agreed-findings.md');
         await fs.mkdir(srcDir, { recursive: true });

@@ -127,8 +127,15 @@ export function presetFrom(items: GateItem[], earlier: { items: GateItem[]; deci
 export function defaultReply(item: GateItem, ticked: boolean): { text: string; post: boolean } | undefined {
   const text = ticked ? item.reply?.fixed : item.reply?.declined;
   if (text === undefined) return undefined;
-  return { text, post: !item.bot && item.link !== undefined };
+  return { text, post: replyPosts(item) };
 }
+
+/** Whether an item's reply posts by default: not when a bot wrote the comment, or there is no comment url to reply on. */
+export const replyPosts = (item: GateItem): boolean => !item.bot && item.link !== undefined;
+
+/** An item's text with the owner's note on it, when there is one. */
+export const withNote = (text: string, note: string | undefined): string =>
+  note === undefined ? text : `${text.trim()}\n\n**Owner's note:** ${note}`;
 
 export const itemsFile = (stepDir: string) => path.join(stepDir, 'items.json');
 

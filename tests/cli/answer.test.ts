@@ -252,6 +252,35 @@ test('perc answer on a gate whose findings have no items refuses --agree', async
   }
 });
 
+test('perc answer on a gate whose findings have no items approves, so the run moves on', async () => {
+  const e = await setup();
+  try {
+    const { meta, stepDir } = await waitingGate(e, []);
+    const r = await e.perc(['answer', meta.runId]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out, `answered approve-plan of run ${meta.runId}: 0 ticked\n`);
+    assert.equal(
+      await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8'),
+      `${JSON.stringify({ decision: 'approve', by: 'perc-bot', via: 'local' }, null, 2)}\n`,
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer --foreground at a gate is a usage error and writes nothing', async () => {
+  const e = await setup();
+  try {
+    const { meta, stepDir } = await waitingGate(e, GATE_FINDINGS);
+    const r = await e.perc(['answer', meta.runId, '--agree', '1', '--foreground']);
+    assert.equal(r.code, 2);
+    assert.ok(r.err.startsWith('--foreground only applies to a run paused on questions or findings at a cap\n\nusage:'), r.err);
+    await assert.rejects(fs.access(path.join(stepDir, 'decision.json')));
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('perc answer on a waiting gate without findings points at approve and reject', async () => {
   const e = await setup();
   try {

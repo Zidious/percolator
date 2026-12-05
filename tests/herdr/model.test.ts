@@ -1324,7 +1324,7 @@ test('readerFiles: a picked box file that is no longer reviewed falls back to th
 });
 
 test("t26's asked items are its two files split, review.0's first, with clean labels", async () => {
-  const { findingItems } = await import('../../src/run/answer.ts');
+  const { findingItems } = await import('../../src/util/sections.ts');
   const read = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'herdr', 'fixtures', f), 'utf8');
   const r = readable('t26');
   assert.deepEqual(r.attention!.asked!.items.map((i) => i.text), [...findingItems(read('samples/findings-sections.md')), ...findingItems(read('samples/findings-list.md'))]);
@@ -2044,7 +2044,7 @@ test('itemLabel drops a list marker and **, __ and backticks, for ## titles too'
 });
 
 test("itemLabel on t25's split findings gives clean labels, no doubled number", async () => {
-  const { findingItems } = await import('../../src/run/answer.ts');
+  const { findingItems } = await import('../../src/util/sections.ts');
   const r1 = findingItems(fs.readFileSync(path.join(import.meta.dirname, '..', 'fixtures', 'findings', 't25-review-1.md'), 'utf8'));
   const labels = r1.map((t, i) => itemLabel(t, i + 1, 'findings'));
   assert.equal(labels[0], "The owner's answers are lost when the re-run step does not finish cleanly (src/engine/engine.ts:75).");

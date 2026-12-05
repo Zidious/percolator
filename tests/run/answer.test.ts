@@ -8,7 +8,8 @@ import { loadState, newState, saveState } from '../../src/engine/state.ts';
 import type { Asking, RunState } from '../../src/engine/state.ts';
 import { buildGraph } from '../../src/graph/build.ts';
 import { mergeLayers } from '../../src/graph/merge.ts';
-import { AnswerError, applyAnswer, askedItems, checkAnswer, checkGateAnswer, findingItems, numberFindings } from '../../src/run/answer.ts';
+import { AnswerError, applyAnswer, askedItems, checkAnswer, checkGateAnswer, numberFindings } from '../../src/run/answer.ts';
+import { findingItems } from '../../src/util/sections.ts';
 import { gateItem } from '../../src/tracker/gate-items.ts';
 import type { AnswerFlags } from '../../src/run/answer.ts';
 import { ask, FakeRuntime } from '../helpers/fake-runtime.ts';
@@ -176,6 +177,12 @@ test('checkGateAnswer: ticks and notes; a note ticks its item; no flags ticks no
     () => checkGateAnswer('r1', 'approve-plan', [], flags({ agree: ['1'] })),
     'run r1: approve-plan wrote no findings to tick; answer without --agree to move on past it',
   );
+  for (const f of [{ reply: ['1=x'] }, { noReply: ['1'] }]) {
+    refuses(
+      () => checkGateAnswer('r1', 'approve-plan', [], flags(f)),
+      'run r1: approve-plan wrote no findings to tick; answer without --agree to move on past it',
+    );
+  }
   refuses(
     () => checkGateAnswer('r1', 'approve-plan', GATE_ITEMS, flags({ na: ['1'] })),
     'run r1 is waiting at gate approve-plan; tick its findings with --agree <n>[,<n>…] (a note: --answer <n>=<note>)',

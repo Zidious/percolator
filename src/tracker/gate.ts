@@ -12,7 +12,7 @@ import type { Gh, IssueComment } from './gh.ts';
 import { cutLabel, fixFeedback, LABEL_MAX, parseGateComment, renderGateComment, withRejection } from './gate-comment.ts';
 import type { GateComment } from './gate-comment.ts';
 import { parseGateCommand } from './gate-command.ts';
-import { defaultReply, gateItems, outputBefore, presetFrom, readItems, writeItems } from './gate-items.ts';
+import { defaultReply, gateItems, outputBefore, presetFrom, readItems, withNote, writeItems } from './gate-items.ts';
 import type { ItemsFile } from './gate-items.ts';
 import { DecisionSchema, earlierDecision, earlierGate, gateJson, readGate, readJson, waitingFile } from './gate-store.ts';
 import type { Decision, SavedGate, Waiting } from './gate-store.ts';
@@ -178,7 +178,7 @@ export function fixResult(step: Step, f: ItemsFile | undefined, d: Decision): Fi
   const nums = [...new Set([...(d.agree ?? []), ...Object.keys(notes).map(Number)])].sort((a, b) => a - b);
   const via = d.via === 'comment' ? `comment ${d.url}` : d.decision === 'approve' ? 'perc approve' : 'perc answer';
   const text = (n: number) => all[n - 1]!.text.trim();
-  const noted = (n: number) => (notes[String(n)] === undefined ? text(n) : `${text(n)}\n\n**Owner's note:** ${notes[String(n)]}`);
+  const noted = (n: number) => withNote(text(n), notes[String(n)]);
   const block = (parts: string[]) => `${parts.join('\n\n')}\n`;
   const unticked = all.map((_, i) => i + 1).filter((n) => !nums.includes(n));
   const by = d.by;

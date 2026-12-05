@@ -408,7 +408,7 @@ async function runAnswer(args: string[], deps: DriverDeps): Promise<number> {
     noReply: values['no-reply'] ?? [],
   };
   const asked = await loadState(dir);
-  if (asked.asking === undefined) return answerGate(runId, dir, flags, deps);
+  if (asked.asking === undefined) return answerGate(runId, dir, flags, values.foreground === true, deps);
   const items = await askedItems(dir, asked);
   const answer = checkAnswer(runId, asked.asking, items, flags);
   // drive's own checks before anything is written, so a refused answer changes nothing
@@ -420,7 +420,7 @@ async function runAnswer(args: string[], deps: DriverDeps): Promise<number> {
 }
 
 /** `perc answer` on a run waiting at a gate with findings: writes its decision; the waiting driver picks it up. */
-async function answerGate(runId: string, dir: string, flags: AnswerFlags, deps: DriverDeps): Promise<number> {
+async function answerGate(runId: string, dir: string, flags: AnswerFlags, foreground: boolean, deps: DriverDeps): Promise<number> {
   const waiting = await readWaiting(dir);
   if (waiting === undefined) throw new Error(`run ${runId} is not waiting for answers; see where it is with perc status ${runId}`);
   const f = await readItems(waiting.stepDir);
@@ -429,11 +429,18 @@ async function answerGate(runId: string, dir: string, flags: AnswerFlags, deps: 
       `run ${runId} is waiting at gate ${waiting.stepId}, which has no findings to tick; answer it with perc approve ${runId} or perc reject ${runId} "<what to change>"`,
     );
   }
+  // the gate's own driver picks the decision up: there is nothing to drive here
+  if (foreground) throw new UsageError('--foreground only applies to a run paused on questions or findings at a cap');
   const a = checkGateAnswer(runId, waiting.stepId, f.items, flags);
   const notes = Object.keys(a.notes).length === 0 ? {} : { notes: a.notes };
   const replies = Object.keys(a.replies).length === 0 ? {} : { replies: a.replies };
-  // always a fix, even one that ticks none: the gate makes that an approve (ticked: back) or declines every item (forward)
-  await writeDecision(dir, { decision: 'fix', agree: a.agree, ...notes, ...replies, by: await deciderLogin(deps.gh) });
+  const by = await deciderLogin(deps.gh);
+  // with items, always a fix, even one that ticks none: the gate makes that an approve (ticked: back) or declines every
+  // item (forward); with none, a fix cannot apply, and an approve moves the run on
+  await writeDecision(
+    dir,
+    f.items.length === 0 ? { decision: 'approve', by } : { decision: 'fix', agree: a.agree, ...notes, ...replies, by },
+  );
   deps.out(`answered ${waiting.stepId} of run ${runId}: ${a.agree.length} ticked`);
   return 0;
 }
