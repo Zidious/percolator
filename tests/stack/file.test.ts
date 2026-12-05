@@ -165,28 +165,54 @@ test('followedStacks lists completed followed parents, and reports a broken file
   assert.equal(byDir.get(bad)?.error, `${path.join(bad, 'stack.json')} is not a valid stack file: prs; restore it or delete the run`);
 });
 
-const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 test('two waiters that judge the same lock stale never hold it together', async () => {
   const d = await tmp();
   await fs.writeFile(path.join(d, 'stack.json.lock'), JSON.stringify({ pid: 1, at: new Date(Date.now() - 120_000).toISOString() }));
+  // deterministic: both judge the old lock stale; the first takes over and holds its own lock; the second tries its
+  // takeover only then, and the first lets go only once the second has either failed to create the lock (it waits)
+  // or entered fn (both hold: what this test catches)
+  const signal = () => {
+    let done: () => void = () => {};
+    const p = new Promise<void>((r) => {
+      done = r;
+    });
+    return { p, done };
+  };
+  const bothJudged = signal();
+  const firstHolds = signal();
+  const secondTried = signal();
   let reached = 0;
   let order = 0;
   const barrier = async () => {
-    reached++;
-    while (reached < 2) await sleepMs(5);
-    // the first through takes over and creates its own lock before the second moves
-    if (order++ === 1) await sleepMs(60);
+    if (++reached === 2) bothJudged.done();
+    await bothJudged.p;
+    if (order++ === 1) await firstHolds.p;
   };
   let holders = 0;
   let most = 0;
+  let first = true;
   const hold = async () => {
     holders++;
     most = Math.max(most, holders);
-    await sleepMs(150);
+    if (first) {
+      first = false;
+      firstHolds.done();
+      await secondTried.p;
+    } else {
+      secondTried.done();
+    }
     holders--;
   };
-  await Promise.all([withStackLock(d, hold, { beforeTakeover: barrier }), withStackLock(d, hold, { beforeTakeover: barrier })]);
+  // the second waiter's create after its takeover attempt: EEXIST means it waits behind the first
+  const open = async (f: string, flags: string) => {
+    try {
+      return await fs.open(f, flags);
+    } catch (err) {
+      if (order === 2 && (err as NodeJS.ErrnoException).code === 'EEXIST') secondTried.done();
+      throw err;
+    }
+  };
+  await Promise.all([withStackLock(d, hold, { beforeTakeover: barrier, open }), withStackLock(d, hold, { beforeTakeover: barrier, open })]);
   assert.equal(most, 1);
   assert.deepEqual((await fs.readdir(d)).sort(), []);
 });
