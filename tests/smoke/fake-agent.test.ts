@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { roundLabel } from '../../src/runtime/task.ts';
 import { collectOutputs } from '../../src/runtime/outcome.ts';
-import { findingItems } from '../../src/run/answer.ts';
+import { findingItems } from '../../src/util/sections.ts';
 
 const agent = fileURLToPath(new URL('./fake-agent.ts', import.meta.url));
 

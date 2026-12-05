@@ -4,9 +4,13 @@ import path from 'node:path';
 import { STAGES } from '../config/schema.ts';
 import type { RunState, StepRecord } from '../engine/state.ts';
 import { isFinished, isLive, loadState } from '../engine/state.ts';
+import { latestOutputs } from '../engine/engine.ts';
 import { CORE_GROOM_GATE, PICK_GATE } from '../graph/core.ts';
 import { openedIssues } from '../tracker/exits/issues.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
+import { defaultReply, followStage, gateItem, outputBefore, questionRecommendation, readItems, withoutTag } from '../tracker/gate-items.ts';
+import type { GateItem, Preset } from '../tracker/gate-items.ts';
+import { itemLine } from '../util/sections.ts';
 import type { Waiting } from '../tracker/gate-store.ts';
 import { latest, prUrl, readLatest } from './outputs.ts';
 import { readRunGraph } from './graph-file.ts';
@@ -21,14 +25,29 @@ import type { DriverDeps } from './prepare.ts';
 import { askedItems } from './answer.ts';
 import { pickDetail, runAgain, suggestion, unnamed, yourTurn } from './next-steps.ts';
 import type { YourTurnInput } from './next-steps.ts';
-import type { AttemptJson, AttentionJson, AttentionKind, ChildJson, ReviewItem, RunStatusJson, SessionJson, StatusJson, StepJson, TicketJson, TimelineJson } from './status-json.ts';
+import type {
+  AskedItemJson,
+  AttemptJson,
+  AttentionJson,
+  AttentionKind,
+  ChildJson,
+  DecisionJson,
+  ReviewItem,
+  RunStatusJson,
+  SessionJson,
+  StatusJson,
+  StepJson,
+  TabJson,
+  TicketJson,
+  TimelineJson,
+} from './status-json.ts';
 import { readSessions, sessionLogFinder } from './session.ts';
 import { endedSubagents, listSubagents } from './subagents.ts';
 import { readStack } from '../stack/file.ts';
 import type { StackFile } from '../stack/file.ts';
 import { stackJson } from '../stack/status.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
-import { samePath } from '../util/paths.ts';
+import { samePath, toPosix } from '../util/paths.ts';
 
 /** How the driver was judged: its hc terminal, its `driver.json` lock, or neither (`hcError` when hc failed). */
 export type DriverLiveness = { alive: boolean | null; lock?: DriverLock; hcError?: string };
@@ -66,13 +85,28 @@ export async function readAttention(dir: string): Promise<AttentionRecord | unde
   }
 }
 
-async function readDecision(stepDir: string): Promise<'approve' | 'reject' | undefined> {
+type DecisionFile = { decision?: unknown; by?: unknown; agree?: unknown; notes?: unknown };
+
+/** A gate attempt's `decision.json`, as far as status reads it; undefined when it is missing or unreadable. */
+async function readDecisionFile(stepDir: string): Promise<DecisionFile | undefined> {
   try {
-    const d = JSON.parse(await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8')) as { decision?: unknown };
-    return d.decision === 'approve' || d.decision === 'reject' ? d.decision : undefined;
+    const d = JSON.parse(await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8')) as unknown;
+    return typeof d === 'object' && d !== null ? (d as DecisionFile) : undefined;
   } catch {
     return undefined;
   }
+}
+
+async function readDecision(stepDir: string): Promise<'approve' | 'reject' | 'fix' | undefined> {
+  const d = (await readDecisionFile(stepDir))?.decision;
+  return d === 'approve' || d === 'reject' || d === 'fix' ? d : undefined;
+}
+
+/** How many items a fix ticks: those in `agree` and those with a note (a note ticks its item). */
+function tickedCount(d: DecisionFile): number {
+  const agree = Array.isArray(d.agree) ? d.agree.map(String) : [];
+  const noted = typeof d.notes === 'object' && d.notes !== null ? Object.keys(d.notes) : [];
+  return new Set([...agree, ...noted]).size;
 }
 
 const exists = (p: string) => fs.stat(p).then(() => true, () => false);
@@ -133,15 +167,108 @@ function review(dir: string, step: string, outputs: Record<string, string> | und
     .map((key) => ({ step, key, path: path.join(dir, outputs![key]!) }));
 }
 
-/** The outputs of the nearest earlier step that has any, as the gate renders them (`previousStepOutputs`). */
-function gateReview(dir: string, gateId: string, steps: RunGraphStep[], state: RunState): ReviewItem[] {
+/** The nearest earlier step that has outputs, with them: what the gate renders (`previousStepOutputs`). */
+function gateOutputs(gateId: string, steps: RunGraphStep[], state: RunState): { step: string; outputs: Record<string, string> } | undefined {
   const at = steps.findIndex((s) => s.id === gateId);
   for (let i = (at < 0 ? steps.length : at) - 1; i >= 0; i--) {
     const id = steps[i]!.id;
     const out = latest(state, id)?.outputs;
-    if (out && Object.keys(out).length > 0) return review(dir, id, out);
+    if (out && Object.keys(out).length > 0) return { step: id, outputs: out };
   }
-  return [];
+  return undefined;
+}
+
+function gateReview(dir: string, gateId: string, steps: RunGraphStep[], state: RunState): ReviewItem[] {
+  const g = gateOutputs(gateId, steps, state);
+  return g === undefined ? [] : review(dir, g.step, g.outputs);
+}
+
+/**
+ * Tabs for outputs (`rel` run-relative; none: the key was never written), deduped by path. Each is labelled by its
+ * file name, or `<step> · <file>` when another tab has the same file name.
+ */
+function tabsOf(dir: string, outs: { step?: string; key: string; rel?: string }[]): TabJson[] {
+  const seen = new Set<string>();
+  const kept = outs.filter((o) => {
+    const p = o.rel === undefined ? `${o.key}.md` : toPosix(o.rel);
+    if (seen.has(p)) return false;
+    seen.add(p);
+    return true;
+  });
+  const name = (o: (typeof kept)[number]) => (o.rel === undefined ? `${o.key}.md` : path.posix.basename(toPosix(o.rel)));
+  const count = new Map<string, number>();
+  for (const o of kept) count.set(name(o), (count.get(name(o)) ?? 0) + 1);
+  return kept.map((o) => {
+    const label = (count.get(name(o)) ?? 0) > 1 && o.step !== undefined ? `${o.step} · ${name(o)}` : name(o);
+    if (o.rel === undefined) return { label, path: name(o), missing: true as const };
+    return { label, path: toPosix(o.rel), file: path.join(dir, o.rel) };
+  });
+}
+
+/** A step's outputs as tab entries, keys sorted. */
+const outputEntries = (step: string, outputs: Record<string, string> | undefined) =>
+  Object.keys(outputs ?? {})
+    .sort()
+    .map((key) => ({ step, key, rel: outputs![key]! }));
+
+/** A gate's tabs: its `show` keys, each the latest output before it (R5), else the outputs it renders. */
+function gateTabs(dir: string, gateId: string, steps: RunGraphStep[], state: RunState): TabJson[] {
+  const show = steps.find((s) => s.id === gateId)?.show;
+  if (show === undefined) {
+    const g = gateOutputs(gateId, steps, state);
+    return tabsOf(dir, g === undefined ? [] : outputEntries(g.step, g.outputs));
+  }
+  const outputs = latestOutputs(state);
+  return tabsOf(
+    dir,
+    show.map((key) => {
+      const o = outputBefore(steps, gateId, outputs, key);
+      return o === undefined ? { key } : { step: o.step, key, rel: o.rel };
+    }),
+  );
+}
+
+/** What a paused step asks beside its items: the outputs of the asking steps, then those of the steps before them (its inputs), in graph order. */
+function askedTabs(dir: string, asking: string[], steps: RunGraphStep[], state: RunState): TabJson[] {
+  const outputs = latestOutputs(state);
+  const first = Math.min(...asking.map((id) => steps.findIndex((s) => s.id === id)).map((i) => (i < 0 ? steps.length : i)));
+  const before = steps.slice(0, first).filter((s) => !asking.includes(s.id));
+  return tabsOf(dir, [...asking, ...before.map((s) => s.id)].flatMap((id) => outputEntries(id, outputs[id])));
+}
+
+/** The attempt of a waiting gate: its step dir's name, else the attempt after its last recorded one. */
+const waitingAttempt = (state: RunState, w: Waiting): number => {
+  const n = Number(path.basename(w.stepDir));
+  return Number.isInteger(n) && n > 0 ? n : (state.executed[w.stepId] ?? 0) + 1;
+};
+
+/** A gate item as `perc status` gives it: whether it starts ticked (its pre-set, else its `[agree]` tag) and the reply its tick state gives. */
+function gateItemJson(it: GateItem, p: Preset[string] | undefined): AskedItemJson {
+  const ticked = p?.ticked ?? it.tag === 'agree';
+  const out: AskedItemJson = { text: it.text, label: it.label, ...(it.tag !== undefined ? { tag: it.tag } : {}), ticked };
+  if (it.author !== undefined) out.author = it.author;
+  if (it.link !== undefined) out.link = it.link;
+  if (it.location !== undefined) out.location = it.location;
+  if (it.reply !== undefined) out.reply = { ...it.reply, ...(p?.reply ?? defaultReply(it, ticked) ?? { post: false }) };
+  return out;
+}
+
+/** A finding at a cap: its label without its tag, and ticked when it is tagged `[agree]`. */
+function findingJson(text: string): AskedItemJson {
+  const tag = gateItem(text).tag;
+  return { text, label: withoutTag(itemLine(text)), ...(tag !== undefined ? { tag } : {}), ticked: tag === 'agree' };
+}
+
+function questionJson(text: string): AskedItemJson {
+  const recommendation = questionRecommendation(text);
+  return { text, label: itemLine(text), ...(recommendation !== undefined ? { recommendation } : {}) };
+}
+
+/** The step a gate's items came from: the step before it that wrote its findings key, else the step dir in items.json's source. */
+function findingsStepOf(gate: string, steps: RunGraphStep[], state: RunState, source: string | undefined): string | undefined {
+  const key = steps.find((s) => s.id === gate)?.findings;
+  const before = key === undefined ? undefined : outputBefore(steps, gate, latestOutputs(state), key)?.step;
+  return before ?? (source === undefined ? undefined : /^steps\/([^/]+)\/\d+\//.exec(toPosix(source))?.[1]);
 }
 
 /** The run's live terminals by step (`driver` for the driver), and by step the `percolator.session` label of each. */
@@ -248,11 +375,52 @@ const pickGate: AttentionCheck = async (o) => {
   };
 };
 
-/** Any other waiting gate. */
+/** A waiting gate that wrote its items (items.json): tick them. */
+const gateFindings: AttentionCheck = async (o) => {
+  const { dir, state, waiting, turn } = o;
+  if (waiting === undefined) return undefined;
+  // an unreadable items.json shows as a plain gate; perc answer names the file
+  const f = await readItems(waiting.stepDir).catch(() => undefined);
+  if (f === undefined) return undefined;
+  const gate = o.steps.find((s) => s.id === waiting.stepId);
+  const ticked = gate?.ticked ?? 'back';
+  // a ticked: forward gate sends its whole answer back when a note asks for a redo (noted: back, the default)
+  const noted = ticked === 'forward' ? (gate?.noted ?? 'back') : undefined;
+  const back = gateBackTo(waiting.stepId, o.steps, o.loops, state.rounds);
+  const backTo = back.backTo ?? followStage(o.steps, waiting.stepId);
+  const findingsStep = findingsStepOf(waiting.stepId, o.steps, state, f.source) ?? waiting.stepId;
+  const goesBack = ticked === 'back' || noted === 'back';
+  const x: Partial<YourTurnInput> = {
+    findingsStep,
+    ticked,
+    ...(noted !== undefined ? { noted } : {}),
+    ...(goesBack ? { ...back, ...(backTo !== undefined ? { backTo } : {}) } : {}),
+  };
+  return {
+    kind: 'gate-findings',
+    since: waiting.since,
+    ...turn('gate-findings', waiting.stepId, x),
+    ...(waiting.commentUrl !== undefined ? { commentUrl: waiting.commentUrl } : {}),
+    review: gateReview(dir, waiting.stepId, o.steps, state),
+    actions: ['answer', 'reject'],
+    asked: {
+      step: waiting.stepId,
+      attempt: waitingAttempt(state, waiting),
+      items: f.items.map((it, i) => gateItemJson(it, f.preset?.[String(i + 1)])),
+      tabs: gateTabs(dir, waiting.stepId, o.steps, state),
+      ticked,
+      ...(noted !== undefined ? { noted } : {}),
+      ...(goesBack && backTo !== undefined ? { backTo } : {}),
+    },
+  };
+};
+
+/** Any other waiting gate; one with `show` carries its tabs (no items). */
 const gate: AttentionCheck = async (o) => {
   const { dir, state, waiting, turn } = o;
   if (waiting === undefined) return undefined;
   const { detail, ...gateTurn } = turn('gate', waiting.stepId, gateBackTo(waiting.stepId, o.steps, o.loops, state.rounds));
+  const shows = o.steps.find((s) => s.id === waiting.stepId)?.show !== undefined;
   return {
     kind: 'gate',
     since: waiting.since,
@@ -261,6 +429,7 @@ const gate: AttentionCheck = async (o) => {
     ...(waiting.commentUrl !== undefined ? { commentUrl: waiting.commentUrl } : {}),
     review: gateReview(dir, waiting.stepId, o.steps, state),
     actions: ['approve', 'reject'],
+    ...(shows ? { asked: { step: waiting.stepId, attempt: waitingAttempt(state, waiting), items: [], tabs: gateTabs(dir, waiting.stepId, o.steps, state) } } : {}),
   };
 };
 
@@ -270,7 +439,8 @@ const asked: AttentionCheck = async (o) => {
   if (state.status !== 'paused') return undefined;
   const asking = state.asking;
   if (asking === undefined) return undefined;
-  const items = await askedItems(dir, state);
+  const texts = await askedItems(dir, state);
+  const items = texts.map(asking.kind === 'findings' ? findingJson : questionJson);
   const findings: Partial<YourTurnInput> = {};
   if (asking.kind === 'findings') {
     const to = o.loops.find((l) => l.id === asking.edgeId)?.to;
@@ -278,6 +448,7 @@ const asked: AttentionCheck = async (o) => {
     if (backTo !== undefined) findings.backTo = backTo;
     if (items.length === 0) findings.nothingToTick = true;
   }
+  const askingSteps = [...new Set([...(asking.kind === 'findings' ? (asking.also ?? []).map((s) => s.stepId) : []), asking.stepId])];
   // findings from more than one slot: name their stage, not only the slot that decided (slot ids are `<stage>.<i>`)
   const stage =
     asking.kind === 'findings' && (asking.also ?? []).length > 0
@@ -288,9 +459,9 @@ const asked: AttentionCheck = async (o) => {
     since: lastEnd,
     ...turn(asking.kind, stage ?? asking.stepId, findings),
     // every step whose findings are numbered, the others first as the items are
-    review: [...new Set([...(asking.kind === 'findings' ? (asking.also ?? []).map((s) => s.stepId) : []), asking.stepId])].flatMap(failing),
+    review: askingSteps.flatMap(failing),
     actions: ['answer'],
-    asked: { step: asking.stepId, ...(stage !== undefined ? { stage } : {}), attempt: asking.attempt, items },
+    asked: { step: asking.stepId, ...(stage !== undefined ? { stage } : {}), attempt: asking.attempt, items, tabs: askedTabs(dir, askingSteps, o.steps, state) },
   };
 };
 
@@ -367,7 +538,7 @@ const agent: AttentionCheck = async ({ dir, state, alive, current, lastEnd, turn
 };
 
 /** The checks of `attentionOf`, in order: the first that applies wins. */
-const ATTENTION_CHECKS: AttentionCheck[] = [decidedGate, pickGate, gate, asked, cap, paused, failed, stalled, agent];
+const ATTENTION_CHECKS: AttentionCheck[] = [decidedGate, pickGate, gateFindings, gate, asked, cap, paused, failed, stalled, agent];
 
 async function attentionOf(o: AttentionInput): Promise<AttentionJson | undefined> {
   const { dir, meta, state } = o;
@@ -393,14 +564,9 @@ async function attentionOf(o: AttentionInput): Promise<AttentionJson | undefined
   return undefined;
 }
 
-/** Who decided a gate attempt: `decision.json`, else the `@login` in its approval or findings output. Any failure only means no one. */
-async function deciderOf(dir: string, h: StepRecord, decision: 'approve' | 'reject'): Promise<string | undefined> {
-  try {
-    const d = JSON.parse(await fs.readFile(path.join(dir, 'steps', h.stepId, String(h.attempt), 'decision.json'), 'utf8')) as { by?: unknown };
-    if (typeof d.by === 'string' && d.by !== '') return d.by;
-  } catch {
-    // fall through to the output
-  }
+/** Who decided a gate attempt: `decision.json` (`d`), else the `@login` in its approval or findings output. Any failure only means no one. */
+async function deciderOf(dir: string, h: StepRecord, decision: 'approve' | 'reject', d: DecisionFile | undefined): Promise<string | undefined> {
+  if (typeof d?.by === 'string' && d.by !== '') return d.by;
   const rel = h.outputs[decision === 'approve' ? 'approval' : 'findings'];
   if (rel === undefined) return undefined;
   try {
@@ -458,9 +624,11 @@ async function timelineOf(o: {
       outputs: absOutputs(dir, h.outputs),
     };
     if (gates.has(h.stepId) && (h.status === 'pass' || h.status === 'fail')) {
+      const d = await readDecisionFile(path.join(dir, 'steps', h.stepId, String(h.attempt)));
       const decision = h.status === 'pass' ? 'approve' : 'reject';
-      const by = await deciderOf(dir, h, decision);
-      entry.decision = { decision, ...(by !== undefined ? { by } : {}) };
+      const by = await deciderOf(dir, h, decision, d);
+      const made: DecisionJson = d?.decision === 'fix' ? { decision: 'fix', ticked: tickedCount(d) } : { decision };
+      entry.decision = { ...made, ...(by !== undefined ? { by } : {}) };
     }
     const session = agents.has(h.stepId) ? await sessionOf(dir, o.findLog, h.stepId, h.attempt) : undefined;
     if (session !== undefined) entry.session = session;
@@ -681,7 +849,7 @@ export async function statusJson(deps: DriverDeps, findLog: SessionLogFinder = c
   };
   await Promise.all(Array.from({ length: Math.min(READ_AT_ONCE, listed.length) }, worker));
   const now = (deps.now ?? (() => new Date()))();
-  return { schema: 3, runs, watcher: await watcherStatus(deps.home, now, deps.pidAlive ?? pidAlive) };
+  return { schema: 4, runs, watcher: await watcherStatus(deps.home, now, deps.pidAlive ?? pidAlive) };
 }
 
 /** The step's saved agent screen (`<runDir>/steps/<step>/<n>/transcript.txt`) when a pause reason names it. Matched as

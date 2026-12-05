@@ -4,10 +4,15 @@ import type { NodeOutcome, RunContext } from '../../engine/runtime.ts';
 
 export const escalate = (reason: string): NodeOutcome => ({ status: 'escalate', outputs: {}, reason });
 
+/** The run-relative path of the latest step's output `key` (graph order), or undefined when no step wrote it. */
+export function latestOutputRel(ctx: RunContext, key: string): string | undefined {
+  const last = ctx.graph.steps.findLast((s) => ctx.previousOutputs[s.id]?.[key]);
+  return last ? ctx.previousOutputs[last.id]?.[key] || undefined : undefined;
+}
+
 /** Text of the latest step's output `key` (graph order), or undefined when no step wrote it or its file is gone. */
 export async function latestOutput(ctx: RunContext, runDir: string, key: string): Promise<string | undefined> {
-  const last = ctx.graph.steps.findLast((s) => ctx.previousOutputs[s.id]?.[key]);
-  const rel = last ? ctx.previousOutputs[last.id]?.[key] : undefined;
+  const rel = latestOutputRel(ctx, key);
   if (!rel) return undefined;
   try {
     return await fs.readFile(path.join(runDir, rel), 'utf8');

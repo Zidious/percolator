@@ -3,7 +3,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { RunContext } from '../../src/engine/runtime.ts';
 import type { Step } from '../../src/graph/build.ts';
-import { buildTask, renderTemplate, STAGE_BRIEFS, TemplateError, verifyBrief, type TaskInput } from '../../src/runtime/task.ts';
+import { buildTask, gateVerifyBrief, renderTemplate, STAGE_BRIEFS, TemplateError, verifyBrief, type TaskInput } from '../../src/runtime/task.ts';
+import { gateVerifyOf } from '../../src/engine/engine.ts';
 import type { MaterializedMapping } from '../../src/workspace/run-dir.ts';
 import type { GraphFragment } from '../../src/config/schema.ts';
 import { buildGraph } from '../../src/graph/build.ts';
@@ -107,7 +108,7 @@ test('buildTask for review lists policies with the compliance instruction, input
   assert.match(t, /Required: findings\.md/);
   assert.ok(
     t.includes(
-      `Write ${runDir}\\steps\\review\\2\\done.json last, as one JSON object: {"status":"pass"}, {"status":"fail"} (review findings, or the step failed) or {"status":"escalate","reason":"…"} when a person is needed. If you have questions only the owner can answer, don't guess: escalate with them, {"status":"escalate","questions":["…","…"]}, and this step runs again with their answers as input answers.`,
+      `Write ${runDir}\\steps\\review\\2\\done.json last, as one JSON object: {"status":"pass"}, {"status":"fail"} (review findings, or the step failed) or {"status":"escalate","reason":"…"} when a person is needed. If you have questions only the owner can answer, don't guess: escalate with them, {"status":"escalate","questions":["…","…"]}, and this step runs again with their answers as input answers. End each question with "Recommended: <your recommendation>". Write done.json and every output with your file-writing tool, never through a shell command (echo, Set-Content, a heredoc): a shell can turn backslashes in Windows paths into other characters. Give paths in them relative to the run dir, with /, where you can.`,
     ),
   );
   assert.ok(t.includes('Then run: hc send herdr-1 "review done"'));
@@ -390,6 +391,122 @@ test('the task file allows sub-agents inside the session and forbids what perc o
     'You are one node in a Percolator run. Work only on this task. Use sub-agents inside your own session when they help; do not start Percolator runs, open terminals or start agents outside your session. Do not push, open pull requests or comment on the tracker; Percolator does that.',
   );
   assert.ok(!t.includes('Do not start other agents.'));
+});
+
+test('a stage a gate fix sends back to is told to address exactly the ticked items', () => {
+  const g = built({ 'approve-plan': { kind: 'gate', after: 'plan' } });
+  const outs = {
+    'approve-plan': { findings: 'steps/approve-plan/1/outputs/findings.md', ticked: 'steps/approve-plan/1/outputs/ticked.md' },
+  };
+  const task = taskOf(g, 'plan', outs);
+  assert.ok(
+    task.includes(
+      '## Feedback\n\nGate approve-plan sent back the items the owner ticked. Address exactly these, nothing else: findings (from approve-plan) in the inputs.',
+    ),
+    task,
+  );
+  assert.ok(!task.includes('rejected the last round'));
+});
+
+test('a stage a noted-back gate sends its answer back to redoes the noted items and keeps the others', () => {
+  const g = built({ 'approve-plan': { kind: 'gate', after: 'plan', findings: 'plan_review', ticked: 'forward' } });
+  const outs = {
+    'approve-plan': { findings: 'steps/approve-plan/1/outputs/findings.md', ticked: 'steps/approve-plan/1/outputs/ticked.md' },
+  };
+  const task = taskOf(g, 'plan', outs);
+  assert.ok(
+    task.includes(
+      '## Feedback\n\nGate approve-plan sent its answer back. Redo the items under "# Redo" in findings (from approve-plan) in the inputs as the owner\'s notes ask, then write plan_review.md again in full: keep the items under "# Approved" and "# Declined" unchanged, with the same "## " headings.',
+    ),
+    task,
+  );
+  assert.ok(!task.includes('Address exactly these'));
+});
+
+test('gateVerifyBrief text', () => {
+  assert.equal(
+    gateVerifyBrief('approve-plan', 'plan_review'),
+    'This round follows the owner\'s fix at gate approve-plan: verify the items the owner ticked, do not review everything again. They are findings (from approve-plan) in the inputs. Check that each ticked item is addressed and that addressing it broke nothing nearby. Write to plan_review.md only a ticked item that is not addressed or a regression its fix caused, one "## <title>" section per item. If there are none, write "No findings.". Write any other problem you notice to notes.md, never to plan_review.md: notes are not ticked and do not start another round. Leave notes.md out if there are none. Where the task below asks for a full review, this contract wins.',
+  );
+});
+
+/** plan → plan-advice (a hook writing plan_review) → approve-plan (findings: plan_review); the gate's latest record given */
+function adviceGraph(gate: Partial<NonNullable<GraphFragment['nodes']>[string]> = {}) {
+  return built({
+    'plan-advice': { agent: 'claude', after: 'plan', skills: ['triage'] },
+    'approve-plan': { kind: 'gate', after: 'plan', findings: 'plan_review', verify_only: true, ...gate },
+  });
+}
+const adviceOuts = (gate: Record<string, string>): RunContext['previousOutputs'] => ({
+  plan: { plan: 'steps/plan/1/outputs/plan.md' },
+  'plan-advice': { plan_review: 'steps/plan-advice/1/outputs/plan_review.md' },
+  'approve-plan': gate,
+});
+const fixed = { findings: 'steps/approve-plan/1/outputs/findings.md', ticked: 'steps/approve-plan/1/outputs/ticked.md' };
+const adviceTask = (g: ReturnType<typeof buildGraph>, id: string, outs: RunContext['previousOutputs']) =>
+  buildTask(input({ step: g.steps.find((s) => s.id === id)!, ctx: ctx({ graph: g, previousOutputs: outs }), mappings: [] }));
+
+test('after a fix at a verify_only gate, its findings hook verifies only the ticked items', () => {
+  const g = adviceGraph();
+  assert.deepEqual(gateVerifyOf(g.steps.find((s) => s.id === 'plan-advice')!, ctx({ graph: g, previousOutputs: adviceOuts(fixed) })), {
+    gate: 'approve-plan',
+    key: 'plan_review',
+  });
+  const task = adviceTask(g, 'plan-advice', adviceOuts(fixed));
+  const verifyAt = task.indexOf(`## Verify\n\n${gateVerifyBrief('approve-plan', 'plan_review')}`);
+  assert.ok(verifyAt > 0, task);
+  assert.ok(verifyAt < task.indexOf('## Task'));
+  assert.ok(!task.includes('## Skills'), task);
+  assert.ok(task.includes('Optional: notes.md (problems you noticed that are neither fixed nor findings; leave it out if there are none)'), task);
+  const plan = adviceTask(g, 'plan', adviceOuts(fixed));
+  assert.ok(!plan.includes("owner's fix"), plan);
+  assert.ok(!plan.includes('notes.md'), plan);
+  assert.equal(gateVerifyOf(g.steps.find((s) => s.id === 'plan')!, ctx({ graph: g, previousOutputs: adviceOuts(fixed) })), undefined);
+});
+
+test('a verify round the engine carries over an escalated attempt (ctx.gateVerify) gets the verify brief though no findings are found', () => {
+  const g = adviceGraph();
+  // the escalated attempt recorded no plan_review: the outputs alone no longer name the findings writer
+  const outs = { ...adviceOuts(fixed), 'plan-advice': {} };
+  const step = g.steps.find((s) => s.id === 'plan-advice')!;
+  assert.equal(gateVerifyOf(step, ctx({ graph: g, previousOutputs: outs })), undefined);
+  const task = buildTask(
+    input({ step, ctx: ctx({ graph: g, previousOutputs: outs, gateVerify: { gate: 'approve-plan', key: 'plan_review' } }), mappings: [] }),
+  );
+  assert.ok(task.includes(`## Verify\n\n${gateVerifyBrief('approve-plan', 'plan_review')}`), task);
+  assert.ok(!task.includes('## Skills'), task);
+});
+
+test('no verify-only round after a reject or without verify_only', () => {
+  const rejected = adviceOuts({ findings: 'steps/approve-plan/1/outputs/findings.md' });
+  const after = adviceTask(adviceGraph(), 'plan-advice', rejected);
+  assert.ok(!after.includes('## Verify') && after.includes('## Skills'), after);
+  const g = adviceGraph({ verify_only: undefined });
+  const off = adviceTask(g, 'plan-advice', adviceOuts(fixed));
+  assert.ok(!off.includes('## Verify') && !off.includes('notes.md'), off);
+  assert.equal(gateVerifyOf(g.steps.find((s) => s.id === 'plan-advice')!, ctx({ graph: g, previousOutputs: adviceOuts(fixed) })), undefined);
+});
+
+test('a slot that writes the findings of a verify_only gate gets the verify brief as its stage contract', () => {
+  const g = built({ 'approve-review': { kind: 'gate', after: 'review', findings: 'findings', verify_only: true } });
+  const outs = {
+    implement: { summary: 'steps/implement/2/outputs/summary.md' },
+    review: { findings: 'steps/review/1/outputs/findings.md' },
+    'approve-review': fixed,
+  };
+  const task = buildTask(input({ step: g.steps.find((s) => s.id === 'review')!, ctx: ctx({ graph: g, previousOutputs: outs }) }));
+  assert.ok(task.includes(`## Stage contract\n\n${gateVerifyBrief('approve-review', 'findings')}`), task);
+  assert.ok(!task.includes('Review the branch diff'));
+  assert.ok(!task.includes('## Skills'));
+  assert.ok(task.includes('Required: findings.md\n\nOptional: notes.md'));
+});
+
+test("a gate's verify round makes only policy breaches the fix caused findings", () => {
+  const g = built({ 'approve-review': { kind: 'gate', after: 'review', findings: 'findings', verify_only: true } });
+  const outs = { review: { findings: 'steps/review/1/outputs/findings.md' }, 'approve-review': fixed };
+  const task = buildTask(input({ step: g.steps.find((s) => s.id === 'review')!, ctx: ctx({ graph: g, previousOutputs: outs }) }));
+  assert.ok(task.includes('Follow every policy below. A breach the fix caused is a finding, its own "## " section naming the policy; write any other breach to notes.md.\n\n'), task);
+  assert.ok(!task.includes('each breach is a finding'));
 });
 
 const CUT_TEXT =

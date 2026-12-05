@@ -49,6 +49,7 @@ const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
  */
 export const ATTENTION = {
   gate: { tag: 'GATE', row: (step) => `Your turn · ${step}` },
+  'gate-findings': { tag: 'FINDINGS', asks: true, row: (step, a) => `Your turn · ${a.asked?.step ?? step} findings at gate` },
   cap: { tag: 'PAUSED', row: (step) => `Paused · ${step} at cap` },
   paused: { tag: 'PAUSED', row: (step) => `Paused · ${step}` },
   questions: { tag: 'QUESTIONS', asks: true, row: (step, a) => `Your turn · ${a.asked?.step ?? step} has questions` },
@@ -212,34 +213,290 @@ export function itemLabel(text, n, kind) {
   return label !== '' ? label : `${kind === 'findings' ? 'Finding' : 'Question'} ${n}`;
 }
 
-/** What a run paused on questions or findings asks, its items numbered from 1 as `perc answer` takes them; `key` changes
- *  with every new ask, so a form's state is not carried over. Null when it asks nothing. */
+// ── what a run asks, and the card that answers it ──
+
+/** A finding's tag at the end of its heading: the label drops it. */
+const TAG_END = /\s*\[(?:agree|disagree|owner)\]\s*$/i;
+const FINDING_KINDS = ['findings', 'gate-findings'];
+
+/** What a run paused on questions or findings (at a gate or the cap) asks, its items numbered from 1 as `perc answer`
+ *  takes them, each with what perc sends of it (tag, tick, note, recommendation, PR fields, reply); at a gate, what
+ *  ticked items mean (`ticked`), what a note means at a ticked: forward gate (`noted`: back sends the whole answer
+ *  back) and where they go back to (`backTo`). `key` changes with every new ask, so a form's state
+ *  is not carried over. Null when it asks nothing (a plain gate's card has only tabs and buttons). */
 export function askOf(run) {
   const a = run?.attention;
   if (!a || !attentionOf(a.kind)?.asks || !a.asked) return null;
-  const { step, attempt, items } = a.asked;
+  const { step, attempt, items, ticked, noted, backTo } = a.asked;
+  const kind = FINDING_KINDS.includes(a.kind) ? 'findings' : 'questions';
   return {
     kind: a.kind,
     step,
     attempt,
     key: `${run.id}/${step}/${attempt}`,
-    items: items.map((text, i) => ({ n: i + 1, label: itemLabel(text, i + 1, a.kind), text })),
+    ...(ticked !== undefined ? { ticked } : {}),
+    ...(noted !== undefined ? { noted } : {}),
+    ...(backTo !== undefined ? { backTo } : {}),
+    items: items.map(({ text, label: _label, ...rest }, i) => ({
+      ...rest,
+      n: i + 1,
+      label: itemLabel(text, i + 1, kind).replace(TAG_END, '') || itemLabel('', i + 1, kind),
+      text,
+    })),
   };
 }
 
-/** The `perc answer` argv for a form's values: per question its text or null (N/A); per finding whether it is ticked. */
-export function answerArgv(run, values) {
-  if (run.attention?.kind === 'findings') {
-    const ticked = values.flatMap((v, i) => (v ? [i + 1] : []));
-    return ['answer', run.id, ...(ticked.length > 0 ? ['--agree', ticked.join(',')] : [])];
-  }
+/** An item's drafted reply for a tick state: fixed when ticked, else declined; undefined when it has none. */
+const draftOf = (item, ticked) => (ticked ? item.reply?.fixed : item.reply?.declined);
+
+/** Whether perc posts an item's reply unless told not to: not when a bot wrote the comment, or with no comment to reply on. */
+const replyPosts = (item) => item.link !== undefined && !/\[bot\]$/i.test(item.author ?? '');
+
+/** The reply perc fills in for `item` once it is `ticked` or not when the answer gives none (null: none): the reply
+ *  perc pre-set (an earlier answer's, else the draft for the pre-set tick) when it was edited away from that draft,
+ *  else the draft for `ticked`, posting as the pre-set one did. */
+function filledReply(item, ticked) {
+  const then = draftOf(item, item.ticked ?? item.tag === 'agree');
+  const text = item.reply.text ?? then ?? '';
+  if (text !== (then ?? '')) return { text, post: item.reply.post };
+  const draft = draftOf(item, ticked);
+  if (draft === undefined) return null;
+  return { text: draft, post: then === undefined ? replyPosts(item) : item.reply.post };
+}
+
+/** Whether answering the form sends item `i`: ticked, or noted (a note ticks its item). */
+const sends = (form, i) => Boolean(form.ticks[i]) || (form.notes?.[i] ?? '').trim() !== '';
+
+/** A new ask's form: findings ticked as perc pre-sets them (an earlier answer, else an `[agree]` tag), no notes (an
+ *  earlier answer's notes asked for the redo that came before this ask), each reply as perc drafts it (edited when it
+ *  differs from the draft for its tick), nothing expanded; questions also get an empty answer each, none N/A. */
+export function initialForm(ask) {
+  const ticks = ask.items.map((it) => it.ticked ?? it.tag === 'agree');
+  return {
+    ticks,
+    notes: ask.items.map(() => ''),
+    replies: ask.items.map((it, i) => {
+      if (!it.reply) return null;
+      const draft = draftOf(it, ticks[i]);
+      const text = it.reply.text ?? draft ?? '';
+      return { text, post: it.reply.post, edited: draft === undefined ? text !== '' : text !== draft };
+    }),
+    expanded: ask.items.map(() => false),
+    ...(ask.kind === 'questions' ? { inputs: ask.items.map(() => ''), na: ask.items.map(() => false) } : {}),
+  };
+}
+
+/** The reply of `item` once it is `ticked` or not: an unedited reply becomes the draft for that state (empty when there
+ *  is none), an edited one stays; its post tick stays. Null for an item with no reply. */
+export function replyFor(item, ticked, form) {
+  const r = form.replies[item.n - 1];
+  if (!r) return null;
+  if (r.edited) return r;
+  return { text: draftOf(item, ticked) ?? '', post: r.post, edited: false };
+}
+
+/** `form` with item `i`'s reply following whether the form sends it (ticked or noted). */
+const followReply = (ask, form, i) => ({
+  ...form,
+  replies: form.replies.map((r, j) => (j === i ? replyFor(ask.items[j], sends(form, j), form) : r)),
+});
+
+/** `form` with item `i` (0-based) ticked or unticked, its reply following (a noted item stays sent). */
+export function tickItem(ask, form, i) {
+  return followReply(ask, { ...form, ticks: form.ticks.map((t, j) => (j === i ? !t : t)) }, i);
+}
+
+/** `form` with item `i`'s note set to `text`: a note ticks its item (clearing it leaves the tick); its reply follows. */
+export function setNote(ask, form, i, text) {
+  const ticks = text.trim() === '' ? form.ticks : form.ticks.map((t, j) => (j === i ? true : t));
+  return followReply(ask, { ...form, ticks, notes: form.notes.map((n, j) => (j === i ? text : n)) }, i);
+}
+
+/** `form` as the none button sends it (Approve as is, Apply none, Deliver as is): nothing ticked, no notes, replies
+ *  following. */
+export function noneForm(ask, form) {
+  return {
+    ...form,
+    ticks: form.ticks.map(() => false),
+    notes: form.notes.map(() => ''),
+    replies: ask.items.map((it) => replyFor(it, false, form)),
+  };
+}
+
+/** `form` with every question that has a recommendation answered with exactly it (and not N/A); the rest unchanged. */
+export function agreeAll(ask, form) {
+  const rec = (i) => ask.items[i].recommendation;
+  return {
+    ...form,
+    inputs: form.inputs.map((v, i) => rec(i) ?? v),
+    na: form.na.map((v, i) => (rec(i) !== undefined ? false : v)),
+  };
+}
+
+/** The `perc answer` argv for a form: per question its answer or N/A; per finding (gate or cap) the ticked and noted
+ *  ones and the notes; at a gate also the replies edited away from their draft and the ones not to post. A gate with
+ *  items is always answered this way, nothing ticked included. */
+export function answerArgv(run, form) {
+  const ask = askOf(run);
+  if (!ask) throw new Error(`run ${run.id} asks nothing to answer; refresh the panel`);
   const argv = ['answer', run.id];
-  values.forEach((v, i) => {
-    if (v === null) argv.push('--na', String(i + 1));
-    else if (typeof v !== 'string' || v.trim() === '') throw new Error(`Answer question ${i + 1} or mark it N/A`);
-    else argv.push('--answer', `${i + 1}=${v}`);
+  if (ask.kind === 'questions') {
+    form.inputs.forEach((v, i) => {
+      if (form.na[i]) argv.push('--na', String(i + 1));
+      else if (typeof v !== 'string' || v.trim() === '') throw new Error(`Answer question ${i + 1} or mark it N/A`);
+      else argv.push('--answer', `${i + 1}=${v}`);
+    });
+    return argv;
+  }
+  const agree = ask.items.flatMap((it, i) => (sends(form, i) ? [it.n] : []));
+  if (agree.length > 0) argv.push('--agree', agree.join(','));
+  ask.items.forEach((it, i) => {
+    const note = form.notes?.[i] ?? '';
+    if (note.trim() !== '') argv.push('--answer', `${it.n}=${note}`);
   });
-  return argv;
+  if (ask.kind !== 'gate-findings') return argv;
+  const noReply = [];
+  ask.items.forEach((it, i) => {
+    // the reply as the card shows it: an unedited one is the draft for whether the form sends the item
+    const r = form.replies?.[i] ? replyFor(it, sends(form, i), form) : null;
+    if (!r) return;
+    const base = filledReply(it, sends(form, i));
+    const blank = r.text.trim() === '';
+    // a bot's or CI item's reply never posts, whatever `post` says (R19)
+    const posts = replyPosts(it);
+    let sent = false;
+    if (r.text !== (base?.text ?? '')) {
+      if (!blank) {
+        argv.push('--reply', `${it.n}=${r.text}`);
+        sent = true;
+      } else if (r.post) throw new Error(`Write the reply to item ${it.n} or untick Post reply`);
+    } else if (r.post && base !== null && !base.post && posts && !blank) {
+      // perc fills in the earlier answer's reply turned off: --reply posts it again
+      argv.push('--reply', `${it.n}=${r.text}`);
+    }
+    if (!r.post && posts && (sent || base?.post)) noReply.push('--no-reply', String(it.n));
+  });
+  return [...argv, ...noReply];
+}
+
+/** The colour of a finding's triage tag. */
+const TAG_TONE = { agree: 'done', disagree: 'blocked', owner: 'accent' };
+
+/** What the card draws per item of `ask` in `form`. A question: its label, full text, recommendation, N/A, expanded. A
+ *  finding: its tick, tag (and tone), note, expanded, `@author · location` and link of a PR item, and its reply with
+ *  its Post reply tick: off and not switchable where perc never posts (a bot's or a CI item's, R19). */
+export function cardItems(ask, form) {
+  return ask.items.map((it, i) => {
+    const base = { n: it.n, label: it.label, text: it.text };
+    if (ask.kind === 'questions') {
+      return { ...base, ...(it.recommendation !== undefined ? { recommendation: it.recommendation } : {}), na: Boolean(form.na?.[i]), expanded: Boolean(form.expanded[i]) };
+    }
+    // the reply as perc posts it: a noted item is sent, so its unedited reply is the fixed draft
+    const r = replyFor(it, sends(form, i), form);
+    const switchable = replyPosts(it);
+    return {
+      ...base,
+      tag: it.tag ? { label: it.tag, tone: TAG_TONE[it.tag] } : null,
+      ticked: Boolean(form.ticks[i]),
+      note: form.notes[i] ?? '',
+      expanded: Boolean(form.expanded[i]),
+      meta: [it.author !== undefined ? `@${it.author}` : null, it.location ?? null].filter(Boolean).join(' · '),
+      ...(it.link !== undefined ? { link: it.link } : {}),
+      reply: r ? { text: r.text, post: switchable && r.post, switchable } : null,
+    };
+  });
+}
+
+/** The name of a card's first tab, the one that asks. */
+const askTab = (ask) =>
+  ask.kind === 'gate-findings' ? (ask.ticked === 'forward' ? 'Feedback' : 'Concerns') : ask.kind === 'findings' ? 'Findings' : 'Questions';
+
+/** The card's tabs: the one that asks (with how many items), then each output to read beside it, keyed by its path: its
+ *  `file`, or `missing` when no step wrote it. A plain gate has only the outputs; [] when the run has no card. */
+export function cardTabs(run) {
+  const asked = run?.attention?.asked;
+  if (!asked) return [];
+  const raw = (asked.tabs ?? []).map((t) => (t.missing ? { key: t.path, label: t.label, missing: true } : { key: t.path, label: t.label, file: t.file }));
+  const ask = askOf(run);
+  return ask ? [{ key: 'ask', label: `${askTab(ask)} · ${ask.items.length}` }, ...raw] : raw;
+}
+
+/** The card's buttons for a form (decision 15): findings send the ticked (and noted) ones, or `none` (noneForm), then
+ *  Reject… where the run offers it; questions Agree to all recommended (off when none has one) and Submit; a plain gate
+ *  its approve and reject. Sending nothing is off; with no form, the form perc pre-sets counts. */
+export function cardButtons(run, form) {
+  const a = run?.attention;
+  const ask = askOf(run);
+  if (!ask) return (a?.asked ? a.actions : []).filter((x) => x === 'approve' || x === 'reject').map((x) => ({ action: x, label: ACTIONS[x].label }));
+  if (ask.kind === 'questions') {
+    const none = ask.items.every((it) => it.recommendation === undefined);
+    return [{ action: 'agree-all', label: 'Agree to all recommended', ...(none ? { disabled: true } : {}) }, { action: 'answer', label: 'Submit' }];
+  }
+  // no form yet: what perc pre-sets
+  const f = form ?? initialForm(ask);
+  const n = ask.items.filter((_, i) => sends(f, i)).length;
+  const back = `Send ${n} back${ask.backTo ? ` to ${ask.backTo}` : ''}`;
+  // at a ticked: forward gate under noted: back (the default), a note sends the whole answer back
+  const noted = ask.items.some((_, i) => (f.notes?.[i] ?? '').trim() !== '');
+  const [some, none] =
+    ask.kind === 'findings'
+      ? [`One more round for ${n}`, 'Deliver as is']
+      : ask.ticked === 'forward'
+        ? [(ask.noted ?? 'back') === 'back' && noted ? back : `Apply ${n}`, 'Apply none']
+        : [back, 'Approve as is'];
+  return [
+    { action: 'answer', label: some, ...(n === 0 ? { disabled: true } : {}) },
+    { action: 'answer', label: none, none: true },
+    ...(a.actions.includes('reject') ? [{ action: 'reject', label: ACTIONS.reject.label }] : []),
+  ];
+}
+
+/** A card's key, by run, step and attempt (askOf's key when it asks): the panel keeps its state under it, so a new
+ *  ask starts afresh. Null when the run has no card. */
+export function cardKeyOf(run) {
+  const asked = run?.attention?.asked;
+  return asked && cardTabs(run).length > 0 ? `${run.id}/${asked.step}/${asked.attempt}` : null;
+}
+
+/** The card's shown tab: `tab`, else the first (a tab gone from a refresh); null when the run has no card. */
+const shownTab = (tabs, tab) => tabs.find((x) => x.key === tab) ?? tabs[0] ?? null;
+
+/** The file the card's shown tab reads (as perc gave it): a raw tab's `file`; null on the asking tab or a tab not
+ *  written. */
+export function cardFile(run, tab) {
+  return shownTab(cardTabs(run), tab)?.file ?? null;
+}
+
+/** What a key does in the card that has focus (decision 15), at `card` ({ tab, cursor }): `cursor` (↑/↓), `tick`
+ *  (space on a finding), `na` (space on a question), `note` (n on a finding), `input` (n on a question: its answer),
+ *  `expand` (enter), `tab` (tab/→ next, shift-tab/← before, round the strip), `leave` (escape, back to the board);
+ *  `none` for an item key on a raw tab. Null for a key that is not the card's, or a run with no card. */
+export function cardKeyOp(key, shift, card, run) {
+  const tabs = cardTabs(run);
+  if (tabs.length === 0) return null;
+  if (key === 'escape') return { op: 'leave' };
+  const at = Math.max(0, tabs.findIndex((x) => x.key === card.tab));
+  if (key === 'tab' || key === 'left' || key === 'right') {
+    const step = key === 'left' || (key === 'tab' && shift) ? -1 : 1;
+    return { op: 'tab', key: tabs[(at + step + tabs.length) % tabs.length].key };
+  }
+  if (!['up', 'down', 'space', 'n', 'enter'].includes(key)) return null;
+  const ask = askOf(run);
+  if (tabs[at].key !== 'ask' || !ask || ask.items.length === 0) return { op: 'none' };
+  const last = ask.items.length - 1;
+  const i = Math.min(Math.max(card.cursor, 0), last);
+  const questions = ask.kind === 'questions';
+  if (key === 'up') return { op: 'cursor', i: Math.max(0, i - 1) };
+  if (key === 'down') return { op: 'cursor', i: Math.min(last, i + 1) };
+  if (key === 'space') return { op: questions ? 'na' : 'tick', i };
+  if (key === 'n') return { op: questions ? 'input' : 'note', i };
+  return { op: 'expand', i };
+}
+
+/** `form` with item `i`'s tick, note and reply as they were in `saved` (escape drops a note's edit). */
+export function restoreItem(form, saved, i) {
+  const put = (list, from) => list.map((x, j) => (j === i ? from[j] : x));
+  return { ...form, ticks: put(form.ticks, saved.ticks), notes: put(form.notes, saved.notes), replies: put(form.replies, saved.replies) };
 }
 
 /** Seconds as "12s", "4m", "3h" or "2d". */
@@ -537,6 +794,10 @@ export function clock(iso) {
 
 const decisionNote = (d) => {
   if (!d) return '';
+  if (d.decision === 'fix') {
+    const n = d.ticked > 0 ? `${d.ticked} ticked` : 'none ticked';
+    return d.by ? `${n} by @${d.by}` : n;
+  }
   const word = d.decision === 'approve' ? 'approved' : 'rejected';
   return d.by ? `${word} by @${d.by}` : word;
 };
@@ -949,8 +1210,16 @@ export function parentLink(run, runs) {
   return { text: `${fromLine(run, runs).text} · back to parent`, run: p.id };
 }
 
-/** The wide panel's key hints for the selected run (null: none): Esc goes back to a slice's parent. */
-export function keyHints(run, runs) {
+/** The wide panel's key hints for the selected run (null: none): Esc goes back to a slice's parent; tab goes into the
+ *  run's card, whose own keys show while it has focus (`card.focused`). */
+export function keyHints(run, runs, card = null) {
+  if (card?.focused && run) {
+    const ask = askOf(run);
+    const tabs = 'tab/←→ tabs · esc board';
+    if (!ask) return tabs;
+    const q = ask.kind === 'questions';
+    return `↑↓ items · space ${q ? 'N/A' : 'tick'} · n ${q ? 'answer' : 'note'} · ⏎ expand · ${tabs}`;
+  }
   const esc = run && parentLink(run, runs) ? 'esc parent' : 'esc close';
   const keys = [];
   for (const [action, { key }] of Object.entries(ACTIONS)) {
@@ -960,7 +1229,8 @@ export function keyHints(run, runs) {
     else keys.push({ key, actions: [action] });
   }
   const acts = keys.map((k) => `${k.key} ${k.actions.join(' / ')}`).join(' · ');
-  return `↑↓ runs · ←→ stops · ⏎ open agent · ${acts} · ${esc}`;
+  const tabCard = run && cardTabs(run).length > 0 ? ' · tab card' : '';
+  return `↑↓ runs · ←→ stops · ⏎ open agent · ${acts}${tabCard} · ${esc}`;
 }
 
 // ── the watcher (`perc watch`) ──

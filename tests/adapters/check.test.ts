@@ -94,9 +94,9 @@ test('skills mappings must use dir', async () => {
 test('an unknown builtin is reported with the known names, alongside other problems', async () => {
   const g = graphOf({ intake: { builtin: 'read-ticket' }, review: { agent: 'gemini' } }, { audit: { after: 'review', builtin: 'nope' } });
   assert.deepEqual(await problems(checkAgents(g, [], 'cfg.yaml')), [
-    'cfg.yaml: bindings.intake.builtin: unknown builtin "read-ticket" (known: github.intake, github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, percolator.route_rules, percolator.route, percolator.fan_out, percolator.seed, percolator.stack, percolator.stack_seed, stack.rebase, stack.push, stack.promote, github.pr_comment); use one of those',
+    'cfg.yaml: bindings.intake.builtin: unknown builtin "read-ticket" (known: github.intake, github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.pr_reply, github.private_fork_pr, percolator.route_rules, percolator.route, percolator.fan_out, percolator.seed, percolator.stack, percolator.stack_seed, stack.rebase, stack.push, stack.promote, github.pr_comment); use one of those',
     'cfg.yaml: bindings.review.agent: unknown agent "gemini" (known: claude, codex, command); use one of those',
-    'cfg.yaml: nodes.audit.builtin: unknown builtin "nope" (known: github.intake, github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.private_fork_pr, percolator.route_rules, percolator.route, percolator.fan_out, percolator.seed, percolator.stack, percolator.stack_seed, stack.rebase, stack.push, stack.promote, github.pr_comment); use one of those',
+    'cfg.yaml: nodes.audit.builtin: unknown builtin "nope" (known: github.intake, github.open_pr, github.comment, github.open_issues, percolator.report, github.release, github.pr_review, github.pr_reply, github.private_fork_pr, percolator.route_rules, percolator.route, percolator.fan_out, percolator.seed, percolator.stack, percolator.stack_seed, stack.rebase, stack.push, stack.promote, github.pr_comment); use one of those',
   ]);
 });
 
@@ -140,4 +140,9 @@ test('a one-item list binding is located at its item, and a missing skill at its
     'g.yaml:8: bindings.review.0.skills.0: skill "g:a" not found in the skills or plugins mapped to it (agent "codex" loads skills from files); map a skills dir that has it, or remove the skill',
     'g.yaml:9: bindings.review.0.skills.1: skill "g:missing" not found in the skills or plugins mapped to it (agent "codex" loads skills from files); map a skills dir that has it, or remove the skill',
   ]);
+});
+
+test('github.pr_reply is a known builtin', async () => {
+  const g = graphOf({}, { reply: { after: 'deliver', builtin: 'github.pr_reply' } });
+  assert.deepEqual(await problems(checkAgents(g, [], 'cfg.yaml')), []);
 });

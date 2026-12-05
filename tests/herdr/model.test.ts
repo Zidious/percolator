@@ -24,6 +24,15 @@ import {
   actionArgv,
   answerArgv,
   askOf,
+  agreeAll,
+  cardButtons,
+  cardItems,
+  cardTabs,
+  initialForm,
+  replyFor,
+  tickItem,
+  setNote,
+  noneForm,
   itemLabel,
   ago,
   attentionTag,
@@ -124,7 +133,7 @@ import {
   readPipelines,
 } from '../../herdr/mods/percolator/status.js';
 import type { RunStatusJson, StatusJson } from '../../src/run/status-json.ts';
-import type { Loop, PipeRow } from '../../herdr/mods/percolator/model.d.ts';
+import type { CardFinding, Loop, PipeRow } from '../../herdr/mods/percolator/model.d.ts';
 import { driverName } from '../../src/run/meta.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
 import {
@@ -170,6 +179,10 @@ import {
   startArgv,
   startFields,
   ticketRepo,
+  cardKeyOf,
+  cardFile,
+  cardKeyOp,
+  restoreItem,
 } from '../../herdr/mods/percolator/model.js';
 import type { Pipeline, PipelinesJson, SpaceInfo } from '../../herdr/mods/percolator/model.d.ts';
 
@@ -184,7 +197,7 @@ const ids = (rs: { id: string }[]) => rs.map((r) => r.id.split('-')[0]);
 
 test('the fixture covers every attention kind, a running run, a completed run and an unreadable entry', () => {
   const kinds = runs().flatMap((r) => ('attention' in r && r.attention ? [r.attention.kind] : []));
-  assert.deepEqual([...new Set(kinds)].sort(), ['agent', 'cap', 'failed', 'findings', 'gate', 'paused', 'questions', 'stalled']);
+  assert.deepEqual([...new Set(kinds)].sort(), ['agent', 'cap', 'failed', 'findings', 'gate', 'gate-findings', 'paused', 'questions', 'stalled']);
   assert.ok(runs().some((r) => r.status === 'running' && !('attention' in r && r.attention)));
   assert.ok(runs().some((r) => r.status === 'completed'));
   assert.ok(runs().some((r) => r.status === 'unreadable'));
@@ -261,7 +274,7 @@ test('parseStatus refuses JSON without a runs list', () => {
 test('sortRuns puts attention first, then running, then the rest, each newest first; unreadable last', () => {
   const input = runs();
   const before = ids(input);
-  assert.deepEqual(ids(sortRuns(input)), ['t60', 'nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 'review', 't31', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
+  assert.deepEqual(ids(sortRuns(input)), ['t60', 'nightly', 't26', 't24', 't97', 't25', 't98', 't22', 'dd', 't27', 't12', 't2', 't96', 'pr', 't100', 't11', 't9', 't4', 'review', 't31', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
   assert.deepEqual(ids(input), before, 'sortRuns does not mutate its input');
 });
 
@@ -269,7 +282,7 @@ test('visibleRuns "active" hides completed and failed runs unless they need atte
   const rs = runs();
   const failedQuiet = { ...readable('t9'), id: 't99-quiet' } as Readable;
   delete failedQuiet.attention;
-  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't60', 't24', 't26', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't31', 'review', 't5']);
+  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't60', 't24', 't26', 't96', 't97', 't98', 'pr', 't100', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't31', 'review', 't5']);
 });
 
 test('visibleRuns "all" keeps everything in order', () => {
@@ -390,27 +403,27 @@ test('actionArgv refuses a reject without feedback', () => {
 });
 
 test('needsCount counts runs with attention; runningCount counts running runs that need nothing', () => {
-  assert.equal(needsCount(runs()), 13);
+  assert.equal(needsCount(runs()), 18);
   assert.equal(runningCount(runs()), 10);
   assert.equal(needsCount([]), 0);
   assert.equal(runningCount([]), 0);
 });
 
-test('readStatus accepts schema 3', () => {
+test('readStatus accepts schema 4', () => {
   assert.deepEqual(readStatus(RAW), { ok: true, data: load() });
 });
 
-test('readStatus refuses schema 2', () => {
-  assert.deepEqual(readStatus('{"schema":2,"runs":[]}'), {
+test('readStatus refuses schema 3', () => {
+  assert.deepEqual(readStatus('{"schema":3,"runs":[]}'), {
     ok: false,
-    error: 'perc status --json returned schema 2; update the Percolator panel',
+    error: 'perc status --json returned schema 3; update the Percolator panel',
   });
 });
 
 test('readStatus refuses another schema and says to update the panel', () => {
-  assert.deepEqual(readStatus('{"schema":4,"runs":[]}'), {
+  assert.deepEqual(readStatus('{"schema":5,"runs":[]}'), {
     ok: false,
-    error: 'perc status --json returned schema 4; update the Percolator panel',
+    error: 'perc status --json returned schema 5; update the Percolator panel',
   });
 });
 
@@ -530,8 +543,8 @@ test('moveRow moves the selection within the shown rows and stays at the ends', 
   assert.equal(moveRow([], 'gone', 1), null);
 });
 
-test('the fixture has timelines for t8, t3, t2, t4, t24, t16, t17, dd-alert, t21 (hotfix and triage), t22, t23 (epic and two slices), audit, pr-review, t47 and nightly, and none for the rest (an older perc)', () => {
-  assert.deepEqual(runs().filter((r) => 'timeline' in r).map((r) => r.id.split('-')[0]), ['t8', 't3', 't2', 't4', 't24', 't16', 't17', 'dd', 't21', 't21', 't22', 't23', 't23', 't23', 'audit', 'pr', 't47', 'nightly']);
+test('the fixture has timelines for t8, t3, t2, t4, t24, t96, t97, pr-feedback, t100, t16, t17, dd-alert, t21 (hotfix and triage), t22, t23 (epic and two slices), audit, pr-review, t47 and nightly, and none for the rest (an older perc)', () => {
+  assert.deepEqual(runs().filter((r) => 'timeline' in r).map((r) => (r.id.startsWith('pr-') ? r.id.split('-').slice(0, 2).join('-') : r.id.split('-')[0])), ['t8', 't3', 't2', 't4', 't24', 't96', 't97', 'pr-feedback', 't100', 't16', 't17', 'dd', 't21', 't21', 't22', 't23', 't23', 't23', 'audit', 'pr-review', 't47', 'nightly']);
 });
 
 test('roundView defaults to the latest round and marks it running', () => {
@@ -577,7 +590,7 @@ test('stepAttempts is one step attempts in order', () => {
 });
 
 test('cupLabel says how many need you, else how many run, else Percolator, with its tone', () => {
-  assert.deepEqual(cupLabel(runs()), { text: '13 need you', tone: 'blocked' });
+  assert.deepEqual(cupLabel(runs()), { text: '18 need you', tone: 'blocked' });
   assert.deepEqual(cupLabel([readable('t2')]), { text: '1 needs you', tone: 'blocked' });
   assert.deepEqual(cupLabel([readable('t8'), readable('t3')]), { text: '1 running', tone: 'working' });
   assert.deepEqual(cupLabel([readable('t3'), byId('t5')]), { text: 'Percolator', tone: 'muted' });
@@ -1325,10 +1338,10 @@ test('readerFiles: a picked box file that is no longer reviewed falls back to th
 });
 
 test("t26's asked items are its two files split, review.0's first, with clean labels", async () => {
-  const { findingItems } = await import('../../src/run/answer.ts');
+  const { findingItems } = await import('../../src/util/sections.ts');
   const read = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'herdr', 'fixtures', f), 'utf8');
   const r = readable('t26');
-  assert.deepEqual(r.attention!.asked!.items, [...findingItems(read('samples/findings-sections.md')), ...findingItems(read('samples/findings-list.md'))]);
+  assert.deepEqual(r.attention!.asked!.items.map((i) => i.text), [...findingItems(read('samples/findings-sections.md')), ...findingItems(read('samples/findings-list.md'))]);
   assert.deepEqual(askOf(r)!.items.map((i) => i.label), [
     'Retry only transient errors',
     'Missing test for the retry ceiling',
@@ -2045,7 +2058,7 @@ test('itemLabel drops a list marker and **, __ and backticks, for ## titles too'
 });
 
 test("itemLabel on t25's split findings gives clean labels, no doubled number", async () => {
-  const { findingItems } = await import('../../src/run/answer.ts');
+  const { findingItems } = await import('../../src/util/sections.ts');
   const r1 = findingItems(fs.readFileSync(path.join(import.meta.dirname, '..', 'fixtures', 'findings', 't25-review-1.md'), 'utf8'));
   const labels = r1.map((t, i) => itemLabel(t, i + 1, 'findings'));
   assert.equal(labels[0], "The owner's answers are lost when the re-run step does not finish cleanly (src/engine/engine.ts:75).");
@@ -2064,11 +2077,13 @@ test('askOf gives what a run asks, keyed by run, step and attempt; null otherwis
         n: 1,
         label: 'Retry only transient errors',
         text: '## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.',
+        ticked: false,
       },
       {
         n: 2,
         label: 'Missing test for the retry ceiling',
         text: '## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text.',
+        ticked: false,
       },
     ],
   });
@@ -2076,14 +2091,25 @@ test('askOf gives what a run asks, keyed by run, step and attempt; null otherwis
   assert.equal(askOf(byId('t12')), null);
 });
 
-test('answerArgv builds perc answer from the form values', () => {
+test('askOf keeps the backslashes of a Windows path in label and text', () => {
+  const WIN = String.raw`C:\Users\me\.percolator\runs\t95-x\steps\plan\1\artifacts\d.md`;
+  const run = JSON.parse(JSON.stringify(byId('t25'))) as Readable;
+  run.attention!.asked!.items = [{ text: `Read ${WIN}?`, label: `Read ${WIN}?` }];
+  const item = askOf(run)!.items[0]!;
+  assert.equal(item.label, `Read ${WIN}?`);
+  assert.equal(item.text, `Read ${WIN}?`);
+});
+
+test('answerArgv builds perc answer from the form', () => {
   const q = byId('t25');
-  assert.deepEqual(answerArgv(q, ['Postgres', null]), ['answer', q.id, '--answer', '1=Postgres', '--na', '2']);
-  assert.throws(() => answerArgv(q, ['Postgres', '  ']), { message: 'Answer question 2 or mark it N/A' });
+  const qf = { ...initialForm(askOf(q)!), inputs: ['Postgres', ''], na: [false, true] };
+  assert.deepEqual(answerArgv(q, qf), ['answer', q.id, '--answer', '1=Postgres', '--na', '2']);
+  assert.throws(() => answerArgv(q, { ...qf, inputs: ['Postgres', '  '], na: [false, false] }), { message: 'Answer question 2 or mark it N/A' });
   const f = byId('t24');
-  assert.deepEqual(answerArgv(f, [true, false]), ['answer', f.id, '--agree', '1']);
-  assert.deepEqual(answerArgv(f, [true, true]), ['answer', f.id, '--agree', '1,2']);
-  assert.deepEqual(answerArgv(f, [false, false]), ['answer', f.id]);
+  const ff = initialForm(askOf(f)!);
+  assert.deepEqual(answerArgv(f, { ...ff, ticks: [true, false] }), ['answer', f.id, '--agree', '1']);
+  assert.deepEqual(answerArgv(f, { ...ff, ticks: [true, true] }), ['answer', f.id, '--agree', '1,2']);
+  assert.deepEqual(answerArgv(f, { ...ff, ticks: [false, false] }), ['answer', f.id]);
 });
 
 test('actionArgv leaves answer to the form', () => {
@@ -2287,6 +2313,7 @@ test('ATTENTION has one entry per attention kind a box shows: its tag, whether i
     Object.entries(ATTENTION).map(([k, v]) => [k, v.tag, v.asks === true, v.driver === true]),
     [
       ['gate', 'GATE', false, false],
+      ['gate-findings', 'FINDINGS', true, false],
       ['cap', 'PAUSED', false, false],
       ['paused', 'PAUSED', false, false],
       ['questions', 'QUESTIONS', true, false],
@@ -3181,6 +3208,545 @@ test('subagentBox draws an unfinished sub-agent with a muted ○ and does not co
     fold: null,
   });
   assert.equal(subagentBox(run, 0, true)?.fold, null, 'open, but nothing to fold back');
+});
+
+// ── the card: gate findings, findings at the cap, questions (#96) ──
+
+const F2_TEXT = [
+  '## F2 Rename the flag',
+  '',
+  'Author: @alice',
+  'Comment: https://github.com/o/r/pull/9#discussion_r11',
+  'Location: src/a.ts:3',
+  '',
+  '### Reply if fixed',
+  'Renamed in {commit}.',
+  '### Reply if declined',
+  'Keeping it: the flag is public.',
+].join('\n');
+const GATE_ITEMS = [
+  { text: '## F1 Plan skips the migration [agree]\n\nwhy', label: 'F1 Plan skips the migration', tag: 'agree' as const, ticked: true },
+  {
+    text: F2_TEXT,
+    label: 'F2 Rename the flag',
+    ticked: false,
+    author: 'alice',
+    link: 'https://github.com/o/r/pull/9#discussion_r11',
+    location: 'src/a.ts:3',
+    reply: { fixed: 'Renamed in {commit}.', declined: 'Keeping it: the flag is public.', text: 'Keeping it: the flag is public.', post: true },
+  },
+  { text: '## F3 Typo in the plan [disagree]', label: 'F3 Typo in the plan', tag: 'disagree' as const, ticked: false },
+  {
+    text: '## F4 Split the module\n\nAuthor: @bob\nComment: https://github.com/o/r/pull/9#discussion_r12\n\n### Reply if fixed\nSplit.\n### Reply if declined\nLater.',
+    label: 'F4 Split the module',
+    ticked: false,
+    author: 'bob',
+    link: 'https://github.com/o/r/pull/9#discussion_r12',
+    reply: { fixed: 'Split.', declined: 'Later.', text: 'Later.', post: true },
+  },
+];
+const TABS = [
+  { label: 'plan.md', path: 'steps/plan/1/outputs/plan.md', file: '/runs/x/steps/plan/1/outputs/plan.md' },
+  { label: 'pr_diff.md', path: 'pr_diff.md', missing: true as const },
+];
+
+/** t24 waiting at a findings gate `approve-plan` instead of its cap. */
+function gateRun(asked: Partial<NonNullable<NonNullable<Readable['attention']>['asked']>> = {}): Readable {
+  const run = JSON.parse(JSON.stringify(readable('t24'))) as Readable;
+  run.attention = {
+    kind: 'gate-findings',
+    since: '2026-11-21T00:00:00.000Z',
+    message: 'tick the findings of plan-advice to send back to plan',
+    actions: ['answer', 'reject'],
+    asked: { step: 'approve-plan', attempt: 2, items: GATE_ITEMS, tabs: TABS, ticked: 'back', backTo: 'plan', ...asked },
+  };
+  return run;
+}
+
+/** t25 with a recommendation on its first question. */
+function questionsRun(): Readable {
+  const run = JSON.parse(JSON.stringify(readable('t25'))) as Readable;
+  run.attention!.asked!.items[0]!.recommendation = 'Refuse it';
+  run.attention!.asked!.tabs = TABS;
+  return run;
+}
+
+test('a findings gate reads "Your turn · <gate> findings at gate" and is tagged FINDINGS', () => {
+  assert.deepEqual(rowState(gateRun()), { tone: 'blocked', text: 'Your turn · approve-plan findings at gate' });
+  assert.equal(attentionTag('gate-findings'), 'FINDINGS');
+});
+
+test("every action a findings gate offers has an ACTIONS entry", () => {
+  for (const a of gateRun().attention!.actions) assert.ok(Object.hasOwn(ACTIONS, a), a);
+});
+
+test('askOf gives a findings gate its items with tag, tick, PR fields and reply, and where ticked items go', () => {
+  const ask = askOf(gateRun())!;
+  assert.equal(ask.kind, 'gate-findings');
+  assert.equal(ask.key, `${gateRun().id}/approve-plan/2`);
+  assert.equal(ask.ticked, 'back');
+  assert.equal(ask.backTo, 'plan');
+  assert.deepEqual(
+    ask.items.map((i) => [i.n, i.label, i.tag ?? null, i.ticked ?? null]),
+    [
+      [1, 'F1 Plan skips the migration', 'agree', true],
+      [2, 'F2 Rename the flag', null, false],
+      [3, 'F3 Typo in the plan', 'disagree', false],
+      [4, 'F4 Split the module', null, false],
+    ],
+  );
+  const f2 = ask.items[1]!;
+  assert.deepEqual([f2.author, f2.link, f2.location], ['alice', 'https://github.com/o/r/pull/9#discussion_r11', 'src/a.ts:3']);
+  assert.deepEqual(f2.reply, GATE_ITEMS[1]!.reply);
+  assert.equal(askOf(questionsRun())!.items[0]!.recommendation, 'Refuse it');
+});
+
+test('a plain gate asks nothing in a form, even with tabs to read', () => {
+  const run = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  run.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.equal(askOf(run), null);
+});
+
+test('initialForm starts [agree] and pre-set items ticked, with pre-set notes and each reply as its draft', () => {
+  const form = initialForm(askOf(gateRun())!);
+  assert.deepEqual(form.ticks, [true, false, false, false]);
+  assert.deepEqual(form.notes, ['', '', '', '']);
+  assert.deepEqual(form.expanded, [false, false, false, false]);
+  assert.deepEqual(form.replies, [
+    null,
+    { text: 'Keeping it: the flag is public.', post: true, edited: false },
+    null,
+    { text: 'Later.', post: true, edited: false },
+  ]);
+  assert.equal(form.inputs, undefined);
+  assert.equal(form.na, undefined);
+});
+
+test('initialForm takes the pre-set over the tag: an [agree] item pre-set unticked, a pre-set tick, an edited reply', () => {
+  const items = structuredClone(GATE_ITEMS);
+  items[0]!.ticked = false;
+  items[2]!.ticked = true;
+  items[3]!.reply = { ...items[3]!.reply!, text: 'Next release.', post: false };
+  const form = initialForm(askOf(gateRun({ items }))!);
+  assert.deepEqual(form.ticks, [false, false, true, false]);
+  assert.deepEqual(form.notes, ['', '', '', '']);
+  assert.deepEqual(form.replies[3], { text: 'Next release.', post: false, edited: true });
+});
+
+test('initialForm at the cap starts an [agree] finding ticked even when perc sends no tick', () => {
+  const run = JSON.parse(JSON.stringify(readable('t24'))) as Readable;
+  run.attention!.asked!.items = [{ text: '## A [agree]', label: 'A', tag: 'agree' }, { text: '## B', label: 'B' }];
+  assert.deepEqual(initialForm(askOf(run)!).ticks, [true, false]);
+});
+
+test('initialForm for questions: every answer empty, none N/A', () => {
+  const form = initialForm(askOf(questionsRun())!);
+  assert.deepEqual(form.inputs, ['', '']);
+  assert.deepEqual(form.na, [false, false]);
+  assert.deepEqual(form.ticks, [false, false]);
+});
+
+test('replyFor switches an unedited reply to the draft of its tick state, keeps an edited one, and its post tick', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  const f2 = ask.items[1]!;
+  assert.deepEqual(replyFor(f2, true, form), { text: 'Renamed in {commit}.', post: true, edited: false });
+  assert.deepEqual(replyFor(f2, false, form), { text: 'Keeping it: the flag is public.', post: true, edited: false });
+  const edited = { ...form, replies: form.replies.map((r, i) => (i === 1 ? { text: 'My words', post: false, edited: true } : r)) };
+  assert.deepEqual(replyFor(f2, true, edited), { text: 'My words', post: false, edited: true });
+  assert.equal(replyFor(ask.items[0]!, true, form), null, 'no drafted reply');
+});
+
+test('tickItem toggles a tick and switches its unedited reply', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  const next = tickItem(ask, form, 1);
+  assert.deepEqual(next.ticks, [true, true, false, false]);
+  assert.deepEqual(next.replies[1], { text: 'Renamed in {commit}.', post: true, edited: false });
+  assert.deepEqual(form.ticks, [true, false, false, false], 'the form it was given is unchanged');
+  assert.deepEqual(tickItem(ask, next, 1).replies[1], { text: 'Keeping it: the flag is public.', post: true, edited: false });
+});
+
+test('answerArgv at a findings gate: ticks and noted items, notes, edited replies, replies not to post', () => {
+  const run = gateRun();
+  const form = initialForm(askOf(run)!);
+  form.notes[2] = 'note';
+  form.replies[1] = { text: 'text', post: true, edited: true };
+  form.replies[3] = { ...form.replies[3]!, post: false };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1,3', '--answer', '3=note', '--reply', '2=text', '--no-reply', '4']);
+});
+
+test('answerArgv at a findings gate always answers, even with nothing ticked; an unedited reply is left to perc', () => {
+  const run = gateRun();
+  const form = initialForm(askOf(run)!);
+  form.ticks[0] = false;
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id]);
+  form.replies[1] = { text: 'Keeping it: the flag is public.', post: true, edited: true };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id], 'edited back to the draft: nothing to send');
+});
+
+test('answerArgv at a gate asked again sends what differs from the earlier answer perc fills in: post turned back on, a reply set back to its draft', () => {
+  // the earlier answer turned F4's reply off: perc fills it in off, so turning it on must be sent
+  const off = structuredClone(GATE_ITEMS);
+  off[3]!.reply = { ...off[3]!.reply!, post: false };
+  const run = gateRun({ items: off });
+  const form = initialForm(askOf(run)!);
+  form.replies[3] = { ...form.replies[3]!, post: true };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1', '--reply', '4=Later.']);
+  // the earlier answer edited F4's reply: perc fills the edit in, so setting it back to the draft must be sent
+  const edited = structuredClone(GATE_ITEMS);
+  edited[3]!.reply = { ...edited[3]!.reply!, text: 'Next release.' };
+  const run2 = gateRun({ items: edited });
+  const form2 = initialForm(askOf(run2)!);
+  form2.replies[3] = { text: 'Later.', post: true, edited: true };
+  assert.deepEqual(answerArgv(run2, form2), ['answer', run2.id, '--agree', '1', '--reply', '4=Later.']);
+  form2.replies[3] = { text: 'Next release.', post: false, edited: true };
+  assert.deepEqual(answerArgv(run2, form2), ['answer', run2.id, '--agree', '1', '--no-reply', '4']);
+});
+
+test('answerArgv refuses an empty reply that is to be posted', () => {
+  const run = gateRun();
+  const form = initialForm(askOf(run)!);
+  form.replies[1] = { text: '  ', post: true, edited: true };
+  assert.throws(() => answerArgv(run, form), { message: 'Write the reply to item 2 or untick Post reply' });
+  form.replies[1] = { text: '  ', post: false, edited: true };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1', '--no-reply', '2']);
+});
+
+test('answerArgv at the cap sends notes too, never replies', () => {
+  const f = byId('t24');
+  const form = initialForm(askOf(f)!);
+  form.notes[1] = 'and the 4th';
+  assert.deepEqual(answerArgv(f, form), ['answer', f.id, '--agree', '2', '--answer', '2=and the 4th']);
+});
+
+test('cardTabs: the interactive tab named for what is asked, then the outputs to read', () => {
+  const raw = [
+    { key: 'steps/plan/1/outputs/plan.md', label: 'plan.md', file: '/runs/x/steps/plan/1/outputs/plan.md' },
+    { key: 'pr_diff.md', label: 'pr_diff.md', missing: true },
+  ];
+  assert.deepEqual(cardTabs(gateRun()), [{ key: 'ask', label: 'Concerns · 4' }, ...raw]);
+  assert.deepEqual(cardTabs(gateRun({ ticked: 'forward', backTo: undefined }))[0], { key: 'ask', label: 'Feedback · 4' });
+  assert.deepEqual(cardTabs(questionsRun()), [{ key: 'ask', label: 'Questions · 2' }, ...raw]);
+  assert.deepEqual(cardTabs(byId('t24')), [
+    { key: 'ask', label: 'Findings · 2' },
+    { key: 'samples/findings-sections.md', label: 'findings-sections.md', file: 'samples/findings-sections.md' },
+  ]);
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.deepEqual(cardTabs(plain), raw, 'a plain gate: only the outputs');
+  assert.deepEqual(cardTabs(byId('t2')), [], 'a gate without show has no card');
+  assert.deepEqual(cardTabs(byId('t12')), []);
+});
+
+test('cardButtons at a findings gate (ticked back): send the ticked (and noted) back, approve as is, reject', () => {
+  const run = gateRun();
+  const form = initialForm(askOf(run)!);
+  form.notes[2] = 'n';
+  assert.deepEqual(cardButtons(run, form), [
+    { action: 'answer', label: 'Send 2 back to plan' },
+    { action: 'answer', label: 'Approve as is', none: true },
+    { action: 'reject', label: 'Reject…' },
+  ]);
+  form.ticks[0] = false;
+  form.notes[2] = '';
+  assert.deepEqual(cardButtons(run, form)[0], { action: 'answer', label: 'Send 0 back to plan', disabled: true });
+  assert.equal(cardButtons(gateRun({ backTo: undefined }), initialForm(askOf(run)!))[0]!.label, 'Send 1 back');
+});
+
+test('a noted-back forward gate: the button says a note sends the answer back to its stage; the form starts without notes', () => {
+  // an earlier perc wrote a pre-set note; the redo since then answered it
+  const items = [{ ...GATE_ITEMS[0]!, note: 'old note' }, ...GATE_ITEMS.slice(1)];
+  const run = gateRun({ ticked: 'forward', noted: 'back', backTo: 'plan', items });
+  const ask = askOf(run)!;
+  assert.deepEqual([ask.ticked, ask.noted, ask.backTo], ['forward', 'back', 'plan']);
+  const form = initialForm(ask);
+  assert.deepEqual(form.notes, ['', '', '', '']);
+  assert.equal(cardButtons(run, form)[0]!.label, 'Apply 1', 'no note: the ticked items go on');
+  const noted = setNote(ask, form, 2, 'redo this one');
+  assert.deepEqual(cardButtons(run, noted).slice(0, 2), [
+    { action: 'answer', label: 'Send 2 back to plan' },
+    { action: 'answer', label: 'Apply none', none: true },
+  ]);
+  const fwd = gateRun({ ticked: 'forward', noted: 'forward', backTo: undefined });
+  assert.equal(cardButtons(fwd, setNote(askOf(fwd)!, initialForm(askOf(fwd)!), 2, 'n'))[0]!.label, 'Apply 2', 'noted: forward: a note goes on');
+});
+
+test('cardButtons at a forward gate, at the cap, on questions and at a plain gate', () => {
+  const fwd = gateRun({ ticked: 'forward', backTo: undefined });
+  assert.deepEqual(cardButtons(fwd, initialForm(askOf(fwd)!)), [
+    { action: 'answer', label: 'Apply 1' },
+    { action: 'answer', label: 'Apply none', none: true },
+    { action: 'reject', label: 'Reject…' },
+  ]);
+  const cap = byId('t24');
+  const capForm = initialForm(askOf(cap)!);
+  capForm.ticks[0] = true;
+  assert.deepEqual(cardButtons(cap, capForm), [
+    { action: 'answer', label: 'One more round for 1' },
+    { action: 'answer', label: 'Deliver as is', none: true },
+  ]);
+  const q = questionsRun();
+  assert.deepEqual(cardButtons(q, initialForm(askOf(q)!)), [
+    { action: 'agree-all', label: 'Agree to all recommended' },
+    { action: 'answer', label: 'Submit' },
+  ]);
+  const t25 = byId('t25');
+  assert.deepEqual(cardButtons(t25, initialForm(askOf(t25)!))[0], { action: 'agree-all', label: 'Agree to all recommended', disabled: true });
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.deepEqual(cardButtons(plain, null), [
+    { action: 'approve', label: 'Approve' },
+    { action: 'reject', label: 'Reject…' },
+  ]);
+});
+
+test('cardItems draws each finding: tick, tag and its tone, note, expanded, who and where, and its reply', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  form.notes[2] = 'not a typo';
+  form.expanded[0] = true;
+  const rows = cardItems(ask, form) as CardFinding[];
+  assert.deepEqual(rows[0], {
+    n: 1,
+    label: 'F1 Plan skips the migration',
+    text: GATE_ITEMS[0]!.text,
+    tag: { label: 'agree', tone: 'done' },
+    ticked: true,
+    note: '',
+    expanded: true,
+    meta: '',
+    reply: null,
+  });
+  assert.deepEqual(rows[1], {
+    n: 2,
+    label: 'F2 Rename the flag',
+    text: F2_TEXT,
+    tag: null,
+    ticked: false,
+    note: '',
+    expanded: false,
+    meta: '@alice · src/a.ts:3',
+    link: 'https://github.com/o/r/pull/9#discussion_r11',
+    reply: { text: 'Keeping it: the flag is public.', post: true, switchable: true },
+  });
+  assert.deepEqual([rows[2]!.tag, rows[2]!.note], [{ label: 'disagree', tone: 'blocked' }, 'not a typo']);
+  assert.equal(rows[3]!.meta, '@bob');
+  const owner = structuredClone(GATE_ITEMS);
+  owner[2]!.tag = 'owner' as never;
+  assert.deepEqual((cardItems(askOf(gateRun({ items: owner }))!, form) as CardFinding[])[2]!.tag, { label: 'owner', tone: 'accent' });
+});
+
+test("cardItems shows a bot's or a CI item's Post reply off and not switchable (R19)", () => {
+  const items = structuredClone(GATE_ITEMS);
+  items[1]!.author = 'github-actions[bot]';
+  delete (items[3] as { link?: string }).link;
+  const ask = askOf(gateRun({ items }))!;
+  const rows = cardItems(ask, initialForm(ask)) as CardFinding[];
+  assert.deepEqual(rows[1]!.reply, { text: 'Keeping it: the flag is public.', post: false, switchable: false });
+  assert.deepEqual(rows[3]!.reply, { text: 'Later.', post: false, switchable: false });
+  items[1]!.author = 'Renovate[BOT]';
+  const upper = askOf(gateRun({ items }))!;
+  assert.equal((cardItems(upper, initialForm(upper)) as CardFinding[])[1]!.reply!.switchable, false, 'whatever the case, as perc reads it');
+});
+
+test('cardItems draws each question: its text, its recommendation, N/A and expanded', () => {
+  const ask = askOf(questionsRun())!;
+  const form = { ...initialForm(ask), na: [false, true] };
+  const rows = cardItems(ask, form);
+  assert.deepEqual(rows[0], { n: 1, label: ask.items[0]!.label, text: ask.items[0]!.text, recommendation: 'Refuse it', na: false, expanded: false });
+  assert.deepEqual(rows[1], { n: 2, label: ask.items[1]!.label, text: ask.items[1]!.text, na: true, expanded: false });
+});
+
+test('noneForm: nothing ticked, no notes, unedited replies switched to their declined draft', () => {
+  const run = gateRun();
+  const ask = askOf(run)!;
+  const form = initialForm(ask);
+  form.ticks[1] = true;
+  form.replies[1] = replyFor(ask.items[1]!, true, form);
+  form.notes[2] = 'n';
+  form.replies[3] = { text: 'Mine', post: true, edited: true };
+  const none = noneForm(ask, form);
+  assert.deepEqual(none.ticks, [false, false, false, false]);
+  assert.deepEqual(none.notes, ['', '', '', '']);
+  assert.deepEqual(none.replies[1], { text: 'Keeping it: the flag is public.', post: true, edited: false });
+  assert.deepEqual(answerArgv(run, none), ['answer', run.id, '--reply', '4=Mine']);
+});
+
+test('agreeAll fills each answer that has a recommendation with exactly it, and clears its N/A', () => {
+  const ask = askOf(questionsRun())!;
+  const form = { ...initialForm(ask), inputs: ['', 'Mine'], na: [true, false] };
+  const next = agreeAll(ask, form);
+  assert.deepEqual(next.inputs, ['Refuse it', 'Mine']);
+  assert.deepEqual(next.na, [false, false]);
+  assert.deepEqual(form.inputs, ['', 'Mine'], 'the form it was given is unchanged');
+});
+
+test('the history notes a fix with how many items were ticked', () => {
+  const run = JSON.parse(JSON.stringify(readable('t8'))) as Readable;
+  const at = run.timeline.find((e) => e.kind === 'attempt' && e.step === 'approve-groom')!;
+  if (at.kind !== 'attempt') throw new Error('unreachable');
+  at.decision = { decision: 'fix', ticked: 2, by: 'zidious' };
+  assert.equal(timelineRows(run, 0).find((r) => r.key === 'approve-groom#1')!.note, '2 ticked by @zidious');
+  at.decision = { decision: 'fix', ticked: 0 };
+  assert.equal(timelineRows(run, 0).find((r) => r.key === 'approve-groom#1')!.note, 'None ticked');
+});
+
+test('setNote ticks the item and its unedited reply follows; clearing the note leaves the tick', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  const noted = setNote(ask, form, 1, 'later');
+  assert.deepEqual(noted.ticks, [true, true, false, false]);
+  assert.deepEqual(noted.notes, ['', 'later', '', '']);
+  assert.deepEqual(noted.replies[1], { text: 'Renamed in {commit}.', post: true, edited: false });
+  assert.deepEqual(form.notes, ['', '', '', ''], 'the form it was given is unchanged');
+  const cleared = setNote(ask, noted, 1, '');
+  assert.deepEqual([cleared.ticks[1], cleared.notes[1], cleared.replies[1]!.text], [true, '', 'Renamed in {commit}.']);
+});
+
+test('a noted item stays sent when unticked: its reply stays the fixed draft, as perc posts it', () => {
+  const ask = askOf(gateRun())!;
+  const noted = setNote(ask, initialForm(ask), 1, 'later');
+  const unticked = tickItem(ask, noted, 1);
+  assert.equal(unticked.ticks[1], false);
+  assert.deepEqual(unticked.replies[1], { text: 'Renamed in {commit}.', post: true, edited: false });
+});
+
+test('cardItems shows a noted, unticked item the reply perc posts for it (the fixed draft)', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  form.notes[1] = 'later';
+  assert.equal((cardItems(ask, form) as CardFinding[])[1]!.reply!.text, 'Renamed in {commit}.');
+  const run = gateRun();
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1,2', '--answer', '2=later']);
+});
+
+test('cardButtons without a form counts what perc pre-sets', () => {
+  assert.deepEqual(cardButtons(gateRun(), null)[0], { action: 'answer', label: 'Send 1 back to plan' });
+  assert.deepEqual(cardButtons(byId('t24'), null)[0], { action: 'answer', label: 'One more round for 0', disabled: true });
+});
+
+test('answerArgv refuses a run that asks nothing', () => {
+  const run = byId('t2');
+  assert.throws(() => answerArgv(run, initialForm(askOf(gateRun())!)), { message: `run ${run.id} asks nothing to answer; refresh the panel` });
+});
+
+test("answerArgv never asks perc to post a bot's reply, whatever the form says (R19)", () => {
+  const items = structuredClone(GATE_ITEMS);
+  items[1]!.author = 'github-actions[bot]';
+  items[1]!.reply = { ...items[1]!.reply!, post: false };
+  const run = gateRun({ items });
+  const form = initialForm(askOf(run)!);
+  form.replies[1] = { ...form.replies[1]!, post: true };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1']);
+  form.replies[1] = { ...form.replies[1]!, post: false };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1'], 'off by default: nothing to turn off');
+});
+
+test('answerArgv leaves out --no-reply for an item with no draft for its tick state', () => {
+  const items = structuredClone(GATE_ITEMS);
+  items[3]!.reply = { fixed: 'Split.', post: true } as never;
+  const run = gateRun({ items });
+  const form = initialForm(askOf(run)!);
+  assert.deepEqual(form.replies[3], { text: '', post: true, edited: false });
+  form.replies[3] = { ...form.replies[3]!, post: false };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1']);
+});
+
+test('a findings gate with no items: an empty tab, nothing to send, approve as is answers', () => {
+  const run = gateRun({ items: [] });
+  const ask = askOf(run)!;
+  const form = initialForm(ask);
+  assert.deepEqual(cardTabs(run)[0], { key: 'ask', label: 'Concerns · 0' });
+  assert.deepEqual(cardButtons(run, form).slice(0, 2), [
+    { action: 'answer', label: 'Send 0 back to plan', disabled: true },
+    { action: 'answer', label: 'Approve as is', none: true },
+  ]);
+  assert.deepEqual(answerArgv(run, noneForm(ask, form)), ['answer', run.id]);
+});
+
+// ── the card's keys and focus (#96, decision 15) ──
+
+test('cardKeyOf keys a card by run, step and attempt, as askOf does; null without one', () => {
+  assert.equal(cardKeyOf(gateRun()), `${gateRun().id}/approve-plan/2`);
+  assert.equal(cardKeyOf(gateRun()), askOf(gateRun())!.key);
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.equal(cardKeyOf(plain), `${plain.id}/approve-groom/1`, 'a plain gate with show has a card');
+  assert.equal(cardKeyOf(byId('t2')), null);
+  assert.equal(cardKeyOf(null), null);
+});
+
+test('cardFile is the file of the shown raw tab; null on the asking tab or a tab not written', () => {
+  const run = gateRun();
+  assert.equal(cardFile(run, 'steps/plan/1/outputs/plan.md'), '/runs/x/steps/plan/1/outputs/plan.md');
+  assert.equal(cardFile(run, 'ask'), null);
+  assert.equal(cardFile(run, 'pr_diff.md'), null);
+  assert.equal(cardFile(byId('t2'), 'ask'), null);
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.equal(cardFile(plain, 'ask'), '/runs/x/steps/plan/1/outputs/plan.md', 'a tab that is gone shows the first');
+});
+
+test('cardKeyOp: up and down move the cursor within the items, space ticks, n notes, enter expands, escape leaves', () => {
+  const run = gateRun();
+  const at = (cursor: number, tab = 'ask') => ({ tab, cursor });
+  assert.deepEqual(cardKeyOp('down', false, at(0), run), { op: 'cursor', i: 1 });
+  assert.deepEqual(cardKeyOp('down', false, at(3), run), { op: 'cursor', i: 3 });
+  assert.deepEqual(cardKeyOp('up', false, at(0), run), { op: 'cursor', i: 0 });
+  assert.deepEqual(cardKeyOp('up', false, at(2), run), { op: 'cursor', i: 1 });
+  assert.deepEqual(cardKeyOp('space', false, at(2), run), { op: 'tick', i: 2 });
+  assert.deepEqual(cardKeyOp('n', false, at(1), run), { op: 'note', i: 1 });
+  assert.deepEqual(cardKeyOp('enter', false, at(1), run), { op: 'expand', i: 1 });
+  assert.deepEqual(cardKeyOp('escape', false, at(1), run), { op: 'leave' });
+  assert.equal(cardKeyOp('a', false, at(1), run), null, "other keys are not the card's");
+});
+
+test('cardKeyOp: tab and right go to the next tab, shift-tab and left to the one before, round the strip', () => {
+  const run = gateRun();
+  const tabs = ['ask', 'steps/plan/1/outputs/plan.md', 'pr_diff.md'];
+  assert.deepEqual(cardKeyOp('tab', false, { tab: 'ask', cursor: 0 }, run), { op: 'tab', key: tabs[1] });
+  assert.deepEqual(cardKeyOp('right', false, { tab: tabs[1], cursor: 0 }, run), { op: 'tab', key: tabs[2] });
+  assert.deepEqual(cardKeyOp('tab', false, { tab: tabs[2], cursor: 0 }, run), { op: 'tab', key: 'ask' });
+  assert.deepEqual(cardKeyOp('tab', true, { tab: 'ask', cursor: 0 }, run), { op: 'tab', key: tabs[2] });
+  assert.deepEqual(cardKeyOp('left', false, { tab: tabs[1], cursor: 0 }, run), { op: 'tab', key: 'ask' });
+});
+
+test('cardKeyOp: on a question space toggles N/A and n goes to its answer; on a raw tab the item keys do nothing', () => {
+  const q = questionsRun();
+  assert.deepEqual(cardKeyOp('space', false, { tab: 'ask', cursor: 1 }, q), { op: 'na', i: 1 });
+  assert.deepEqual(cardKeyOp('n', false, { tab: 'ask', cursor: 0 }, q), { op: 'input', i: 0 });
+  for (const key of ['up', 'down', 'space', 'n', 'enter']) {
+    assert.deepEqual(cardKeyOp(key, false, { tab: 'steps/plan/1/outputs/plan.md', cursor: 0 }, gateRun()), { op: 'none' }, key);
+  }
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.deepEqual(cardKeyOp('space', false, { tab: 'steps/plan/1/outputs/plan.md', cursor: 0 }, plain), { op: 'none' });
+  assert.deepEqual(cardKeyOp('right', false, { tab: 'gone', cursor: 0 }, plain), { op: 'tab', key: 'pr_diff.md' }, 'a tab that is gone counts as the first');
+  assert.equal(cardKeyOp('down', false, { tab: 'ask', cursor: 0 }, byId('t2')), null, 'no card: no card keys');
+});
+
+test('restoreItem puts item i back as it was in the saved form: tick, note and reply; the rest stays', () => {
+  const ask = askOf(gateRun())!;
+  const saved = initialForm(ask);
+  let form = tickItem(ask, saved, 3);
+  form = setNote(ask, form, 1, 'rename it');
+  const back = restoreItem(form, saved, 1);
+  assert.equal(back.ticks[1], saved.ticks[1]);
+  assert.equal(back.notes[1], '');
+  assert.deepEqual(back.replies[1], saved.replies[1]);
+  assert.equal(back.ticks[3], true, 'another item keeps its change');
+});
+
+test("the key hints say the card's keys while it has focus, and tab card while the run has one", () => {
+  const rs = runs();
+  const base = '↑↓ runs · ←→ stops · ⏎ open agent · a approve · r reject · g grant / resume';
+  assert.equal(keyHints(gateRun(), rs, { focused: false }), `${base} · tab card · esc close`);
+  assert.equal(keyHints(gateRun(), rs, { focused: true }), '↑↓ items · space tick · n note · ⏎ expand · tab/←→ tabs · esc board');
+  assert.equal(keyHints(questionsRun(), rs, { focused: true }), '↑↓ items · space N/A · n answer · ⏎ expand · tab/←→ tabs · esc board');
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.equal(keyHints(plain, rs, { focused: true }), 'tab/←→ tabs · esc board');
 });
 
 const STACK = 't95-20261204-042211-d6f4';

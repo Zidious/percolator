@@ -45,6 +45,24 @@ profiles:
               List the grounds the run was built under, from groundVersions in {{run_dir}}/state.json.
               Do not write "Closes #…": Percolator adds it. Do not push, open the PR or comment on the issue; Percolator opens the PR with this text.
               Finish with status pass, even if you could not write a description; Percolator then opens the PR with only "Closes #…".
+          # A second opinion on every plan round, and a gate where you tick the concerns that go back to plan.
+          # It costs an extra agent per round. Uncomment both, then: perc validate --pipeline feature
+          # plan-advice:
+          #   agent: claude
+          #   model: opus
+          #   after: plan
+          #   prompt: |
+          #     Review the plan in the inputs against the groomed ticket: does it cover every acceptance criterion, in a workable order, without risky, missing or over-built work?
+          #     Then triage each concern with evidence from the ticket, the plan or the code: write plan_review.md with one "## <short title> [agree]" section per concern
+          #     (tag it [agree] when the evidence shows it is real, [disagree] when it does not, [owner] when only the owner can decide),
+          #     each with what is wrong, the evidence, and what to change. With no concerns, write "No findings.".
+          #     Do not change the plan or any code, and finish with status pass: the owner decides at approve-plan.
+          # approve-plan:
+          #   kind: gate
+          #   after: plan                  # after plan-advice: nodes on one hook point run in this order
+          #   findings: plan_review        # one tick box per "## " section; [agree] ones start ticked in the panel
+          #   show: [plan_review, plan]    # posted in the gate comment, and tabs in the panel
+          #   verify_only: true            # after a fix, plan-advice checks only the ticked concerns
         stack:                              # a big change opens as stacked PRs, each on the one below it, each with its own run
           first_pr: ready                   # PR 1 opens ready for review (or draft); PRs 2… always open as drafts
           promote: ask                      # a draft at the bottom of the stack becomes ready once you approve on the ticket (or auto)

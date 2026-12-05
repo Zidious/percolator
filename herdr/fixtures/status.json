@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 4,
   "runs": [
     {
       "id": "t8-20261121-091502-a41c",
@@ -1156,9 +1156,16 @@
           "step": "plan",
           "attempt": 1,
           "items": [
-            "Should a question with an empty answer count as N/A, or be refused?",
-            "Keep the old \"deliver at cap\" behaviour behind a config switch for perc watch runs?"
-          ]
+            {
+              "text": "Should a question with an empty answer count as N/A, or be refused?",
+              "label": "Should a question with an empty answer count as N/A, or be refused?"
+            },
+            {
+              "text": "Keep the old \"deliver at cap\" behaviour behind a config switch for perc watch runs?",
+              "label": "Keep the old \"deliver at cap\" behaviour behind a config switch for perc watch runs?"
+            }
+          ],
+          "tabs": []
         }
       },
       "steps": [
@@ -1288,12 +1295,37 @@
           "step": "plan",
           "attempt": 1,
           "items": [
-            "Should the box or the column scroll?",
-            "Keep the reader capped at half the area inside the scrolling body, or let it take its full height and scroll with the questions?",
-            "Shoot the short window at the pop-out size, or resize it?",
-            "Draw a scrollbar on the box body?",
-            "Should an action error stay under the buttons, outside the scroll, so it is always in view after Submit?",
-            "Leave the one-column layout as it is?"
+            {
+              "text": "Should the box or the column scroll?",
+              "label": "Should the box or the column scroll?"
+            },
+            {
+              "text": "Keep the reader capped at half the area inside the scrolling body, or let it take its full height and scroll with the questions?",
+              "label": "Keep the reader capped at half the area inside the scrolling body, or let it take its full height and scroll with the questions?"
+            },
+            {
+              "text": "Shoot the short window at the pop-out size, or resize it?",
+              "label": "Shoot the short window at the pop-out size, or resize it?"
+            },
+            {
+              "text": "Draw a scrollbar on the box body?",
+              "label": "Draw a scrollbar on the box body?"
+            },
+            {
+              "text": "Should an action error stay under the buttons, outside the scroll, so it is always in view after Submit?",
+              "label": "Should an action error stay under the buttons, outside the scroll, so it is always in view after Submit?"
+            },
+            {
+              "text": "Leave the one-column layout as it is?",
+              "label": "Leave the one-column layout as it is?"
+            }
+          ],
+          "tabs": [
+            {
+              "label": "groomed_ticket.md",
+              "path": "samples/groomed_ticket.md",
+              "file": "samples/groomed_ticket.md"
+            }
           ]
         }
       },
@@ -1424,8 +1456,23 @@
           "step": "review",
           "attempt": 3,
           "items": [
-            "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.",
-            "## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text."
+            {
+              "text": "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.",
+              "label": "Retry only transient errors",
+              "ticked": false
+            },
+            {
+              "text": "## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text.",
+              "label": "Missing test for the retry ceiling",
+              "ticked": false
+            }
+          ],
+          "tabs": [
+            {
+              "label": "findings-sections.md",
+              "path": "samples/findings-sections.md",
+              "file": "samples/findings-sections.md"
+            }
           ]
         }
       },
@@ -1674,11 +1721,43 @@
           "stage": "review",
           "attempt": 3,
           "items": [
-            "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.",
-            "## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text.",
-            "1. **Answers lost on a contract error** (`src/engine/engine.ts:75`).\n   The re-run no longer lists answers.\n   Change: keep them until the step passes.",
-            "2. **Enter in an answer field starts a run** (`herdr/mods/percolator/main.js:445`).\n   Change: give answer fields their own submit.",
-            "3. **The summary says \"answered 1 questions\"**.\n   Change: use the singular."
+            {
+              "text": "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.",
+              "label": "Retry only transient errors",
+              "ticked": false
+            },
+            {
+              "text": "## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text.",
+              "label": "Missing test for the retry ceiling",
+              "ticked": false
+            },
+            {
+              "text": "1. **Answers lost on a contract error** (`src/engine/engine.ts:75`).\n   The re-run no longer lists answers.\n   Change: keep them until the step passes.",
+              "label": "Answers lost on a contract error (src/engine/engine.ts:75).",
+              "ticked": false
+            },
+            {
+              "text": "2. **Enter in an answer field starts a run** (`herdr/mods/percolator/main.js:445`).\n   Change: give answer fields their own submit.",
+              "label": "Enter in an answer field starts a run (herdr/mods/percolator/main.js:445).",
+              "ticked": false
+            },
+            {
+              "text": "3. **The summary says \"answered 1 questions\"**.\n   Change: use the singular.",
+              "label": "The summary says \"answered 1 questions\".",
+              "ticked": false
+            }
+          ],
+          "tabs": [
+            {
+              "label": "findings-sections.md",
+              "path": "samples/findings-sections.md",
+              "file": "samples/findings-sections.md"
+            },
+            {
+              "label": "findings-list.md",
+              "path": "samples/findings-list.md",
+              "file": "samples/findings-list.md"
+            }
           ]
         }
       },
@@ -1771,6 +1850,1057 @@
         }
       ],
       "terminals": {},
+      "pr": null,
+      "graph": "full",
+      "trigger": null,
+      "comment": null
+    },
+    {
+      "id": "t96-20261205-050000-9a9a",
+      "pipeline": "feature",
+      "inputs": {},
+      "profile": "default",
+      "config": null,
+      "ticket": {
+        "ref": "github.com/zidious/percolator#96",
+        "number": 96,
+        "title": "tick findings at a gate",
+        "url": "https://github.com/Zidious/percolator/issues/96"
+      },
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/t96-20261205-050000-9a9a",
+      "worktree": "/home/me/src/percolator/.worktrees/t96-20261205-050000-9a9a",
+      "createdAt": "2026-11-21T00:53:47.927Z",
+      "status": "waiting",
+      "currentStep": "approve-plan",
+      "driver": {
+        "alive": true,
+        "terminal": "t96_driver_a0_a3fd",
+        "space": "w1:s2",
+        "shown": false
+      },
+      "attention": {
+        "kind": "gate-findings",
+        "since": "2026-12-05T05:20:00.000Z",
+        "message": "tick the findings of plan-advice to send back to plan",
+        "commentUrl": "https://github.com/Zidious/percolator/issues/96#issuecomment-7054595400",
+        "review": [
+          {
+            "step": "plan",
+            "key": "plan",
+            "path": "samples/plan.md"
+          }
+        ],
+        "actions": [
+          "answer",
+          "reject"
+        ],
+        "asked": {
+          "step": "approve-plan",
+          "stage": "plan",
+          "attempt": 2,
+          "ticked": "back",
+          "backTo": "plan",
+          "tabs": [
+            {
+              "label": "plan.md",
+              "path": "samples/plan.md",
+              "file": "samples/plan.md"
+            },
+            {
+              "label": "risks.md",
+              "path": "risks.md",
+              "missing": true
+            }
+          ],
+          "items": [
+            {
+              "text": "## F1 Plan skips the migration\n\nStep 3 migrates the gate files but says nothing of runs started before the upgrade. Add a read of the old layout.",
+              "label": "F1 Plan skips the migration",
+              "tag": "agree",
+              "ticked": true
+            },
+            {
+              "text": "## F2 Rename the flag\n\n`--flag` is vague; step 4 renames it, but the docs and the skill still say `--flag`.",
+              "label": "F2 Rename the flag",
+              "ticked": true
+            },
+            {
+              "text": "## F3 Typo in the plan\n\n\"surfaces\" is spelled \"surfaces\" twice in the Tests section.",
+              "label": "F3 Typo in the plan",
+              "tag": "disagree",
+              "ticked": false
+            },
+            {
+              "text": "## F4 Split the module\n\nsrc/tracker/gh.ts grows past 600 lines with retry(); move it to src/tracker/retry.ts.",
+              "label": "F4 Split the module",
+              "tag": "owner",
+              "ticked": false
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "id": "intake",
+          "stage": "intake",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "groom",
+          "stage": "groom",
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "approve-groom",
+          "stage": "groom",
+          "role": "node",
+          "kind": "gate",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "plan",
+          "stage": "plan",
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 2,
+          "outputs": {
+            "plan": "samples/plan.md"
+          }
+        },
+        {
+          "id": "plan-advice",
+          "stage": "plan",
+          "role": "node",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 2,
+          "outputs": {}
+        },
+        {
+          "id": "approve-plan",
+          "stage": "plan",
+          "role": "node",
+          "kind": "gate",
+          "status": "waiting",
+          "attempts": 2,
+          "outputs": {}
+        },
+        {
+          "id": "implement",
+          "stage": "implement",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "review",
+          "stage": "review",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "deliver",
+          "stage": "deliver",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        }
+      ],
+      "loops": [
+        {
+          "id": "review",
+          "from": "review",
+          "to": "implement",
+          "max": 3,
+          "atCap": "escalate",
+          "round": 0
+        }
+      ],
+      "timeline": [
+        {
+          "kind": "attempt",
+          "step": "intake",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-12-05T04:50:00.000Z",
+          "endedAt": "2026-12-05T04:50:02.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "groom",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-12-05T04:50:03.000Z",
+          "endedAt": "2026-12-05T04:52:00.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "approve-groom",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-12-05T04:52:01.000Z",
+          "endedAt": "2026-12-05T04:55:00.000Z",
+          "outputs": {},
+          "decision": {
+            "decision": "approve",
+            "by": "zidious"
+          }
+        },
+        {
+          "kind": "attempt",
+          "step": "plan",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-12-05T04:55:05.000Z",
+          "endedAt": "2026-12-05T04:58:00.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "approve-plan",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-12-05T04:58:10.000Z",
+          "endedAt": "2026-12-05T05:10:00.000Z",
+          "outputs": {},
+          "decision": {
+            "decision": "fix",
+            "ticked": 2,
+            "by": "zidious"
+          }
+        },
+        {
+          "kind": "attempt",
+          "step": "plan",
+          "attempt": 2,
+          "status": "pass",
+          "startedAt": "2026-12-05T05:10:05.000Z",
+          "endedAt": "2026-12-05T05:19:00.000Z",
+          "outputs": {
+            "plan": "samples/plan.md"
+          }
+        },
+        {
+          "kind": "attempt",
+          "step": "approve-plan",
+          "attempt": 2,
+          "status": "waiting",
+          "startedAt": "2026-12-05T05:20:00.000Z",
+          "outputs": {}
+        }
+      ],
+      "terminals": {
+        "driver": "t96_driver_a0_a3fd"
+      },
+      "pr": null,
+      "graph": "full",
+      "trigger": null,
+      "comment": null
+    },
+    {
+      "id": "t97-20261205-051000-b0b0",
+      "pipeline": "feature",
+      "inputs": {},
+      "profile": "default",
+      "config": null,
+      "ticket": {
+        "ref": "github.com/zidious/percolator#97",
+        "number": 97,
+        "title": "cap with a finding the reviewer agrees with",
+        "url": "https://github.com/Zidious/percolator/issues/97"
+      },
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/t97-20261205-051000-b0b0",
+      "worktree": "/home/me/src/percolator/.worktrees/t97-20261205-051000-b0b0",
+      "createdAt": "2026-11-24T05:00:00.000Z",
+      "status": "paused",
+      "currentStep": "review",
+      "driver": {
+        "alive": false,
+        "terminal": "t97_driver_a0_9df2",
+        "space": "w1:s4",
+        "shown": false
+      },
+      "attention": {
+        "kind": "findings",
+        "since": "2026-11-20T23:58:02.000Z",
+        "message": "review hit its cap with findings left",
+        "detail": "Tick the findings to fix: the run goes back to implement for one more round with only those. With none ticked, it moves on.",
+        "review": [
+          {
+            "step": "review",
+            "key": "findings",
+            "path": "samples/findings-sections.md"
+          }
+        ],
+        "actions": [
+          "answer"
+        ],
+        "asked": {
+          "step": "review",
+          "attempt": 3,
+          "items": [
+            {
+              "text": "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient.",
+              "label": "Retry only transient errors",
+              "tag": "agree",
+              "ticked": true
+            },
+            {
+              "text": "## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text.",
+              "label": "Missing test for the retry ceiling",
+              "ticked": false
+            },
+            {
+              "text": "## Name the constant\n\nThe magic number 3 in retry() deserves a name.",
+              "label": "Name the constant",
+              "tag": "disagree",
+              "ticked": false
+            }
+          ],
+          "tabs": [
+            {
+              "label": "findings-sections.md",
+              "path": "samples/findings-sections.md",
+              "file": "samples/findings-sections.md"
+            },
+            {
+              "label": "plan.md",
+              "path": "samples/plan.md",
+              "file": "samples/plan.md"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "id": "intake",
+          "stage": "intake",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "groom",
+          "stage": "groom",
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "approve-groom",
+          "stage": "groom",
+          "role": "node",
+          "kind": "gate",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "plan",
+          "stage": "plan",
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "implement",
+          "stage": "implement",
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 3,
+          "outputs": {}
+        },
+        {
+          "id": "review",
+          "stage": "review",
+          "role": "core",
+          "kind": "agent",
+          "status": "fail",
+          "attempts": 3,
+          "outputs": {
+            "findings": "samples/findings-sections.md"
+          }
+        },
+        {
+          "id": "deliver",
+          "stage": "deliver",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        }
+      ],
+      "loops": [
+        {
+          "id": "review",
+          "from": "review",
+          "to": "implement",
+          "max": 3,
+          "atCap": "continue",
+          "round": 3
+        }
+      ],
+      "timeline": [
+        {
+          "kind": "attempt",
+          "step": "intake",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-20T21:12:31.000Z",
+          "endedAt": "2026-11-20T21:12:33.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "groom",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-20T21:12:33.000Z",
+          "endedAt": "2026-11-20T21:13:50.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "approve-groom",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-20T21:13:51.000Z",
+          "endedAt": "2026-11-20T21:20:00.000Z",
+          "outputs": {},
+          "decision": {
+            "decision": "approve",
+            "by": "zidious"
+          }
+        },
+        {
+          "kind": "attempt",
+          "step": "plan",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-20T21:20:05.000Z",
+          "endedAt": "2026-11-20T21:24:00.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "implement",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-20T21:24:10.000Z",
+          "endedAt": "2026-11-20T21:30:00.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "review",
+          "attempt": 1,
+          "status": "fail",
+          "startedAt": "2026-11-20T21:30:10.000Z",
+          "endedAt": "2026-11-20T21:33:00.000Z",
+          "outputs": {
+            "findings": "samples/findings.md"
+          }
+        },
+        {
+          "kind": "attempt",
+          "step": "implement",
+          "attempt": 2,
+          "status": "pass",
+          "startedAt": "2026-11-20T21:33:10.000Z",
+          "endedAt": "2026-11-20T21:37:00.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "review",
+          "attempt": 2,
+          "status": "fail",
+          "startedAt": "2026-11-20T21:37:10.000Z",
+          "endedAt": "2026-11-20T21:40:00.000Z",
+          "outputs": {
+            "findings": "samples/findings.md"
+          }
+        },
+        {
+          "kind": "attempt",
+          "step": "implement",
+          "attempt": 3,
+          "status": "pass",
+          "startedAt": "2026-11-20T21:40:10.000Z",
+          "endedAt": "2026-11-20T21:44:00.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "review",
+          "attempt": 3,
+          "status": "escalate",
+          "startedAt": "2026-11-20T21:44:10.000Z",
+          "endedAt": "2026-11-20T21:47:00.000Z",
+          "outputs": {
+            "findings": "samples/findings-sections.md"
+          }
+        },
+        {
+          "kind": "cap",
+          "loop": "review",
+          "from": "review",
+          "to": "implement",
+          "max": 3,
+          "at": "2026-11-20T21:47:00.000Z"
+        }
+      ],
+      "terminals": {},
+      "pr": null,
+      "graph": "full",
+      "trigger": null,
+      "comment": null
+    },
+    {
+      "id": "t98-20261205-052000-c1c1",
+      "pipeline": "feature",
+      "inputs": {},
+      "profile": "default",
+      "config": null,
+      "ticket": {
+        "ref": "github.com/zidious/percolator#98",
+        "number": 98,
+        "title": "questions with recommendations",
+        "url": "https://github.com/Zidious/percolator/issues/98"
+      },
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/t98-20261205-052000-c1c1",
+      "worktree": "/home/me/src/percolator/.worktrees/t98-20261205-052000-c1c1",
+      "createdAt": "2026-11-24T04:00:00.000Z",
+      "status": "paused",
+      "currentStep": "plan",
+      "driver": {
+        "alive": false,
+        "terminal": "t98_driver_a0_8198",
+        "space": "w1:s12",
+        "shown": false
+      },
+      "attention": {
+        "kind": "questions",
+        "since": "2026-11-21T02:10:00.000Z",
+        "message": "plan has questions for you",
+        "detail": "Answer each one or mark it N/A; plan then runs again with your answers.",
+        "review": [],
+        "actions": [
+          "answer"
+        ],
+        "asked": {
+          "step": "plan",
+          "attempt": 1,
+          "items": [
+            {
+              "text": "Should a question with an empty answer count as N/A, or be refused?",
+              "label": "Should a question with an empty answer count as N/A, or be refused?",
+              "recommendation": "Refuse it: an empty answer is more likely a slip than a decision"
+            },
+            {
+              "text": "Keep the old \"deliver at cap\" behaviour behind a config switch for perc watch runs?",
+              "label": "Keep the old \"deliver at cap\" behaviour behind a config switch for perc watch runs?",
+              "recommendation": "No: one behaviour is easier to document"
+            },
+            {
+              "text": "Which branch name should the fix use?",
+              "label": "Which branch name should the fix use?"
+            }
+          ],
+          "tabs": [
+            {
+              "label": "groomed_ticket.md",
+              "path": "samples/groomed_ticket.md",
+              "file": "samples/groomed_ticket.md"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "id": "intake",
+          "stage": "intake",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "groom",
+          "stage": "groom",
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "approve-groom",
+          "stage": "groom",
+          "role": "node",
+          "kind": "gate",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "plan",
+          "stage": "plan",
+          "role": "core",
+          "kind": "agent",
+          "status": "escalate",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "implement",
+          "stage": "implement",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "review",
+          "stage": "review",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "deliver",
+          "stage": "deliver",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        }
+      ],
+      "loops": [
+        {
+          "id": "review",
+          "from": "review",
+          "to": "implement",
+          "max": 3,
+          "atCap": "escalate",
+          "round": 0
+        }
+      ],
+      "terminals": {},
+      "pr": null,
+      "graph": "full",
+      "trigger": null,
+      "comment": null
+    },
+    {
+      "id": "pr-feedback-20261205-053000-d2d2",
+      "pipeline": "pr-feedback",
+      "inputs": {},
+      "profile": "default",
+      "config": null,
+      "ticket": {
+        "ref": "github.com/zidious/percolator#96",
+        "number": 96,
+        "title": "address the review of PR 101",
+        "url": "https://github.com/Zidious/percolator/issues/96"
+      },
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/pr-feedback-20261205-053000-d2d2",
+      "worktree": "/home/me/src/percolator/.worktrees/pr-feedback-20261205-053000-d2d2",
+      "createdAt": "2026-11-21T00:53:47.927Z",
+      "status": "waiting",
+      "currentStep": "approve-feedback",
+      "driver": {
+        "alive": true,
+        "terminal": "t96_driver_a0_f823",
+        "space": "w1:s2",
+        "shown": false
+      },
+      "attention": {
+        "kind": "gate-findings",
+        "since": "2026-12-05T05:40:00.000Z",
+        "message": "tick the feedback of PR 101 to apply",
+        "review": [
+          {
+            "step": "triage",
+            "key": "feedback",
+            "path": "samples/findings-list.md"
+          }
+        ],
+        "actions": [
+          "answer",
+          "reject"
+        ],
+        "asked": {
+          "step": "approve-feedback",
+          "stage": "triage",
+          "attempt": 1,
+          "ticked": "forward",
+          "noted": "back",
+          "backTo": "triage",
+          "tabs": [
+            {
+              "label": "findings-list.md",
+              "path": "samples/findings-list.md",
+              "file": "samples/findings-list.md"
+            }
+          ],
+          "items": [
+            {
+              "text": "## Use a named constant\n\nA reviewer asks to name the retry ceiling.",
+              "label": "Use a named constant",
+              "author": "reviewer-a",
+              "link": "https://github.com/Zidious/percolator/pull/101#discussion_r1001",
+              "location": "src/tracker/gh.ts:42",
+              "ticked": true,
+              "reply": {
+                "fixed": "Done: it is MAX_ATTEMPTS now.",
+                "declined": "Left as is: the number is used once.",
+                "text": "Done: it is MAX_ATTEMPTS now.",
+                "post": true
+              }
+            },
+            {
+              "text": "## Drop the backoff\n\nA reviewer asks to drop the backoff and retry at once.",
+              "label": "Drop the backoff",
+              "author": "reviewer-b",
+              "link": "https://github.com/Zidious/percolator/pull/101#discussion_r1002",
+              "location": "src/tracker/gh.ts:57",
+              "ticked": false,
+              "reply": {
+                "fixed": "Dropped the backoff.",
+                "declined": "Keeping the backoff: gh rate limits answer with a 5xx that clears after a second.",
+                "text": "Keeping the backoff: gh rate limits answer with a 5xx that clears after a second.",
+                "post": true
+              }
+            },
+            {
+              "text": "## Coverage dropped\n\nThe coverage check reports a drop of 0.4 points.",
+              "label": "Coverage dropped",
+              "author": "codecov[bot]",
+              "location": "tests/tracker/gh.test.ts",
+              "ticked": true,
+              "reply": {
+                "fixed": "Covered.",
+                "declined": "Not covered.",
+                "text": "Covered.",
+                "post": false
+              }
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "id": "intake",
+          "stage": "intake",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "triage",
+          "stage": "triage",
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {
+            "feedback": "samples/findings-list.md"
+          }
+        },
+        {
+          "id": "approve-feedback",
+          "stage": "triage",
+          "role": "node",
+          "kind": "gate",
+          "status": "waiting",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "apply",
+          "stage": "apply",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "deliver",
+          "stage": "deliver",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        }
+      ],
+      "loops": [],
+      "timeline": [
+        {
+          "kind": "attempt",
+          "step": "intake",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-12-05T05:30:00.000Z",
+          "endedAt": "2026-12-05T05:30:02.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "triage",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-12-05T05:30:03.000Z",
+          "endedAt": "2026-12-05T05:39:00.000Z",
+          "outputs": {
+            "feedback": "samples/findings-list.md"
+          }
+        },
+        {
+          "kind": "attempt",
+          "step": "approve-feedback",
+          "attempt": 1,
+          "status": "waiting",
+          "startedAt": "2026-12-05T05:40:00.000Z",
+          "outputs": {}
+        }
+      ],
+      "terminals": {
+        "driver": "t96_driver_a0_f823"
+      },
+      "pr": null,
+      "graph": "full",
+      "trigger": null,
+      "comment": null
+    },
+    {
+      "id": "t100-20261205-054000-e3e3",
+      "pipeline": "feature",
+      "inputs": {},
+      "profile": "default",
+      "config": null,
+      "ticket": {
+        "ref": "github.com/zidious/percolator#100",
+        "number": 100,
+        "title": "a gate that shows what to read",
+        "url": "https://github.com/Zidious/percolator/issues/100"
+      },
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/t100-20261205-054000-e3e3",
+      "worktree": "/home/me/src/percolator/.worktrees/t100-20261205-054000-e3e3",
+      "createdAt": "2026-11-21T00:53:47.927Z",
+      "status": "waiting",
+      "currentStep": "approve-groom",
+      "driver": {
+        "alive": true,
+        "terminal": "t100_driver_a0_d2e3",
+        "space": "w1:s2",
+        "shown": false
+      },
+      "attention": {
+        "kind": "gate",
+        "since": "2026-12-05T05:50:00.000Z",
+        "message": "approve-groom is waiting for approval",
+        "commentUrl": "https://github.com/Zidious/percolator/issues/100#issuecomment-7054595401",
+        "review": [
+          {
+            "step": "groom",
+            "key": "groomed_ticket",
+            "path": "samples/groomed_ticket.md"
+          }
+        ],
+        "actions": [
+          "approve",
+          "reject"
+        ],
+        "asked": {
+          "step": "approve-groom",
+          "stage": "groom",
+          "attempt": 1,
+          "items": [],
+          "tabs": [
+            {
+              "label": "groomed_ticket.md",
+              "path": "samples/groomed_ticket.md",
+              "file": "samples/groomed_ticket.md"
+            },
+            {
+              "label": "risks.md",
+              "path": "risks.md",
+              "missing": true
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "id": "intake",
+          "stage": "intake",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {}
+        },
+        {
+          "id": "groom",
+          "stage": "groom",
+          "role": "core",
+          "kind": "agent",
+          "status": "pass",
+          "attempts": 1,
+          "outputs": {
+            "groomed_ticket": "samples/groomed_ticket.md"
+          },
+          "startedAt": "2026-11-21T00:53:50.802Z",
+          "endedAt": "2026-11-21T00:54:42.184Z"
+        },
+        {
+          "id": "approve-groom",
+          "stage": "groom",
+          "role": "node",
+          "kind": "gate",
+          "status": "waiting",
+          "attempts": 1,
+          "outputs": {},
+          "startedAt": "2026-11-21T00:54:45.575Z"
+        },
+        {
+          "id": "plan",
+          "stage": "plan",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "implement",
+          "stage": "implement",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "review",
+          "stage": "review",
+          "role": "core",
+          "kind": "agent",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        },
+        {
+          "id": "deliver",
+          "stage": "deliver",
+          "role": "core",
+          "kind": "builtin",
+          "status": "pending",
+          "attempts": 0,
+          "outputs": {}
+        }
+      ],
+      "loops": [
+        {
+          "id": "review",
+          "from": "review",
+          "to": "implement",
+          "max": 3,
+          "atCap": "escalate",
+          "round": 0
+        }
+      ],
+      "timeline": [
+        {
+          "kind": "attempt",
+          "step": "intake",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-21T00:53:48.000Z",
+          "endedAt": "2026-11-21T00:53:50.000Z",
+          "outputs": {}
+        },
+        {
+          "kind": "attempt",
+          "step": "groom",
+          "attempt": 1,
+          "status": "pass",
+          "startedAt": "2026-11-21T00:53:50.802Z",
+          "endedAt": "2026-11-21T00:54:42.184Z",
+          "outputs": {
+            "groomed_ticket": "samples/groomed_ticket.md"
+          }
+        },
+        {
+          "kind": "attempt",
+          "step": "approve-groom",
+          "attempt": 1,
+          "status": "waiting",
+          "startedAt": "2026-11-21T00:54:45.575Z",
+          "outputs": {}
+        }
+      ],
+      "terminals": {
+        "driver": "t100_driver_a0_d2e3"
+      },
       "pr": null,
       "graph": "full",
       "trigger": null,

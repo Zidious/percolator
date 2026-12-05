@@ -179,6 +179,81 @@ test('only a gate node may set when_output', async () => {
   });
 });
 
+async function gateKeyErrors(body: string): Promise<string[]> {
+  let out: string[] = [];
+  await withYaml(`nodes:\n  g:\n    kind: gate\n    after: plan\n${body}`, async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    out = err.message.split('\n').map((l: string) => l.replace(`${file}:`, 'F:'));
+  });
+  return out;
+}
+
+test('a gate with every gate key parses', async () => {
+  await withYaml('nodes:\n  g:\n    kind: gate\n    after: plan\n    findings: plan_review\n    show: [plan_review, plan]\n    ticked: forward\n    noted: forward\n  h:\n    kind: gate\n    after: plan\n    findings: plan_review\n    verify_only: true\n  p:\n    builtin: github.pr_reply\n    after: all\n    resolve: true\n', async (file) => {
+    const frag = await loadFragment(file);
+    assert.equal(frag.nodes?.g?.ticked, 'forward');
+    assert.deepEqual(frag.nodes?.g?.show, ['plan_review', 'plan']);
+    assert.equal(frag.nodes?.h?.verify_only, true);
+    assert.equal(frag.nodes?.p?.resolve, true);
+  });
+});
+
+test('gate keys on a node that is not a gate are refused', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    findings: f\n    show: [f]\n    ticked: back\n    noted: back\n    verify_only: true\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    const lines = err.message.split('\n');
+    for (const key of ['findings', 'show', 'ticked', 'noted', 'verify_only']) {
+      assert.ok(
+        lines.some((l: string) => l.endsWith(`nodes.a.${key}: "${key}" only applies to gate nodes (this node is kind "script")`)),
+        `${key}: ${err.message}`,
+      );
+    }
+  });
+});
+
+test('ticked needs findings', async () => {
+  assert.deepEqual(await gateKeyErrors('    ticked: forward\n'), [
+    'F:5: nodes.g.ticked: "ticked" needs "findings": name the output whose items the gate ticks',
+  ]);
+});
+
+test('noted only applies with ticked: forward', async () => {
+  assert.deepEqual(await gateKeyErrors('    findings: f\n    ticked: back\n    noted: back\n'), [
+    'F:7: nodes.g.noted: "noted" only applies with ticked: forward',
+  ]);
+});
+
+test('verify_only needs findings and ticked: back', async () => {
+  assert.deepEqual(await gateKeyErrors('    findings: f\n    ticked: forward\n    verify_only: true\n'), [
+    'F:7: nodes.g.verify_only: "verify_only" needs "findings" and ticked: back',
+  ]);
+  assert.deepEqual(await gateKeyErrors('    verify_only: true\n'), [
+    'F:5: nodes.g.verify_only: "verify_only" needs "findings" and ticked: back',
+  ]);
+});
+
+test('show needs at least one output key, each like plan', async () => {
+  const empty = await gateKeyErrors('    show: []\n');
+  assert.equal(empty.length, 1);
+  assert.match(empty[0], /^F:5: nodes\.g\.show: /);
+  assert.deepEqual(await gateKeyErrors('    show: [Bad-Key]\n'), [
+    'F:5: nodes.g.show.0: expected an output key like plan',
+  ]);
+});
+
+test('resolve only applies to the github.pr_reply builtin', async () => {
+  await withYaml('nodes:\n  a:\n    builtin: github.open_pr\n    after: all\n    resolve: true\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.ok(
+      err.message.endsWith('nodes.a.resolve: "resolve" only applies to the github.pr_reply builtin'),
+      err.message,
+    );
+  });
+});
+
 test('inferred builtin and explicit gate nodes may not set model or skills', async () => {
   await withYaml('nodes:\n  a:\n    builtin: b\n    model: m\n    after: plan\n  g:\n    kind: gate\n    skills: [s]\n    after: plan\n', async (file) => {
     const err = await loadFragment(file).catch((e) => e);

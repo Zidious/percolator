@@ -1,29 +1,18 @@
+import { parseGateCommand } from './gate-command.ts';
 import { parseGateComment } from './gate-comment.ts';
 import type { IssueComment } from './gh.ts';
-
-const COMMAND = /^\/percolator\s+(approve|reject)\b\s*(.*)$/;
-/** What newRunId makes, with the `-s<i>` or `-p<k>` of a slice or a stack part. */
-const RUN_ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9_-]*-\d{8}-\d{6}-[0-9a-f]{4}(?:-[ps]\d+)*$/;
 
 export type Command = { decision: 'approve' | 'reject'; feedback: string; runId?: string };
 
 /**
- * The decision a comment makes, if its first line is a command. A first word that is `self` or shaped like a
- * run id names the run it answers (`/percolator approve <run-id>`, `/percolator reject <run-id> <feedback>`).
+ * The decision a comment makes, if its first line is an approve or reject command; the groom gate has no items and
+ * refuses a fix, so none is read. A first word that is `self` or shaped like a run id names the run it answers
+ * (`/percolator approve <run-id>`, `/percolator reject <run-id> <feedback>`).
  */
 export function parseCommand(body: string, self?: string): Command | undefined {
-  const lines = body.split(/\r?\n/);
-  const m = COMMAND.exec(lines[0] ?? '');
-  if (!m) return undefined;
-  let rest = m[2]!.trim();
-  const first = rest.split(/\s+/, 1)[0]!;
-  let runId: string | undefined;
-  if (first !== '' && (first === self || RUN_ID_SHAPE.test(first))) {
-    runId = first;
-    rest = rest.slice(first.length).trim();
-  }
-  const feedback = [rest, ...lines.slice(1)].join('\n').trim();
-  return { decision: m[1] as 'approve' | 'reject', feedback, ...(runId !== undefined ? { runId } : {}) };
+  const cmd = parseGateCommand(body, Number.MAX_SAFE_INTEGER, self);
+  if (!cmd) return undefined;
+  return cmd.decision === 'approve' || cmd.decision === 'reject' ? cmd : undefined;
 }
 
 export type PriorDecision = { decision: 'approve' | 'reject'; by: string; url: string; feedback?: string };

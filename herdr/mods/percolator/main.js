@@ -26,8 +26,18 @@ import {
   BOARD_RATIO,
   actionArgv,
   actionForKey,
+  agreeAll,
   answerArgv,
   askOf,
+  cardFile,
+  cardKeyOf,
+  cardKeyOp,
+  cardTabs,
+  initialForm,
+  noneForm,
+  restoreItem,
+  setNote,
+  tickItem,
   spacesWhere,
   startRepos,
   startedRun,
@@ -157,7 +167,11 @@ export default class Percolator extends View {
     this.feedback.on('submit', (e, cx) => {
       if (e.secondary) this.sendReject(cx);
     });
-    this.asks = {}; // askOf(run).key → { inputs, na, ticks }: a questions or findings form, made when its run arrives
+    this.cards = {}; // cardKeyOf(run) → { form, tab, cursor, noting, saved, fields }: a card's state, made when its run arrives
+    this.cardFocused = false; // the selected run's card has the keys (decision 15)
+    this.editing = null; // { key, kind, i }: the card field the keyboard is in
+    this.cardFileAt = null; // the file the card's shown raw tab reads
+    this.cardScroll = ScrollHandle.new(); // the card's item list (two columns): ↑/↓ scroll the cursor's item into view
     this.startedId = null; // the run Start started: selected once a refresh lists it
     this.picker = new StartPicker(this); // + New run, ▸ Run next…
     this.config = new ConfigTab(this); // the Config tab: perc config show --json, read only
@@ -307,6 +321,7 @@ export default class Percolator extends View {
       this.unfolded = [];
       this.boxPick = null;
     }
+    this.cardFocused = false; // a click on a run's row, its own too, gives the keys back to the board
     this.sel = id;
     this.stopSel = null;
     this.roundSel = null;
@@ -354,7 +369,10 @@ export default class Percolator extends View {
     const raw = r ? readerFiles(r, this.stopSel, this.roundSel, this.outPick ?? null, this.boxPick ?? null) : { box: null, strip: null };
     this.file = raw.strip ? this.resolve(raw.strip) : null;
     this.boxFile = raw.box ? this.resolve(raw.box) : null;
-    for (const path of new Set([this.file, this.boxFile])) {
+    const card = r ? this.cards?.[cardKeyOf(r)] : null;
+    const shown = card ? cardFile(r, card.tab) : null; // only a file the status points at (D6)
+    this.cardFileAt = shown ? this.resolve(shown) : null;
+    for (const path of new Set([this.file, this.boxFile, this.cardFileAt])) {
       if (!path) continue;
       if (this.files[path] === undefined) this.files[path] = null;
       cx.spawn(async (cx) => {
@@ -520,31 +538,222 @@ export default class Percolator extends View {
     if (id !== null) command('space.select', { id });
   }
 
-  /** One form per run that asks (all unticked, nothing answered), kept while the same ask is listed. */
+  // ── the card: what a run asks, answered (decision 15) ───────────────
+
+  /** One card per run that has one (cardTabs), kept while the same ask is listed (run, step and attempt): its form as
+   *  perc pre-sets it (initialForm), on its first tab, with a text field per answer, note and reply. */
   syncAsks() {
     const next = {};
     for (const r of this.runs) {
-      const ask = askOf(r);
-      if (!ask) continue;
-      next[ask.key] =
-        this.asks[ask.key] ??
-        (ask.kind === 'questions'
-          ? { inputs: ask.items.map(() => this.answerState()), na: ask.items.map(() => false), ticks: [] }
-          : { inputs: [], na: [], ticks: ask.items.map(() => false) });
+      const key = cardKeyOf(r);
+      if (key) next[key] = this.cards[key] ?? this.newCard(r, key);
     }
-    this.asks = next;
+    this.cards = next;
   }
 
-  /** Submit's click: perc answer with the form's values, or the reason it can't go yet in the box. */
-  submitAnswer(cx) {
-    const r = this.current();
+  newCard(r, key) {
     const ask = askOf(r);
-    const form = ask && this.asks[ask.key];
-    if (!form || this.busy) return;
+    const form = ask ? initialForm(ask) : null;
+    const field = (kind, i, value, options, multi = false) =>
+      this.textState(
+        { ...options, value },
+        {
+          change: (cx) => this.cardEdited(key, kind, i, cx),
+          submit: (cx) => this.cardSubmitted(key, kind, i, cx),
+          focus: () => this.cardEditing(key, kind, i),
+          blur: () => this.cardLeft(key, kind, i),
+        },
+        multi,
+      );
+    const fields = { input: [], note: [], reply: [] };
+    (ask?.items ?? []).forEach((_, i) => {
+      if (ask.kind === 'questions') fields.input[i] = field('input', i, '', { placeholder: 'Your answer' });
+      else {
+        fields.note[i] = field('note', i, form.notes[i], { placeholder: 'What should change? (Enter keeps it, Esc drops it)' });
+        if (form.replies[i]) fields.reply[i] = field('reply', i, form.replies[i].text, { placeholder: 'Your reply', rows: 2 }, true);
+      }
+    });
+    return { form, tab: cardTabs(r)[0].key, cursor: 0, noting: null, saved: null, fields };
+  }
+
+  /** The selected run's card: the run, what it asks (null at a plain gate) and the card's state; null without one. */
+  card() {
+    const r = this.current();
+    const c = r ? this.cards?.[cardKeyOf(r)] : undefined;
+    return c ? { r, ask: askOf(r), c } : null;
+  }
+
+  /** A card's state as turn.js draws it (nothing is made here: syncAsks makes cards); null when it has none yet. */
+  cardOf(r) {
+    const c = this.cards?.[cardKeyOf(r)];
+    if (!c) return null;
+    return { form: c.form, tab: c.tab, cursor: c.cursor, noting: c.noting, focused: this.cardFocused && r.id === this.sel && this.cardShown() };
+  }
+
+  /** Whether the selected run's card is in view to take keys: the runs show (no start picker, Config or Watch tab) and
+   *  the reject box is not open. */
+  cardShown() {
+    return this.areaShows(true) === 'runs' && !this.rejecting && this.card() !== null;
+  }
+
+  /** The text field `kind` ('input', 'note' or 'reply') of item `i` of the selected run's card. */
+  cardField(kind, i) {
+    return this.card()?.c.fields[kind][i] ?? null;
+  }
+
+  /** Puts `text` in a card field without it counting as the owner's edit. */
+  setField(c, kind, i, text) {
+    const f = c.fields[kind][i];
+    if (!f || f.value() === text) return;
+    this.settingField = true;
+    try {
+      f.set_value(text);
+    } finally {
+      this.settingField = false;
+    }
+  }
+
+  /** A reply field showing its form's reply (a tick or a note switches an unedited one to another draft). */
+  syncReply(c, i) {
+    const r = c.form?.replies[i];
+    if (r) this.setField(c, 'reply', i, r.text);
+  }
+
+  /** The owner typed in a card field: an answer, a note (which ticks its item) or a reply (now edited). */
+  cardEdited(key, kind, i, _cx) {
+    const c = this.cards[key];
+    const r = this.runs.find((x) => cardKeyOf(x) === key);
+    if (!c || !r || this.settingField) return;
+    const value = c.fields[kind][i].value();
+    const now = kind === 'input' ? c.form.inputs[i] : kind === 'note' ? c.form.notes[i] : c.form.replies[i]?.text;
+    if (value === now) return; // a late change from the panel setting the field: no edit
+    if (kind === 'input') {
+      c.form = { ...c.form, inputs: c.form.inputs.map((v, j) => (j === i ? value : v)) };
+      this.actError = null;
+    } else if (kind === 'note') {
+      c.form = setNote(askOf(r), c.form, i, value);
+      this.syncReply(c, i);
+    } else {
+      c.form = { ...c.form, replies: c.form.replies.map((x, j) => (j === i ? { ...x, text: value, edited: true } : x)) };
+    }
+  }
+
+  /** Enter in a card field: an answer submits the answers; a note is kept (the keyboard goes back to the card). */
+  cardSubmitted(key, kind, _i, cx) {
+    if (kind === 'input') {
+      // only the selected run's card is drawn: an answer field of another card sends nothing
+      if (cardKeyOf(this.current()) === key) this.cardPress({ action: 'answer' }, cx);
+    }
+    else if (kind === 'note') {
+      const c = this.cards[key];
+      if (c) Object.assign(c, { noting: null, saved: null });
+      this.handle.focus();
+    }
+  }
+
+  /** The keyboard went into a card field: a note keeps the form as it was, so Escape can drop the edit. */
+  cardEditing(key, kind, i) {
+    this.editing = { key, kind, i };
+    this.cardFocused = true;
+    const c = this.cards[key];
+    if (c) c.cursor = i;
+    if (c && kind === 'note') Object.assign(c, { noting: i, saved: c.form });
+  }
+
+  /** The keyboard left a card field. */
+  cardLeft(key, kind, i) {
+    if (this.editing?.key === key && this.editing.kind === kind && this.editing.i === i) this.editing = null;
+    const c = this.cards[key];
+    if (c && kind === 'note' && c.noting === i) Object.assign(c, { noting: null, saved: null });
+  }
+
+  /** Escape in a card field: a note drops its edit (and the tick it brought); the keyboard goes back to the card. */
+  cardEscape(cx) {
+    const { key, kind, i } = this.editing;
+    const c = this.cards[key];
+    if (c && kind === 'note' && c.saved) {
+      c.form = restoreItem(c.form, c.saved, i);
+      this.setField(c, 'note', i, c.form.notes[i]);
+      this.syncReply(c, i);
+      Object.assign(c, { noting: null, saved: null });
+    }
+    this.editing = null;
+    this.handle.focus();
+    cx.notify();
+  }
+
+  cardFocus(cx) {
+    this.cardFocused = true;
+    cx.notify();
+  }
+
+  cardTab(key, cx) {
+    const at = this.card();
+    if (!at) return;
+    at.c.tab = key;
+    this.syncReader(cx);
+    cx.notify();
+  }
+
+  cardTick(i, cx) {
+    const at = this.card();
+    if (!at?.ask) return;
+    at.c.form = tickItem(at.ask, at.c.form, i);
+    at.c.cursor = i;
+    this.syncReply(at.c, i);
+    cx.notify();
+  }
+
+  cardNa(i, cx) {
+    const at = this.card();
+    if (!at?.ask) return;
+    at.c.form = { ...at.c.form, na: at.c.form.na.map((v, j) => (j === i ? !v : v)) };
+    at.c.cursor = i;
+    cx.notify();
+  }
+
+  cardExpand(i, cx) {
+    const at = this.card();
+    if (!at?.ask) return;
+    at.c.form = { ...at.c.form, expanded: at.c.form.expanded.map((v, j) => (j === i ? !v : v)) };
+    at.c.cursor = i;
+    cx.notify();
+  }
+
+  /** + note (or n): the item's note field, with the keyboard in it. */
+  cardNote(i, cx) {
+    const at = this.card();
+    if (!at?.ask) return;
+    Object.assign(at.c, { noting: i, cursor: i });
+    at.c.fields.note[i]?.focus();
+    cx.notify();
+  }
+
+  cardPost(i, cx) {
+    const at = this.card();
+    if (!at?.ask) return;
+    at.c.form = { ...at.c.form, replies: at.c.form.replies.map((r, j) => (j === i && r ? { ...r, post: !r.post } : r)) };
+    cx.notify();
+  }
+
+  /** A card button (cardButtons): perc answer with the form (nothing ticked for a `none` one), Agree to all
+   *  recommended, or the gate's approve and reject; a form that can't go says why under the buttons. */
+  cardPress(b, cx) {
+    const at = this.card();
+    if (!at || this.busy) return;
+    if (b.action === 'approve' || b.action === 'reject') return this.act(b.action, cx);
+    const { r, ask, c } = at;
+    if (!ask) return;
+    if (b.action === 'agree-all') {
+      c.form = agreeAll(ask, c.form);
+      c.form.inputs.forEach((v, i) => this.setField(c, 'input', i, v));
+      cx.notify();
+      return;
+    }
     this.said = null;
     let argv;
     try {
-      argv = answerArgv(r, ask.kind === 'questions' ? form.inputs.map((s, i) => (form.na[i] ? null : s.value())) : form.ticks);
+      argv = answerArgv(r, b.none ? noneForm(ask, c.form) : c.form);
     } catch (err) {
       this.actError = err.message;
       cx.notify();
@@ -552,6 +761,29 @@ export default class Percolator extends View {
     }
     this.actError = null;
     this.perform('answer', argv, cx);
+  }
+
+  /** A key while the card has focus (cardKeyOp); false when it is not the card's. */
+  cardKey(key, shift, cx) {
+    const at = this.card();
+    if (!at) {
+      this.cardFocused = false;
+      return false;
+    }
+    const op = cardKeyOp(key, shift, at.c, at.r);
+    if (!op) return false;
+    if (op.op === 'leave') this.cardFocused = false;
+    else if (op.op === 'cursor') {
+      at.c.cursor = op.i;
+      this.cardScroll?.scroll_to_item(op.i);
+    }
+    else if (op.op === 'tick') this.cardTick(op.i, cx);
+    else if (op.op === 'na') this.cardNa(op.i, cx);
+    else if (op.op === 'note') this.cardNote(op.i, cx);
+    else if (op.op === 'input') at.c.fields.input[op.i]?.focus();
+    else if (op.op === 'expand') this.cardExpand(op.i, cx);
+    else if (op.op === 'tab') this.cardTab(op.key, cx);
+    return true;
   }
 
   perform(action, argv, cx) {
@@ -597,29 +829,21 @@ export default class Percolator extends View {
 
   // ── text fields, spaces ─────────────────────────────────────────────
 
-  /** An answer field: typing clears the answer's error, and Enter submits the answers (never starts a run). */
-  answerState() {
-    return this.textState(
-      { placeholder: 'Your answer' },
-      {
-        change: () => {
-          this.actError = null;
-        },
-        submit: (cx) => this.submitAnswer(cx),
-      },
-    );
-  }
-
-  /** A one-line text state that marks the panel as typing while it has the keyboard: `on.change` runs as it is typed
-   *  in, `on.submit` on Enter (the start picker's fields: picker.textState). */
-  textState(options, on) {
-    const s = InputState.new(options);
+  /** A text state that marks the panel as typing while it has the keyboard: one line, or a Textarea when `multi`.
+   *  `on.change` runs as it is typed in, `on.submit` on Enter, `on.focus`/`on.blur` as the keyboard comes and goes (the
+   *  start picker's fields: picker.textState; the card's fields: newCard). */
+  textState(options, on, multi = false) {
+    const { value, ...rest } = options;
+    const s = multi ? TextareaState.new(rest) : InputState.new(rest);
+    if (value) s.set_value(value);
     s.on('focus', (_e, cx) => {
       this.typing = true;
+      on.focus?.(cx);
       cx.notify();
     });
     s.on('blur', (_e, cx) => {
       this.typing = false;
+      on.blur?.(cx);
       cx.notify();
     });
     const { change, submit } = on;
@@ -669,10 +893,14 @@ export default class Percolator extends View {
   // ── keys, commands, places ──────────────────────────────────────────
 
   /** A key press (or `percolator.key/<key>`); true when it did something. */
-  key(key, cx) {
+  key(key, cx, shift = false) {
     const r = this.current();
     const acts = r ? boxActions(r) : [];
-    if (key === 'up' || key === 'down') {
+    const card = this.cardShown();
+    if (this.cardFocused && card && this.cardKey(key, shift, cx)) return true;
+    if (key === 'tab' && card) {
+      this.cardFocused = true; // the selected run's card takes the keys
+    } else if (key === 'up' || key === 'down') {
       const id = moveRow(this.rows(), this.sel, key === 'up' ? -1 : 1);
       if (id) {
         this.select(id, cx);
@@ -689,6 +917,32 @@ export default class Percolator extends View {
       else if (!this.toParent(cx)) this.hide();
     } else if (key === 'backspace') return this.toParent(cx);
     else return false;
+    return true;
+  }
+
+  /** The panel's key handler: while a text field has the keyboard only typedKey (Esc); otherwise key(). */
+  onKeyDown(e, cx) {
+    if (this.typing) {
+      if (this.typedKey(e.key, cx)) {
+        cx.notify();
+        cx.stop_propagation();
+      }
+      return;
+    }
+    if (e.modifiers?.control || e.modifiers?.alt || e.modifiers?.platform) return;
+    if (this.key(e.key, cx, Boolean(e.modifiers?.shift))) {
+      cx.notify();
+      cx.stop_propagation();
+    }
+  }
+
+  /** A key while a text field has the keyboard; true when it did something: Escape leaves a card field (a note drops
+   *  its edit), else closes the start picker or the reject box. */
+  typedKey(key, cx) {
+    if (key !== 'escape') return false;
+    if (this.editing) this.cardEscape(cx);
+    else if (this.picker.start) this.picker.closeStart();
+    else this.closeReject();
     return true;
   }
 
@@ -938,7 +1192,13 @@ export default class Percolator extends View {
       .bg(t.chrome)
       .text_size(10.5)
       .text_color(t.muted)
-      .child(div().min_w(0).truncate().child(keyHints(this.current(), this.runs)));
+      .child(div().min_w(0).truncate().child(this.hintText()));
+  }
+
+  /** The key hints for the selected run, its card's while the card has focus. */
+  hintText() {
+    const r = this.current();
+    return keyHints(r, this.runs, r ? this.cardOf(r) : null);
   }
 
   /** The placeholder while nothing can be shown: not linked yet, or loading. */
@@ -1135,22 +1395,7 @@ export default class Percolator extends View {
         if (!hovered && this.endDrag()) cx.notify();
       })
       .track_focus(this.handle)
-      .on_key_down((e, cx) => {
-        if (this.typing) {
-          if (e.key === 'escape') {
-            if (this.picker.start) this.picker.closeStart();
-            else this.closeReject();
-            cx.notify();
-            cx.stop_propagation();
-          }
-          return;
-        }
-        if (e.modifiers?.control || e.modifiers?.alt || e.modifiers?.platform) return;
-        if (this.key(e.key, cx)) {
-          cx.notify();
-          cx.stop_propagation();
-        }
-      })
+      .on_key_down((e, cx) => this.onKeyDown(e, cx))
       .child(this.titlebar(t, narrow))
       .when(Boolean(this.error), (el) =>
         el.child(

@@ -5,9 +5,42 @@ import type { RunTrigger } from './meta.ts';
 
 // The `perc status --json` contract; its only readers are herdr/mods/percolator/status.js and model.js.
 
-export type AttentionKind = 'gate' | 'cap' | 'paused' | 'questions' | 'findings' | 'failed' | 'stalled' | 'agent';
+export type AttentionKind = 'gate' | 'gate-findings' | 'cap' | 'paused' | 'questions' | 'findings' | 'failed' | 'stalled' | 'agent';
 export type Action = 'approve' | 'pick' | 'reject' | 'grant' | 'resume' | 'answer' | 'clean' | 'open-pane' | 'run-again';
 export type ReviewItem = { step: string; key: string; path: string };
+/**
+ * One item of what a run asks: its text and label (its tag dropped); a finding's tag and whether it starts ticked (gate,
+ * cap); a question's recommendation; a gate item's PR fields, and its reply drafts with the reply its tick state gives
+ * (`text`, `post`).
+ */
+export type AskedItemJson = {
+  text: string;
+  label: string;
+  tag?: 'agree' | 'disagree' | 'owner';
+  recommendation?: string;
+  ticked?: boolean;
+  author?: string;
+  link?: string;
+  location?: string;
+  reply?: { fixed?: string; declined?: string; text?: string; post: boolean };
+};
+/** An output to read beside the items: run-relative (posix) `path` and absolute `file`; `missing` when no step wrote it (`path` is then `<key>.md`). */
+export type TabJson = { label: string; path: string; file: string } | { label: string; path: string; missing: true };
+/** What a run asks, item by item (`perc answer <id>` numbers them from 1), with the outputs to read beside them. */
+export type AskedJson = {
+  step: string;
+  stage?: string;
+  attempt: number;
+  items: AskedItemJson[];
+  tabs: TabJson[];
+  /**
+   * gate-findings only: what ticked items mean; with ticked: forward, what a note means (back: it sends the whole answer
+   * back); and the stage they go back to (ticked: back, or noted: back)
+   */
+  ticked?: 'back' | 'forward';
+  noted?: 'back' | 'forward';
+  backTo?: string;
+};
 export type AttentionJson = {
   kind: AttentionKind;
   since: string;
@@ -23,8 +56,8 @@ export type AttentionJson = {
   transcript?: string;
   /** a pick-pipeline gate only: the pipelines `pick` may name (`perc approve <id> --pipeline <name>`) */
   choices?: string[];
-  /** questions or findings only: what the run asks, item by item (`perc answer <id>` numbers them from 1) */
-  asked?: { step: string; stage?: string; attempt: number; items: string[] };
+  /** questions, findings, gate-findings, and a gate with `show` (no items): what the run asks, and what to read beside it */
+  asked?: AskedJson;
 };
 export type StepJson = RunGraphStep & {
   status: 'pending' | 'running' | 'waiting' | StepRecord['status'];
@@ -35,7 +68,8 @@ export type StepJson = RunGraphStep & {
   endedAt?: string;
   outputs: Record<string, string>;
 };
-export type DecisionJson = { decision: 'approve' | 'reject'; by?: string };
+/** A fix: `ticked` is how many items the owner ticked (a noted item is ticked). */
+export type DecisionJson = { decision: 'approve' | 'reject'; by?: string } | { decision: 'fix'; ticked: number; by?: string };
 /** A sub-agent of a Claude session (none listed yet); `unfinished` when its attempt ended before its session marked it finished. */
 export type SubagentJson = {
   id: string;
@@ -59,7 +93,7 @@ export type AttemptJson = {
   /** absent on the live entry */
   endedAt?: string;
   outputs: Record<string, string>;
-  /** gate attempts only: pass is approve, fail is reject */
+  /** gate attempts only: a fix as its decision.json says, else pass is approve, fail is reject */
   decision?: DecisionJson;
   /** an attempt that launched a claude agent only (its `sessions.json`; the live entry's from its terminal's `percolator.session` label) */
   session?: SessionJson;
@@ -144,4 +178,4 @@ export type RunStatusJson =
 export type WatchedRepoJson = { dir: string; pipelines: string[] | null; polledAt?: string; error?: string };
 /** Whether `perc watch` runs (same host, live pid, fresh heartbeat), since when and how often (only while alive), and the repos it watches. */
 export type WatcherJson = { alive: boolean; since?: string; intervalS?: number; repos: WatchedRepoJson[] };
-export type StatusJson = { schema: 3; runs: RunStatusJson[]; watcher: WatcherJson };
+export type StatusJson = { schema: 4; runs: RunStatusJson[]; watcher: WatcherJson };

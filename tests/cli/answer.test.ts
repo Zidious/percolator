@@ -9,6 +9,8 @@ import type { Asking, RunState } from '../../src/engine/state.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import type { DriverDeps } from '../../src/run/prepare.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
+import { gateItem, writeItems } from '../../src/tracker/gate-items.ts';
+import type { Preset } from '../../src/tracker/gate-items.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import { ENTRY, NOW, setupRunEnv } from '../helpers/run-env.ts';
@@ -151,6 +153,190 @@ test('perc answer on findings: ticked ones go back to implement, none moves on',
   }
 });
 
+/**
+ * A prepared run waiting at gate approve-plan, after review in its graph with a loop back to implement; with `items`,
+ * the gate wrote them to items.json from review's findings.
+ */
+async function waitingGate(e: Env, items?: string[], preset?: Preset): Promise<{ meta: RunMeta; stepDir: string }> {
+  const meta = await prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+  const graphFile = path.join(e.dir(meta.runId), 'graph.json');
+  const g = JSON.parse(await fs.readFile(graphFile, 'utf8'));
+  g.steps.splice(g.steps.findIndex((s: { id: string }) => s.id === 'review') + 1, 0, { id: 'approve-plan', stage: 'review', role: 'node', kind: 'gate', findings: 'findings' });
+  g.loops.push({ id: 'approve-plan', from: 'approve-plan', to: 'implement', max: 3, atCap: 'escalate' });
+  await fs.writeFile(graphFile, JSON.stringify(g));
+  const stepDir = path.join(e.dir(meta.runId), 'steps', 'approve-plan', '1');
+  await fs.mkdir(stepDir, { recursive: true });
+  if (items !== undefined) await writeItems(stepDir, { source: 'steps/review/1/outputs/findings.md', items: items.map(gateItem), ...(preset ? { preset } : {}) });
+  const waiting = { stepId: 'approve-plan', stepDir, since: NOW.toISOString(), commentUrl: 'u' };
+  await fs.writeFile(path.join(e.dir(meta.runId), 'waiting.json'), `${JSON.stringify(waiting)}\n`);
+  return { meta, stepDir };
+}
+
+const GATE_FINDINGS = [
+  '## F1 Rename the flag\n\nAuthor: @bob\nComment: https://github.com/o/r/pull/1#discussion_r11\n\n### Reply if fixed\n\nRenamed.\n\n### Reply if declined\n\nKeeping it.',
+  '## F2 Typo',
+  '## F3 Lint',
+];
+
+test('perc answer on a gate with findings writes the decision, prints how many are ticked and launches nothing', async () => {
+  const e = await setup();
+  try {
+    const { meta, stepDir } = await waitingGate(e, GATE_FINDINGS);
+    const r = await e.perc(['answer', meta.runId, '--agree', '1', '--answer', '3=only the CLI', '--no-reply', '1']);
+    assert.equal(r.err, '');
+    assert.equal(r.code, 0);
+    assert.equal(r.out, `answered approve-plan of run ${meta.runId}: 2 ticked\n`);
+    assert.equal(
+      await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8'),
+      `${JSON.stringify(
+        { decision: 'fix', agree: [1, 3], notes: { '3': 'only the CLI' }, replies: { '1': { text: 'Renamed.', post: false } }, by: 'perc-bot', via: 'local' },
+        null,
+        2,
+      )}\n`,
+    );
+    assert.deepEqual(runCalls(e.deps.hc), []);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer --no-reply at a gate asked again keeps the earlier edited reply', async () => {
+  const e = await setup();
+  try {
+    const preset = { '1': { ticked: true, reply: { text: 'Renamed it, thanks.', post: true } } };
+    const { meta, stepDir } = await waitingGate(e, GATE_FINDINGS, preset);
+    const r = await e.perc(['answer', meta.runId, '--agree', '1', '--no-reply', '1']);
+    assert.equal(r.err, '');
+    assert.equal(r.code, 0);
+    const d = JSON.parse(await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8'));
+    assert.deepEqual(d.replies, { '1': { text: 'Renamed it, thanks.', post: false } });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer on a gate with findings and nothing ticked writes a fix that ticks none', async () => {
+  const e = await setup();
+  try {
+    const { meta, stepDir } = await waitingGate(e, GATE_FINDINGS);
+    const r = await e.perc(['answer', meta.runId]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out, `answered approve-plan of run ${meta.runId}: 0 ticked\n`);
+    assert.equal(
+      await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8'),
+      `${JSON.stringify({ decision: 'fix', agree: [], by: 'perc-bot', via: 'local' }, null, 2)}\n`,
+    );
+    assert.deepEqual(runCalls(e.deps.hc), []);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer on a gate with nothing ticked but an edited reply writes a fix that ticks none', async () => {
+  const e = await setup();
+  try {
+    const { meta, stepDir } = await waitingGate(e, GATE_FINDINGS);
+    const r = await e.perc(['answer', meta.runId, '--reply', '1=Not now.']);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out, `answered approve-plan of run ${meta.runId}: 0 ticked\n`);
+    assert.equal(
+      await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8'),
+      `${JSON.stringify({ decision: 'fix', agree: [], replies: { '1': { text: 'Not now.', post: true } }, by: 'perc-bot', via: 'local' }, null, 2)}\n`,
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer on a gate refuses a bad tick as a usage error and writes nothing', async () => {
+  const e = await setup();
+  try {
+    const { meta, stepDir } = await waitingGate(e, GATE_FINDINGS);
+    const r = await e.perc(['answer', meta.runId, '--agree', '9']);
+    assert.equal(r.code, 2);
+    assert.ok(r.err.startsWith(`run ${meta.runId}: there is no finding 9 (it lists 1–3); tick them by the numbers perc status ${meta.runId} lists\n\nusage:`), r.err);
+    const none = await e.perc(['answer', meta.runId, '--reply', '2=hi']);
+    assert.equal(none.code, 2);
+    assert.ok(none.err.startsWith(`run ${meta.runId}: item 2 has no drafted reply; leave out --reply 2\n`), none.err);
+    await assert.rejects(fs.access(path.join(stepDir, 'decision.json')));
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer on a gate whose findings have no items refuses --agree', async () => {
+  const e = await setup();
+  try {
+    const { meta } = await waitingGate(e, []);
+    const r = await e.perc(['answer', meta.runId, '--agree', '1']);
+    assert.equal(r.code, 2);
+    assert.ok(r.err.startsWith(`run ${meta.runId}: approve-plan wrote no findings to tick; answer without --agree to move on past it\n`), r.err);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer on a gate whose findings have no items approves, so the run moves on', async () => {
+  const e = await setup();
+  try {
+    const { meta, stepDir } = await waitingGate(e, []);
+    const r = await e.perc(['answer', meta.runId]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out, `answered approve-plan of run ${meta.runId}: 0 ticked\n`);
+    assert.equal(
+      await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8'),
+      `${JSON.stringify({ decision: 'approve', by: 'perc-bot', via: 'local' }, null, 2)}\n`,
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer --foreground at a gate is a usage error and writes nothing', async () => {
+  const e = await setup();
+  try {
+    const { meta, stepDir } = await waitingGate(e, GATE_FINDINGS);
+    const r = await e.perc(['answer', meta.runId, '--agree', '1', '--foreground']);
+    assert.equal(r.code, 2);
+    assert.ok(r.err.startsWith('--foreground only applies to a run paused on questions or findings at a cap\n\nusage:'), r.err);
+    await assert.rejects(fs.access(path.join(stepDir, 'decision.json')));
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer on a waiting gate without findings points at approve and reject', async () => {
+  const e = await setup();
+  try {
+    const { meta, stepDir } = await waitingGate(e);
+    const r = await e.perc(['answer', meta.runId, '--agree', '1']);
+    assert.equal(r.code, 1);
+    assert.equal(
+      r.err,
+      `run ${meta.runId} is waiting at gate approve-plan, which has no findings to tick; answer it with perc approve ${meta.runId} or perc reject ${meta.runId} "<what to change>"\n`,
+    );
+    await assert.rejects(fs.access(path.join(stepDir, 'decision.json')));
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc answer at the review cap carries a note into agreed-findings.md', async () => {
+  const e = await setup();
+  try {
+    const m = await e.asking(FINDINGS);
+    const r = await e.perc(['answer', m.runId, '--answer', '1=add it to the CLI tests']);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out.split('\n')[0], 'agreed with 1 of 2 findings of review; the run goes back to implement');
+    assert.equal(
+      await fs.readFile(path.join(e.dir(m.runId), 'steps', 'review', '3', 'agreed-findings.md'), 'utf8'),
+      "## Missing test\n\nwhy\n\n**Owner's note:** add it to the CLI tests\n",
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('perc answer --foreground drives in this process', async () => {
   const e = await setup();
   try {
@@ -220,6 +406,26 @@ test('perc status prints a numbered ## finding with its number once', async () =
   }
 });
 
+test('windows path in a pause reason prints unchanged', async () => {
+  const e = await setup();
+  try {
+    const WIN = String.raw`C:\Users\me\.percolator\runs\t95-x\steps\plan\1\artifacts\d.md`;
+    const q = await e.asking({ ...QUESTIONS, items: [`Which of ${WIN}?`, 'Keep v1?'] });
+    const s = await loadState(e.dir(q.runId));
+    s.pausedReason = `escalate: see ${WIN}`;
+    await saveState(e.dir(q.runId), s);
+    const text = (await e.perc(['status', q.runId])).out;
+    assert.ok(text.includes(WIN), text);
+    for (const c of [String.fromCharCode(13), String.fromCharCode(9), String.fromCharCode(1)]) assert.ok(!text.includes(c), JSON.stringify(c));
+    const json = JSON.parse((await e.perc(['status', '--json'])).out);
+    const run = json.runs[0];
+    assert.equal(run.attention.asked.items[0].text, `Which of ${WIN}?`);
+    assert.ok(JSON.stringify(run).includes(JSON.stringify(WIN).slice(1, -1)));
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('perc status lists what the run asks and how to answer', async () => {
   const e = await setup();
   try {
@@ -262,6 +468,27 @@ test('perc status labels keep __dirname and __init__.py in a ## title', async ()
     const lines = (await e.perc(['status', m.runId])).out.split('\n');
     const j = lines.findIndex((l) => l.startsWith('  1. '));
     assert.deepEqual(lines.slice(j, j + 2), ['  1. __dirname is undefined', '  2. __init__.py is missing']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc status on a gate with items lists them with their tags and how to answer', async () => {
+  const e = await setup();
+  try {
+    const { meta } = await waitingGate(e, ['## F1 Rename the flag [agree]\n\nwhy', '## F2 Typo  [OWNER]', '## F3 Lint']);
+    const out = (await e.perc(['status', meta.runId])).out.split('\n');
+    const i = out.findIndex((l) => l.startsWith('your turn: '));
+    assert.equal(out[i], 'your turn: tick the findings of review to send back to implement');
+    const j = out.indexOf('  1. F1 Rename the flag [agree]');
+    assert.deepEqual(out.slice(j, j + 6), [
+      '  1. F1 Rename the flag [agree]',
+      '  2. F2 Typo [owner]',
+      '  3. F3 Lint',
+      `  next: perc answer ${meta.runId} --agree <n>[,<n>…] [--answer <n>="<note>"]`,
+      `  next: perc approve ${meta.runId}`,
+      `  next: perc reject ${meta.runId} "<what to change>"`,
+    ]);
   } finally {
     await e.cleanup();
   }

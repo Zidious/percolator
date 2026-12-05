@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readConfig, runNextChoices } from '../../herdr/mods/percolator/model.js';
+import { cardButtons, cardTabs, readConfig, runNextChoices } from '../../herdr/mods/percolator/model.js';
 import { readPipelines } from '../../herdr/mods/percolator/status.js';
 import { EXIT_KINDS } from '../../src/tracker/index.ts';
 
@@ -40,13 +40,25 @@ test('the fixture is what perc writes: hooks carry their plain stage, loops go b
   assert.equal(runs.find((r: any) => r.id.startsWith('t17-')).currentStep, 'implement.1');
 });
 
-test('the fixture is schema 3: every readable run has its pipeline, inputs, parent, children and opened issues', () => {
+test('the fixture is schema 4: every readable run has its pipeline, inputs, parent, children and opened issues', () => {
   const j = readFixture('status.json');
-  assert.equal(j.schema, 3);
+  assert.equal(j.schema, 4);
   for (const r of j.runs.filter((r: any) => r.status !== 'unreadable')) {
     assert.equal(typeof r.pipeline, 'string', r.id);
     assert.equal(typeof r.inputs, 'object', r.id);
     assert.ok('ticket' in r && 'parent' in r && Array.isArray(r.children) && Array.isArray(r.opened), r.id);
+  }
+});
+
+test('every ask in the fixtures is schema 4: items with their text and label, and tabs', () => {
+  for (const f of ['status.json', 'watch-off.json']) {
+    const asks = readFixture(f).runs.filter((r: any) => r.attention?.asked !== undefined);
+    for (const r of asks) {
+      const { items, tabs } = r.attention.asked;
+      assert.ok(items.every((i: any) => typeof i.text === 'string' && typeof i.label === 'string'), `${f} ${r.id}`);
+      assert.ok(Array.isArray(tabs), `${f} ${r.id}`);
+    }
+    if (f === 'status.json') assert.ok(asks.length > 0);
   }
 });
 
@@ -65,7 +77,7 @@ test('the fixture has a ticketless run and a hotfix run', () => {
 });
 
 test('the empty fixture has no runs and no watcher', () =>
-  assert.deepEqual(readFixture('empty.json'), { schema: 3, runs: [], watcher: { alive: false, repos: [] } }));
+  assert.deepEqual(readFixture('empty.json'), { schema: 4, runs: [], watcher: { alive: false, repos: [] } }));
 
 test("status.json's watcher has a failed poll and active runs started by triggers", () => {
   const j = readFixture('status.json');
@@ -220,7 +232,7 @@ test('watch-pipelines.json is schema 2 and each listed repo has a pipeline with 
 
 test('watch-off.json is a status with no watcher and runs started by triggers', () => {
   const j = readFixture('watch-off.json');
-  assert.equal(j.schema, 3);
+  assert.equal(j.schema, 4);
   assert.deepEqual(j.watcher, { alive: false, repos: [] });
   assert.ok(j.runs.some((r: any) => r.trigger !== null && r.pipeline === 'triage'));
 });
@@ -248,6 +260,105 @@ test('the fixture has a run asking six questions with a file to read, for the tw
   assert.equal(t60.attention.asked.items.length, 6);
   assert.equal(t60.attention.review.length, 1);
   assert.ok(fs.existsSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', t60.attention.review[0].path)));
+});
+
+test('the fixture has a gate asking to tick findings back, a forward gate with replies, a cap with an [agree] item, questions with recommendations and a plain gate with show', () => {
+  const runs = readFixture('status.json').runs;
+  const fixtures = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures');
+  const of = (prefix: string) => runs.find((r: any) => r.id.startsWith(`${prefix}-`));
+
+  const gate = of('t96');
+  assert.deepEqual([gate.attention.kind, gate.attention.actions, gate.attention.asked.ticked, gate.attention.asked.backTo], ['gate-findings', ['answer', 'reject'], 'back', 'plan']);
+  assert.deepEqual(cardTabs(gate).map((t: any) => t.label), ['Concerns · 4', 'plan.md', 'risks.md']);
+  assert.deepEqual(gate.attention.asked.items.map((i: any) => [i.tag ?? null, i.ticked]), [['agree', true], [null, true], ['disagree', false], ['owner', false]]);
+  assert.ok(gate.timeline.some((e: any) => e.step === 'approve-plan' && e.decision?.decision === 'fix' && e.decision.ticked === 2));
+  assert.deepEqual(cardButtons(gate, null).map((b: any) => b.label), ['Send 2 back to plan', 'Approve as is', 'Reject…']);
+
+  const fwd = of('pr-feedback');
+  assert.equal(fwd.pipeline, 'pr-feedback');
+  assert.deepEqual([fwd.attention.asked.ticked, fwd.attention.asked.noted, fwd.attention.asked.backTo], ['forward', 'back', 'triage']);
+  assert.equal(cardButtons(fwd, null)[0].label, 'Apply 2', 'no note yet: the ticked items go on');
+  assert.equal(cardTabs(fwd)[0].label, 'Feedback · 3');
+  const [a, b, bot] = fwd.attention.asked.items;
+  assert.deepEqual([a.author, a.link, a.location, a.reply.post], ['reviewer-a', 'https://github.com/Zidious/percolator/pull/101#discussion_r1001', 'src/tracker/gh.ts:42', true]);
+  assert.equal(b.reply.text, b.reply.declined, 'an unticked item shows its declined reply');
+  assert.deepEqual([bot.link, bot.reply.post], [undefined, false], 'a bot item has no comment to reply on');
+
+  const cap = of('t97');
+  assert.equal(cap.attention.kind, 'findings');
+  assert.equal(cap.attention.asked.items[0].tag, 'agree');
+  assert.equal(cardTabs(cap)[0].label, 'Findings · 3');
+
+  const q = of('t98');
+  assert.equal(q.attention.kind, 'questions');
+  assert.deepEqual(q.attention.asked.items.map((i: any) => i.recommendation !== undefined), [true, true, false]);
+  assert.equal(cardButtons(q, null)[0].disabled, undefined, 'Agree to all recommended is on');
+
+  const plain = of('t100');
+  assert.deepEqual([plain.attention.kind, plain.attention.asked.items], ['gate', []]);
+  assert.deepEqual(cardTabs(plain).map((t: any) => t.label), ['groomed_ticket.md', 'risks.md']);
+  assert.deepEqual(cardButtons(plain, null).map((b: any) => b.action), ['approve', 'reject']);
+
+  // every raw tab points at a file that exists, or is marked missing and has no file (R18)
+  for (const r of runs.filter((r: any) => r.attention?.asked)) {
+    for (const t of r.attention.asked.tabs) {
+      if (t.missing) assert.equal('file' in t, false, `${r.id} ${t.path}`);
+      else assert.ok(fs.existsSync(path.resolve(fixtures, t.file)), `${r.id} ${t.file}`);
+    }
+  }
+});
+
+test('every ask in every fixture follows the status contract (src/run/status-json.ts)', () => {
+  const dir = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures');
+  const only = (o: object, keys: string[], where: string) => {
+    for (const k of Object.keys(o)) assert.ok(keys.includes(k), `${where}: unexpected key ${k}`);
+  };
+  const str = (v: unknown, where: string) => assert.equal(typeof v, 'string', where);
+  let seen = 0;
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.json'))) {
+    const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+    for (const r of Array.isArray(j.runs) ? j.runs : []) {
+      const asked = r.attention?.asked;
+      if (asked === undefined) continue;
+      seen++;
+      const at = `${f} ${r.id}`;
+      only(asked, ['step', 'stage', 'attempt', 'items', 'tabs', 'ticked', 'noted', 'backTo'], at);
+      str(asked.step, `${at} step`);
+      assert.equal(typeof asked.attempt, 'number', `${at} attempt`);
+      assert.ok(Array.isArray(asked.items) && Array.isArray(asked.tabs), at);
+      if (asked.stage !== undefined) str(asked.stage, `${at} stage`);
+      if (asked.ticked !== undefined || asked.noted !== undefined || asked.backTo !== undefined) assert.equal(r.attention.kind, 'gate-findings', `${at}: ticked/noted/backTo only on gate-findings`);
+      if (asked.noted !== undefined) assert.ok(asked.ticked === 'forward' && ['back', 'forward'].includes(asked.noted), `${at} noted only with ticked: forward`);
+      if (asked.ticked !== undefined) assert.ok(['back', 'forward'].includes(asked.ticked), `${at} ticked`);
+      if (asked.backTo !== undefined) str(asked.backTo, `${at} backTo`);
+      asked.items.forEach((it: any, i: number) => {
+        const w = `${at} item ${i + 1}`;
+        only(it, ['text', 'label', 'tag', 'recommendation', 'ticked', 'author', 'link', 'location', 'reply'], w);
+        str(it.text, `${w} text`);
+        str(it.label, `${w} label`);
+        if (it.tag !== undefined) assert.ok(['agree', 'disagree', 'owner'].includes(it.tag), `${w} tag`);
+        for (const k of ['recommendation', 'author', 'link', 'location']) if (it[k] !== undefined) str(it[k], `${w} ${k}`);
+        if (it.ticked !== undefined) assert.equal(typeof it.ticked, 'boolean', `${w} ticked`);
+        if (it.reply !== undefined) {
+          only(it.reply, ['fixed', 'declined', 'text', 'post'], `${w} reply`);
+          assert.equal(typeof it.reply.post, 'boolean', `${w} reply.post`);
+          for (const k of ['fixed', 'declined', 'text']) if (it.reply[k] !== undefined) str(it.reply[k], `${w} reply.${k}`);
+        }
+      });
+      asked.tabs.forEach((t: any, i: number) => {
+        const w = `${at} tab ${i + 1}`;
+        only(t, ['label', 'path', 'file', 'missing'], w);
+        str(t.label, `${w} label`);
+        str(t.path, `${w} path`);
+        if (t.missing === true) assert.equal('file' in t, false, `${w}: a missing tab has no file`);
+        else {
+          assert.equal(t.missing, undefined, `${w} missing`);
+          str(t.file, `${w} file`);
+        }
+      });
+    }
+  }
+  assert.ok(seen >= 8, 'asks were checked');
 });
 
 test("the config fixture's exit help lists every exit kind", () => {

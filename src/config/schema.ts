@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { BUILTIN_NAMES, EXIT_KINDS } from '../tracker/index.ts';
+import type { BuiltinName } from '../tracker/index.ts';
+
+/** The one builtin a node's `resolve` key applies to. */
+const PR_REPLY: BuiltinName = 'github.pr_reply';
 
 /** The stages of the built-in feature pipeline, in order. */
 export const STAGES = ['intake', 'groom', 'plan', 'implement', 'review', 'deliver'] as const;
@@ -197,6 +201,32 @@ export const NodeDefSchema = z
       .regex(/^[a-z][a-z0-9_]*$/, 'expected an output key like issues')
       .optional()
       .describe('Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.'),
+    findings: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]*$/, 'expected an output key like plan_review')
+      .optional()
+      .describe('Gate nodes only: the output whose items (one per "## " section) the owner ticks at this gate.'),
+    show: z
+      .array(z.string().regex(/^[a-z][a-z0-9_]*$/, 'expected an output key like plan'))
+      .min(1)
+      .optional()
+      .describe('Gate nodes only: outputs to post in the gate comment and show as tabs, in order.'),
+    ticked: z
+      .enum(['back', 'forward'])
+      .optional()
+      .describe('Gate nodes only, with findings: what ticked items mean: back (send them back to fix, the default) or forward (go on with only these).'),
+    noted: z
+      .enum(['back', 'forward'])
+      .optional()
+      .describe('Gate nodes only, with ticked: forward: where an item the owner noted goes: back (to the stage the gate follows, the default) or forward.'),
+    verify_only: z
+      .boolean()
+      .optional()
+      .describe('Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.'),
+    resolve: z
+      .boolean()
+      .optional()
+      .describe(`${PR_REPLY} builtin only: resolve the review threads of the items that were applied.`),
     when: GuardSchema.optional().describe(
       'Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.',
     ),
@@ -227,6 +257,41 @@ export const NodeDefSchema = z
         code: 'custom',
         path: ['when_output'],
         message: `"when_output" only applies to gate nodes (this node is kind "${kind}")`,
+      });
+    }
+    for (const key of ['findings', 'show', 'ticked', 'noted', 'verify_only'] as const) {
+      if (n[key] !== undefined && kind !== 'gate') {
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: `"${key}" only applies to gate nodes (this node is kind "${kind}")`,
+        });
+      }
+    }
+    if (kind === 'gate') {
+      if (n.ticked !== undefined && n.findings === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['ticked'],
+          message: '"ticked" needs "findings": name the output whose items the gate ticks',
+        });
+      }
+      if (n.noted !== undefined && n.ticked !== 'forward') {
+        ctx.addIssue({ code: 'custom', path: ['noted'], message: '"noted" only applies with ticked: forward' });
+      }
+      if (n.verify_only === true && (n.findings === undefined || n.ticked === 'forward')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['verify_only'],
+          message: '"verify_only" needs "findings" and ticked: back',
+        });
+      }
+    }
+    if (n.resolve !== undefined && n.builtin !== PR_REPLY) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['resolve'],
+        message: `"resolve" only applies to the ${PR_REPLY} builtin`,
       });
     }
     if (n.when !== undefined && n.when_output !== undefined) {

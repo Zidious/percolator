@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { IssueComment } from '../../src/tracker/gh.ts';
 import { renderGateComment } from '../../src/tracker/gate-comment.ts';
 import type { GateComment } from '../../src/tracker/gate-comment.ts';
-import { findPriorGroom } from '../../src/tracker/prior-groom.ts';
+import { findPriorGroom, parseCommand } from '../../src/tracker/prior-groom.ts';
 
 let n = 0;
 const c = (author: string, body: string): IssueComment => ({
@@ -188,6 +188,36 @@ test('an edited comment takes its groomed ticket from its outputs, not its rejec
     approvedBy: 'gabe',
   }));
   assert.equal(findPriorGroom([g], ['gabe']), undefined);
+});
+
+test('parseCommand reads no decision in a fix: the groom gate has no items and refuses it', () => {
+  assert.equal(parseCommand('/percolator fix 1, 3 7="x"\n\nmore'), undefined);
+  assert.equal(parseCommand('/percolator fix 3=oops\nwhy'), undefined);
+  assert.equal(parseCommand('/percolator fix'), undefined);
+  assert.equal(parseCommand('/percolator fixit 1'), undefined);
+  assert.deepEqual(parseCommand('/percolator reject too wide'), { decision: 'reject', feedback: 'too wide' });
+});
+
+test('a gate comment that recorded a fix counts as a reject with the fix as feedback', () => {
+  const feedback = 'fix 1, 3\n3="shorter"\n\nkeep it short';
+  const g = c('bot', edited('r1', 'the ticket', {
+    items: [{ n: 1, label: 'A' }, { n: 2, label: 'B' }, { n: 3, label: 'C' }], ticked: 'back', backTo: 'groom',
+    rejected: [{ round: 1, by: 'alice', feedback }],
+  }));
+  assert.deepEqual(findPriorGroom([g], ['bot']), {
+    text: 'the ticket',
+    gateUrl: g.url,
+    decision: { decision: 'reject', by: 'alice', url: g.url, feedback },
+  });
+});
+
+test('an edited comment approved in place by a fix that went on is approved', () => {
+  const g = c('bot', edited('r1', 'the ticket', { approvedBy: 'gabe', approved: '1 of 3 items go on.', round: 2 }));
+  assert.deepEqual(findPriorGroom([g], ['alice']), {
+    text: 'the ticket',
+    gateUrl: g.url,
+    decision: { decision: 'approve', by: 'gabe', url: g.url },
+  });
 });
 
 test('a command naming another run does not decide this groomed ticket; one naming its run does', () => {

@@ -41,15 +41,64 @@ export declare function actionForKey(key: string, offered: string[]): string | u
 export declare const ATTENTION: Record<string, { tag: string; row: (step: string | undefined, a: NonNullable<RunStatusJson['attention']>) => string; asks?: true; driver?: true }>;
 export declare function actionArgv(action: Action, run: RunStatusJson, feedback?: string): string[] | null;
 export declare function runAgainArgv(run: Readable): string[];
-export type AskItem = { n: number; label: string; text: string };
-export type Ask = { kind: 'questions' | 'findings'; step: string; attempt: number; key: string; items: AskItem[] };
+type AskedJson = NonNullable<NonNullable<Readable['attention']>['asked']>;
+export type AskItem = Omit<AskedJson['items'][number], 'label'> & { n: number; label: string };
+export type Ask = {
+  kind: 'questions' | 'findings' | 'gate-findings';
+  step: string;
+  attempt: number;
+  key: string;
+  ticked?: 'back' | 'forward';
+  noted?: 'back' | 'forward';
+  backTo?: string;
+  items: AskItem[];
+};
 export declare function itemLabel(text: string, n: number, kind: 'questions' | 'findings'): string;
 export declare function askOf(run: RunStatusJson | null | undefined): Ask | null;
-/** questions: per question its text or null (N/A); findings: per finding whether it is ticked */
-export declare function answerArgv(run: RunStatusJson, values: (string | null)[] | boolean[]): string[];
+/** A reply's state in the form: `edited` once it differs from the draft for its tick, so a tick no longer switches it. */
+export type FormReply = { text: string; post: boolean; edited: boolean };
+/** A card's form, one entry per item; `inputs` and `na` for questions only. */
+export type AskForm = { ticks: boolean[]; notes: string[]; replies: (FormReply | null)[]; expanded: boolean[]; inputs?: string[]; na?: boolean[] };
+export declare function initialForm(ask: Ask): AskForm;
+export declare function replyFor(item: AskItem, ticked: boolean, form: AskForm): FormReply | null;
+export declare function tickItem(ask: Ask, form: AskForm, i: number): AskForm;
+export declare function setNote(ask: Ask, form: AskForm, i: number, text: string): AskForm;
+export declare function noneForm(ask: Ask, form: AskForm): AskForm;
+export declare function agreeAll(ask: Ask, form: AskForm): AskForm;
+/** perc answer's argv for a form; throws the reason it cannot go yet */
+export declare function answerArgv(run: RunStatusJson, form: AskForm): string[];
+/** An item as the card draws it (cardItems): a question's, or a finding's. */
+export type CardQuestion = { n: number; label: string; text: string; recommendation?: string; na: boolean; expanded: boolean };
+export type CardFinding = {
+  n: number;
+  label: string;
+  text: string;
+  tag: { label: 'agree' | 'disagree' | 'owner'; tone: 'done' | 'blocked' | 'accent' } | null;
+  ticked: boolean;
+  note: string;
+  expanded: boolean;
+  meta: string;
+  link?: string;
+  reply: { text: string; post: boolean; switchable: boolean } | null;
+};
+export type CardItem = CardQuestion | CardFinding;
+export declare function cardItems(ask: Ask, form: AskForm): CardItem[];
+export type CardTab = { key: string; label: string; file?: string; missing?: true };
+export declare function cardTabs(run: RunStatusJson | null | undefined): CardTab[];
+export type CardButton = { action: 'answer' | 'agree-all' | 'approve' | 'reject'; label: string; none?: true; disabled?: true };
+export declare function cardButtons(run: RunStatusJson, form: AskForm | null): CardButton[];
+export declare function cardKeyOf(run: RunStatusJson | null | undefined): string | null;
+export declare function cardFile(run: RunStatusJson, tab: string): string | null;
+export type CardKeyOp =
+  | { op: 'cursor' | 'tick' | 'na' | 'note' | 'input' | 'expand'; i: number }
+  | { op: 'tab'; key: string }
+  | { op: 'leave' }
+  | { op: 'none' };
+export declare function cardKeyOp(key: string, shift: boolean, card: { tab: string; cursor: number }, run: RunStatusJson): CardKeyOp | null;
+export declare function restoreItem(form: AskForm, saved: AskForm, i: number): AskForm;
 export declare function linkedLine(run: RunStatusJson, runs: RunStatusJson[]): { text: string; run: string | null } | null;
 export declare function parentLink(run: RunStatusJson, runs: RunStatusJson[]): { text: string; run: string } | null;
-export declare function keyHints(run: RunStatusJson | null, runs: RunStatusJson[]): string;
+export declare function keyHints(run: RunStatusJson | null, runs: RunStatusJson[], card?: { focused: boolean } | null): string;
 export type SliceRow = { index: number; title: string; id: string; status: RunStatusJson['status'] | 'pending'; stepLabel: string; prUrl?: string };
 export declare function sliceRows(run: RunStatusJson, runs: RunStatusJson[]): SliceRow[];
 export declare function fanOutRow(rows: PipeRow[]): number;

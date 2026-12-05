@@ -54,6 +54,24 @@ profiles:
               List the grounds the run was built under, from groundVersions in {{run_dir}}/state.json.
               Do not write "Closes #…": Percolator adds it. Do not push, open the PR or comment on the issue; Percolator opens the PR with this text.
               Finish with status pass, even if you could not write a description; Percolator then opens the PR with only "Closes #…".
+          # A second opinion on every plan round, and a gate where you tick the concerns that go back to plan.
+          # It costs an extra agent per round. Uncomment both, then: perc validate --pipeline feature
+          # plan-advice:
+          #   agent: claude
+          #   model: opus
+          #   after: plan
+          #   prompt: |
+          #     Review the plan in the inputs against the groomed ticket: does it cover every acceptance criterion, in a workable order, without risky, missing or over-built work?
+          #     Then triage each concern with evidence from the ticket, the plan or the code: write plan_review.md with one "## <short title> [agree]" section per concern
+          #     (tag it [agree] when the evidence shows it is real, [disagree] when it does not, [owner] when only the owner can decide),
+          #     each with what is wrong, the evidence, and what to change. With no concerns, write "No findings.".
+          #     Do not change the plan or any code, and finish with status pass: the owner decides at approve-plan.
+          # approve-plan:
+          #   kind: gate
+          #   after: plan                  # after plan-advice: nodes on one hook point run in this order
+          #   findings: plan_review        # one tick box per "## " section; [agree] ones start ticked in the panel
+          #   show: [plan_review, plan]    # posted in the gate comment, and tabs in the panel
+          #   verify_only: true            # after a fix, plan-advice checks only the ticked concerns
         stack:                              # a big change opens as stacked PRs, each on the one below it, each with its own run
           first_pr: ready                   # PR 1 opens ready for review (or draft); PRs 2… always open as drafts
           promote: ask                      # a draft at the bottom of the stack becomes ready once you approve on the ticket (or auto)
@@ -250,7 +268,7 @@ profiles:
 
 `extends` starts a profile from another one: that profile's pipelines, bindings, nodes, rules and `use` come first as their own layer, so this profile replaces a stage's binding or a node by name (as a whole: restate any key it should keep) and adds mappings, and a `required: true` there still locks. `tracker` and `runtime` are inherited unless this profile sets them, each as a whole block. `match` and `trust_repo_config` are never inherited. One level only: a profile cannot extend one that extends another.
 
-`tracker.approvers` lists the GitHub logins whose `/percolator approve <run-id>` or `/percolator reject <run-id> …` comments count at a gate (the run id may be left out while only one gate waits on the issue; see [Steering](steering.md)). Without it, only the GitHub user running `perc` counts. Local `perc approve`/`reject` record your `gh` login (the OS user if gh is not logged in).
+`tracker.approvers` lists the GitHub logins whose `/percolator approve <run-id>`, `/percolator reject <run-id> …` or `/percolator fix <run-id> …` comments count at a gate (the run id may be left out while only one gate waits on the issue; see [Steering](steering.md)). On a gate with `findings`, the comment numbers the items first; `/percolator fix <run-id> 1,3 3="<note>"` ticks items 1 and 3 (a note ticks its item too), and every line after the command line is general feedback. A `fix` that names a number not in the list, names none, or has a note perc cannot read gets one reply saying why, and the gate keeps waiting. Without `approvers`, only the GitHub user running `perc` counts. Local `perc approve`/`reject` record your `gh` login (the OS user if gh is not logged in).
 
 | `runtime` key | What it does |
 |---|---|
@@ -282,7 +300,7 @@ Percolator ships a `percolator-config` skill. `perc skill` prints it from the pe
 | `kind` | all | `agent`, `builtin`, `script` or `gate`. Inferred from `agent`, `builtin` or `command` when left out. |
 | `agent` `model` `effort` `skill` `skills` | agent | Which agent runs the step, and with what. Rejected on any other kind. |
 | `prompt` | agent | Inline text, or `{ from: <ground>, file: … }`. |
-| `builtin` | builtin | `github.intake`; `stack.rebase` or `stack.push`, which act on the stacked PR in input `pr` (see [Stacked PRs](pipelines.md#stacked-prs)); or on an exit stage the builtin of an exit, such as `github.open_pr` (see [Exits](pipelines.md#exits)). |
+| `builtin` | builtin | `github.intake`; `github.pr_reply` (see [Replying on the PR](#replying-on-the-pr-githubpr_reply)); `stack.rebase` or `stack.push`, which act on the stacked PR in input `pr` (see [Stacked PRs](pipelines.md#stacked-prs)); or on an exit stage the builtin of an exit, such as `github.open_pr` (see [Exits](pipelines.md#exits)). |
 | `command` | script | An argv array, never a shell string. `{run_dir}`, `{outputs_dir}`, `{worktree}` and `{input_<name>}` (a run input the pipeline declares, else `perc validate` refuses it; a declared one the run was not given is empty) are filled in; an argument that starts with `-` only because of an input fails the step (see [Script steps](pipelines.md#script-steps-stdout-and-inputs)). |
 | `stdout` | script | Saves what the command prints to standard output as this output key (`outputs/<key>.md`). |
 | `before` / `after` | nodes | Hook point: a stage, or `all`. At most one of the two. `before: all` and `after: all` run once, before or after the whole run, not around every stage. |
@@ -292,6 +310,12 @@ Percolator ships a `percolator-config` skill. `perc skill` prints it from the pe
 | `timeout_s` | agent, script | Escalate to you if the step is not done after n seconds; its terminal keeps running, and `perc resume` re-attaches to it. Builtins and gates ignore it. |
 | `when` | all | Run the step only when its guard holds, else skip it: `{ output\|input: <key>, is\|in\|lt\|lte\|gt\|gte: <value> }` or `{ not: <guard> }` (see [Guards](pipelines.md#guards)). Not with `when_output`. |
 | `when_output` | gate | Short for `when: { output: <key> }`: stop only when an earlier step wrote this output (like `issues`); otherwise the gate is skipped. Rejected on any other kind. |
+| `findings` | gate | The output whose items (one per `## ` section) the owner ticks at this gate; `/percolator fix`, `perc answer` and the panel take the ticks. Rejected on any other kind. |
+| `show` | gate | Outputs to post in the gate comment and show as tabs, in order (at least one, output keys): the first in full, later ones folded; one too long for the comment is replaced by its path, and one never written says so. Rejected on any other kind. |
+| `ticked` | gate | With `findings`: `back` (default) sends the ticked items back to the gate's `on_fail.back_to`, else the stage the gate follows (outputs `findings`: the ticked items with their notes and your general feedback, and `ticked`); `forward` goes on with only the ticked ones (outputs `approval`, `ticked` with their notes, `declined` with the rest, and `replies` when items carry reply drafts); an approve there goes on with none, every item declined. Ticking nothing at a `back` gate approves. |
+| `noted` | gate | With `ticked: forward`: `back` (default): a note on an item sends the whole answer back to the gate's `on_fail.back_to`, else the stage the gate follows (`findings` lists the noted items under `# Redo`, the other ticked items under `# Approved`, the rest under `# Declined`; the stage redoes the noted items and writes the findings output again in full, the others unchanged); `forward` lets it go on with its note. |
+| `verify_only` | gate | With `findings` and `ticked: back`: the round after a fix verifies only the ticked items instead of reviewing everything again. |
+| `resolve` | builtin | `github.pr_reply` only: `true` also resolves the review thread of each applied item. |
 | `required` | all | Locks the node: later layers may only restate it unchanged. |
 
 ## Hooks, gates and loops
@@ -316,6 +340,54 @@ profiles:
 - `back_to` must point to an earlier stage. A `before: all` hook cannot loop.
 - `before`/`after` must name a stage of the node's own pipeline, or `all`.
 - Any step that writes a `pr_body` output sets the PR description; the last one in run order wins.
+
+### A gate that ticks findings
+
+The example config's commented `plan-advice` and `approve-plan` nodes add a second opinion on every plan and a gate where you tick the concerns that go back to plan, instead of retyping them in a reject. Each `## ` section of the `findings` output is an item (an output that is only `No findings.` has none):
+
+```markdown
+## F3 Retry loop never gives up [agree]
+
+Author: @reviewer
+Comment: https://github.com/o/r/pull/12#discussion_r123
+Location: src/retry.ts:40
+
+The loop has no cap; give it one.
+
+### Reply if fixed
+
+Capped at 5 tries in {commit}.
+
+### Reply if declined
+
+The caller already times out after 30 s.
+```
+
+- A heading ending in `[agree]`, `[disagree]` or `[owner]` is tagged; the panel starts `[agree]` items ticked. The item's id is the first word of its heading without trailing `:` `.` `)` `,` (`## F3 …` and `## F3: …` both give `F3`), which `commits.md` names.
+- `Author:`, `Comment:` and `Location:` lines, before the first `###`, are optional: the panel shows them, and an author ending in `[bot]`, or no `Comment:` link (a CI item), means its reply is not posted.
+- `### Reply if fixed` and `### Reply if declined` are drafted replies, for a `ticked: forward` gate followed by `github.pr_reply`.
+
+How you answer it (`/percolator fix`, `perc answer`, the panel's card) is in [Answering a gate with findings](steering.md#answering-a-gate-with-findings).
+
+### Replying on the PR: `github.pr_reply`
+
+```yaml
+nodes:
+  reply:
+    builtin: github.pr_reply
+    after: deliver
+    resolve: true
+```
+
+`github.pr_reply` posts the replies you approved at a `ticked: forward` gate, once the fixes are pushed. It reads the latest `replies` output (`replies.json`, which the gate writes when its items carry `### Reply if fixed` or `### Reply if declined` drafts: `[{ n, id, comment, body, post, applied }]`) and posts each entry with `post: true` and a `comment` link: one to a review comment (`#discussion_r<id>`) is a reply on that thread; one to a PR comment or review (`#issuecomment-<id>`, `#pullrequestreview-<id>`) is a new PR comment starting `Re: <link>`. `{commit}` in a reply becomes the item's commit from the latest `commits` output (`commits.md`, lines `<item id> <sha>`; the first 7 characters), else the worktree's short `HEAD`.
+
+- **The PR** is input `pr` (`#123`, `owner/repo#123` or a pull request URL), else the latest `pr_url` (so it runs after `github.open_pr`). With neither, it escalates: `github.pr_reply: no PR to reply on; give the run --input pr=<n> or run it after github.open_pr`.
+- **Once:** each reply ends with `<!-- percolator:reply run=<run id> item=<item id> -->`; one already on the PR is not posted again, so `perc resume` after a failure posts only what is missing.
+- **A review comment link** (an item's `Comment:` with `#discussion_r<id>`) may point at any comment of a thread, a reply too: the step finds the thread that holds it and replies on, and with `resolve: true` resolves, the thread's first comment (GitHub refuses a reply to a reply). A link on no thread of the PR escalates before anything is posted: `github.pr_reply: comment <id> of item <item id> is on no review thread of <repo>#<n>; fix its Comment: link in <path> (or set its post to false) and resume the run` (`its applied` when the item would only resolve, `its post and applied` when it would do both). A link to another PR or an issue is skipped (`skipped: <link> is not a PR comment`).
+- **What it runs:** it reads the PR's comments through `gh api` (review comments, the review threads over GraphQL, and the conversation through `repos/<owner>/<repo>/issues/<n>/comments`) and posts PR comments with `gh pr comment`, never through `gh issue` (`node tests/smoke/gh.smoke.ts --pr <owner/repo#n>` lists what it reads, read-only).
+- **`resolve: true`** resolves the review thread of every applied item whose link is a review comment, posted or not.
+- **Output** `replies_posted`: one line per item, `<item id>: <reply link>` or `<item id>: skipped: <why>`, with ` (thread resolved)` when it resolved one. No `replies` output: it passes with `No replies to post.`; a `replies` output whose file is gone escalates (`github.pr_reply: <path> is missing; restore it (or answer the gate again) and resume the run`).
+- A `replies.json` it cannot read escalates: `github.pr_reply: <path> is invalid: <why>; fix it and resume the run`; so do two items with one id (their marker and `commits.md` line would collide), before anything is posted: `github.pr_reply: <path> has two items with id <id>; give each item its own id (## F<n> …) and resume the run`; a `gh` failure, or `git rev-parse` failing for `{commit}`, escalates with the `github.pr_reply: ` prefix.
 
 ## Grounds: shared policy from git
 

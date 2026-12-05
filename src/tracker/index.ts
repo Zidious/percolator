@@ -7,6 +7,7 @@ export const BUILTIN_NAMES = [
   'percolator.report',
   'github.release',
   'github.pr_review',
+  'github.pr_reply',
   'github.private_fork_pr',
   'percolator.route_rules',
   'percolator.route',

@@ -180,6 +180,26 @@ test("the template's commented pr-review pipeline validates when uncommented", a
   });
 });
 
+test("the template's commented approve-plan example validates once uncommented", async () => {
+  await withTemplate(async (tmp, configFile) => {
+    await fs.writeFile(configFile, uncommentExamples(await fs.readFile(TEMPLATE, 'utf8')));
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp, pipeline: 'feature' });
+    const ids = r.graph.steps.map((s) => s.id);
+    const plan = ids.indexOf('plan');
+    assert.deepEqual(ids.slice(plan, plan + 3), ['plan', 'plan-advice', 'approve-plan']);
+    const def = (id: string) => r.graph.steps.find((s) => s.id === id)!.def!;
+    assert.equal(def('plan-advice').after, 'plan');
+    assert.match(def('plan-advice').prompt as string, /triage each concern/);
+    assert.match(def('plan-advice').prompt as string, /evidence/);
+    assert.match(def('plan-advice').prompt as string, /plan_review\.md/);
+    const gate = def('approve-plan');
+    assert.equal(gate.kind, 'gate');
+    assert.equal(gate.findings, 'plan_review');
+    assert.deepEqual(gate.show, ['plan_review', 'plan']);
+    assert.equal(gate.verify_only, true);
+  });
+});
+
 test("the template's feature pipeline stacks big changes and perc watch follows its stacks", async () => {
   await withTemplate(async (tmp, configFile) => {
     const config = await loadUserConfig(configFile);

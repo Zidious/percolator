@@ -101,7 +101,18 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
     }
 
     const verify = verifyRoundOf(graph, state, step);
-    const ctx: RunContext = { state, graph, ...roundAt(i), ...(verify ? { verify } : {}), previousOutputs: latestOutputs(state) };
+    const previousOutputs = latestOutputs(state);
+    // the round after an owner's fix at a verify_only gate (its task says so too); an attempt of it that escalated or
+    // broke its contract left no findings to find it by, so its re-run carries the round on
+    const gateVerify = verify ? undefined : (resumedGateVerify(graph, started ? last : undefined) ?? gateVerifyOf(step, { graph, previousOutputs }));
+    const ctx: RunContext = {
+      state,
+      graph,
+      ...roundAt(i),
+      ...(verify ? { verify } : {}),
+      ...(gateVerify ? { gateVerify } : {}),
+      previousOutputs,
+    };
     const startedAt = now();
     const outcome = await deps.runtime.executeStep(step, ctx);
     const endedAt = now();
@@ -123,6 +134,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
       status: missing.length > 0 ? 'contract_error' : outcome.status,
       outputs: outcome.outputs,
       ...(verify ? { verifyRound: verify.round } : {}),
+      ...(gateVerify ? { gateVerify: gateVerify.gate } : {}),
     });
 
     if (missing.length > 0) {
@@ -357,6 +369,31 @@ export function verifyRoundOf(graph: Graph, state: RunState, step: Step): Verify
   return { edgeId: edge.id, round: edge.maxRounds + granted, maxRounds: edge.maxRounds };
 }
 
+/**
+ * The verify_only gate whose latest record is a fix (it wrote `ticked`) and whose findings `step` wrote: the nearest
+ * step before the gate whose latest outputs hold the gate's findings key. That step's next round verifies the ticked
+ * items only (its task says so) and its record is marked (`gateVerify`), so its notes reach the deliverables.
+ */
+export function gateVerifyOf(step: Step, ctx: Pick<RunContext, 'graph' | 'previousOutputs'>): { gate: string; key: string } | undefined {
+  const steps = ctx.graph.steps;
+  for (const [i, g] of steps.entries()) {
+    const key = g.def?.findings;
+    const latest = ctx.previousOutputs[g.id];
+    if (g.def?.kind !== 'gate' || g.def.verify_only !== true || key === undefined) continue;
+    if (latest?.ticked === undefined || latest.findings === undefined) continue;
+    const from = steps.slice(0, i).findLast((s) => ctx.previousOutputs[s.id]?.[key] !== undefined);
+    if (from?.id === step.id) return { gate: g.id, key };
+  }
+  return undefined;
+}
+
+/** The verify round an unfinished attempt (escalated, or a contract error) of the step ran in, if it ran in one. */
+function resumedGateVerify(graph: Graph, last: StepRecord | undefined): { gate: string; key: string } | undefined {
+  if (last?.gateVerify === undefined) return undefined;
+  const key = graph.steps.find((s) => s.id === last.gateVerify)?.def?.findings;
+  return key === undefined ? undefined : { gate: last.gateVerify, key };
+}
+
 export function graphFingerprint(graph: Graph): string {
   const { steps, backEdges } = graph;
   return createHash('sha256')
@@ -376,7 +413,7 @@ function missingOutputs(step: Step, outcome: NodeOutcome, graph: Graph): string[
 const recordsOutputs = (h: StepRecord) => h.status !== 'contract_error' && h.status !== 'skipped';
 
 /** Copies of each step's latest valid (non-contract_error, non-skipped) outputs: a runtime cannot alter history. */
-function latestOutputs(state: RunState): Record<string, Record<string, string>> {
+export function latestOutputs(state: RunState): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
   for (const h of state.history) if (recordsOutputs(h)) out[h.stepId] = h.outputs;
   // the owner's answers override the outputs of the step they answer

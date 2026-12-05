@@ -2,18 +2,20 @@
 // the lower half under the pipeline: how a finished run ended, and the history fold.
 
 import { div } from 'gpui-kit';
-import { v_flex, h_flex, Input, Textarea } from 'gpui-base';
+import { v_flex, h_flex, Input, Textarea, TextView } from 'gpui-base';
 import { agents, terminals } from 'herdr';
 import {
   activeBox,
   agentAddress,
   ACTIONS,
-  ATTENTION,
   agentCard,
   agentNote,
   agentTone,
   ago,
   askOf,
+  cardButtons,
+  cardItems,
+  cardTabs,
   attentionTag,
   boxActions,
   boxAsks,
@@ -47,56 +49,173 @@ function tick(t, id, on, label, onClick, disabled) {
   );
 }
 
-/** The form of a run asking questions (a field and an N/A tick each) or about findings (a tick each, all off to start). */
-function askForm(p, t, r) {
-  const ask = askOf(r);
-  const form = ask && p.asks?.[ask.key];
-  if (!form) return div();
-  const busy = Boolean(p.busy);
-  const toggle = (list, i) => (_e, cx) => {
-    list[i] = !list[i];
-    p.actError = null;
-    cx.notify();
-  };
-  if (ask.kind === 'findings') {
-    return v_flex()
-      .flex_none()
+/** A card's text field (the panel's InputState for it, `p.cardField`), boxed; `dim` greys it out. */
+function field(t, id, state, { dim = false, multi = false } = {}) {
+  return own(
+    div()
+      .id(id)
+      .w_full()
+      .min_w(0)
+      .px(8)
+      .py(4)
+      .rounded(6)
+      .border(1)
+      .border_color(t.border)
+      .bg(t.surface)
+      .text_size(12)
+      .text_color(dim ? t.dim : t.foreground)
+      .when(dim, (el) => el.opacity(0.5))
+      .child(multi ? Textarea.new(state).w_full() : Input.new(state).w_full().disabled(dim)),
+  );
+}
+
+/** One item of the asking tab (cardItems): `n. label` (a click expands it), its full text when expanded; a finding with
+ *  its tick, tag, `@author · location` and comment link, its note field while noted or being noted (else + note), and a
+ *  PR item's reply with its Post reply tick; a question with its recommendation, answer field and N/A. The item under
+ *  the cursor is outlined while the card has focus. */
+function cardItem(p, t, c, x, i, busy, key) {
+  const at = c.focused && c.cursor === i;
+  const head = own(
+    h_flex()
+      .id(`card-label-${x.n}`)
+      .flex_1()
+      .min_w(0)
       .gap(6)
-      .children(ask.items.map((it, i) => tick(t, `finding-${it.n}`, form.ticks[i], `${it.n}. ${it.label}`, toggle(form.ticks, i), busy)));
+      .items_start()
+      .cursor_pointer()
+      .hover((s) => s.opacity(0.85))
+      .on_click((_e, cx) => p.cardExpand(i, cx))
+      .child(div().flex_none().text_color(t.muted).child(x.expanded ? '▾' : '▸'))
+      .child(div().flex_1().min_w(0).text_size(12).text_color(t.foreground).child(`${x.n}. ${x.label}`)),
+  );
+  const text = x.expanded && div().id(`card-text-${x.n}`).pl(18).text_size(12).child(TextView.markdown(`card-md-${key}-${x.n}`, x.text));
+  const row = v_flex()
+    .id(`card-item-${x.n}`)
+    .gap(4)
+    .px(6)
+    .py(4)
+    .rounded(6)
+    .border(1)
+    .border_color(at ? t.accent : t.background);
+  if (!('ticked' in x)) {
+    return row
+      .child(head)
+      .when(Boolean(text), (el) => el.child(text))
+      .when(x.recommendation !== undefined, (el) => el.child(div().pl(18).text_size(11).text_color(t.muted).child(`Recommended: ${x.recommendation}`)))
+      .child(
+        h_flex()
+          .pl(18)
+          .gap(8)
+          .items_center()
+          .child(div().flex_1().min_w(0).child(field(t, `card-input-${x.n}`, p.cardField('input', i), { dim: x.na })))
+          .child(div().flex_none().child(tick(t, `card-na-${x.n}`, x.na, 'N/A', (_e, cx) => p.cardNa(i, cx), busy))),
+      );
   }
-  return v_flex()
-    .flex_none()
-    .gap(10)
-    .children(
-      ask.items.map((it, i) =>
+  const noting = c.noting === i || x.note !== '';
+  return row
+    .child(
+      h_flex()
+        .gap(8)
+        .items_start()
+        .child(
+          own(
+            div()
+              .id(`card-tick-${x.n}`)
+              .flex_none()
+              .text_size(12)
+              .text_color(x.ticked ? t.working : t.muted)
+              .when(!busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => p.cardTick(i, cx)))
+              .child(x.ticked ? '☑' : '☐'),
+          ),
+        )
+        .child(head)
+        .when(x.tag !== null, (el) => el.child(tag(x.tag.label, t[x.tag.tone])))
+        .when(!noting, (el) => el.child(link(t, `card-note-${x.n}`, '+ note', (_e, cx) => p.cardNote(i, cx), { disabled: busy }))),
+    )
+    .when(x.meta !== '' || x.link !== undefined, (el) =>
+      el.child(
+        h_flex()
+          .pl(36)
+          .gap(8)
+          .items_center()
+          .text_size(11)
+          .text_color(t.muted)
+          .when(x.meta !== '', (el) => el.child(div().min_w(0).truncate().child(x.meta)))
+          .when(x.link !== undefined, (el) => el.child(link(t, `card-link-${x.n}`, 'Comment ↗', (_e, cx) => cx.open_url(x.link)).tooltip(x.link))),
+      ),
+    )
+    .when(Boolean(text), (el) => el.child(text))
+    .when(noting, (el) => el.child(div().id(`card-note-field-${x.n}`).pl(36).child(field(t, `card-note-input-${x.n}`, p.cardField('note', i)))))
+    .when(x.reply !== null, (el) =>
+      el.child(
         v_flex()
+          .id(`card-reply-${x.n}`)
+          .pl(36)
           .gap(4)
-          .child(div().text_size(12).text_color(t.foreground).child(`${it.n}. ${it.text}`))
+          .child(field(t, `card-reply-input-${x.n}`, p.cardField('reply', i), { dim: !x.reply.post, multi: true }))
           .child(
-            h_flex()
-              .gap(8)
-              .items_center()
-              .child(
-                own(
-                  div()
-                    .flex_1()
-                    .min_w(0)
-                    .px(8)
-                    .py(4)
-                    .rounded(6)
-                    .border(1)
-                    .border_color(t.border)
-                    .bg(t.surface)
-                    .text_size(12)
-                    .text_color(form.na[i] ? t.dim : t.foreground)
-                    .when(form.na[i], (el) => el.opacity(0.5))
-                    .child(Input.new(form.inputs[i]).w_full().disabled(form.na[i])),
-                ),
-              )
-              .child(div().flex_none().child(tick(t, `na-${it.n}`, form.na[i], 'N/A', toggle(form.na, i), busy))),
+            tick(t, `card-post-${x.n}`, x.reply.post, 'Post reply', (_e, cx) => p.cardPost(i, cx), busy || !x.reply.switchable),
           ),
       ),
     );
+}
+
+/** A raw tab's body: the file it names (its text unchanged, in the inline reader), or `<path> — not written`. */
+function rawTab(p, t, tab) {
+  if (tab.missing) return div().text_size(11.5).text_color(t.muted).child(`${tab.key} — not written`);
+  return inlineReader(p, t, p.resolve(tab.file), 'card-reader');
+}
+
+/** The card that answers what the run asks (cardTabs): its tabs, the shown one's body (the items, or a raw file), with
+ *  its state from the panel (`p.cardOf(r)`: { form, tab, cursor, noting, focused }); a click on it gives it focus. Null
+ *  when the run has no card or the panel has no state for it yet. */
+function askCard(p, t, r, fill = false) {
+  const tabs = cardTabs(r);
+  const c = tabs.length > 0 ? p.cardOf(r) : null;
+  if (!c) return null;
+  const shown = tabs.find((x) => x.key === c.tab) ?? tabs[0];
+  const busy = Boolean(p.busy);
+  const ask = askOf(r);
+  const strip = h_flex()
+    .flex_none()
+    .flex_wrap()
+    .gap(8)
+    .children(
+      tabs.map((x) =>
+        link(t, `card-tab-${x.key}`, x.label, (_e, cx) => p.cardTab(x.key, cx)).when(x.key === shown.key, (el) => el.text_color(t.accent)),
+      ),
+    );
+  const items = shown.key === 'ask' && ask && c.form;
+  const body = items
+    ? v_flex().when(!fill, (el) => el.flex_none()).gap(4).children(cardItems(ask, c.form).map((x, i) => cardItem(p, t, c, x, i, busy, ask.key)))
+    : shown.key === 'ask'
+      ? div()
+      : rawTab(p, t, shown);
+  // two columns (`fill`): the items (or the file) scroll under the tabs, so the buttons below stay in view; the cursor's
+  // item is scrolled into view through p.cardScroll (its direct children are the items)
+  const scrolled = fill && scrollY('card-body', items ? body : v_flex().child(body), p.cardScroll ?? null);
+  return own(
+    v_flex()
+      .id('card')
+      .when(fill, (el) => el.flex_shrink_1().min_h(0))
+      .when(!fill, (el) => el.flex_none())
+      .gap(8)
+      .on_click((_e, cx) => p.cardFocus(cx))
+      .child(strip)
+      .child(scrolled || body),
+  );
+}
+
+/** The card's buttons (cardButtons): each hands the panel its entry (`p.cardPress`). */
+function cardButtonsRow(p, t, r) {
+  const c = p.cardOf(r);
+  const style = (b) => (b.action === 'reject' ? 'no' : b.none || b.action === 'agree-all' ? '' : 'ok');
+  return cardButtons(r, c?.form ?? null).map((b) =>
+    button(t, `card-btn-${b.action}${b.none ? '-none' : ''}`, b.label, style(b), (_e, cx) => p.cardPress(b, cx), {
+      busy: p.busy === b.action && !b.none,
+      disabled: Boolean(p.busy) || Boolean(b.disabled),
+    }),
+  );
 }
 
 const tag = (label, c) =>
@@ -385,14 +504,15 @@ function attentionBox(p, t, r, kind, narrow, fill = false) {
   const card = agentCard(r, terminals(), agents(), Date.now());
   const live = Boolean(agentAddress(r, terminals()));
   const drv = boxDriver(r);
+  const asking = askCard(p, t, r, fill); // the card, when the run has one: its buttons stand for the attention's
   const buttons = h_flex()
     .flex_none()
     .flex_wrap()
     .gap(8)
     .items_center()
     .children(
-      // pick is one button per pipeline the gate may pick
-      acts.flatMap((x) =>
+      // the card's buttons, else the attention's: pick is one button per pipeline the gate may pick
+      asking ? cardButtonsRow(p, t, r) : acts.flatMap((x) =>
         x === 'pick'
           ? (a.choices ?? []).map((name) =>
               button(t, `pick-${name}`, `Run ${name}`, 'ok', (_e, cx) => p.act('pick', cx, name), {
@@ -401,12 +521,7 @@ function attentionBox(p, t, r, kind, narrow, fill = false) {
               }),
             )
           : x === 'answer'
-            ? [
-                button(t, 'act-answer', ACTIONS.answer.label, ACTIONS.answer.style, (_e, cx) => p.submitAnswer(cx), {
-                  busy: p.busy === 'answer',
-                  disabled: Boolean(p.busy),
-                }),
-              ]
+            ? [] // only the card answers
             : [
               button(t, `act-${x}`, ACTIONS[x]?.label ?? x, ACTIONS[x]?.style ?? '', (_e, cx) => p.act(x, cx), {
                 busy: p.busy === x,
@@ -456,7 +571,8 @@ function attentionBox(p, t, r, kind, narrow, fill = false) {
         .child(div().flex_none().child(`${card.program} ·`))
         .child(div().flex_none().text_color(t[agentTone(card.status)]).child(card.status))
         .child(div().min_w(0).truncate().child(`· ${card.name}`)),
-    files.length > 1 &&
+    !asking &&
+      files.length > 1 &&
       h_flex()
         .flex_none()
         .flex_wrap()
@@ -469,11 +585,11 @@ function attentionBox(p, t, r, kind, narrow, fill = false) {
             }).when(p.boxFile === p.resolve(f.path), (el) => el.text_color(t.accent)),
           ),
         ),
-    Boolean(p.boxFile) && inlineReader(p, t, p.boxFile, 'box-reader'),
-    ATTENTION[kind]?.asks === true && askForm(p, t, r),
+    !asking && Boolean(p.boxFile) && inlineReader(p, t, p.boxFile, 'box-reader'),
+    !fill && asking, // in two columns the card scrolls its own items, below the body
   ].filter(Boolean);
   const foot = [
-    (acts.length > 0 || Boolean(a.commentUrl) || live || Boolean(drv)) && buttons,
+    (Boolean(asking) || acts.length > 0 || Boolean(a.commentUrl) || live || Boolean(drv)) && buttons,
     p.rejecting && rejectBox(p, t),
   ].filter(Boolean);
   const box = v_flex()
@@ -492,6 +608,7 @@ function attentionBox(p, t, r, kind, narrow, fill = false) {
     .children(head)
     .when(!fill, (el) => el.children(body))
     .when(fill && body.length > 0, (el) => el.child(scrollY('box-body', v_flex().gap(8).children(body))))
+    .when(fill && Boolean(asking), (el) => el.child(asking))
     .children(foot);
   return said(p, t, box);
 }

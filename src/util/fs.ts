@@ -26,6 +26,18 @@ export async function renameRetry(from: string, to: string, rename: Rename = fs.
   }
 }
 
+/** Parsed JSON of `file`; undefined when it does not exist. A bad file throws (SyntaxError). */
+export async function readJson(file: string): Promise<unknown | undefined> {
+  let text: string;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+  return JSON.parse(text);
+}
+
 /** True when something (even a dangling link) exists at `p`. */
 export async function exists(p: string): Promise<boolean> {
   try {

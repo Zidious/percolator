@@ -14,7 +14,8 @@ export type ExitResult = { write: Record<string, string> } | { escalate: string 
 /**
  * An exit's handler from its body. The body does the exit's own work; the handler creates the outputs dir
  * first, writes each output as `outputs/<key>.md`, collects them, and escalates (on the body's reason, a thrown
- * error, or a bad output) with `<builtin>: ` before the reason.
+ * error, or a bad output) with `<builtin>: ` before the reason. Builtins that are not exits, such as
+ * `github.pr_reply`, are built with it too.
  */
 export function defineExit(
   builtin: BuiltinName,

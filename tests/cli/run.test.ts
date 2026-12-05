@@ -431,7 +431,7 @@ test('status --json lists runs', async () => {
     assert.equal(r.code, 0);
     assert.ok(r.out.endsWith('}\n'));
     const j = JSON.parse(r.out) as { schema: number; runs: { id: string; status: string; attention?: { kind: string } }[] };
-    assert.equal(j.schema, 3);
+    assert.equal(j.schema, 4);
     assert.deepEqual(j.runs.map((x) => [x.id, x.status, x.attention?.kind]), [[meta.runId, 'waiting', 'gate']]);
   } finally {
     await e.cleanup();

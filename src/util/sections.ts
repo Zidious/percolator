@@ -143,3 +143,47 @@ export function firstTopMarker(text: string): string | undefined {
   }
   return undefined;
 }
+
+/** Leading h1 title lines (`# Title`) and blank lines between them: the file's title, not a finding. */
+const LEADING_H1 = /^(?:[ \t]*\r?\n| {0,3}#(?:[ \t][^\n]*)?(?:\r?\n|$))+/;
+
+/**
+ * One item per `## ` section of a findings file; the text before the first one is the reviewer's summary, often of
+ * points they dismissed (as prose or a list), not a finding to tick or carry. Without any section, one item per
+ * top-level numbered item (`splitListItems`) once a leading h1 title is dropped; none when blank.
+ */
+export function findingItems(raw: string): string[] {
+  // a byte order mark (fs.readFile keeps it; PowerShell's Out-File writes one) would hide a leading h1 title
+  const md = raw.replace(/^\uFEFF/, '');
+  // a bare heading put first turns the text before the file's first heading into a section of its own
+  const [preamble, ...sections] = splitSections(`##\n${md}`);
+  // without sections the preamble is the whole file: split it untrimmed, so the first marker keeps its indent
+  if (sections.length === 0) return splitListItems(md.replace(LEADING_H1, ''));
+  const items: string[] = [];
+  for (const s of sections) {
+    const heading = s.title === '' ? '##' : `## ${s.title}`;
+    items.push(s.body === '' ? heading : `${heading}\n\n${s.body}`);
+  }
+  return items;
+}
+
+/**
+ * The line that names an asked item, without a leading heading or list marker, `**`, `__` or backticks: its first
+ * non-empty line, or, when that is a group heading (any heading but an h2 section's), its first top-level numbered
+ * line outside code (`firstTopMarker`), if any.
+ */
+export const itemLine = (text: string): string => {
+  const spans: string[] = [];
+  const lines = text.split(/\r?\n/);
+  const first = lines.find((l) => l.trim() !== '') ?? '';
+  const group = /^ {0,3}#{1,6}(?:[ \t]|$)/.test(first) && !/^##(?:[ \t]|$)/.test(first);
+  return ((group ? firstTopMarker(text) : undefined) ?? first)
+    .replace(/^\s*#+\s*/, '')
+    .replace(/^ {0,3}\d{1,9}[.)](?:[ \t]+|$)/, '')
+    // code spans first, as CommonMark does: a ** or __ inside one is literal
+    .replace(/`([^`]*)`/g, (_, code: string) => `${spans.push(code) - 1}`)
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1')
+    .replace(/(^|[\s(])__(?=\S)(.+?)(?<=\S)__(?=$|[\s,;:!?)]|\.(?:$|\s))/g, '$1$2')
+    .replace(/(\d+)/g, (_, i: string) => spans[Number(i)]!)
+    .trim();
+};

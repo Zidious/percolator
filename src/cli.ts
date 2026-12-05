@@ -19,10 +19,11 @@ import { drive } from './run/drive.ts';
 import { checkResumable } from './run/resumable.ts';
 import { listRuns, readRunMeta, runIdArg, spaceName } from './run/meta.ts';
 import { pipelinesJson, pipelinesText } from './run/pipelines-json.ts';
-import { applyAnswer, askedItems, checkAnswer } from './run/answer.ts';
+import { applyAnswer, askedItems, checkAnswer, checkGateAnswer } from './run/answer.ts';
 import { launchDriver, prepareRun } from './run/prepare.ts';
 import { parseInputs } from './run/request.ts';
 import type { DriverDeps } from './run/prepare.ts';
+import type { AnswerFlags } from './run/answer.ts';
 import { runStatusJson, statusJson } from './run/status.ts';
 import { runSubagent } from './run/subagent-view.ts';
 import { historyLines, itemLine, questionLines, runDetail, stackLines } from './run/status-text.ts';
@@ -34,6 +35,7 @@ import { pendingText } from './stack/status.ts';
 import { watcherStatus } from './watch/heartbeat.ts';
 import { pidAlive } from './run/lock.ts';
 import { deciderLogin } from './tracker/gate.ts';
+import { readItems } from './tracker/gate-items.ts';
 import { readWaiting, writeDecision } from './tracker/gate-store.ts';
 import { cliGh } from './tracker/gh.ts';
 import { askLine } from './util/ask.ts';
@@ -133,8 +135,9 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'answer',
     usage: [
-      'answer <run-id> [--answer <n>=<text>]... [--na <n>]... [--agree <n>[,<n>…]]... [--foreground]',
-      'answer the questions or the findings a paused run is asking about (perc status <run-id> lists them)',
+      'answer <run-id> [--answer <n>=<text>]... [--na <n>]... [--agree <n>[,<n>…]]... [--reply <n>=<text>]... [--no-reply <n>]... [--foreground]',
+      'answer the questions or the findings a paused run is asking about, or tick the findings of the gate it waits at',
+      "(perc status <run-id> lists them; on findings --answer <n>=<note> ticks n with a note; --reply/--no-reply: a gate's drafted replies)",
     ],
     run: (args, c) => runAnswer(args, c.driver()),
   },
@@ -402,25 +405,54 @@ async function runAnswer(args: string[], deps: DriverDeps): Promise<number> {
     answer: { type: 'string', multiple: true },
     na: { type: 'string', multiple: true },
     agree: { type: 'string', multiple: true },
+    reply: { type: 'string', multiple: true },
+    'no-reply': { type: 'string', multiple: true },
     foreground: { type: 'boolean' },
   });
   const runId = onlyRunId('answer', positionals);
   const dir = runDir(deps.home, runId);
-  const asked = await loadState(dir);
-  if (asked.asking === undefined) {
-    throw new Error(`run ${runId} is not waiting for answers; see where it is with perc status ${runId}`);
-  }
-  const items = await askedItems(dir, asked);
-  const answer = checkAnswer(runId, asked.asking, items, {
+  const flags = {
     answer: values.answer ?? [],
     na: values.na ?? [],
     agree: values.agree ?? [],
-  });
+    reply: values.reply ?? [],
+    noReply: values['no-reply'] ?? [],
+  };
+  const asked = await loadState(dir);
+  if (asked.asking === undefined) return answerGate(runId, dir, flags, values.foreground === true, deps);
+  const items = await askedItems(dir, asked);
+  const answer = checkAnswer(runId, asked.asking, items, flags);
   // drive's own checks before anything is written, so a refused answer changes nothing
   const { meta, state, v } = await checkResumable(runId, deps, { answering: true });
   deps.out(await applyAnswer(dir, state, v.graph, answer, items));
   if (values.foreground) return exitOf(await drive(runId, deps));
   printLaunched(deps, runId, 'resumed', await launchDriver(meta, deps));
+  return 0;
+}
+
+/** `perc answer` on a run waiting at a gate with findings: writes its decision; the waiting driver picks it up. */
+async function answerGate(runId: string, dir: string, flags: AnswerFlags, foreground: boolean, deps: DriverDeps): Promise<number> {
+  const waiting = await readWaiting(dir);
+  if (waiting === undefined) throw new Error(`run ${runId} is not waiting for answers; see where it is with perc status ${runId}`);
+  const f = await readItems(waiting.stepDir);
+  if (f === undefined) {
+    throw new Error(
+      `run ${runId} is waiting at gate ${waiting.stepId}, which has no findings to tick; answer it with perc approve ${runId} or perc reject ${runId} "<what to change>"`,
+    );
+  }
+  // the gate's own driver picks the decision up: there is nothing to drive here
+  if (foreground) throw new UsageError('--foreground only applies to a run paused on questions or findings at a cap');
+  const a = checkGateAnswer(runId, waiting.stepId, f.items, flags, f.preset);
+  const notes = Object.keys(a.notes).length === 0 ? {} : { notes: a.notes };
+  const replies = Object.keys(a.replies).length === 0 ? {} : { replies: a.replies };
+  const by = await deciderLogin(deps.gh);
+  // with items, always a fix, even one that ticks none: the gate makes that an approve (ticked: back) or declines every
+  // item (forward); with none, a fix cannot apply, and an approve moves the run on
+  await writeDecision(
+    dir,
+    f.items.length === 0 ? { decision: 'approve', by } : { decision: 'fix', agree: a.agree, ...notes, ...replies, by },
+  );
+  deps.out(`answered ${waiting.stepId} of run ${runId}: ${a.agree.length} ticked`);
   return 0;
 }
 
@@ -454,7 +486,7 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
       if (a.detail !== undefined) deps.out(`  ${a.detail}`);
       for (const r of a.review ?? []) deps.out(`  read: ${r.path}`);
       for (const [i, item] of (a.asked?.items ?? []).entries()) {
-        for (const l of a.kind === 'questions' ? questionLines(i + 1, item) : [`  ${i + 1}. ${itemLine(item)}`]) deps.out(l);
+        for (const l of a.kind === 'questions' ? questionLines(i + 1, item.text) : [`  ${i + 1}. ${item.label}${item.tag !== undefined ? ` [${item.tag}]` : ''}`]) deps.out(l);
       }
       for (const n of attentionNext(a, run)) deps.out(`  next: ${n}`);
     }

@@ -66,3 +66,8 @@ test("stack.promote follows the stack's parent pipeline: promote auto readies wi
     await fx.cleanup();
   }
 });
+
+test('builtinHandlers has github.pr_reply', () => {
+  const h = builtinHandlers({ deps, meta, v: v({}), dir: 'd', runId: 'r', now, gate });
+  assert.equal(typeof (h as Record<string, unknown>)['github.pr_reply'], 'function');
+});
