@@ -9,6 +9,7 @@ const SAMPLES: Trigger[] = [
   { pr_opened: true },
   { dependabot: true },
   { check_failed: { branch: 'main' } },
+  { stack: true },
 ];
 
 test('triggerKind names each trigger by its config key, in TRIGGER_KINDS order', () => {
@@ -23,7 +24,8 @@ test('onTrigger calls the handler of the trigger\'s kind with the trigger and re
       pr_opened: (p) => `pr_opened ${JSON.stringify(p.pr_opened)}`,
       dependabot: () => 'dependabot',
       check_failed: (c) => `check_failed ${c.check_failed.branch}`,
+      stack: () => 'stack',
     }),
   );
-  assert.deepEqual(seen, ['schedule 0 9 * * 1', 'label percolator', 'pr_opened true', 'dependabot', 'check_failed main']);
+  assert.deepEqual(seen, ['schedule 0 9 * * 1', 'label percolator', 'pr_opened true', 'dependabot', 'check_failed main', 'stack']);
 });

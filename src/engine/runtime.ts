@@ -7,6 +7,8 @@ export type NodeOutcome = {
   reason?: string;
   /** escalate only: what the step asks the owner */
   questions?: string[];
+  /** pass only: every later step is recorded skipped with this reason and the run completes (ignored while a jump is pending) */
+  skipRest?: string;
 };
 
 /** One back-edge loop containing a step: its round counts the rounds granted past the cap (`round` > `maxRounds` then). */

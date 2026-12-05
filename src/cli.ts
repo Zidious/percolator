@@ -26,8 +26,14 @@ import type { DriverDeps } from './run/prepare.ts';
 import type { AnswerFlags } from './run/answer.ts';
 import { runStatusJson, statusJson } from './run/status.ts';
 import { runSubagent } from './run/subagent-view.ts';
-import { historyLines, questionLines, runDetail } from './run/status-text.ts';
+import { historyLines, itemLine, questionLines, runDetail, stackLines } from './run/status-text.ts';
 import { attentionNext } from './run/next-steps.ts';
+import { answerClosed } from './stack/closed.ts';
+import type { ClosedAnswer } from './stack/closed.ts';
+import { readStack } from './stack/file.ts';
+import { pendingText } from './stack/status.ts';
+import { watcherStatus } from './watch/heartbeat.ts';
+import { pidAlive } from './run/lock.ts';
 import { deciderLogin } from './tracker/gate.ts';
 import { readItems } from './tracker/gate-items.ts';
 import { readWaiting, writeDecision } from './tracker/gate-store.ts';
@@ -152,6 +158,11 @@ export const COMMANDS: readonly Command[] = [
       'answer the approval gate a run is waiting at (--pipeline: the pipeline a pick-pipeline gate goes with)',
     ],
     run: (args, c) => runDecide('approve', args, c.driver()),
+  },
+  {
+    name: 'stack',
+    usage: ['stack <run-id> onto-base|drop|replan', 'answer a stack whose PR was closed without merging'],
+    run: (args, c) => runStack(args, c.driver()),
   },
   { name: 'reject', run: (args, c) => runDecide('reject', args, c.driver()) },
   {
@@ -479,6 +490,12 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
       }
       for (const n of attentionNext(a, run)) deps.out(`  next: ${n}`);
     }
+    if ('stack' in run && run.stack !== null) {
+      for (const l of stackLines(run.stack)) deps.out(l);
+      const stack = await readStack(dir).catch(() => undefined);
+      const alive = (await watcherStatus(deps.home, (deps.now ?? (() => new Date()))(), deps.pidAlive ?? pidAlive)).alive;
+      if (stack !== undefined) for (const l of await pendingText({ deps, runDir: dir, stack, watcherAlive: alive })) deps.out(`  ${l}`);
+    }
     deps.out('history:');
     for (const l of historyLines(state.history.slice(-10), 'timeline' in run ? run.timeline : [])) deps.out(l);
     return 0;
@@ -534,6 +551,20 @@ async function runDecide(decision: 'approve' | 'reject', args: string[], deps: D
     by: await deciderLogin(deps.gh),
   });
   deps.out(`${decision === 'approve' ? 'approved' : 'rejected'} ${w.stepId} of run ${runId}`);
+  return 0;
+}
+
+async function runStack(args: string[], deps: DriverDeps): Promise<number> {
+  const { positionals } = parseWith(args, {});
+  const answers: readonly string[] = ['onto-base', 'drop', 'replan'];
+  if (positionals.length !== 2) throw new UsageError('stack needs <run-id> and an answer: onto-base, drop or replan');
+  const answer = positionals[1]!;
+  if (!answers.includes(answer)) throw new UsageError('answer must be onto-base, drop or replan');
+  const runId = runIdArg(positionals[0]!);
+  const dir = runDir(deps.home, runId);
+  const stack = await readStack(dir);
+  if (stack === undefined) throw new Error(`run ${runId} has no stack; perc status ${runId} shows what it opened`);
+  deps.out(await answerClosed({ deps, runDir: dir, stack, answer: answer as ClosedAnswer }));
   return 0;
 }
 

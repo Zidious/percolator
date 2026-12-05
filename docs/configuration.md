@@ -33,6 +33,8 @@ profiles:
             agent: claude
             model: opus
             skills: [superpowers:subagent-driven-development, superpowers:test-driven-development]
+            prompt: |                       # how to cut a big change into stacked PRs (see stack below)
+              Aim for about 500 net changed lines per pull request. A PR a little over that is fine when cutting it would split a behaviour change; otherwise cut at a behaviour change. Every PR must merge cleanly on the one below it. Small work stays one PR.
           review:
             agent: claude
             model: opus
@@ -70,6 +72,76 @@ profiles:
           #   findings: plan_review        # one tick box per "## " section; [agree] ones start ticked in the panel
           #   show: [plan_review, plan]    # posted in the gate comment, and tabs in the panel
           #   verify_only: true            # after a fix, plan-advice checks only the ticked concerns
+        stack:                              # a big change opens as stacked PRs, each on the one below it, each with its own run
+          first_pr: ready                   # PR 1 opens ready for review (or draft); PRs 2… always open as drafts
+          promote: ask                      # a draft at the bottom of the stack becomes ready once you approve on the ticket (or auto)
+          on:                               # what perc watch starts on each event of the stack, with input pr
+            merged: stack-restack           # the PR below merged
+            base_moved: stack-restack       # the bottom PR conflicts with the base
+            updated: stack-restack          # the PR below got new commits
+            checks_failed: stack-checks     # a check failed on a PR of the stack
+            closed: ask                     # a PR closed without merging: asks on the ticket what to do with the ones above
+        triggers:
+          - { stack: true }                 # perc watch follows the stacks of this pipeline's runs
+
+      stack-restack:                        # moves a stacked PR onto its new base; perc watch starts it with input pr
+        description: Restack a PR of a stack onto its new base, review what changed, push and promote it
+        inputs:
+          pr: { required: true, description: A PR of a stack (its URL) }
+        stages: [intake, rebase, resolve, review, verify, push, promote]
+        outputs:
+          rebase: [conflicts, patch_changed, range_diff, new_base]
+        bindings:
+          rebase: { builtin: stack.rebase }   # git rebase --onto <new base>; conflicts are outputs, not a stop
+          resolve:
+            agent: claude
+            model: opus
+            prompt: |
+              If the inputs list conflicts, resolve them in the worktree and run git rebase --continue. If they include review findings, fix them. Otherwise finish with status pass.
+              Findings from verify are the tests that failed after the rebase: fix them too.
+              If you changed any code, write true to patch_changed.md in your outputs, so review looks at your change; otherwise do not write it.
+          review:
+            when: { output: patch_changed, is: "true" }   # skipped when the PR's own patch did not change
+            agent: claude
+            model: opus
+            skill: deep-dive-review
+            max_rounds: 3
+            prompt: |
+              Review only what changed in this PR's own patch: the rebase's range_diff in the inputs, and git diff <new_base>...HEAD, where <new_base> is the commit in the rebase's new_base input. Commits that came from the base are not this PR's; do not review them.
+          verify:
+            command: [pnpm, test]           # your repo's tests
+            on_fail: { back_to: resolve, max_rounds: 3 }
+          push: { builtin: stack.push }     # pushes with a lease, retargets the PR
+          promote: { builtin: stack.promote }   # readies a draft at the bottom of the stack, asking first
+
+      stack-checks:                         # perc watch starts it when a check fails on a stacked PR
+        description: Triage a failed check on a PR of a stack, fix it if the PR caused it, and comment on the PR
+        inputs:
+          pr: { required: true, description: A PR of a stack (its URL) }
+        stages: [intake, triage, investigate, fix, push, post]
+        outputs:
+          triage: [cause, comment]
+        nodes:
+          approve-fix: { kind: gate, after: triage, when: { output: cause, is: related } }   # asks on the ticket before fixing
+        bindings:
+          triage:
+            agent: claude
+            model: opus
+            prompt: |
+              Is the failing check known (it also fails on the base, a flaky test, an open issue) or new? If new, is it caused by this PR's changes? Write cause.md: known, related or unrelated, and comment.md: your verdict with the evidence, for the PR. If the inputs include a rejection of the fix, write cause: declined and a comment saying the owner chose not to fix it.
+          investigate:
+            when: { output: cause, is: related }
+            agent: claude
+            model: opus
+            prompt: Find the root cause of the failing check in this PR's changes, starting from the triage comment in the inputs, and write it with where to fix it to diagnosis.md. Do not change code.
+          fix:
+            when: { output: cause, is: related }
+            agent: claude
+            model: opus
+            skill: superpowers:test-driven-development
+            prompt: Fix the cause in the diagnosis in the inputs on the current branch, test first, and commit. Then write comment.md for the PR, saying what failed and what you changed.
+          push: { when: { output: cause, is: related }, builtin: stack.push }
+          post: { builtin: github.pr_comment }   # posts the latest comment.md on the PR
 
       # A second pipeline: stages you name, ending in an exit. Uncomment and adapt it, then
       # check it with: perc validate --pipeline dd-alert
@@ -162,6 +234,8 @@ profiles:
       #     done: { builtin: percolator.report }   # the else exit: runs only when post was skipped
 ```
 
+`feature` stacks: when implement judges the change big, it writes `stack.md` and each part becomes its own PR, reviewed in its own run, PR 1 on the base and each next one on the PR below. `stack` sets how: `base` (default `runtime.base`, else the repo's default branch), `first_pr` (`ready` or `draft`), `promote` (`ask` or `auto`) and `on`, the pipeline `perc watch` starts on each event of the stack (`merged`, `base_moved`, `updated`, `checks_failed`; `closed: ask`). The `stack: true` trigger is what makes `perc watch` follow them; while it is not running, nothing starts on its own, and `perc status <id>` lists each event with the `perc run` line that starts it by hand. `stack-restack` and `stack-checks` are those pipelines: change `verify`'s command to your repo's tests. A pipeline without `stack` opens one PR, as before. See [Stacked PRs](pipelines.md#stacked-prs).
+
 ## Profiles
 
 ```yaml
@@ -194,7 +268,7 @@ profiles:
 
 `extends` starts a profile from another one: that profile's pipelines, bindings, nodes, rules and `use` come first as their own layer, so this profile replaces a stage's binding or a node by name (as a whole: restate any key it should keep) and adds mappings, and a `required: true` there still locks. `tracker` and `runtime` are inherited unless this profile sets them, each as a whole block. `match` and `trust_repo_config` are never inherited. One level only: a profile cannot extend one that extends another.
 
-`tracker.approvers` lists the GitHub logins whose `/percolator approve`, `/percolator reject` or `/percolator fix` comments count at a gate. On a gate with `findings`, the comment numbers the items first; `/percolator fix 1,3 3="<note>"` ticks items 1 and 3 (a note ticks its item too), and every line after the command line is general feedback. A `fix` that names a number not in the list, names none, or has a note perc cannot read gets one reply saying why, and the gate keeps waiting. Without `approvers`, only the GitHub user running `perc` counts. Local `perc approve`/`reject` record your `gh` login (the OS user if gh is not logged in).
+`tracker.approvers` lists the GitHub logins whose `/percolator approve <run-id>`, `/percolator reject <run-id> …` or `/percolator fix <run-id> …` comments count at a gate (the run id may be left out while only one gate waits on the issue; see [Steering](steering.md)). On a gate with `findings`, the comment numbers the items first; `/percolator fix <run-id> 1,3 3="<note>"` ticks items 1 and 3 (a note ticks its item too), and every line after the command line is general feedback. A `fix` that names a number not in the list, names none, or has a note perc cannot read gets one reply saying why, and the gate keeps waiting. Without `approvers`, only the GitHub user running `perc` counts. Local `perc approve`/`reject` record your `gh` login (the OS user if gh is not logged in).
 
 | `runtime` key | What it does |
 |---|---|
@@ -226,7 +300,7 @@ Percolator ships a `percolator-config` skill. `perc skill` prints it from the pe
 | `kind` | all | `agent`, `builtin`, `script` or `gate`. Inferred from `agent`, `builtin` or `command` when left out. |
 | `agent` `model` `effort` `skill` `skills` | agent | Which agent runs the step, and with what. Rejected on any other kind. |
 | `prompt` | agent | Inline text, or `{ from: <ground>, file: … }`. |
-| `builtin` | builtin | `github.intake`, `github.pr_reply` (see [Replying on the PR](#replying-on-the-pr-githubpr_reply)), or on an exit stage the builtin of an exit, such as `github.open_pr` (see [Exits](pipelines.md#exits)). |
+| `builtin` | builtin | `github.intake`; `github.pr_reply` (see [Replying on the PR](#replying-on-the-pr-githubpr_reply)); `stack.rebase` or `stack.push`, which act on the stacked PR in input `pr` (see [Stacked PRs](pipelines.md#stacked-prs)); or on an exit stage the builtin of an exit, such as `github.open_pr` (see [Exits](pipelines.md#exits)). |
 | `command` | script | An argv array, never a shell string. `{run_dir}`, `{outputs_dir}`, `{worktree}` and `{input_<name>}` (a run input the pipeline declares, else `perc validate` refuses it; a declared one the run was not given is empty) are filled in; an argument that starts with `-` only because of an input fails the step (see [Script steps](pipelines.md#script-steps-stdout-and-inputs)). |
 | `stdout` | script | Saves what the command prints to standard output as this output key (`outputs/<key>.md`). |
 | `before` / `after` | nodes | Hook point: a stage, or `all`. At most one of the two. `before: all` and `after: all` run once, before or after the whole run, not around every stage. |

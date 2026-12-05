@@ -5,7 +5,7 @@ import type { DriverDeps } from '../../src/run/prepare.ts';
 import { FakeHerdrApp } from './fake-app.ts';
 import { FakeGh } from './fake-gh.ts';
 import { FakeHc } from './fake-hc.ts';
-import { git, makeRepo } from './git-repo.ts';
+import { git, makeRepo, templateDir } from './git-repo.ts';
 
 export const NOW = new Date('2026-03-04T05:06:07Z');
 export const ENTRY = path.resolve('/opt/perc/dist/cli.js');
@@ -32,19 +32,70 @@ export type RunEnv = {
   cleanup(): Promise<void>;
 };
 
+type EnvOptions = { hc?: FakeHc; gh?: FakeGh; bindings?: string[]; extra?: string };
+
 /**
  * A repo whose origin url is `github.com/o/r.git`: a relative path to a bare repo inside the clone,
  * so `normalizeRemote` gives `github.com/o/r` and `git fetch origin` still works offline from the clone.
  * A `pushInsteadOf` maps that url to the bare repo's absolute path, so a push from a worktree (another cwd)
- * reaches it too; `git remote get-url origin` is unaffected.
+ * reaches it too; `git remote get-url origin` is unaffected. Linked worktrees also fetch from it (an `includeIf`
+ * on their gitdir maps the url with `insteadOf`).
  */
-export async function setupRunEnv(o: { hc?: FakeHc; gh?: FakeGh; bindings?: string[]; extra?: string } = {}): Promise<RunEnv> {
-  const repo = await makeRepo();
-  const bare = path.join(repo.root, 'github.com', 'o', 'r.git');
-  await fs.mkdir(path.dirname(bare), { recursive: true });
-  await fs.rename(repo.origin, bare);
-  await git(repo.root, 'remote', 'set-url', 'origin', 'github.com/o/r.git');
-  await git(repo.root, 'config', `url.${bare}.pushInsteadOf`, 'github.com/o/r.git');
+const runRepoTemplate = templateDir(
+  'perc-repo-',
+  async (base) => {
+    const repo = await makeRepo();
+    await fs.cp(path.dirname(repo.root), base, { recursive: true });
+    await repo.cleanup();
+    const root = path.join(base, 'repo');
+    const bare = path.join(root, 'github.com', 'o', 'r.git');
+    await fs.mkdir(path.dirname(bare), { recursive: true });
+    await fs.rename(path.join(base, 'origin.git'), bare);
+    await git(root, 'remote', 'set-url', 'origin', 'github.com/o/r.git');
+    await git(root, 'config', `url.${bare}.pushInsteadOf`, 'github.com/o/r.git');
+    // a fetch from a linked worktree (another cwd) resolves the relative url there: map it to the bare repo in
+    // linked worktrees only, since `git remote get-url origin` expands insteadOf and the clone must keep its url
+    const remap = path.join(base, 'worktree-origin.gitconfig');
+    await fs.writeFile(remap, `[url "${bare.replaceAll('\\', '/')}"]\n\tinsteadOf = github.com/o/r.git\n`);
+    await git(root, 'config', `includeIf.gitdir/i:${root.replaceAll('\\', '/')}/.git/worktrees/**.path`, remap.replaceAll('\\', '/'));
+  },
+  [path.join('repo', '.git', 'config'), 'worktree-origin.gitconfig'],
+);
+
+export async function setupRunEnv(o: EnvOptions = {}): Promise<RunEnv> {
+  const base = await runRepoTemplate();
+  const root = path.join(base, 'repo');
+  const env = await homeEnv(root, o);
+  return {
+    ...env,
+    bare: path.join(root, 'github.com', 'o', 'r.git'),
+    cleanup: async () => {
+      await fs.rm(base, { recursive: true, force: true, maxRetries: 5 });
+      await env.cleanup();
+    },
+  };
+}
+
+/**
+ * setupRunEnv's home, config and fakes with no git behind them: `root` is an empty dir and `bare` is empty. For
+ * tests that only read and write run dirs (see fakeRunDir) and fake git.
+ */
+export async function fakeRunEnv(o: EnvOptions = {}): Promise<RunEnv> {
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'perc-norepo-')));
+  const root = path.join(base, 'repo');
+  await fs.mkdir(root);
+  const env = await homeEnv(root, o);
+  return {
+    ...env,
+    bare: '',
+    cleanup: async () => {
+      await fs.rm(base, { recursive: true, force: true, maxRetries: 5 });
+      await env.cleanup();
+    },
+  };
+}
+
+async function homeEnv(root: string, o: EnvOptions): Promise<Omit<RunEnv, 'bare'>> {
   const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'perc-home-')));
   const cfgDir = path.join(home, 'cfg');
   await fs.mkdir(path.join(cfgDir, 'team', 'policies'), { recursive: true });
@@ -78,15 +129,11 @@ export async function setupRunEnv(o: { hc?: FakeHc; gh?: FakeGh; bindings?: stri
     entry: ENTRY,
   };
   return {
-    root: repo.root,
+    root,
     home,
-    bare,
     configFile,
     deps,
     writeConfig,
-    cleanup: async () => {
-      await repo.cleanup();
-      await fs.rm(home, { recursive: true, force: true, maxRetries: 5 });
-    },
+    cleanup: () => fs.rm(home, { recursive: true, force: true, maxRetries: 5 }),
   };
 }

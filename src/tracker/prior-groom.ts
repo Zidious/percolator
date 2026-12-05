@@ -2,9 +2,15 @@ import { parseGateCommand } from './gate-command.ts';
 import { parseGateComment } from './gate-comment.ts';
 import type { IssueComment } from './gh.ts';
 
-/** The decision a comment makes, if its first line is an approve or reject command; the groom gate has no items and refuses a fix, so none is read. */
-export function parseCommand(body: string): { decision: 'approve' | 'reject'; feedback: string } | undefined {
-  const cmd = parseGateCommand(body, Number.MAX_SAFE_INTEGER);
+export type Command = { decision: 'approve' | 'reject'; feedback: string; runId?: string };
+
+/**
+ * The decision a comment makes, if its first line is an approve or reject command; the groom gate has no items and
+ * refuses a fix, so none is read. A first word that is `self` or shaped like a run id names the run it answers
+ * (`/percolator approve <run-id>`, `/percolator reject <run-id> <feedback>`).
+ */
+export function parseCommand(body: string, self?: string): Command | undefined {
+  const cmd = parseGateCommand(body, Number.MAX_SAFE_INTEGER, self);
   if (!cmd) return undefined;
   return cmd.decision === 'approve' || cmd.decision === 'reject' ? cmd : undefined;
 }
@@ -15,7 +21,7 @@ export type PriorGroom = { text: string; gateUrl: string; decision?: PriorDecisi
 const GROOM_GATE = /^<!-- percolator:gate run=(\S+) step=approve-groom round=(\d+) -->/;
 const NOTE = /^<!-- percolator:decision run=(\S+) step=(\S+) round=(\d+) decision=(approve|reject) -->\n(?:Approved|Rejected) locally by @(\S+) via `perc (?:approve|reject)`(?:: ([\s\S]*?))?\.?\n?$/;
 const SECTION = '### groomed_ticket\n\n';
-const END = /\n\n(?:### |Reply `\/percolator approve`)/;
+const END = /\n\n(?:### |Reply `\/percolator approve)/;
 
 function groomedText(body: string): string | undefined {
   const at = body.indexOf(SECTION);
@@ -79,7 +85,9 @@ export function findPriorGroom(comments: readonly IssueComment[], approvers: rea
       continue;
     }
     if (!allowed.has(c.author.toLowerCase())) continue;
-    const cmd = parseCommand(body);
+    const cmd = parseCommand(body, current.run);
+    // a command naming another run answers that run's gate, not this one
+    if (cmd?.runId !== undefined && cmd.runId !== current.run) continue;
     if (cmd && !(current.edited && (cmd.decision === 'reject' || !current.lateApprove))) {
       current.decision = { decision: cmd.decision, by: c.author, url: c.url, ...(cmd.feedback ? { feedback: cmd.feedback } : {}) };
     }

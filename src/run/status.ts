@@ -43,6 +43,9 @@ import type {
 } from './status-json.ts';
 import { readSessions, sessionLogFinder } from './session.ts';
 import { endedSubagents, listSubagents } from './subagents.ts';
+import { readStack } from '../stack/file.ts';
+import type { StackFile } from '../stack/file.ts';
+import { stackJson } from '../stack/status.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
 import { samePath, toPosix } from '../util/paths.ts';
 
@@ -692,12 +695,28 @@ async function childrenOf(dir: string, meta: RunMeta, listed: RunListing[]): Pro
   const statusOf = async (l: RunListing) => ({ id: l.meta!.runId, pipeline: l.meta!.pipeline, status: await listedStatus(l) });
   const slices = await slicesOf(dir);
   const out: ChildJson[] = [];
+  // a stack's PRs by k, each pending until its run starts; a stack.json that can't be read lists none
+  let stack: StackFile | undefined;
+  try {
+    stack = await readStack(dir);
+  } catch {
+    stack = undefined;
+  }
+  for (const p of [...(stack?.prs ?? [])].sort((a, b) => a.k - b.k)) {
+    const l = linked.find((x) => x.meta!.runId === p.runId);
+    const base = l ? await statusOf(l) : { id: p.runId, pipeline: meta.pipeline, status: 'pending' as const };
+    out.push({ ...base, part: { k: p.k, n: stack!.prs.length, title: p.title } });
+  }
   for (const s of slices) {
     const l = linked.find((x) => x.meta!.runId === s.id);
     const base = l ? await statusOf(l) : { id: s.id, pipeline: meta.pipeline, status: 'pending' as const };
     out.push({ ...base, slice: { index: s.index, title: s.title } });
   }
-  for (const l of linked) if (!slices.some((s) => s.id === l.meta!.runId)) out.push(await statusOf(l));
+  for (const l of linked) {
+    if (out.some((c) => c.id === l.meta!.runId)) continue;
+    const st = l.meta!.stack;
+    out.push({ ...(await statusOf(l)), ...(st !== undefined ? { part: { k: st.k, n: st.n, title: st.title } } : {}) });
+  }
   return out;
 }
 
@@ -788,6 +807,7 @@ async function readRun(l: RunListing & { meta: RunMeta }, deps: DriverDeps, list
     graph: graph === undefined ? 'history' : 'full',
     trigger: meta.trigger ?? null,
     comment: await commentOf(dir, state),
+    stack: await stackJson(dir),
   };
 }
 

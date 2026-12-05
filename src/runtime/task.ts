@@ -36,6 +36,16 @@ export const STAGE_BRIEFS: Readonly<Record<Exclude<FeatureStage, 'deliver'>, str
     'Review the branch diff (git diff {{base}}...HEAD) against the plan. Write your findings to findings.md, one "## <title>" section per finding, with its detail under it; keep this format even when a skill suggests another, so Percolator can number the findings. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail.',
 });
 
+/** What a stacking run tells implement: the parent may cut its change into PRs, a child is one PR of the cut. */
+export type StackTask = { cut: true } | { part: { k: number; n: number } };
+
+export function stackBrief(stack: StackTask): string {
+  if ('cut' in stack) {
+    return `If the change is big, split it into a stack of pull requests: write stack.md with one "## <title>" section per PR, in order, each listing the plan tasks it covers and ending with a line "commit: <sha>", the last commit of that PR on the current branch. Each PR must build on the one before it, and the last PR's commit must be HEAD. For a single PR, write no stack.md.`;
+  }
+  return `This run is PR ${stack.part.k} of ${stack.part.n} of a stack; its scope is in slice.md. Fix only what belongs to this PR, on the current branch. If the findings report a cherry-pick conflict, resolve it and run git cherry-pick --continue until the cherry-pick is done; escalate only if you cannot.`;
+}
+
 export type TaskInput = {
   step: Step;
   ctx: RunContext;
@@ -59,6 +69,8 @@ export type TaskInput = {
   inputs: Record<string, string>;
   /** the inputs the pipeline declares: one the run was not given renders as '' */
   declaredInputs?: readonly string[];
+  /** a stacking pipeline's run: implement's brief says how to cut, or which PR of the cut this is */
+  stack?: StackTask;
 };
 
 const bullets = (items: string[]): string => items.map((i) => `- ${i}`).join('\n');
@@ -130,7 +142,8 @@ export function buildTask(t: TaskInput): string {
     const brief =
       contract ??
       (hasBrief(t.pipeline, step.stage) ? renderTemplate(STAGE_BRIEFS[step.stage], vars) : customBrief(step.stage, t.pipeline, required));
-    sections.push(`## Stage contract\n\n${brief}`);
+    const stacked = t.stack !== undefined && step.stage === 'implement' && contract === undefined ? `\n\n${stackBrief(t.stack)}` : '';
+    sections.push(`## Stage contract\n\n${brief}${stacked}`);
   }
 
   // a hook has no stage contract: the verify brief goes before its task

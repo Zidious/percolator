@@ -30,6 +30,7 @@ export function triggerText(t: Trigger): string {
       return skip.length > 0 ? `PRs opened (not ${skip.join(', ')})` : 'PRs opened';
     },
     dependabot: () => 'Dependabot PRs',
+    stack: () => 'stacked PRs of its runs',
     check_failed: (c) => `failed checks on ${c.check_failed.branch}${c.check_failed.workflow ? ` (${c.check_failed.workflow})` : ''}`,
   });
 }

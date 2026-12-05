@@ -35,6 +35,8 @@ export type ValidateOptions = {
   pipeline?: string;
   /** Build one fan-out slice's graph, from this stage on (a fan-out child run); default the whole (or parent) graph. */
   sliceFrom?: string;
+  /** Build one PR's run of a stacking pipeline (a stack child run); default the whole graph with its stack step. */
+  stackChild?: boolean;
   update?: boolean;
   home?: string;
   git?: Git;
@@ -49,6 +51,8 @@ export type ValidateResult = {
   graph: Graph;
   /** A fan-out pipeline's slice-run graph (from fan_out.stage on), beside the parent's `graph`; else undefined. */
   slice?: Graph;
+  /** A stacking pipeline's PR-run graph (from implement on), beside the parent's `graph`; else undefined. */
+  stackChild?: Graph;
   mappings: ResolvedMapping[];
   grounds: Record<string, ResolvedGround>;
   groundVersions: Record<string, string>;
@@ -68,7 +72,8 @@ export type ValidateResult = {
 /** Validates one pipeline of the selected profile: `opts.pipeline`, or the profile's default. */
 export async function validate(opts: ValidateOptions): Promise<ValidateResult> {
   const l = await load(opts);
-  return validatePipeline(l, pickPipeline(l.specs, opts.pipeline, l.name, l.pipelinesWhere).name, opts.sliceFrom);
+  const part = opts.sliceFrom !== undefined ? { sliceFrom: opts.sliceFrom } : opts.stackChild === true ? { stackChild: true as const } : undefined;
+  return validatePipeline(l, pickPipeline(l.specs, opts.pipeline, l.name, l.pipelinesWhere).name, part);
 }
 
 /** Validates every pipeline of the selected profile in order (grounds resolved once); throws the first error. */
@@ -159,7 +164,7 @@ type Loaded = {
   specs: Record<string, PipelineSpec>;
 };
 
-async function validatePipeline(l: Loaded, pipelineName: string, sliceFrom?: string): Promise<ValidateResult> {
+async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceFrom: string } | { stackChild: true }): Promise<ValidateResult> {
   // a pipeline's own use maps like its layer's use, located under pipelines.<p>, just before that layer
   const roots = l.roots.flatMap((r): LayerRoot[] => {
     const use = r.fragment.pipelines?.[pipelineName]?.use ?? [];
@@ -178,22 +183,18 @@ async function validatePipeline(l: Loaded, pipelineName: string, sliceFrom?: str
   if (violations.length > 0) throw new RuleViolationError(violations, l.configFile);
   checkPipelines(merged, pipelines, l.name);
   const descriptions = Object.fromEntries(Object.values(pipelines).map((s) => [s.name, s.description]));
-  const graph = buildGraph(
-    selected,
-    { profile: l.name, locator: l.profileLocator },
-    { descriptions, ...(sliceFrom !== undefined ? { part: { sliceFrom } } : {}) },
-  );
+  const home = { profile: l.name, locator: l.profileLocator };
+  const graph = buildGraph(selected, home, { descriptions, ...(part !== undefined ? { part } : {}) });
   await checkGraphReferences(graph, mappings, l.grounds, l.configFile);
   await checkAgents(graph, mappings, l.configFile);
   const fan = pipeline.fan_out;
-  const slice =
-    fan !== undefined && sliceFrom === undefined
-      ? buildGraph(selected, { profile: l.name, locator: l.profileLocator }, { descriptions, part: { sliceFrom: fan.stage } })
-      : undefined;
+  const slice = fan !== undefined && part === undefined ? buildGraph(selected, home, { descriptions, part: { sliceFrom: fan.stage } }) : undefined;
+  const stackChild = pipeline.stack !== undefined && part === undefined ? buildGraph(selected, home, { descriptions, part: { stackChild: true } }) : undefined;
   return {
     profile: l.name,
     graph,
     ...(slice !== undefined ? { slice } : {}),
+    ...(stackChild !== undefined ? { stackChild } : {}),
     mappings,
     grounds: l.grounds,
     groundVersions: Object.fromEntries(Object.values(l.grounds).map((g) => [g.name, groundVersion(g)])),

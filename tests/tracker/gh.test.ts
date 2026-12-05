@@ -315,14 +315,14 @@ test('listPrs lists open pull requests with their author login', async () => {
 
 test('failedRuns lists failed workflow runs on a branch', async () => {
   const rec = new ExecRecorder();
-  rec.respond(() => true, { stdout: '[{"databaseId":77,"attempt":2,"url":"ru","workflowName":"CI"},{"databaseId":78,"url":"rv","workflowName":"CI"}]' });
+  rec.respond(() => true, { stdout: '[{"databaseId":77,"attempt":2,"url":"ru","workflowName":"CI","headSha":"abc"},{"databaseId":78,"url":"rv","workflowName":"CI"}]' });
   const gh = cliGh({ exec: rec.exec });
   assert.deepEqual(await gh.failedRuns(R, { branch: 'main' }), [
-    { databaseId: 77, attempt: 2, url: 'ru', workflowName: 'CI' },
+    { databaseId: 77, attempt: 2, url: 'ru', workflowName: 'CI', headSha: 'abc' },
     { databaseId: 78, attempt: 1, url: 'rv', workflowName: 'CI' },
   ]);
   assert.deepEqual(rec.calls[0]!.args, [
-    'run', 'list', '--repo', R, '--branch', 'main', '--status', 'failure', '--json', 'databaseId,attempt,url,workflowName', '--limit', '20',
+    'run', 'list', '--repo', R, '--branch', 'main', '--status', 'failure', '--json', 'databaseId,attempt,url,workflowName,headSha', '--limit', '20',
   ]);
   await gh.failedRuns(R, { branch: 'main', workflow: 'ci.yml' });
   assert.deepEqual(rec.calls[1]!.args.slice(-2), ['--workflow', 'ci.yml']);
@@ -427,4 +427,49 @@ test('prComment posts through gh pr comment, not gh issue comment, and returns t
   rec.respond(() => true, { stdout: 'https://x/pull/4#issuecomment-8\n' });
   assert.equal(await cliGh({ exec: rec.exec }).prComment(R, 4, 'f.md'), 'https://x/pull/4#issuecomment-8');
   assert.deepEqual(rec.calls[0]!.args, ['pr', 'comment', '--repo', R, '--body-file', 'f.md', '--', '4']);
+});
+
+test('prView asks for the PR json and maps it; an unknown mergeable becomes UNKNOWN', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, {
+    stdout: JSON.stringify({
+      number: 7, url: 'u', state: 'OPEN', isDraft: true, baseRefName: 'main', headRefName: 'h', headRefOid: 'abc', mergeable: 'WEIRD',
+    }),
+  });
+  const gh = cliGh({ exec: rec.exec });
+  assert.deepEqual(await gh.prView(R, 7), {
+    number: 7, url: 'u', state: 'OPEN', isDraft: true, baseRefName: 'main', headRefName: 'h', headRefOid: 'abc', mergeable: 'UNKNOWN',
+  });
+  assert.deepEqual(rec.calls[0]!.args, [
+    'pr', 'view', '--repo', R, '--json', 'number,url,state,isDraft,baseRefName,headRefName,headRefOid,mergeable', '--', '7',
+  ]);
+  const rec2 = new ExecRecorder();
+  rec2.respond(() => true, { stdout: JSON.stringify({ number: 8, state: 'MERGED', mergeable: 'CONFLICTING' }) });
+  const v = await cliGh({ exec: rec2.exec }).prView(R, 8);
+  assert.equal(v.state, 'MERGED');
+  assert.equal(v.mergeable, 'CONFLICTING');
+});
+
+test('readyPr, retargetPr and closePr pass their values after --', async () => {
+  const rec = new ExecRecorder();
+  const gh = cliGh({ exec: rec.exec });
+  await gh.readyPr(R, 3);
+  await gh.retargetPr(R, 3, 'main');
+  await gh.closePr(R, 3, 'because');
+  assert.deepEqual(rec.calls[0]!.args, ['pr', 'ready', '--repo', R, '--', '3']);
+  assert.deepEqual(rec.calls[1]!.args, ['pr', 'edit', '--repo', R, '--base', 'main', '--', '3']);
+  assert.deepEqual(rec.calls[2]!.args, ['pr', 'close', '--repo', R, '--comment', 'because', '--', '3']);
+});
+
+test('retargetPr refuses a dash-leading base', async () => {
+  const gh = cliGh({ exec: new ExecRecorder().exec });
+  await assert.rejects(gh.retargetPr(R, 3, '-x'), { message: 'gh pr edit: base must not start with "-": -x' });
+});
+
+test('createPr with draft adds --draft before --body-file', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: 'https://x/pull/9\n' });
+  const gh = cliGh({ exec: rec.exec });
+  await gh.createPr(R, { base: 'main', head: 'h', title: 'Ti', bodyFile: 'b.md', draft: true });
+  assert.deepEqual(rec.calls[0]!.args, ['pr', 'create', '--repo', R, '--base', 'main', '--head', 'h', '--title=Ti', '--draft', '--body-file', 'b.md']);
 });

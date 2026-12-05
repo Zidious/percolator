@@ -13,11 +13,17 @@ export const BUILTIN_NAMES = [
   'percolator.route',
   'percolator.fan_out',
   'percolator.seed',
+  'percolator.stack',
+  'percolator.stack_seed',
+  'stack.rebase',
+  'stack.push',
+  'stack.promote',
+  'github.pr_comment',
 ] as const;
 export type BuiltinName = (typeof BUILTIN_NAMES)[number];
 
 /** How a pipeline ends: each exit kind is run by one builtin on the pipeline's last stage. */
-export const EXIT_KINDS = ['pr', 'comment', 'issue', 'none', 'release', 'pr_review', 'private_fork_pr'] as const;
+export const EXIT_KINDS = ['pr', 'comment', 'issue', 'none', 'release', 'pr_review', 'private_fork_pr', 'stack_promote', 'pr_comment'] as const;
 export type ExitKind = (typeof EXIT_KINDS)[number];
 
 export type Exit = {
@@ -43,6 +49,8 @@ export const EXITS: Readonly<Record<ExitKind, Exit>> = Object.freeze({
   release: { builtin: 'github.release', verb: 'tags the release', output: 'release_url', needs: { tag: true } },
   pr_review: { builtin: 'github.pr_review', verb: 'posts the review', output: 'review_url', needs: { input: { name: 'pr', is: 'the pull request to review' }, output: 'review' } },
   private_fork_pr: { builtin: 'github.private_fork_pr', verb: 'opens the PR', output: 'pr_url', needs: { input: { name: 'advisory', is: 'the GHSA id' } } },
+  stack_promote: { builtin: 'stack.promote', verb: 'promotes the PR', output: 'promoted', needs: { ticket: true, input: { name: 'pr', is: 'the stacked pull request' } } },
+  pr_comment: { builtin: 'github.pr_comment', verb: 'posts the comment on the PR', output: 'comment_url', needs: { input: { name: 'pr', is: 'the pull request to comment on' }, output: 'comment' } },
 });
 
 /** The exit a stage binding runs: a single node whose builtin is an exit's. */

@@ -171,6 +171,14 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
     } else {
       if (step.slotLast && graph.loopStages.includes(step.stage)) delete state.unresolvedFindings;
       state.cursor = i + 1;
+      // a pending jump is decided as usual: skipRest never swallows a round
+      if (outcome.skipRest !== undefined && state.pendingJump === undefined) {
+        for (let j = i + 1; j < steps.length; j++) recordSkipped(j, outcome.skipRest);
+        state.cursor = steps.length;
+        state.status = 'completed';
+        await persist();
+        continue;
+      }
     }
     settle(i);
     await persist();
@@ -184,14 +192,18 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
 
   /** Records step `i` skipped and moves past it: a resume never decides it again; a skipped step's contract is waived. */
   async function skip(i: number, reason: string): Promise<void> {
+    recordSkipped(i, reason);
+    state.cursor = i + 1;
+    settle(i);
+    await persist();
+  }
+
+  function recordSkipped(i: number, reason: string): void {
     const step = steps[i]!;
     const at = now();
     const attempt = (state.executed[step.id] ?? 0) + 1;
     state.executed[step.id] = attempt;
     state.history.push({ stepId: step.id, attempt, startedAt: at, endedAt: at, status: 'skipped', outputs: {}, skipReason: reason });
-    state.cursor = i + 1;
-    settle(i);
-    await persist();
   }
 
   /** The exit of the tail that passed, if one did. */

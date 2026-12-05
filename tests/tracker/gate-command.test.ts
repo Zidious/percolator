@@ -113,3 +113,19 @@ test('a note can hold a comma and a space', () => {
     feedback: '',
   });
 });
+
+const RUN = 'feature-20261205-043520-b7e5';
+
+test('a fix, approve or reject may name its run first: the run id is neither an item nor feedback', () => {
+  assert.deepEqual(parseGateCommand(`/percolator fix ${RUN} 1,3 3="x"`, 7), { decision: 'fix', agree: [1, 3], notes: { '3': 'x' }, feedback: '', runId: RUN });
+  assert.deepEqual(parseGateCommand(`/percolator approve ${RUN}\nship it`, 7), { decision: 'approve', feedback: 'ship it', runId: RUN });
+  assert.deepEqual(parseGateCommand('/percolator reject r1 too wide', 7, 'r1'), { decision: 'reject', feedback: 'too wide', runId: 'r1' });
+  assert.deepEqual(parseGateCommand('/percolator fix r1 2', 7, 'r1'), { decision: 'fix', agree: [2], notes: {}, feedback: '', runId: 'r1' });
+  // not shaped like a run id and not this run: the first word stays feedback
+  assert.deepEqual(parseGateCommand('/percolator reject r1 too wide', 7), { decision: 'reject', feedback: 'r1 too wide' });
+});
+
+test('an unreadable fix that names a run says which run it named', () => {
+  assert.deepEqual(parseGateCommand(`/percolator fix ${RUN} 9`, 7), { decision: 'invalid', why: 'there is no item 9 (the gate lists 1–7)', runId: RUN });
+  assert.deepEqual(parseGateCommand(`/percolator fix ${RUN}`, 7), { decision: 'invalid', why: 'it names no items', runId: RUN });
+});

@@ -6,8 +6,8 @@ import type { RunState } from '../../src/engine/state.ts';
 import type { GraphFragment, Pipeline } from '../../src/config/schema.ts';
 import { buildGraph } from '../../src/graph/build.ts';
 import { mergeLayers, mergePipelines } from '../../src/graph/merge.ts';
-import { ask, esc, fail, FakeRuntime, pass } from '../helpers/fake-runtime.ts';
 import type { NodeOutcome } from '../../src/engine/runtime.ts';
+import { ask, esc, fail, FakeRuntime, pass } from '../helpers/fake-runtime.ts';
 import { gateItems } from '../../src/tracker/gate-items.ts';
 
 const init = { runId: 'r1', ticket: 'T-1', profile: 'default', groundVersions: {} };
@@ -1298,4 +1298,80 @@ test("a gate fix at the gate's cap pauses as today, and a granted round sends th
   const i = rt2.calls.indexOf('plan-advice');
   const ctx = { state: s2, graph: g, round: 1, maxRounds: 3, previousOutputs: rt2.previous[i]! };
   assert.deepEqual(gateVerifyOf(g.steps.find((x) => x.id === 'plan-advice')!, ctx), { gate: 'approve-plan', key: 'plan_review' });
+});
+
+const SKIP_REST = 'stack: each PR opened by its own run';
+const skipRest = (): NodeOutcome => ({ status: 'pass', outputs: {}, skipRest: SKIP_REST });
+
+test('a pass with skipRest skips every later step and completes', async () => {
+  const g = graph({ stack: { after: 'implement', builtin: 'percolator.stack' } });
+  const rt = new FakeRuntime({ stack: [skipRest()] });
+  const { save, saved } = saver();
+  const s = await runGraph(g, newState(init), { runtime: rt, save, now: () => 'T' });
+  assert.equal(s.status, 'completed');
+  assert.equal(s.failedReason, undefined);
+  assert.deepEqual(rt.calls, ['intake', 'groom', 'approve-groom', 'plan.0', 'plan.1', 'implement', 'stack']);
+  for (const id of ['review', 'deliver']) {
+    const records = s.history.filter((h) => h.stepId === id);
+    assert.equal(records.length, 1, `${id} has one record`);
+    assert.equal(records[0]!.status, 'skipped');
+    assert.equal(records[0]!.skipReason, SKIP_REST);
+  }
+  assert.equal(s.cursor, g.steps.length);
+  assert.equal(saved.at(-1)!.status, 'completed');
+});
+
+test('skipRest on a fail is ignored', async () => {
+  const g = graph({ stack: { after: 'implement', builtin: 'percolator.stack' } });
+  const rt = new FakeRuntime({ stack: [{ status: 'fail', outputs: {}, skipRest: SKIP_REST }] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.equal(s.status, 'failed');
+  assert.ok(!s.history.some((h) => h.status === 'skipped'));
+  assert.ok(!rt.calls.includes('review'));
+});
+
+test('skipRest never swallows a pending jump', async () => {
+  // review fails (trigger), s passes with skipRest, the jump is decided after audit2 (jumpAfterIndex)
+  const g = graph({ s: { after: 'review', agent: 'claude' }, audit2: { after: 'review', agent: 'claude' } });
+  const edge = g.backEdges['review']!;
+  assert.ok(edge.jumpAfterIndex > g.steps.findIndex((x) => x.id === 's'), 'the jump is decided after s');
+  const rt = new FakeRuntime({ review: [fail('f1')], s: [skipRest()] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.ok(!s.history.some((h) => h.skipReason === SKIP_REST), 'nothing skipped for skipRest');
+  assert.equal(s.rounds['review'], 1);
+  assert.equal(rt.calls.filter((id) => id === 'implement').length, 2, 'the jump went back to implement');
+  assert.equal(rt.calls.filter((id) => id === 'audit2').length, 2, 'the step at jumpAfterIndex ran');
+  assert.equal(s.status, 'completed');
+});
+
+test('a guarded step is decided again in a later round', async () => {
+  // set on the built graph: the build refuses a guard on a stage a loop returns to
+  const g = graph();
+  g.steps.find((x) => x.id === 'implement')!.def.when = { output: 'findings' };
+  const rt = new FakeRuntime({ review: [fail('f1'), pass({ findings: '' })] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save, readOutput: async () => 'f' });
+  assert.equal(s.status, 'completed');
+  const records = s.history.filter((h) => h.stepId === 'implement');
+  assert.deepEqual(records.map((h) => h.status), ['skipped', 'pass']);
+  assert.equal(records[0]!.skipReason, 'output findings was not written');
+  assert.equal(rt.calls.filter((id) => id === 'implement').length, 1);
+});
+
+test('in a stack child, a failing after-implement hook that loops back to implement runs the guarded implement next round', async () => {
+  const p: Pipeline = {
+    stages: ['intake', 'plan', 'implement', 'review', 'deliver'],
+    outputs: { plan: ['plan'] },
+    exit: 'pr',
+    stack: {},
+    bindings: { plan: { agent: 'claude' }, implement: { agent: 'claude' }, review: { agent: 'claude' } },
+    nodes: { lint: { kind: 'script', command: ['lint'], after: 'implement', on_fail: { back_to: 'implement', max_rounds: 2 } } },
+  };
+  const g = buildGraph(mergePipelines([{ source: 'test', fragment: { pipelines: { x: p } } }]).x!, undefined, { part: { stackChild: true } });
+  assert.equal(g.backEdges.lint!.toStepIndex, g.steps.findIndex((s) => s.id === 'implement'));
+  const rt = new FakeRuntime({ lint: [fail('lint: 2 errors'), pass()] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.equal(s.status, 'completed');
+  // round 1: no findings yet, so implement is skipped; lint's findings make it run in round 2
+  assert.deepEqual(rt.calls, ['intake', 'lint', 'implement', 'lint', 'review', 'deliver']);
+  assert.equal(s.history.find((h) => h.stepId === 'implement')!.status, 'skipped');
 });

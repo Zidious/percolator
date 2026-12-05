@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import type { StepRecord } from '../../src/engine/state.ts';
 import type { AttemptJson, SubagentJson } from '../../src/run/status-json.ts';
-import { historyLines, itemLine, questionLines } from '../../src/run/status-text.ts';
+import { historyLines, itemLine, questionLines, stackLines } from '../../src/run/status-text.ts';
 
 test('itemLine is the first non-empty line without heading, list number, bold or backticks', () => {
   assert.equal(itemLine('\n\n## 2. **Fix** the `parser` and __this__\nmore'), 'Fix the parser and this');
@@ -160,4 +160,21 @@ test('historyLines lists the sub-agents of a session the live attempt adopted on
     '      ✓ Review the diff (3m) · a1',
     '      ● digger (running) · a2',
   ]);
+});
+
+test("stackLines lists the stack's PRs by part with their numbers and states", () => {
+  assert.deepEqual(
+    stackLines({
+      base: 'main', followed: true, reason: null, pending: [], seenAt: null, asking: null,
+      prs: [
+        { k: 1, title: 'One', run: 'p-p1', branch: 'b1', base: 'main', number: 11, url: 'u', state: 'ready' },
+        { k: 2, title: 'Two', run: 'p-p2', branch: 'b2', base: 'b1', number: null, url: null, state: 'pending' },
+      ],
+    }),
+    ['stack (base main):', '  1. One: #11 ready (p-p1, onto main)', '  2. Two: not opened yet (p-p2, onto b1)'],
+  );
+  assert.equal(
+    stackLines({ base: 'main', followed: false, reason: 'merged', pending: [], seenAt: null, asking: null, prs: [] })[0],
+    'stack (base main, no longer followed: merged):',
+  );
 });

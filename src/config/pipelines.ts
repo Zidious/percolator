@@ -7,6 +7,7 @@ import { exitTail } from '../tracker/index.ts';
 import type { ExitKind } from '../tracker/index.ts';
 import { checkRequest } from '../run/request.ts';
 import { knownTimeZone, parseCron } from '../util/cron.ts';
+import { STACK_EVENT_KEYS } from './schema.ts';
 import type { Trigger } from './schema.ts';
 import { onTrigger } from './triggers.ts';
 import type { TriggerKind } from './triggers.ts';
@@ -172,6 +173,11 @@ function checkTrigger(spec: PipelineSpec, t: Trigger, at: (key: string) => Where
     },
     pr_opened: () => prTrigger('pr_opened'),
     dependabot: () => prTrigger('dependabot'),
+    stack: () => {
+      if (spec.stack === undefined) {
+        throw fail(`a stack trigger follows the stacks of pipeline "${p}", which has no stack:; add stack: or drop the trigger`, at(''));
+      }
+    },
     check_failed: () => {
       ticketless('check_failed');
       if (!has('branch') || !has('run_url')) {
@@ -193,7 +199,73 @@ function checkTrigger(spec: PipelineSpec, t: Trigger, at: (key: string) => Where
   }
 }
 
+/** Every pipeline some spec's stack.on names: the ones a stack's events start. */
+export function stackPipelines(specs: Record<string, PipelineSpec>): Set<string> {
+  const out = new Set<string>();
+  for (const s of Object.values(specs)) {
+    for (const key of STACK_EVENT_KEYS) {
+      const name = s.stack?.on?.[key];
+      if (name !== undefined) out.add(name);
+    }
+  }
+  return out;
+}
+
 const requiredInputs = (spec: PipelineSpec): string[] => Object.entries(spec.inputs).filter(([, d]) => d.required).map(([k]) => k);
+
+/** A pipeline's stack: only a pipeline that opens PRs from its implement stage can stack, and its events start pipelines that take the PR. */
+function checkStack(spec: PipelineSpec, merged: MergedPipeline, specs: Record<string, PipelineSpec>, profile: string, at: (key: string) => Where): void {
+  const p = spec.name;
+  const stack = spec.stack!;
+  if (spec.router === true) {
+    throw fail(`stack: router "${p}" cannot stack PRs: a router hands its ticket on; remove stack`, at('.stack'));
+  }
+  if (spec.ticket !== 'required') {
+    throw fail(`stack: pipeline "${p}" has ticket: ${spec.ticket}, but each PR of a stack refers to its ticket; set ticket: required or remove stack`, at('.stack'));
+  }
+  if (spec.fan_out !== undefined) throw fail(`pipeline "${p}" cannot set both stack and fan_out; remove one`, at('.stack'));
+  const stages = spec.stages ?? [];
+  const impl = stages.indexOf('implement');
+  if (impl < 0 || impl === stages.length - 1) {
+    throw fail(`stack: pipeline "${p}" needs an implement stage with a stage after it; add implement before its exit`, at('.stack'));
+  }
+  const kinds = exitKinds(spec, merged);
+  if (!kinds.includes('pr')) {
+    throw fail(
+      `stack: needs a pr exit, but pipeline "${p}" ends in ${kinds.length > 0 ? kinds.join(', ') : 'no exit'}; end it with { builtin: github.open_pr } or remove stack`,
+      at('.stack'),
+    );
+  }
+  // A PR run whose guarded non-PR exit ran would complete without its PR, and the parent would take that as done.
+  if (kinds.some((k) => k !== 'pr')) {
+    throw fail(
+      `stack: needs a pr exit, but pipeline "${p}" ends in ${kinds.join(', ')}; each PR run must open its PR, so end it only with { builtin: github.open_pr } or remove stack`,
+      at('.stack'),
+    );
+  }
+  for (const key of STACK_EVENT_KEYS) {
+    const x = stack.on?.[key];
+    if (x === undefined) continue;
+    const where = at(`.stack.on.${key}`);
+    const t = specs[x];
+    if (t === undefined) {
+      throw fail(`stack.on.${key} names no pipeline in profile "${profile}" (pipelines: ${Object.keys(specs).join(', ')}); use one of those`, where);
+    }
+    if (t.inputs.pr?.required !== true) {
+      throw fail(
+        `stack.on.${key}: pipeline "${x}" must take input pr (the stacked pull request); declare pr with required: true under pipelines.${x}.inputs`,
+        where,
+      );
+    }
+    const other = requiredInputs(t).find((k) => k !== 'pr');
+    if (other !== undefined) {
+      throw fail(`stack.on.${key}: a stack event passes only input pr, but pipeline "${x}" needs input ${other}; make it optional or name another pipeline`, where);
+    }
+    if (t.ticket === 'none') {
+      throw fail(`stack.on.${key}: pipeline "${x}" has ticket: none, but a stack's runs carry its ticket; set ticket: required or remove ticket`, where);
+    }
+  }
+}
 
 /**
  * Checks that span pipelines: where a router may hand its ticket. Every routes `to`, choose `from` entry
@@ -237,6 +309,7 @@ export function checkPipelines(merged: Record<string, MergedPipeline>, specs: Re
       target(spec.next, at('.next'));
     }
     (spec.triggers ?? []).forEach((t, i) => checkTrigger(spec, t, (key) => at(`.triggers.${i}${key}`)));
+    if (spec.stack !== undefined) checkStack(spec, merged[p]!, specs, profile, at);
     if (spec.router !== true) continue;
     if (spec.ticket !== 'required') {
       throw fail(`router "${p}" hands its ticket to another pipeline, so it needs one; set ticket: required or remove ticket`, at('.ticket'));

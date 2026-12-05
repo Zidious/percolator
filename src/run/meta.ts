@@ -7,6 +7,7 @@ import { loadState } from '../engine/state.ts';
 import type { RunState } from '../engine/state.ts';
 import { runGit } from '../grounds/git.ts';
 import { terminalName } from '../runtime/herdr-runtime.ts';
+import { readWaiting } from '../tracker/gate-store.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 
@@ -35,6 +36,8 @@ export type RunMeta = {
   parent?: string;
   /** a fan-out slice: the parent run, the slice's 1-based index, the stage it starts from and its title */
   fanOut?: FanOutMeta;
+  /** one PR's run of a stack: the parent run, the PR's 1-based part, how many parts, and its stack.md title */
+  stack?: StackMeta;
   /** the `perc watch` trigger that started the run; absent on a manual run */
   trigger?: RunTrigger;
   /** local clone the run was started from (status JSON's `repo`) */
@@ -51,6 +54,8 @@ export type RunMeta = {
 };
 
 export type FanOutMeta = { parent: string; slice: number; from: string; title: string };
+
+export type StackMeta = { parent: string; k: number; n: number; title: string };
 
 /**
  * The trigger that started a run; `detail` is ready to show: the cron (and time zone) of a schedule, the
@@ -89,6 +94,12 @@ function isFanOut(v: unknown): boolean {
   return typeof f.parent === 'string' && isInt(f.slice) && typeof f.from === 'string' && typeof f.title === 'string';
 }
 
+function isStack(v: unknown): boolean {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const s = v as Record<string, unknown>;
+  return typeof s.parent === 'string' && isInt(s.k) && isInt(s.n) && typeof s.title === 'string';
+}
+
 function isTrigger(v: unknown): boolean {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
   const t = v as Record<string, unknown>;
@@ -110,6 +121,7 @@ function invalidField(r: Record<string, unknown>): string | undefined {
     if ((r.ticket === undefined) !== (r.issue === undefined)) return r.ticket === undefined ? 'ticket' : 'issue';
     if (r.parent !== undefined && typeof r.parent !== 'string') return 'parent';
     if (r.fanOut !== undefined && !isFanOut(r.fanOut)) return 'fanOut';
+    if (r.stack !== undefined && !isStack(r.stack)) return 'stack';
     if (r.trigger !== undefined && !isTrigger(r.trigger)) return 'trigger';
   }
   if (typeof r.keepTerminals !== 'boolean') return 'keepTerminals';
@@ -159,23 +171,73 @@ export function driverName(runId: string, ticket: string): string {
   return terminalName(runId, ticket, '@driver', 0);
 }
 
+type LiveRun = { runId: string; pipeline: string; status: 'running' | 'paused' };
+
 /**
  * The live (`running` or `paused`) run on `ticket`, if any. With `except.parent`, that parent and its
  * other children are not counted: a linked child is exempt from its own parent and siblings.
  */
-export async function liveRunOn(
+export async function liveRunOn(home: string, ticket: string, except: { parent?: string } = {}): Promise<LiveRun | undefined> {
+  return firstLiveRun(home, ticket, except, async () => false);
+}
+
+/** `<run dir>/stack-promote.json`: the PR a `stack.promote` step is asking about, and that step. */
+export type PromoteWaiting = { number: number; stepId: string };
+
+export const promoteFile = (runDir: string): string => path.join(runDir, 'stack-promote.json');
+
+/** The run's stack-promote.json; undefined when it has none or it cannot be read. */
+async function readPromoteWaiting(runDir: string): Promise<PromoteWaiting | undefined> {
+  try {
+    const p = JSON.parse(await fs.readFile(promoteFile(runDir), 'utf8')) as Partial<PromoteWaiting>;
+    return isInt(p.number) && typeof p.stepId === 'string' ? { number: p.number!, stepId: p.stepId } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The live run on `ticket` that blocks work on PR `pr` of a stack: like liveRunOn, except that a run waiting at a
+ * promote gate (waiting.json's stepId === its stack-promote.json's stepId) blocks only its own PR. A gate waits
+ * inside its step, so such a run is usually `running`; one paused there (its driver stopped) counts the same.
+ */
+export async function blockingRunOn(home: string, ticket: string, pr: number, except: { parent?: string } = {}): Promise<LiveRun | undefined> {
+  return firstLiveRun(home, ticket, except, async (l) => {
+    const promote = await readPromoteWaiting(l.dir);
+    if (promote === undefined || promote.number === pr) return false;
+    const waiting = await readWaiting(l.dir).catch(() => undefined);
+    return waiting?.stepId === promote.stepId;
+  });
+}
+
+async function firstLiveRun(
   home: string,
   ticket: string,
-  except: { parent?: string } = {},
-): Promise<{ runId: string; pipeline: string; status: 'running' | 'paused' } | undefined> {
+  except: { parent?: string },
+  exempt: (l: RunListing) => Promise<boolean>,
+): Promise<LiveRun | undefined> {
   for (const l of await listRuns(home)) {
     const m = l.meta;
     const status = l.state?.status;
     if (m === undefined || m.ticket !== ticket || (status !== 'running' && status !== 'paused')) continue;
     if (except.parent !== undefined && (m.runId === except.parent || m.parent === except.parent)) continue;
+    if (await exempt(l)) continue;
     return { runId: m.runId, pipeline: m.pipeline, status };
   }
   return undefined;
+}
+
+/** The live runs on `ticket` other than `except` whose gate waits (they have a waiting.json): a bare `/percolator approve` is ambiguous then. */
+export async function gatesWaitingOn(home: string, ticket: string, except: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const l of await listRuns(home)) {
+    const m = l.meta;
+    const status = l.state?.status;
+    if (m === undefined || m.ticket !== ticket || m.runId === except || (status !== 'running' && status !== 'paused')) continue;
+    // an unreadable waiting.json still means a gate waits there
+    if ((await readWaiting(l.dir).catch(() => true)) !== undefined) out.push(m.runId);
+  }
+  return out;
 }
 
 export type RunListing = { dir: string; meta?: RunMeta; state?: RunState; error?: string };

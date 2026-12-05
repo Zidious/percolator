@@ -10,6 +10,7 @@ const cases: [Trigger, string][] = [
   [{ pr_opened: { not_author: ['alice', 'bob'] } }, 'PRs opened (not alice, bob)'],
   [{ pr_opened: {} }, 'PRs opened'],
   [{ dependabot: true }, 'Dependabot PRs'],
+  [{ stack: true }, 'stacked PRs of its runs'],
   [{ check_failed: { branch: 'main' } }, 'failed checks on main'],
   [{ check_failed: { branch: 'main', workflow: 'ci.yml' } }, 'failed checks on main (ci.yml)'],
   [{ schedule: '0 6 * * *' }, 'every day at 06:00'],

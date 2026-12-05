@@ -219,3 +219,21 @@ test('an edited comment approved in place by a fix that went on is approved', ()
     decision: { decision: 'approve', by: 'gabe', url: g.url },
   });
 });
+
+test('a command naming another run does not decide this groomed ticket; one naming its run does', () => {
+  const g = c('bot', gate('t2-20261204-042211-d6f4', 'the ticket'));
+  const other = c('bot', '/percolator approve t2-20261204-042211-aaaa');
+  assert.deepEqual(findPriorGroom([g, other], ['bot']), { text: 'the ticket', gateUrl: g.url });
+  const mine = c('bot', '/percolator reject t2-20261204-042211-d6f4 split it');
+  assert.deepEqual(findPriorGroom([g, other, mine], ['bot']), {
+    text: 'the ticket',
+    gateUrl: g.url,
+    decision: { decision: 'reject', by: 'bot', url: mine.url, feedback: 'split it' },
+  });
+});
+
+test('a groomed ticket in a comment naming its run in the reply line is found', () => {
+  const g = c('bot', edited('r1', 'the ticket', {}));
+  assert.match(g.body, /Reply `\/percolator approve r1`/);
+  assert.equal(findPriorGroom([g], ['bot'])?.text, 'the ticket');
+});

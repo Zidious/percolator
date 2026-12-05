@@ -26,7 +26,8 @@ export type GateComment = {
   backTo?: string;
 };
 
-const REPLY_PREFIX = 'Reply `/percolator approve`';
+// no closing backtick: older comments read `/percolator approve`, newer ones name the run after it
+const REPLY_PREFIX = 'Reply `/percolator approve';
 const DETAILS_OPEN = '<details><summary>Rejected rounds</summary>';
 const DETAILS_CLOSE = '</details>';
 const MARKER_RE = new RegExp(`^${GATE_MARKER} run=(\\S+) step=(\\S+) -->$`);
@@ -37,11 +38,12 @@ const ITEMS_HEADING = '### Items';
 const ITEM_RE = /^(\d+)\. (.*?)(?: `\[(agree|disagree|owner)\]`)?$/;
 const NONE_RE = /^_([a-z][a-z0-9_]*) has no items to tick\._$/;
 const MANY_RE = /^_(\d+) items: see (.+); answer by number\._$/;
-const FIX_MID = ', `/percolator fix 1,3` to ';
-const FIX_PREFIX = `${REPLY_PREFIX} to continue${FIX_MID}`;
+const fixMid = (runId: string) => `, \`/percolator fix ${runId} 1,3\` to `;
+const fixPrefix = (runId: string) => `${REPLY_PREFIX} ${runId}\` to continue${fixMid(runId)}`;
 // on a forward gate approve declines every item, so the line must not say it continues
-const FIX_PREFIX_FORWARD = `${REPLY_PREFIX} to go on with none of them (every item declined)${FIX_MID}`;
-const FIX_TAIL = ' (a note per item: `3="…"`; general feedback on the lines below), or `/percolator reject <what to change>` to send it back with free text.';
+const fixPrefixForward = (runId: string) => `${REPLY_PREFIX} ${runId}\` to go on with none of them (every item declined)${fixMid(runId)}`;
+const fixTail = (runId: string) =>
+  ` (a note per item: \`3="…"\`; general feedback on the lines below), or \`/percolator reject ${runId} <what to change>\` to send it back with free text.`;
 const FIX_BACK_RE = /^send those items back to (.+)$/;
 const FIX_FORWARD = 'go on with only those items';
 /** A checklist label longer than this is cut, so the checklist always fits. */
@@ -78,12 +80,12 @@ export function renderGateComment(c: GateComment): string {
   if (c.items !== undefined && c.items !== 'none') {
     const what = c.ticked === 'forward' ? FIX_FORWARD : `send those items back to ${c.backTo ?? ''}`;
     lines.push(
-      `${c.ticked === 'forward' ? FIX_PREFIX_FORWARD : FIX_PREFIX}${what}${FIX_TAIL}`,
+      `${c.ticked === 'forward' ? fixPrefixForward(c.runId) : fixPrefix(c.runId)}${what}${fixTail(c.runId)}`,
       `Locally: \`perc answer ${c.runId} --agree 1,3 [--answer 3="<note>"]\`, \`perc approve ${c.runId}\` or \`perc reject ${c.runId} "<what to change>"\`.`,
     );
   } else {
     lines.push(
-      `${REPLY_PREFIX} to continue, or \`/percolator reject <what to change>\` to send it back.`,
+      `${REPLY_PREFIX} ${c.runId}\` to continue, or \`/percolator reject ${c.runId} <what to change>\` to send it back.`,
       `Locally: \`perc approve ${c.runId}\` or \`perc reject ${c.runId} "<what to change>"\`.`,
     );
   }
@@ -124,19 +126,20 @@ function parseRejected(block: string[]): RejectedRound[] | undefined {
 type ChecklistFields = Pick<GateComment, 'items' | 'key' | 'ticked' | 'backTo' | 'outputs'>;
 
 /** The checklist fields the reply line and the start of the outputs area carry; the outputs left after them. */
-function parseChecklist(replyLine: string, area: string): ChecklistFields | undefined {
+function parseChecklist(runId: string, replyLine: string, area: string): ChecklistFields | undefined {
   const [first = '', ...rest] = area.split('\n');
   const after = (lines: string[]) => lines.join('\n').trim();
-  const prefix = [FIX_PREFIX, FIX_PREFIX_FORWARD].find((p) => replyLine.startsWith(p));
-  if (prefix === undefined || !replyLine.endsWith(FIX_TAIL)) {
+  const [toBack, toForward, tail] = [fixPrefix(runId), fixPrefixForward(runId), fixTail(runId)];
+  const prefix = [toBack, toForward].find((p) => replyLine.startsWith(p));
+  if (prefix === undefined || !replyLine.endsWith(tail)) {
     const none = NONE_RE.exec(first);
     return none ? { items: 'none', key: none[1]!, outputs: after(rest) } : { outputs: area };
   }
   const fields: ChecklistFields = { outputs: area };
-  const what = replyLine.slice(prefix.length, replyLine.length - FIX_TAIL.length);
+  const what = replyLine.slice(prefix.length, replyLine.length - tail.length);
   const back = FIX_BACK_RE.exec(what);
-  if (what === FIX_FORWARD && prefix === FIX_PREFIX_FORWARD) fields.ticked = 'forward';
-  else if (back && prefix === FIX_PREFIX) {
+  if (what === FIX_FORWARD && prefix === toForward) fields.ticked = 'forward';
+  else if (back && prefix === toBack) {
     fields.ticked = 'back';
     fields.backTo = back[1]!;
   } else return undefined;
@@ -170,7 +173,7 @@ export function parseGateComment(body: string): GateComment | undefined {
   if (reply < 0 || (reply > 3 && lines[reply - 1] !== '')) return undefined;
   if (!(lines[reply + 1] ?? '').startsWith('Locally:')) return undefined;
   const area = lines.slice(3, Math.max(3, reply - 1)).join('\n').trim();
-  const gate = parseChecklist(lines[reply]!, area);
+  const gate = parseChecklist(runId, lines[reply]!, area);
   if (!gate) return undefined;
   const { outputs, ...fields } = gate;
 

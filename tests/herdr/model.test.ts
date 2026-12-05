@@ -149,6 +149,7 @@ import {
   startRepo,
   startRepos,
   linkedLine,
+  stackRows,
   parentLink,
   trackBackSpace,
   spaceAfterDelete,
@@ -2279,6 +2280,8 @@ test('triggerLine names the trigger that started the run, with its detail', () =
   assert.equal(line({ kind: 'pr_opened', detail: '#12' }), 'Started by PR #12');
   assert.equal(line({ kind: 'dependabot', detail: '#12' }), 'Started by Dependabot PR #12');
   assert.equal(line({ kind: 'check_failed', detail: 'main' }), 'Started by failed check on main');
+  assert.equal(line({ kind: 'stack', detail: 'merged #12' }), 'Started by stack event merged #12');
+  assert.equal(line({ kind: 'stack' }), 'Started by stack event');
   assert.equal(line({ kind: 'label' }), 'Started by label');
   assert.equal(line({ kind: 'check_failed' }), 'Started by failed check');
   assert.equal(line(null), null);
@@ -2890,6 +2893,8 @@ test('builtinWords names every builtin in plain words', () => {
     'github.release': 'Publish a release',
     'github.pr_review': 'Review the pull request',
     'github.private_fork_pr': 'Open a private fork pull request',
+    'stack.promote': 'Mark the stacked pull request ready',
+    'github.pr_comment': 'Comment on the pull request',
     'percolator.route_rules': 'Route by label',
     'percolator.route': 'Hand off to the picked pipeline',
     'percolator.fan_out': 'Fan out into slices',
@@ -2931,6 +2936,8 @@ test('settingWords says exit, ticket and inputs plainly', () => {
     release: 'ends with a release',
     pr_review: 'ends with a pull request review',
     private_fork_pr: 'ends with a private fork pull request',
+    stack_promote: 'ends by promoting a stacked pull request',
+    pr_comment: 'ends with a comment on a pull request',
   };
   for (const [k, text] of Object.entries(exits)) assert.equal(settingWords('exit', k), text);
   assert.equal(settingWords('ticket', 'required'), 'needs a ticket');
@@ -3039,6 +3046,19 @@ test('configFlow branches guarded exits', () => {
   assert.equal(flow.exits[0].who, 'Open a pull request');
   assert.equal(flow.exits[1].when, 'otherwise');
   assert.equal(flow.exits[1].hollow, false);
+});
+
+test('configFlow puts the stack.promote and github.pr_comment exits in the exit tail', () => {
+  const view = flowView('p', [
+    { key: 'pipelines.p.stages', value: ['intake', 'work', 'promote', 'say'] },
+    { key: 'pipelines.p.bindings.intake', value: { builtin: 'github.intake' } },
+    { key: 'pipelines.p.bindings.work', value: { agent: 'claude' } },
+    { key: 'pipelines.p.bindings.promote', value: { builtin: 'stack.promote', when: { input: 'mode', is: 'promote' } } },
+    { key: 'pipelines.p.bindings.say', value: { builtin: 'github.pr_comment' } },
+  ]);
+  const flow = configFlow(view, 'p', SHOW_ALL);
+  assert.deepEqual(flow.stages.map((s) => s.name), ['intake', 'work']);
+  assert.deepEqual(flow.exits.map((s) => [s.name, s.who]), [['promote', 'Mark the stacked pull request ready'], ['say', 'Comment on the pull request']]);
 });
 
 test('configFlow ends a router with route', () => {
@@ -3727,4 +3747,55 @@ test("the key hints say the card's keys while it has focus, and tab card while t
   const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
   plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
   assert.equal(keyHints(plain, rs, { focused: true }), 'tab/←→ tabs · esc board');
+});
+
+const STACK = 't95-20261204-042211-d6f4';
+const stackParent = (over: Record<string, unknown> = {}) =>
+  ({
+    ...readable('t3'),
+    id: STACK,
+    ticket: { ref: 'o/r#95', number: 95, title: 'Stacked PRs' },
+    status: 'running',
+    children: [1, 2, 3].map((k) => ({ id: `${STACK}-p${k}`, pipeline: 'feature', status: k === 1 ? 'completed' : 'running', part: { k, n: 3, title: `Part ${k}` } })),
+    stack: {
+      base: 'main',
+      followed: true,
+      reason: null,
+      prs: [
+        { k: 1, title: 'Add the config key', run: `${STACK}-p1`, branch: `percolator/${STACK}-p1`, base: 'main', number: 11, url: 'https://github.com/o/r/pull/11', state: 'ready' },
+        { k: 2, title: 'Cut the stack', run: `${STACK}-p2`, branch: `percolator/${STACK}-p2`, base: `percolator/${STACK}-p1`, number: 12, url: 'https://github.com/o/r/pull/12', state: 'draft' },
+        { k: 3, title: 'Watch the stack', run: `${STACK}-p3`, branch: `percolator/${STACK}-p3`, base: `percolator/${STACK}-p2`, number: null, url: null, state: 'pending' },
+      ],
+      pending: [{ event: 'merged', number: 12, command: 'perc run 95 --pipeline stack-restack --input pr=12' }],
+      seenAt: null,
+      asking: null,
+    },
+    ...over,
+  }) as Readable;
+const stackChild = (k: number) => ({ ...readable('t8'), id: `${STACK}-p${k}`, parent: STACK, ticket: { ref: 'o/r#95', number: 95 } }) as Readable;
+
+test('stackRows has one row per PR, then one per pending event', () => {
+  assert.deepEqual(stackRows(stackParent()), [
+    { text: `PR 1/3 #11 Add the config key · ready · → main`, url: 'https://github.com/o/r/pull/11', run: `${STACK}-p1` },
+    { text: `PR 2/3 #12 Cut the stack · draft · → percolator/${STACK}-p1`, url: 'https://github.com/o/r/pull/12', run: `${STACK}-p2` },
+    { text: `PR 3/3 Watch the stack · pending · → percolator/${STACK}-p2`, url: null, run: `${STACK}-p3` },
+    { text: 'pending: merged #12', url: null, run: null },
+  ]);
+});
+
+test('stackRows is empty for a run without a stack, a null stack and an unreadable run', () => {
+  assert.deepEqual(stackRows(readable('t8')), []);
+  assert.deepEqual(stackRows(stackParent({ stack: null })), []);
+  assert.deepEqual(stackRows({ id: 'x', status: 'unreadable', error: 'e' } as any), []);
+});
+
+test('linkedLine names a stack child by its part and the issue, and a stacking parent by its PRs and how many are open', () => {
+  const parent = stackParent();
+  const child = stackChild(2);
+  assert.deepEqual(linkedLine(child, [parent, child]), { text: '↳ PR 2 of 3 of #95: Part 2', run: STACK });
+  assert.deepEqual(linkedLine(parent, [parent, child]), { text: '→ 3 PRs · 2 open', run: `${STACK}-p2` });
+  const merged = stackParent();
+  (merged as any).stack.prs[0].state = 'merged';
+  (merged as any).stack.prs[1].state = 'merged';
+  assert.deepEqual(linkedLine(merged, [merged]), { text: '→ 3 PRs · 0 open', run: null });
 });

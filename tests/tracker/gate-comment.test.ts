@@ -21,7 +21,7 @@ const FULL_BODY = `<!-- percolator:gate run=r1 step=approve-groom -->
 
 The spec.
 
-Reply \`/percolator approve\` to continue, or \`/percolator reject <what to change>\` to send it back.
+Reply \`/percolator approve r1\` to continue, or \`/percolator reject r1 <what to change>\` to send it back.
 Locally: \`perc approve r1\` or \`perc reject r1 "<what to change>"\`.
 
 <details><summary>Rejected rounds</summary>
@@ -53,7 +53,7 @@ test('no outputs: the reply line follows the header', () => {
   const lines = renderGateComment({ ...FULL, outputs: '', rejected: [], approvedBy: undefined }).split('\n');
   assert.match(lines[1]!, /^\*\*Percolator\*\* needs approval/);
   assert.equal(lines[2], '');
-  assert.match(lines[3]!, /^Reply `\/percolator approve`/);
+  assert.equal(lines[3], 'Reply `/percolator approve r1` to continue, or `/percolator reject r1 <what to change>` to send it back.');
 });
 
 test('parse inverts render', () => {
@@ -128,7 +128,7 @@ const FIX_BACK_BODY = `<!-- percolator:gate run=r1 step=approve-plan -->
 
 The review.
 
-Reply \`/percolator approve\` to continue, \`/percolator fix 1,3\` to send those items back to plan (a note per item: \`3="…"\`; general feedback on the lines below), or \`/percolator reject <what to change>\` to send it back with free text.
+Reply \`/percolator approve r1\` to continue, \`/percolator fix r1 1,3\` to send those items back to plan (a note per item: \`3="…"\`; general feedback on the lines below), or \`/percolator reject r1 <what to change>\` to send it back with free text.
 Locally: \`perc answer r1 --agree 1,3 [--answer 3="<note>"]\`, \`perc approve r1\` or \`perc reject r1 "<what to change>"\`.
 `;
 
@@ -141,7 +141,7 @@ test('a ticked: forward gate offers fix to go on with only those items', () => {
   const lines = renderGateComment({ ...fwd, ticked: 'forward' }).split('\n');
   assert.equal(
     lines.find((l) => l.startsWith('Reply')),
-    'Reply `/percolator approve` to go on with none of them (every item declined), `/percolator fix 1,3` to go on with only those items (a note per item: `3="…"`; general feedback on the lines below), or `/percolator reject <what to change>` to send it back with free text.',
+    'Reply `/percolator approve r1` to go on with none of them (every item declined), `/percolator fix r1 1,3` to go on with only those items (a note per item: `3="…"`; general feedback on the lines below), or `/percolator reject r1 <what to change>` to send it back with free text.',
   );
 });
 
@@ -152,7 +152,7 @@ test('a gate whose findings have no items says so and offers approve or reject',
 
 _plan_review has no items to tick._
 
-Reply \`/percolator approve\` to continue, or \`/percolator reject <what to change>\` to send it back.
+Reply \`/percolator approve r1\` to continue, or \`/percolator reject r1 <what to change>\` to send it back.
 Locally: \`perc approve r1\` or \`perc reject r1 "<what to change>"\`.
 `);
 });
@@ -200,4 +200,13 @@ test('a fix that goes on is recorded as an approval naming how many items go on'
   const body = renderGateComment(c);
   assert.ok(body.endsWith('\n\nApproved by @carol: 2 of 3 items go on.\n'), body);
   assert.deepEqual(parseGateComment(body), c);
+});
+
+test('a comment from before gate commands named the run still parses', () => {
+  const old = FULL_BODY.replace(
+    'Reply `/percolator approve r1` to continue, or `/percolator reject r1 <what to change>` to send it back.',
+    'Reply `/percolator approve` to continue, or `/percolator reject <what to change>` to send it back.',
+  );
+  assert.notEqual(old, FULL_BODY);
+  assert.deepEqual(parseGateComment(old), FULL);
 });

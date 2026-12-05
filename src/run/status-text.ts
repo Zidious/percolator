@@ -5,7 +5,7 @@ import type { RunMeta } from './meta.ts';
 import { failedText, unnamed } from './next-steps.ts';
 import { prUrl } from './outputs.ts';
 import type { DriverDeps } from './prepare.ts';
-import type { AttemptJson, SubagentJson, TimelineJson } from './status-json.ts';
+import type { AttemptJson, StackJson, SubagentJson, TimelineJson } from './status-json.ts';
 import { driverLiveness, readAttention } from './status.ts';
 
 export { itemLine };
@@ -103,4 +103,13 @@ export async function runDetail(dir: string, meta: RunMeta, state: RunState, dep
   if (state.status === 'completed') return (await prUrl(dir, state)) ?? '';
   if (state.status === 'failed') return failedText(state.currentStep ?? '-', state.failedReason);
   return '';
+}
+
+/** The stack of a run as `perc status <id>` lists it: one line per PR, by part. */
+export function stackLines(stack: StackJson): string[] {
+  const out = [`stack (base ${stack.base}${stack.followed ? '' : `, no longer followed${stack.reason === null ? '' : `: ${stack.reason}`}`}):`];
+  for (const p of stack.prs) {
+    out.push(`  ${p.k}. ${p.title}: ${p.number === null ? 'not opened yet' : `#${p.number} ${p.state}`} (${p.run}, onto ${p.base})`);
+  }
+  return out;
 }

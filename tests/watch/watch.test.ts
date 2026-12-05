@@ -3,10 +3,11 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { loadState } from '../../src/engine/state.ts';
+import { loadState, saveState } from '../../src/engine/state.ts';
 import { runGit } from '../../src/grounds/git.ts';
 import { readRunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
+import { readStack, writeStack } from '../../src/stack/file.ts';
 import { validate } from '../../src/validate.ts';
 import { loadLedger, saveLedger } from '../../src/watch/ledger.ts';
 import { triggerId } from '../../src/watch/poll.ts';
@@ -84,6 +85,48 @@ test('one poll starts a run for a label trigger', async () => {
     const driver = e.deps.hc.terminals.get(meta.driver);
     assert.deepEqual(driver?.argv.slice(-2), ['drive', runId]);
     assert.equal(driver?.labels['percolator.role'], 'driver');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("a stack trigger answers its stack's question with the approver's command", async () => {
+  const e = await setupRunEnv();
+  try {
+    await e.writeConfig([
+      '    pipelines:',
+      '      feature:',
+      '        stack: { on: { merged: stack-restack } }',
+      '        triggers: [{ stack: true }]',
+      '      stack-restack:',
+      '        stages: [intake, deliver]',
+      '        exit: none',
+      '        inputs: { pr: { required: true } }',
+    ].join('\n'));
+    const parent = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+    const dir = runPath(e, parent.runId);
+    await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
+    const branch = (k: number) => `percolator/${parent.runId}-p${k}`;
+    await writeStack(dir, {
+      version: 1, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: REPO, base: 'main', followed: true,
+      prs: [1, 2, 3].map((k) => ({
+        k, title: `Part ${k}`, runId: `${parent.runId}-p${k}`, branch: branch(k), base: k === 1 ? 'main' : branch(k - 1), end: 'e',
+        number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}`, state: k === 2 ? ('closed' as const) : ('draft' as const),
+      })),
+      closedAsk: { k: 2, number: 12, at: '2025-12-31T00:00:00.000Z' },
+    });
+    e.deps.gh.addIssue(REPO, 5);
+    for (const k of [1, 2, 3]) {
+      e.deps.gh.prs.push({
+        number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}`, repo: REPO, base: 'main', head: branch(k), title: `Part ${k}`, body: '',
+        state: k === 2 ? 'CLOSED' : 'OPEN',
+      });
+    }
+    // no tracker.approvers: the gh user approves
+    e.deps.gh.addComment(REPO, 5, e.deps.gh.userLogin, '/percolator stack drop');
+    const lines = await loop(e);
+    assert.deepEqual(lines, [`watch: stack of run ${parent.runId}: drop: closed #13; the stack of run ${parent.runId} is no longer followed`]);
+    assert.equal((await readStack(dir))!.reason, 'dropped');
   } finally {
     await e.cleanup();
   }
