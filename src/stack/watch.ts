@@ -11,7 +11,7 @@ import type { Ledger } from '../watch/ledger.ts';
 import type { Firing } from '../watch/poll.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { closedAskBody, parseStackCommand, stackPrBody } from './body.ts';
-import { AnswerRefused, answerClosed } from './closed.ts';
+import { AnswerRefused, answerClosed, replanPrepared } from './closed.ts';
 import { observeStack, stackActions } from './events.ts';
 import type { StackAction, StackEvent, StackObservation } from './events.ts';
 import { followedStacks, otherClosedAsks, readPrDescription, readStackSeen, updateStack, writeStackSeen } from './file.ts';
@@ -160,9 +160,11 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
         trigger: { kind: 'stack', detail: `${a.event} #${p.number}` },
       };
     }
-    // a fold renumbers the PRs under every run of the stack
-    if (a.kind === 'fold' ? live : ticketBlocked) return undefined;
-    await act(o, dir, stack, obs, a, live);
+    // a fold renumbers the PRs under every run of the stack; a replan's run prepared but not launched blocks the
+    // ticket itself, so its answer is still read (and only a replan answer is carried out)
+    const replanning = a.kind === 'wait-closed' && (await replanPrepared(o.home, stack));
+    if (a.kind === 'fold' ? live : ticketBlocked && !replanning) return undefined;
+    await act(o, dir, stack, obs, a, live, ticketBlocked);
     return undefined;
   }
   return undefined;
@@ -231,6 +233,7 @@ async function runLive(home: string, runId: string): Promise<boolean> {
 
 async function act(
   o: PollStacksOptions, dir: string, stack: StackFile, obs: StackObservation, a: Exclude<StackAction, EventAction>, live: boolean,
+  blocked: boolean,
 ): Promise<void> {
   const who = `stack of run ${stack.parent}`;
   switch (a.kind) {
@@ -328,8 +331,10 @@ async function act(
       if (answered === undefined) return;
       const answer = answered.cmd!.answer;
       // replan starts a run of the pipeline without a `pr` input, which prepareRun refuses beside any live run on
-      // the ticket (a promote gate waiting too): it waits for none, instead of failing on every poll
-      if (answer === 'replan' && live) return;
+      // the ticket (a promote gate waiting too): it waits for none, instead of failing on every poll; a run it
+      // prepared before (its launch failed) is live itself, and is launched rather than waited for
+      if (answer === 'replan' && live && !(await replanPrepared(o.home, stack))) return;
+      if (blocked && answer !== 'replan') return;
       try {
         const said = await answerClosed({ deps: o.deps, runDir: dir, stack, answer });
         o.log(`${who}: ${answer}: ${said}`);

@@ -811,6 +811,22 @@ test('a replan answer waits while a run waits at a promote gate on the ticket, t
   await fx.e.cleanup();
 });
 
+test('a replan answer whose run was prepared but not launched launches it, though that run is live on the ticket', async () => {
+  const fx = await asked();
+  const id = 't5-20260304-050607-be11';
+  await fakeRunDir(fx.e.home, { runId: id, repoRoot: fx.e.root, configFile: fx.e.configFile }, 'running');
+  const s0 = (await readStack(fx.dir))!;
+  await writeStack(fx.dir, { ...s0, closedAsk: { ...s0.closedAsk!, replan: id } });
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack replan');
+  await poll(fx, { live: true });
+  assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId}: replan: started run ${id}`]);
+  assert.deepEqual(calls(fx, 'closePr').map((a) => a[1]), [13]);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.reason, 'replanned');
+  assert.equal(s.closedAsk, undefined);
+  await fx.e.cleanup();
+});
+
 test('a failed check already in the ledger, seeded or fired, is left out of the pending list', async () => {
   const fx = await setup();
   failRun(fx, 2, 73);

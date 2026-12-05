@@ -130,6 +130,9 @@ test('a PR above that is already closed is not closed again', async () => {
   await fx.e.cleanup();
 });
 
+const launches = (fx: Fx, id: string) =>
+  fx.e.deps.hc.calls.filter((c) => c[0] === 'run' && (c[1] as { argv: string[] }).argv.at(-1) === id);
+
 test('replan starts a run of the parent\'s pipeline on the ticket', async () => {
   const fx = await setup({ repo: true });
   const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'replan' });
@@ -230,8 +233,32 @@ test('replan whose driver fails to launch keeps the stack followed and the ask i
   const s = (await readStack(fx.dir))!;
   assert.equal(s.followed, true);
   assert.equal(s.reason, undefined);
-  assert.notEqual(s.closedAsk, undefined);
+  const id = s.closedAsk?.replan;
+  assert.ok(id !== undefined && id !== fx.parent.runId);
+  // answered again: the run prepared the first time is launched, not refused as a live run on the ticket
   fx.e.deps.hc.run = run;
+  assert.equal(await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: s, answer: 'replan' }), `started run ${id}`);
+  assert.equal(launches(fx, id).length, 1);
+  assert.equal((await readStack(fx.dir))!.closedAsk, undefined);
+  await fx.e.cleanup();
+});
+
+test('replan answered again after its run launched clears the ask and launches nothing more', async () => {
+  const fx = await setup({ repo: true });
+  const run = fx.e.deps.hc.run.bind(fx.e.deps.hc);
+  // the launch went through, then perc stopped before clearing the ask
+  fx.e.deps.hc.run = async (o) => {
+    await run(o);
+    throw new Error('killed');
+  };
+  await assert.rejects(answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'replan' }), new Error('killed'));
+  fx.e.deps.hc.run = run;
+  const id = (await readStack(fx.dir))!.closedAsk!.replan!;
+  assert.equal(await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: (await readStack(fx.dir))!, answer: 'replan' }), `started run ${id}`);
+  assert.equal(launches(fx, id).length, 1);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.closedAsk, undefined);
+  assert.equal(s.reason, 'replanned');
   await fx.e.cleanup();
 });
 

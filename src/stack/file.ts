@@ -54,9 +54,10 @@ export type StackFile = {
   reason?: 'merged' | 'ticket closed' | 'dropped' | 'replanned' | 'closed';
   /**
    * `consumed`: id of the last answer comment refused as impossible, so only answers after it are read; `skipped`:
-   * ids of answers naming no run, given while another stack on the ticket waited too (never taken later)
+   * ids of answers naming no run, given while another stack on the ticket waited too (never taken later);
+   * `replan`: the id of the run a replan answer starts, recorded before it is prepared
    */
-  closedAsk?: { k: number; number: number; commentUrl?: string; at: string; consumed?: number; skipped?: number[] };
+  closedAsk?: { k: number; number: number; commentUrl?: string; at: string; consumed?: number; skipped?: number[]; replan?: string };
   /** by PR number: how many times a PR's question was dropped because the PR was reopened; each round's question has its own marker */
   closedRounds?: Record<string, number>;
   /** when the stack step cut the stack (ISO); written once, kept by every later write; absent in older files */
@@ -111,6 +112,7 @@ function badField(s: unknown): string | undefined {
     const c = s.closedAsk;
     if (!isObj(c) || !isNum(c.k) || !isNum(c.number) || !isStr(c.at) || !optStr(c.commentUrl) || !(c.consumed === undefined || isNum(c.consumed))) return 'closedAsk';
     if (c.skipped !== undefined && (!Array.isArray(c.skipped) || c.skipped.some((x) => !isNum(x)))) return 'closedAsk';
+    if (!optStr(c.replan)) return 'closedAsk';
   }
   if (s.closedRounds !== undefined && (!isObj(s.closedRounds) || Object.values(s.closedRounds).some((n) => !isNum(n)))) return 'closedRounds';
   if (s.repair !== undefined) {
