@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readConfig, runNextChoices } from '../../herdr/mods/percolator/model.js';
+import { cardButtons, cardTabs, readConfig, runNextChoices } from '../../herdr/mods/percolator/model.js';
 import { readPipelines } from '../../herdr/mods/percolator/status.js';
 
 function readFixture(name: string): any {
@@ -259,4 +259,50 @@ test('the fixture has a run asking six questions with a file to read, for the tw
   assert.equal(t60.attention.asked.items.length, 6);
   assert.equal(t60.attention.review.length, 1);
   assert.ok(fs.existsSync(path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures', t60.attention.review[0].path)));
+});
+
+test('the fixture has a gate asking to tick findings back, a forward gate with replies, a cap with an [agree] item, questions with recommendations and a plain gate with show', () => {
+  const runs = readFixture('status.json').runs;
+  const fixtures = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures');
+  const of = (prefix: string) => runs.find((r: any) => r.id.startsWith(`${prefix}-`));
+
+  const gate = of('t96');
+  assert.deepEqual([gate.attention.kind, gate.attention.actions, gate.attention.asked.ticked, gate.attention.asked.backTo], ['gate-findings', ['answer', 'reject'], 'back', 'plan']);
+  assert.deepEqual(cardTabs(gate).map((t: any) => t.label), ['Concerns · 4', 'plan.md', 'risks.md']);
+  assert.deepEqual(gate.attention.asked.items.map((i: any) => [i.tag ?? null, i.ticked]), [['agree', true], [null, false], ['disagree', false], ['owner', false]]);
+  assert.equal(gate.attention.asked.items[1].note, 'also update docs/steering.md');
+  assert.ok(gate.timeline.some((e: any) => e.step === 'approve-plan' && e.decision?.decision === 'fix' && e.decision.ticked === 2));
+  assert.deepEqual(cardButtons(gate, null).map((b: any) => b.label), ['Send 2 back to plan', 'Approve as is', 'Reject…']);
+
+  const fwd = of('pr-feedback');
+  assert.equal(fwd.pipeline, 'pr-feedback');
+  assert.equal(fwd.attention.asked.ticked, 'forward');
+  assert.equal(cardTabs(fwd)[0].label, 'Feedback · 3');
+  const [a, b, bot] = fwd.attention.asked.items;
+  assert.deepEqual([a.author, a.link, a.location, a.reply.post], ['reviewer-a', 'https://github.com/Zidious/percolator/pull/101#discussion_r1001', 'src/tracker/gh.ts:42', true]);
+  assert.equal(b.reply.text, b.reply.declined, 'an unticked item shows its declined reply');
+  assert.deepEqual([bot.link, bot.reply.post], [undefined, false], 'a bot item has no comment to reply on');
+
+  const cap = of('t97');
+  assert.equal(cap.attention.kind, 'findings');
+  assert.equal(cap.attention.asked.items[0].tag, 'agree');
+  assert.equal(cardTabs(cap)[0].label, 'Findings · 3');
+
+  const q = of('t98');
+  assert.equal(q.attention.kind, 'questions');
+  assert.deepEqual(q.attention.asked.items.map((i: any) => i.recommendation !== undefined), [true, true, false]);
+  assert.equal(cardButtons(q, null)[0].disabled, undefined, 'Agree to all recommended is on');
+
+  const plain = of('t100');
+  assert.deepEqual([plain.attention.kind, plain.attention.asked.items], ['gate', []]);
+  assert.deepEqual(cardTabs(plain).map((t: any) => t.label), ['groomed_ticket.md', 'risks.md']);
+  assert.deepEqual(cardButtons(plain, null).map((b: any) => b.action), ['approve', 'reject']);
+
+  // every raw tab points at a file that exists, or is marked missing and has no file (R18)
+  for (const r of runs.filter((r: any) => r.attention?.asked)) {
+    for (const t of r.attention.asked.tabs) {
+      if (t.missing) assert.equal('file' in t, false, `${r.id} ${t.path}`);
+      else assert.ok(fs.existsSync(path.resolve(fixtures, t.file)), `${r.id} ${t.file}`);
+    }
+  }
 });

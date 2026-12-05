@@ -196,7 +196,7 @@ const ids = (rs: { id: string }[]) => rs.map((r) => r.id.split('-')[0]);
 
 test('the fixture covers every attention kind, a running run, a completed run and an unreadable entry', () => {
   const kinds = runs().flatMap((r) => ('attention' in r && r.attention ? [r.attention.kind] : []));
-  assert.deepEqual([...new Set(kinds)].sort(), ['agent', 'cap', 'failed', 'findings', 'gate', 'paused', 'questions', 'stalled']);
+  assert.deepEqual([...new Set(kinds)].sort(), ['agent', 'cap', 'failed', 'findings', 'gate', 'gate-findings', 'paused', 'questions', 'stalled']);
   assert.ok(runs().some((r) => r.status === 'running' && !('attention' in r && r.attention)));
   assert.ok(runs().some((r) => r.status === 'completed'));
   assert.ok(runs().some((r) => r.status === 'unreadable'));
@@ -273,7 +273,7 @@ test('parseStatus refuses JSON without a runs list', () => {
 test('sortRuns puts attention first, then running, then the rest, each newest first; unreadable last', () => {
   const input = runs();
   const before = ids(input);
-  assert.deepEqual(ids(sortRuns(input)), ['t60', 'nightly', 't26', 't24', 't25', 't22', 'dd', 't27', 't12', 't2', 't11', 't9', 't4', 'review', 't31', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
+  assert.deepEqual(ids(sortRuns(input)), ['t60', 'nightly', 't26', 't24', 't97', 't25', 't98', 't22', 'dd', 't27', 't12', 't2', 't96', 'pr', 't100', 't11', 't9', 't4', 'review', 't31', 't23', 't23', 't21', 't17', 't16', 't14', 't13', 't8', 'pr', 't47', 't23', 't21', 't15', 'audit', 't3', 't5']);
   assert.deepEqual(ids(input), before, 'sortRuns does not mutate its input');
 });
 
@@ -281,7 +281,7 @@ test('visibleRuns "active" hides completed and failed runs unless they need atte
   const rs = runs();
   const failedQuiet = { ...readable('t9'), id: 't99-quiet' } as Readable;
   delete failedQuiet.attention;
-  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't60', 't24', 't26', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't31', 'review', 't5']);
+  assert.deepEqual(ids(visibleRuns([...rs, failedQuiet], 'active')), ['t8', 't2', 't4', 't12', 't27', 't25', 't60', 't24', 't26', 't96', 't97', 't98', 'pr', 't100', 't9', 't11', 't13', 't14', 't16', 't17', 'dd', 't21', 't22', 't23', 't23', 'nightly', 't31', 'review', 't5']);
 });
 
 test('visibleRuns "all" keeps everything in order', () => {
@@ -402,7 +402,7 @@ test('actionArgv refuses a reject without feedback', () => {
 });
 
 test('needsCount counts runs with attention; runningCount counts running runs that need nothing', () => {
-  assert.equal(needsCount(runs()), 13);
+  assert.equal(needsCount(runs()), 18);
   assert.equal(runningCount(runs()), 10);
   assert.equal(needsCount([]), 0);
   assert.equal(runningCount([]), 0);
@@ -542,8 +542,8 @@ test('moveRow moves the selection within the shown rows and stays at the ends', 
   assert.equal(moveRow([], 'gone', 1), null);
 });
 
-test('the fixture has timelines for t8, t3, t2, t4, t24, t16, t17, dd-alert, t21 (hotfix and triage), t22, t23 (epic and two slices), audit, pr-review, t47 and nightly, and none for the rest (an older perc)', () => {
-  assert.deepEqual(runs().filter((r) => 'timeline' in r).map((r) => r.id.split('-')[0]), ['t8', 't3', 't2', 't4', 't24', 't16', 't17', 'dd', 't21', 't21', 't22', 't23', 't23', 't23', 'audit', 'pr', 't47', 'nightly']);
+test('the fixture has timelines for t8, t3, t2, t4, t24, t96, t97, pr-feedback, t100, t16, t17, dd-alert, t21 (hotfix and triage), t22, t23 (epic and two slices), audit, pr-review, t47 and nightly, and none for the rest (an older perc)', () => {
+  assert.deepEqual(runs().filter((r) => 'timeline' in r).map((r) => r.id.split('-')[0]), ['t8', 't3', 't2', 't4', 't24', 't96', 't97', 'pr', 't100', 't16', 't17', 'dd', 't21', 't21', 't22', 't23', 't23', 't23', 'audit', 'pr', 't47', 'nightly']);
 });
 
 test('roundView defaults to the latest round and marks it running', () => {
@@ -589,7 +589,7 @@ test('stepAttempts is one step attempts in order', () => {
 });
 
 test('cupLabel says how many need you, else how many run, else Percolator, with its tone', () => {
-  assert.deepEqual(cupLabel(runs()), { text: '13 need you', tone: 'blocked' });
+  assert.deepEqual(cupLabel(runs()), { text: '18 need you', tone: 'blocked' });
   assert.deepEqual(cupLabel([readable('t2')]), { text: '1 needs you', tone: 'blocked' });
   assert.deepEqual(cupLabel([readable('t8'), readable('t3')]), { text: '1 running', tone: 'working' });
   assert.deepEqual(cupLabel([readable('t3'), byId('t5')]), { text: 'Percolator', tone: 'muted' });
