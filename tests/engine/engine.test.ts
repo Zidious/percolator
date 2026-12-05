@@ -7,6 +7,9 @@ import type { GraphFragment, Pipeline } from '../../src/config/schema.ts';
 import { buildGraph } from '../../src/graph/build.ts';
 import { mergeLayers, mergePipelines } from '../../src/graph/merge.ts';
 import { ask, esc, fail, FakeRuntime, pass } from '../helpers/fake-runtime.ts';
+import type { NodeOutcome } from '../../src/engine/runtime.ts';
+import { gateVerifyOf } from '../../src/runtime/task.ts';
+import { gateItems } from '../../src/tracker/gate-items.ts';
 
 const init = { runId: 'r1', ticket: 'T-1', profile: 'default', groundVersions: {} };
 
@@ -1243,4 +1246,55 @@ test('#41 a cap of one round says "1 round"', async () => {
   const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
   assert.equal(s.status, 'paused');
   assert.match(s.pausedReason ?? '', /reached 1 round$/);
+});
+
+/** plan → plan-advice (writes plan_review) → approve-plan (ticks plan_review, verify_only) */
+function adviceGraph() {
+  return graph({
+    'plan-advice': { agent: 'claude', after: 'plan' },
+    'approve-plan': { kind: 'gate', after: 'plan', findings: 'plan_review', verify_only: true },
+  });
+}
+const gateFix = (n: number): NodeOutcome => ({
+  status: 'fail',
+  outputs: { findings: `steps/approve-plan/${n}/outputs/findings.md`, ticked: `steps/approve-plan/${n}/outputs/ticked.md` },
+});
+const advice = (n: number) => pass({ plan_review: `steps/plan-advice/${n}/outputs/plan_review.md` });
+
+test('a gate fix goes back to plan; the findings step then verifies only the ticked items and the gate asks again', async () => {
+  const g = adviceGraph();
+  const rt = new FakeRuntime({ 'approve-plan': [gateFix(1)], 'plan-advice': [advice(1), advice(2)] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.equal(s.status, 'completed');
+  const at = rt.calls.indexOf('approve-plan');
+  assert.deepEqual(rt.calls.slice(at, at + 5), ['approve-plan', 'plan.0', 'plan.1', 'plan-advice', 'approve-plan']);
+  const step = (id: string) => g.steps.find((x) => x.id === id)!;
+  const ctxAt = (i: number) => ({ state: s, graph: g, round: 1, maxRounds: 3, previousOutputs: rt.previous[i]! });
+  const advices = rt.calls.flatMap((id, i) => (id === 'plan-advice' ? [i] : []));
+  assert.equal(gateVerifyOf(step('plan-advice'), ctxAt(advices[0]!)), undefined);
+  assert.deepEqual(gateVerifyOf(step('plan-advice'), ctxAt(advices[1]!)), { gate: 'approve-plan', key: 'plan_review' });
+  assert.equal(gateVerifyOf(step('plan.0'), ctxAt(at + 1)), undefined);
+  // the verify round wrote "No findings.": the gate, run again, has no items to tick but still asks
+  assert.deepEqual(gateItems('No findings.\n'), []);
+  assert.equal(rt.calls.filter((id) => id === 'approve-plan').length, 2);
+});
+
+test("a gate fix at the gate's cap pauses as today, and a granted round sends the ticked items back", async () => {
+  const g = adviceGraph();
+  const rt = new FakeRuntime({ 'approve-plan': [gateFix(1), gateFix(2), gateFix(3)], 'plan-advice': [advice(1), advice(2), advice(3)] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.equal(s.status, 'paused');
+  assert.equal(s.pausedReason, 'cap: approve-plan reached 3 rounds');
+  assert.equal(s.pausedCap, 'approve-plan');
+  assert.deepEqual(s.history.findLast((h) => h.stepId === 'approve-plan')!.outputs, gateFix(3).outputs);
+  assert.equal(grantRound(s), 'approve-plan');
+  s.status = 'running';
+  const rt2 = new FakeRuntime({ 'plan-advice': [advice(4)] });
+  const s2 = await runGraph(g, s, { runtime: rt2, save: saver().save });
+  assert.equal(s2.status, 'completed');
+  assert.deepEqual(rt2.calls.slice(0, 4), ['plan.0', 'plan.1', 'plan-advice', 'approve-plan']);
+  assert.deepEqual(rt2.previous[0]!['approve-plan'], gateFix(3).outputs);
+  const i = rt2.calls.indexOf('plan-advice');
+  const ctx = { state: s2, graph: g, round: 1, maxRounds: 3, previousOutputs: rt2.previous[i]! };
+  assert.deepEqual(gateVerifyOf(g.steps.find((x) => x.id === 'plan-advice')!, ctx), { gate: 'approve-plan', key: 'plan_review' });
 });

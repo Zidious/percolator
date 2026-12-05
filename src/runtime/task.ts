@@ -76,6 +76,28 @@ export function verifyBrief(stage: string, v: VerifyRound): string {
   return `This round was granted by the owner at the cap of ${stage} (round ${v.round}, after cap ${v.maxRounds}): verify the ticked findings, do not review the whole change again. The findings the owner ticked are the findings inputs from the ${stage} stage (an empty findings file means none of that step's findings were ticked). Check that each ticked finding is fixed and that its fix broke nothing nearby. Write to findings.md only a ticked finding that is not fixed or a regression its fix caused, one "## <title>" section per finding, with its detail under it. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail. Write any other problem you notice to notes.md, never to findings.md: notes are not ticked and do not start another round. notes.md holds only problems you noticed and neither fixed nor reported as findings. Leave it out if there are none. Do not report what you verified. Your verification belongs in your final message. Where the task below asks for a full review, this contract wins.`;
 }
 
+/** The stage contract of the round after an owner's fix at a verify_only gate: verify the ticked items only. */
+export function gateVerifyBrief(gate: string, key: string): string {
+  return `This round follows the owner's fix at gate ${gate}: verify the items the owner ticked, do not review everything again. They are findings (from ${gate}) in the inputs. Check that each ticked item is addressed and that addressing it broke nothing nearby. Write to ${key}.md only a ticked item that is not addressed or a regression its fix caused, one "## <title>" section per item. If there are none, write "No findings.". Write any other problem you notice to notes.md, never to ${key}.md: notes are not ticked and do not start another round. Leave notes.md out if there are none. Where the task below asks for a full review, this contract wins.`;
+}
+
+/**
+ * The verify_only gate whose latest record is a fix (it wrote `ticked`) and whose findings `step` wrote: the nearest
+ * step before the gate whose latest outputs hold the gate's findings key.
+ */
+export function gateVerifyOf(step: Step, ctx: RunContext): { gate: string; key: string } | undefined {
+  const steps = ctx.graph.steps;
+  for (const [i, g] of steps.entries()) {
+    const key = g.def?.findings;
+    const latest = ctx.previousOutputs[g.id];
+    if (g.def?.kind !== 'gate' || g.def.verify_only !== true || key === undefined) continue;
+    if (latest?.ticked === undefined || latest.findings === undefined) continue;
+    const from = steps.slice(0, i).findLast((s) => ctx.previousOutputs[s.id]?.[key] !== undefined);
+    if (from?.id === step.id) return { gate: g.id, key };
+  }
+  return undefined;
+}
+
 /**
  * The header's round: `round r/cap` (`round r (g granted after cap cap)` past it) of the one loop around the step;
  * with nested loops the outermost's, named by its step, then each inner one past round 1.
@@ -117,20 +139,24 @@ export function buildTask(t: TaskInput): string {
       'You are one node in a Percolator run. Work only on this task. Use sub-agents inside your own session when they help; do not start Percolator runs, open terminals or start agents outside your session. Do not push, open pull requests or comment on the tracker; Percolator does that.',
   ];
 
+  // a granted round at a findings cap, or the round after an owner's fix at a verify_only gate
+  const gateVerify = ctx.verify === undefined ? gateVerifyOf(step, ctx) : undefined;
+  const contract = ctx.verify ? verifyBrief(step.stage, ctx.verify) : gateVerify ? gateVerifyBrief(gateVerify.gate, gateVerify.key) : undefined;
   if (isSlot) {
-    const brief = ctx.verify
-      ? verifyBrief(step.stage, ctx.verify)
-      : hasBrief(t.pipeline, step.stage)
-      ? renderTemplate(STAGE_BRIEFS[step.stage], vars)
-      : customBrief(step.stage, t.pipeline, required);
+    const brief =
+      contract ??
+      (hasBrief(t.pipeline, step.stage) ? renderTemplate(STAGE_BRIEFS[step.stage], vars) : customBrief(step.stage, t.pipeline, required));
     sections.push(`## Stage contract\n\n${brief}`);
   }
+
+  // a hook has no stage contract: the verify brief goes before its task
+  if (!isSlot && contract !== undefined && gateVerify) sections.push(`## Verify\n\n${contract}`);
 
   const fallback = isSlot ? 'Carry out the stage contract above.' : "Carry out the node's purpose.";
   sections.push(`## Task\n\n${t.prompt !== undefined ? renderTemplate(t.prompt, vars) : fallback}`);
 
   // a verify round checks the ticked findings only: the stage's skills would review the whole change again
-  const verifying = isSlot && ctx.verify !== undefined;
+  const verifying = (isSlot && ctx.verify !== undefined) || gateVerify !== undefined;
   if ('native' in t.skills) {
     if (t.skills.native.length > 0 && !verifying) sections.push(`## Skills\n\nUse these skills: ${t.skills.native.join(', ')}.`);
   } else if (t.skills.files.length > 0 && !verifying) {
@@ -142,7 +168,7 @@ export function buildTask(t: TaskInput): string {
   const policies = t.mappings.filter((m) => m.as === 'policy').map((m) => m.runPath);
   if (policies.length > 0) {
     const check =
-      isSlot && ctx.verify
+      isSlot && contract
         ? ' A breach the fix caused is a finding, its own "## " section naming the policy; write any other breach to notes.md.'
         : step.stage === 'review' && isSlot
         ? ' Check the change against each one: each breach is a finding, its own "## " section naming the policy; write nothing about the policies the change keeps.'
@@ -173,7 +199,12 @@ export function buildTask(t: TaskInput): string {
       })
     : [];
   if (rejectedBy.length > 0) {
-    const lines = rejectedBy.map((g) => `Gate ${g.id} rejected the last round. Address its feedback: findings (from ${g.id}) in the inputs.`);
+    // a fix also writes ticked; a reject writes only findings
+    const lines = rejectedBy.map((g) =>
+      typeof ctx.previousOutputs[g.id]?.ticked === 'string'
+        ? `Gate ${g.id} sent back the items the owner ticked. Address exactly these, nothing else: findings (from ${g.id}) in the inputs.`
+        : `Gate ${g.id} rejected the last round. Address its feedback: findings (from ${g.id}) in the inputs.`,
+    );
     sections.push(`## Feedback\n\n${lines.join('\n')}`);
   }
 
@@ -185,7 +216,7 @@ export function buildTask(t: TaskInput): string {
   if (step.slotLast && isSlot && required.length > 0) {
     outputs += `\n\nRequired: ${required.map((k) => `${k}.md`).join(', ')}`;
   }
-  if (isSlot && ctx.verify) outputs += '\n\nOptional: notes.md (problems you noticed that are neither fixed nor findings; leave it out if there are none)';
+  if ((isSlot && ctx.verify) || gateVerify) outputs += '\n\nOptional: notes.md (problems you noticed that are neither fixed nor findings; leave it out if there are none)';
   sections.push(outputs);
 
   let finish =
