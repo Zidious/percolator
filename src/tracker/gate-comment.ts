@@ -37,8 +37,11 @@ const ITEMS_HEADING = '### Items';
 const ITEM_RE = /^(\d+)\. (.*?)(?: `\[(agree|disagree|owner)\]`)?$/;
 const NONE_RE = /^_([a-z][a-z0-9_]*) has no items to tick\._$/;
 const MANY_RE = /^_(\d+) items: see (.+); answer by number\._$/;
-const FIX_PREFIX = `${REPLY_PREFIX} to continue, \`/percolator fix 1,3\` to `;
-const FIX_TAIL = ' (a note per item: `3="…"`; general feedback after a blank line), or `/percolator reject <what to change>` to send it back with free text.';
+const FIX_MID = ', `/percolator fix 1,3` to ';
+const FIX_PREFIX = `${REPLY_PREFIX} to continue${FIX_MID}`;
+// on a forward gate approve declines every item, so the line must not say it continues
+const FIX_PREFIX_FORWARD = `${REPLY_PREFIX} to go on with none of them (every item declined)${FIX_MID}`;
+const FIX_TAIL = ' (a note per item: `3="…"`; general feedback on the lines below), or `/percolator reject <what to change>` to send it back with free text.';
 const FIX_BACK_RE = /^send those items back to (.+)$/;
 const FIX_FORWARD = 'go on with only those items';
 /** A checklist label longer than this is cut, so the checklist always fits. */
@@ -75,7 +78,7 @@ export function renderGateComment(c: GateComment): string {
   if (c.items !== undefined && c.items !== 'none') {
     const what = c.ticked === 'forward' ? FIX_FORWARD : `send those items back to ${c.backTo ?? ''}`;
     lines.push(
-      `${FIX_PREFIX}${what}${FIX_TAIL}`,
+      `${c.ticked === 'forward' ? FIX_PREFIX_FORWARD : FIX_PREFIX}${what}${FIX_TAIL}`,
       `Locally: \`perc answer ${c.runId} --agree 1,3 [--answer 3="<note>"]\`, \`perc approve ${c.runId}\` or \`perc reject ${c.runId} "<what to change>"\`.`,
     );
   } else {
@@ -124,15 +127,16 @@ type ChecklistFields = Pick<GateComment, 'items' | 'key' | 'ticked' | 'backTo' |
 function parseChecklist(replyLine: string, area: string): ChecklistFields | undefined {
   const [first = '', ...rest] = area.split('\n');
   const after = (lines: string[]) => lines.join('\n').trim();
-  if (!(replyLine.startsWith(FIX_PREFIX) && replyLine.endsWith(FIX_TAIL))) {
+  const prefix = [FIX_PREFIX, FIX_PREFIX_FORWARD].find((p) => replyLine.startsWith(p));
+  if (prefix === undefined || !replyLine.endsWith(FIX_TAIL)) {
     const none = NONE_RE.exec(first);
     return none ? { items: 'none', key: none[1]!, outputs: after(rest) } : { outputs: area };
   }
   const fields: ChecklistFields = { outputs: area };
-  const what = replyLine.slice(FIX_PREFIX.length, replyLine.length - FIX_TAIL.length);
+  const what = replyLine.slice(prefix.length, replyLine.length - FIX_TAIL.length);
   const back = FIX_BACK_RE.exec(what);
-  if (what === FIX_FORWARD) fields.ticked = 'forward';
-  else if (back) {
+  if (what === FIX_FORWARD && prefix === FIX_PREFIX_FORWARD) fields.ticked = 'forward';
+  else if (back && prefix === FIX_PREFIX) {
     fields.ticked = 'back';
     fields.backTo = back[1]!;
   } else return undefined;

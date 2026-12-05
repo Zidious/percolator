@@ -13,7 +13,7 @@ export function commandText(body: string): string {
 
 /**
  * The gate command a comment makes, if its first line is one. `/percolator fix <n>[,<n>…] [<n>="<note>"]…`
- * ticks items (a note ticks its item too); what follows the first blank line is general feedback.
+ * ticks items (a note ticks its item too); every line after the command line is general feedback (as for approve and reject).
  */
 export function parseGateCommand(body: string, itemCount: number): GateCommand | undefined {
   const lines = body.split(/\r?\n/);
@@ -66,7 +66,6 @@ export function parseGateCommand(body: string, itemCount: number): GateCommand |
     notes[String(n)] = note;
   }
   if (agree.size === 0) return { decision: 'invalid', why: 'it names no items' };
-  const blank = rest.findIndex((l) => l.trim() === '');
-  const feedback = blank < 0 ? '' : rest.slice(blank + 1).join('\n').trim();
+  const feedback = rest.join('\n').trim();
   return { decision: 'fix', agree: [...agree].sort((a, b) => a - b), notes, feedback };
 }

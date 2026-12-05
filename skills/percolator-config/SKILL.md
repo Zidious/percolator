@@ -119,7 +119,7 @@ Gate-only keys (`perc validate` refuses them on any other kind):
 - `noted: back` (default) or `forward`, only with `ticked: forward`: `back` sends the whole answer back when any ticked item has a note, and the gate asks again with the earlier ticks and replies pre-set (not the notes: the redo answered them); `forward` lets each item go on with its note.
 - `verify_only: true`, only with `findings` and `ticked: back`: the round after a fix verifies only the ticked items, and anything else it notices goes to `notes.md`.
 
-The owner answers with `/percolator fix 1,3 3="<note>"` on the issue (general feedback after a blank line), `perc answer <run-id> --agree 1,3 --answer 3="<note>"`, or the panel's card; `/percolator approve` and `/percolator reject <what to change>` still work. A fix that goes back counts as a round of the gate's loop, like a reject.
+The owner answers with `/percolator fix 1,3 3="<note>"` on the issue (general feedback on the lines below), `perc answer <run-id> --agree 1,3 --answer 3="<note>"`, or the panel's card; `/percolator approve` and `/percolator reject <what to change>` still work. A fix that goes back counts as a round of the gate's loop, like a reject.
 
 **Act on PR review comments the owner picks, then reply on the PR** (a `pr-feedback` pipeline): a `ticked: forward` gate over the proposed fixes, and `github.pr_reply` after the push. The PR diff tab is an output the pipeline writes itself (here `pr_diff`, from a script) and lists in `show`:
 

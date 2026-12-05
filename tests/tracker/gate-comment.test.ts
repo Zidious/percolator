@@ -128,7 +128,7 @@ const FIX_BACK_BODY = `<!-- percolator:gate run=r1 step=approve-plan -->
 
 The review.
 
-Reply \`/percolator approve\` to continue, \`/percolator fix 1,3\` to send those items back to plan (a note per item: \`3="…"\`; general feedback after a blank line), or \`/percolator reject <what to change>\` to send it back with free text.
+Reply \`/percolator approve\` to continue, \`/percolator fix 1,3\` to send those items back to plan (a note per item: \`3="…"\`; general feedback on the lines below), or \`/percolator reject <what to change>\` to send it back with free text.
 Locally: \`perc answer r1 --agree 1,3 [--answer 3="<note>"]\`, \`perc approve r1\` or \`perc reject r1 "<what to change>"\`.
 `;
 
@@ -141,7 +141,7 @@ test('a ticked: forward gate offers fix to go on with only those items', () => {
   const lines = renderGateComment({ ...fwd, ticked: 'forward' }).split('\n');
   assert.equal(
     lines.find((l) => l.startsWith('Reply')),
-    'Reply `/percolator approve` to continue, `/percolator fix 1,3` to go on with only those items (a note per item: `3="…"`; general feedback after a blank line), or `/percolator reject <what to change>` to send it back with free text.',
+    'Reply `/percolator approve` to go on with none of them (every item declined), `/percolator fix 1,3` to go on with only those items (a note per item: `3="…"`; general feedback on the lines below), or `/percolator reject <what to change>` to send it back with free text.',
   );
 });
 

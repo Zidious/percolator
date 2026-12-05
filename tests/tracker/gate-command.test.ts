@@ -45,6 +45,27 @@ test('general feedback follows the first blank line, CRLF included', () => {
   });
 });
 
+test('every line after the command line is general feedback, blank line or not', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 1,3\n3="use the cache"', 7), {
+    decision: 'fix',
+    agree: [1, 3],
+    notes: {},
+    feedback: '3="use the cache"',
+  });
+  assert.deepEqual(parseGateCommand('/percolator fix 2\nAlso rename foo', 7), {
+    decision: 'fix',
+    agree: [2],
+    notes: {},
+    feedback: 'Also rename foo',
+  });
+  assert.deepEqual(parseGateCommand('/percolator fix 2\n\n\nAlso rename foo\n\n', 7), {
+    decision: 'fix',
+    agree: [2],
+    notes: {},
+    feedback: 'Also rename foo',
+  });
+});
+
 test('a number past the list is invalid', () => {
   assert.deepEqual(parseGateCommand('/percolator fix 9', 7), { decision: 'invalid', why: 'there is no item 9 (the gate lists 1–7)' });
   assert.deepEqual(parseGateCommand('/percolator fix 0', 7), { decision: 'invalid', why: 'there is no item 0 (the gate lists 1–7)' });
