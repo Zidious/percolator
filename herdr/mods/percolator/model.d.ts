@@ -53,6 +53,8 @@ export declare function keyHints(run: RunStatusJson | null, runs: RunStatusJson[
 export type SliceRow = { index: number; title: string; id: string; status: RunStatusJson['status'] | 'pending'; stepLabel: string; prUrl?: string };
 export declare function sliceRows(run: RunStatusJson, runs: RunStatusJson[]): SliceRow[];
 export declare function fanOutRow(rows: PipeRow[]): number;
+export type StackRow = { text: string; url: string | null; run: string | null };
+export declare function stackRows(run: RunStatusJson): StackRow[];
 export type WatcherState = { state: 'watching' | 'starting' | 'stale' | 'off'; label: string; line: string; button: 'start' | 'stop' | null };
 export declare function watcherState(
   status: StatusJson,

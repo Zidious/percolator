@@ -256,3 +256,13 @@ test("the config fixture's exit help lists every exit kind", () => {
   assert.ok(helps.length > 0);
   for (const h of helps) assert.equal(h, EXIT_KINDS.join(', '));
 });
+
+test('the stack fixture has a stacking parent with two PR runs and a third not started', () => {
+  const runs = readFixture('stack.json').runs;
+  assert.equal(readFixture('stack.json').schema, 3);
+  const parent = runs.find((r: any) => r.stack !== null && r.stack !== undefined);
+  assert.deepEqual(parent.children.map((c: any) => [c.id, c.part.k, c.part.n, c.status]), [1, 2, 3].map((k) => [`${parent.id}-p${k}`, k, 3, ['completed', 'running', 'pending'][k - 1]]));
+  assert.deepEqual(parent.stack.prs.map((p: any) => [p.k, p.state, p.number]), [[1, 'ready', 11], [2, 'draft', 12], [3, 'pending', null]]);
+  assert.equal(parent.stack.pending[0].event, 'promote');
+  for (const c of parent.children.filter((c: any) => c.status !== 'pending')) assert.equal(runs.find((r: any) => r.id === c.id).parent, parent.id);
+});
