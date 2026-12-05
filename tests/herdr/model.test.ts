@@ -543,7 +543,7 @@ test('moveRow moves the selection within the shown rows and stays at the ends', 
 });
 
 test('the fixture has timelines for t8, t3, t2, t4, t24, t96, t97, pr-feedback, t100, t16, t17, dd-alert, t21 (hotfix and triage), t22, t23 (epic and two slices), audit, pr-review, t47 and nightly, and none for the rest (an older perc)', () => {
-  assert.deepEqual(runs().filter((r) => 'timeline' in r).map((r) => r.id.split('-')[0]), ['t8', 't3', 't2', 't4', 't24', 't96', 't97', 'pr', 't100', 't16', 't17', 'dd', 't21', 't21', 't22', 't23', 't23', 't23', 'audit', 'pr', 't47', 'nightly']);
+  assert.deepEqual(runs().filter((r) => 'timeline' in r).map((r) => (r.id.startsWith('pr-') ? r.id.split('-').slice(0, 2).join('-') : r.id.split('-')[0])), ['t8', 't3', 't2', 't4', 't24', 't96', 't97', 'pr-feedback', 't100', 't16', 't17', 'dd', 't21', 't21', 't22', 't23', 't23', 't23', 'audit', 'pr-review', 't47', 'nightly']);
 });
 
 test('roundView defaults to the latest round and marks it running', () => {

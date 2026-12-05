@@ -269,7 +269,7 @@ test('the fixture has a gate asking to tick findings back, a forward gate with r
   const gate = of('t96');
   assert.deepEqual([gate.attention.kind, gate.attention.actions, gate.attention.asked.ticked, gate.attention.asked.backTo], ['gate-findings', ['answer', 'reject'], 'back', 'plan']);
   assert.deepEqual(cardTabs(gate).map((t: any) => t.label), ['Concerns · 4', 'plan.md', 'risks.md']);
-  assert.deepEqual(gate.attention.asked.items.map((i: any) => [i.tag ?? null, i.ticked]), [['agree', true], [null, false], ['disagree', false], ['owner', false]]);
+  assert.deepEqual(gate.attention.asked.items.map((i: any) => [i.tag ?? null, i.ticked]), [['agree', true], [null, true], ['disagree', false], ['owner', false]]);
   assert.equal(gate.attention.asked.items[1].note, 'also update docs/steering.md');
   assert.ok(gate.timeline.some((e: any) => e.step === 'approve-plan' && e.decision?.decision === 'fix' && e.decision.ticked === 2));
   assert.deepEqual(cardButtons(gate, null).map((b: any) => b.label), ['Send 2 back to plan', 'Approve as is', 'Reject…']);
@@ -305,4 +305,57 @@ test('the fixture has a gate asking to tick findings back, a forward gate with r
       else assert.ok(fs.existsSync(path.resolve(fixtures, t.file)), `${r.id} ${t.file}`);
     }
   }
+});
+
+test('every ask in every fixture follows the status contract (src/run/status-json.ts)', () => {
+  const dir = path.resolve(import.meta.dirname, '..', '..', 'herdr', 'fixtures');
+  const only = (o: object, keys: string[], where: string) => {
+    for (const k of Object.keys(o)) assert.ok(keys.includes(k), `${where}: unexpected key ${k}`);
+  };
+  const str = (v: unknown, where: string) => assert.equal(typeof v, 'string', where);
+  let seen = 0;
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.json'))) {
+    const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+    for (const r of Array.isArray(j.runs) ? j.runs : []) {
+      const asked = r.attention?.asked;
+      if (asked === undefined) continue;
+      seen++;
+      const at = `${f} ${r.id}`;
+      only(asked, ['step', 'stage', 'attempt', 'items', 'tabs', 'ticked', 'backTo'], at);
+      str(asked.step, `${at} step`);
+      assert.equal(typeof asked.attempt, 'number', `${at} attempt`);
+      assert.ok(Array.isArray(asked.items) && Array.isArray(asked.tabs), at);
+      if (asked.stage !== undefined) str(asked.stage, `${at} stage`);
+      if (asked.ticked !== undefined || asked.backTo !== undefined) assert.equal(r.attention.kind, 'gate-findings', `${at}: ticked/backTo only on gate-findings`);
+      if (asked.ticked !== undefined) assert.ok(['back', 'forward'].includes(asked.ticked), `${at} ticked`);
+      if (asked.backTo !== undefined) str(asked.backTo, `${at} backTo`);
+      asked.items.forEach((it: any, i: number) => {
+        const w = `${at} item ${i + 1}`;
+        only(it, ['text', 'label', 'tag', 'recommendation', 'ticked', 'note', 'author', 'link', 'location', 'reply'], w);
+        str(it.text, `${w} text`);
+        str(it.label, `${w} label`);
+        if (it.tag !== undefined) assert.ok(['agree', 'disagree', 'owner'].includes(it.tag), `${w} tag`);
+        for (const k of ['recommendation', 'note', 'author', 'link', 'location']) if (it[k] !== undefined) str(it[k], `${w} ${k}`);
+        if (it.ticked !== undefined) assert.equal(typeof it.ticked, 'boolean', `${w} ticked`);
+        if ((it.note ?? '').trim() !== '') assert.equal(it.ticked, true, `${w}: a noted item is ticked`);
+        if (it.reply !== undefined) {
+          only(it.reply, ['fixed', 'declined', 'text', 'post'], `${w} reply`);
+          assert.equal(typeof it.reply.post, 'boolean', `${w} reply.post`);
+          for (const k of ['fixed', 'declined', 'text']) if (it.reply[k] !== undefined) str(it.reply[k], `${w} reply.${k}`);
+        }
+      });
+      asked.tabs.forEach((t: any, i: number) => {
+        const w = `${at} tab ${i + 1}`;
+        only(t, ['label', 'path', 'file', 'missing'], w);
+        str(t.label, `${w} label`);
+        str(t.path, `${w} path`);
+        if (t.missing === true) assert.equal('file' in t, false, `${w}: a missing tab has no file`);
+        else {
+          assert.equal(t.missing, undefined, `${w} missing`);
+          str(t.file, `${w} file`);
+        }
+      });
+    }
+  }
+  assert.ok(seen >= 8, 'asks were checked');
 });

@@ -1926,7 +1926,7 @@
             {
               "text": "## F2 Rename the flag\n\n`--flag` is vague; step 4 renames it, but the docs and the skill still say `--flag`.",
               "label": "F2 Rename the flag",
-              "ticked": false,
+              "ticked": true,
               "note": "also update docs/steering.md"
             },
             {
