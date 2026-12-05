@@ -2,13 +2,14 @@ import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { escalate } from '../tracker/exits/latest.ts';
 import { stackFailure, updateStackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
-import { openPrBelow, passWith, readRebaseFile, sha7, stackOfPr, writeRebaseFile } from './rebase.ts';
+import { passWith, readRebaseFile, sha7, stackOfPr, writeRebaseFile } from './rebase.ts';
 import type { StackEventOptions } from './rebase.ts';
 
 /**
- * `stack.push`: pushes the run's PR branch (input `pr`) with a lease on the head it was built from, retargets the
- * PR when GitHub did not, and records `head`, `onto` and `base` in stack.json so the event that started the run
- * stops firing. Never pushes a rebase or cherry-pick still in progress; pushes nothing when origin already has HEAD.
+ * `stack.push`: pushes the run's PR branch (input `pr`) with a lease on the head it was built from and records `head`
+ * and `onto` in stack.json so the event that started the run stops firing. After a restack it also retargets the PR to
+ * the branch it was restacked onto (when GitHub did not) and records it as `base`; any other push keeps the recorded
+ * base, so a PR below merged meanwhile still fires its `merged` restack. Never pushes a rebase or cherry-pick still in progress; pushes nothing when origin already has HEAD.
  */
 export function stackPush(o: StackEventOptions): StepHandler {
   const git = o.git ?? cliStackGit;
@@ -61,8 +62,8 @@ export function stackPush(o: StackEventOptions): StepHandler {
           );
         }
       }
-      const base = (await openPrBelow(o.gh, stack, pr))?.branch ?? stack.base;
-      if (view.baseRefName !== base) await o.gh.retargetPr(stack.repo, n, base);
+      const base = restacked ? (file.baseBranch ?? pr.base) : pr.base;
+      if (restacked && view.baseRefName !== base) await o.gh.retargetPr(stack.repo, n, base);
       await updateStackPr(found.runDir, pr.k, { head, base, ...(onto !== undefined ? { onto } : {}) });
       return passWith(io, o.runDir, o.runId, { pushed: `${pr.branch} at ${sha7(head)}` });
     } catch (err) {

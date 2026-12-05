@@ -37,6 +37,8 @@ export type StackRebaseFile = {
   from?: string;
   onto?: string;
   newBase?: string;
+  /** the branch newBase is the head of: what stack.push retargets the PR to and records as its base */
+  baseBranch?: string;
   state?: 'planned' | 'rebased' | 'conflicts';
   skip?: true;
   /** an origin head Percolator did not push that the owner accepted by resuming */
@@ -173,7 +175,7 @@ export function stackRebase(o: StackEventOptions): StepHandler {
       const newBase = await git.revParse(wt, `origin/${baseBranch}`);
       if (newBase === undefined) return escalate(`stack.rebase: origin has no branch ${baseBranch} to restack PR #${n} onto; restore it, then perc resume ${o.runId}`);
 
-      const planned: StackRebaseFile = { number: n, k: pr.k, from, onto, newBase, ...(accepted !== undefined ? { accepted } : {}) };
+      const planned: StackRebaseFile = { number: n, k: pr.k, from, onto, newBase, baseBranch, ...(accepted !== undefined ? { accepted } : {}) };
       // written before the worktree is touched, so a re-run can tell what ran
       await writeRebaseFile(o.runDir, { ...planned, state: 'planned' });
       await git.resetHard(wt, from);

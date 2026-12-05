@@ -23,7 +23,7 @@ test("merged: PR 2 is rebased onto the base without PR 1's commits", async () =>
     // onto origin/main, cutting off everything up to PR 1's old head
     assert.deepEqual(call(fx, 'rebaseOnto'), ['main0', 'head1']);
     assert.deepEqual(call(fx, 'resetHard'), ['head2']);
-    assert.deepEqual(await fx.rebaseFile(), { number: 12, k: 2, from: 'head2', onto: 'head1', newBase: 'main0', state: 'rebased' });
+    assert.deepEqual(await fx.rebaseFile(), { number: 12, k: 2, from: 'head2', onto: 'head1', newBase: 'main0', baseBranch: 'main', state: 'rebased' });
     assert.equal(await r.read('new_base'), 'main0\n');
   } finally {
     await fx.cleanup();
@@ -143,7 +143,7 @@ test('someone pushed to a draft: escalate, and a resume accepts their commits', 
     assert.deepEqual(call(fx, 'resetHard'), ['abcdef0123456']);
     assert.deepEqual(call(fx, 'rebaseOnto'), ['head1', 'head1']);
     assert.deepEqual(await fx.rebaseFile(), {
-      number: 12, k: 2, from: 'abcdef0123456', onto: 'head1', newBase: 'head1', accepted: 'abcdef0123456', state: 'rebased',
+      number: 12, k: 2, from: 'abcdef0123456', onto: 'head1', newBase: 'head1', baseBranch: branchOf(1), accepted: 'abcdef0123456', state: 'rebased',
     });
   } finally {
     await fx.cleanup();

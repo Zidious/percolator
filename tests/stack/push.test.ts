@@ -11,7 +11,7 @@ const ghCalls = (fx: StackFx, method: string): unknown[][] => fx.gh.calls.filter
 /** PR 1 merged; PR 2 was rebased by stack.rebase from head2 onto main0 and is now at new2abcdef. */
 async function rebasedPr2(fx: StackFx): Promise<void> {
   fx.gh.prs[0]!.state = 'MERGED';
-  await fx.writeRebaseFile({ number: 12, k: 2, from: 'head2', onto: 'head1', newBase: 'main0', state: 'rebased' });
+  await fx.writeRebaseFile({ number: 12, k: 2, from: 'head2', onto: 'head1', newBase: 'main0', baseBranch: 'main', state: 'rebased' });
   fx.git.refs.set('HEAD', 'new2abcdef');
 }
 
@@ -48,13 +48,31 @@ test('retargets PR 2 to the base when GitHub did not', async () => {
 test('a PR with an open PR below keeps targeting its branch', async () => {
   const fx = await stackFixture();
   try {
-    await fx.writeRebaseFile({ number: 13, k: 3, from: 'head3', onto: 'head2', newBase: 'head2new', state: 'rebased' });
+    await fx.writeRebaseFile({ number: 13, k: 3, from: 'head3', onto: 'head2', newBase: 'head2new', baseBranch: branchOf(2), state: 'rebased' });
     fx.git.refs.set('HEAD', 'new3abcdef');
     const r = await fx.run(stackPush(fx.opts(3)), 'push');
     assert.equal(r.outcome.status, 'pass');
     assert.deepEqual(ghCalls(fx, 'retargetPr'), []);
     const pr = (await fx.stack()).prs[2]!;
     assert.deepEqual({ head: pr.head, onto: pr.onto, base: pr.base }, { head: 'new3abcdef', onto: 'head2new', base: branchOf(2) });
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a push without a restack keeps the recorded base, so a merged PR below still restacks it', async () => {
+  const fx = await stackFixture();
+  try {
+    // PR 1 was squash-merged while a check-fix run on PR 2 waited; GitHub retargeted PR 2 to main
+    fx.gh.prs[0]!.state = 'MERGED';
+    fx.gh.prs[1]!.base = 'main';
+    fx.git.mergeBases.set(`HEAD..origin/${branchOf(2)}`, 'head2');
+    fx.git.refs.set('HEAD', 'fix2abcdef');
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.status, 'pass');
+    assert.deepEqual(ghCalls(fx, 'retargetPr'), []);
+    const pr = (await fx.stack()).prs[1]!;
+    assert.deepEqual({ head: pr.head, onto: pr.onto, base: pr.base }, { head: 'fix2abcdef', onto: 'head1', base: branchOf(1) });
   } finally {
     await fx.cleanup();
   }
@@ -195,7 +213,7 @@ test('a push after a crash mid-rebase leases on the rebase file once the rebase 
   const fx = await stackFixture();
   try {
     fx.gh.prs[0]!.state = 'MERGED';
-    await fx.writeRebaseFile({ number: 12, k: 2, from: 'head2', onto: 'head1', newBase: 'main0', state: 'planned' });
+    await fx.writeRebaseFile({ number: 12, k: 2, from: 'head2', onto: 'head1', newBase: 'main0', baseBranch: 'main', state: 'planned' });
     fx.git.inProgressState = 'rebase';
     fx.git.unmergedFiles = ['src/a.ts'];
     await fx.run(stackRebase(fx.opts(2)), 'rebase');
