@@ -194,3 +194,10 @@ test('a fix is recorded as a rejection: the ticked numbers, each note, then the 
   );
   assert.deepEqual(parseGateComment(body)!.rejected, [{ round: 1, by: 'alice', feedback }]);
 });
+
+test('a fix that goes on is recorded as an approval naming how many items go on', () => {
+  const c = { ...FIX_BACK, approvedBy: 'carol', approved: '2 of 3 items go on.' };
+  const body = renderGateComment(c);
+  assert.ok(body.endsWith('\n\nApproved by @carol: 2 of 3 items go on.\n'), body);
+  assert.deepEqual(parseGateComment(body), c);
+});

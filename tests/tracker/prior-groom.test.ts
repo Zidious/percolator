@@ -212,3 +212,12 @@ test('a gate comment that recorded a fix counts as a reject with the fix as feed
     decision: { decision: 'reject', by: 'alice', url: g.url, feedback },
   });
 });
+
+test('an edited comment approved in place by a fix that went on is approved', () => {
+  const g = c('bot', edited('r1', 'the ticket', { approvedBy: 'gabe', approved: '1 of 3 items go on.', round: 2 }));
+  assert.deepEqual(findPriorGroom([g], ['alice']), {
+    text: 'the ticket',
+    gateUrl: g.url,
+    decision: { decision: 'approve', by: 'gabe', url: g.url },
+  });
+});

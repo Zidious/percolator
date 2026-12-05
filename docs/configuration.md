@@ -220,8 +220,8 @@ Percolator ships a `percolator-config` skill. `perc skill` prints it from the pe
 | `when_output` | gate | Short for `when: { output: <key> }`: stop only when an earlier step wrote this output (like `issues`); otherwise the gate is skipped. Rejected on any other kind. |
 | `findings` | gate | The output whose items (one per `## ` section) the owner ticks at this gate; `/percolator fix`, `perc answer` and the panel take the ticks. Rejected on any other kind. |
 | `show` | gate | Outputs to post in the gate comment and show as tabs, in order (at least one, output keys): the first in full, later ones folded; one too long for the comment is replaced by its path, and one never written says so. Rejected on any other kind. |
-| `ticked` | gate | With `findings`: `back` (default) sends the ticked items back to the stage the gate follows; `forward` goes on with only the ticked ones. |
-| `noted` | gate | With `ticked: forward`: `back` (default) sends an item the owner noted back to the stage; `forward` lets it go on with its note. |
+| `ticked` | gate | With `findings`: `back` (default) sends the ticked items back to the stage the gate follows (outputs `findings`: the ticked items with their notes and your general feedback, and `ticked`); `forward` goes on with only the ticked ones (outputs `approval`, `ticked` with their notes, `declined` with the rest, and `replies` when items carry reply drafts). |
+| `noted` | gate | With `ticked: forward`: `back` (default) sends an item the owner noted back to the stage (`findings` lists it under `## Redo`, the other ticked items under `## Approved`, the rest under `## Declined`); `forward` lets it go on with its note. |
 | `verify_only` | gate | With `findings` and `ticked: back`: the round after a fix verifies only the ticked items instead of reviewing everything again. |
 | `resolve` | builtin | `github.pr_reply` only (resolve the threads of applied items). |
 | `required` | all | Locks the node: later layers may only restate it unchanged. |

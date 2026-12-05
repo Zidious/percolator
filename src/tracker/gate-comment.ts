@@ -11,6 +11,8 @@ export type GateComment = {
   outputs: string;
   rejected: RejectedRound[];
   approvedBy?: string;
+  /** what a fix that went on approved, after the approver: `<N> of <M> items go on.` */
+  approved?: string;
   /**
    * A findings gate's checklist, put before the outputs: its items; `none` (with `key`, the findings output)
    * when it has none; `{ count, see }` when the list is too long for the comment.
@@ -30,7 +32,7 @@ const DETAILS_CLOSE = '</details>';
 const MARKER_RE = new RegExp(`^${GATE_MARKER} run=(\\S+) step=(\\S+) -->$`);
 const HEADER_RE = /^\*\*Percolator\*\* needs approval to continue run `(\S+)` \(step `(\S+)`, round (\d+)\)\.$/;
 const ENTRY_RE = /^- Round (\d+) rejected by @(\S+?)(?:\.|: (.*))$/;
-const APPROVED_RE = /^Approved by @(\S+)$/;
+const APPROVED_RE = /^Approved by @(\S+?)(?:: (.+))?$/;
 const ITEMS_HEADING = '### Items';
 const ITEM_RE = /^(\d+)\. (.*?)(?: `\[(agree|disagree|owner)\]`)?$/;
 const NONE_RE = /^_([a-z][a-z0-9_]*) has no items to tick\._$/;
@@ -94,7 +96,7 @@ export function renderGateComment(c: GateComment): string {
     }
     lines.push('', DETAILS_CLOSE);
   }
-  if (c.approvedBy !== undefined) lines.push('', `Approved by @${c.approvedBy}`);
+  if (c.approvedBy !== undefined) lines.push('', `Approved by @${c.approvedBy}${c.approved === undefined ? '' : `: ${c.approved}`}`);
   return `${lines.join('\n')}\n`;
 }
 
@@ -181,7 +183,10 @@ export function parseGateComment(body: string): GateComment | undefined {
   const comment: GateComment = { runId, stepId, round: Number(header[3]), outputs, rejected, ...fields };
   if (lines[i] === '' && lines[i + 1] !== undefined) {
     const m = APPROVED_RE.exec(lines[i + 1]!);
-    if (m) comment.approvedBy = m[1]!;
+    if (m) {
+      comment.approvedBy = m[1]!;
+      if (m[2] !== undefined) comment.approved = m[2];
+    }
   }
   return comment;
 }

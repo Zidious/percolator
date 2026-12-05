@@ -12,7 +12,7 @@ import type { Gh, IssueComment } from './gh.ts';
 import { cutLabel, fixFeedback, LABEL_MAX, parseGateComment, renderGateComment, withRejection } from './gate-comment.ts';
 import type { GateComment } from './gate-comment.ts';
 import { parseGateCommand } from './gate-command.ts';
-import { gateItems, presetFrom, readItems, writeItems } from './gate-items.ts';
+import { defaultReply, gateItems, presetFrom, readItems, writeItems } from './gate-items.ts';
 import type { ItemsFile } from './gate-items.ts';
 import { DecisionSchema, earlierDecision, earlierGate, gateJson, readGate, readJson, waitingFile } from './gate-store.ts';
 import type { Decision, SavedGate, Waiting } from './gate-store.ts';
@@ -164,6 +164,65 @@ function checklistFields(step: Step, ctx: RunContext, f: ItemsFile | undefined, 
   return { ...base, items: { count: f.items.length, see: f.source ?? step.def!.findings! } };
 }
 
+/** What a fix decision writes: its status and output files, or why the decision cannot apply to the gate's items. */
+export function fixResult(
+  step: Step,
+  f: ItemsFile | undefined,
+  d: Decision,
+): { status: 'pass' | 'fail'; files: Record<string, string>; ticked: number; of: number } | { invalid: string } {
+  if (f === undefined || f.items.length === 0) return { invalid: 'decision: this gate has no items to tick; write approve or reject' };
+  const all = f.items;
+  const notes = d.notes ?? {};
+  // a note ticks its item
+  const nums = [...new Set([...(d.agree ?? []), ...Object.keys(notes).map(Number)])].sort((a, b) => a - b);
+  const bad = nums.find((n) => !Number.isInteger(n) || n < 1 || n > all.length);
+  if (bad !== undefined) {
+    const lists = all.length === 1 ? '1' : `1–${all.length}`;
+    return { invalid: `agree: there is no item ${bad} (the gate lists ${lists})` };
+  }
+  const text = (n: number) => all[n - 1]!.text.trim();
+  const noted = (n: number) => (notes[String(n)] === undefined ? text(n) : `${text(n)}\n\n**Owner's note:** ${notes[String(n)]}`);
+  const block = (parts: string[]) => `${parts.join('\n\n')}\n`;
+  const unticked = all.map((_, i) => i + 1).filter((n) => !nums.includes(n));
+  const by = d.by;
+  if ((step.def?.ticked ?? 'back') === 'back') {
+    const head = `Fix requested by @${by}: address exactly these ${nums.length} ${nums.length === 1 ? 'item' : 'items'} the owner ticked at ${step.id}, nothing else.`;
+    const general = d.feedback ? [`## General feedback\n\n${d.feedback}`] : [];
+    return {
+      status: 'fail',
+      files: { 'findings.md': block([head, ...nums.map(noted), ...general]), 'ticked.md': block(nums.map(text)) },
+      ticked: nums.length,
+      of: all.length,
+    };
+  }
+  const files: Record<string, string> = {};
+  if (nums.length > 0) files['ticked.md'] = block(nums.map(noted));
+  const redo = nums.filter((n) => notes[String(n)] !== undefined);
+  if ((step.def?.noted ?? 'back') === 'back' && redo.length > 0) {
+    const section = (title: string, ns: number[], fmt: (n: number) => string) =>
+      `## ${title}\n\n${ns.length === 0 ? 'None.' : ns.map(fmt).join('\n\n')}`;
+    files['findings.md'] = block([
+      `@${by} sent ${step.id}'s answer back: redo the noted items, keep the others as they are.`,
+      section('Redo', redo, noted),
+      section('Approved', nums.filter((n) => !redo.includes(n)), text),
+      section('Declined', unticked, text),
+    ]);
+    return { status: 'fail', files, ticked: nums.length, of: all.length };
+  }
+  const via = d.via === 'comment' ? `comment ${d.url}` : 'perc answer';
+  files['approval.md'] = `Approved by @${by} via ${via}: ${nums.length} of ${all.length} items go on.\n`;
+  if (unticked.length > 0) files['declined.md'] = block([`Declined by @${by} at ${step.id}:`, ...unticked.map(text)]);
+  const replies = all.flatMap((it, i) => {
+    const n = i + 1;
+    const applied = nums.includes(n);
+    const reply = d.replies?.[String(n)] ?? defaultReply(it, applied);
+    if (it.reply === undefined || reply === undefined) return [];
+    return [{ n, id: it.id, ...(it.link === undefined ? {} : { comment: it.link }), body: reply.text, post: reply.post, applied }];
+  });
+  if (replies.length > 0) files['replies.json'] = `${JSON.stringify(replies, null, 2)}\n`;
+  return { status: 'pass', files, ticked: nums.length, of: all.length };
+}
+
 const escalate = (reason: string): NodeOutcome => ({ status: 'escalate', outputs: {}, reason });
 
 /** A rejected `sleep` means the driver is being stopped: it propagates instead of escalating. */
@@ -217,11 +276,16 @@ export function githubGate(o: {
     }
   };
 
-  /** approval.md on approve (pass), findings.md with the feedback on reject (fail). */
-  const decided = async (step: Step, io: { outputsDir: string }, decision: Decision): Promise<NodeOutcome> => {
+  /** approval.md on approve (pass), findings.md with the feedback on reject (fail); a fix writes what fixResult says. */
+  const decided = async (step: Step, io: { stepDir: string; outputsDir: string }, decision: Decision): Promise<NodeOutcome> => {
     await fs.mkdir(io.outputsDir, { recursive: true });
     let status: 'pass' | 'fail';
-    if (decision.decision === 'approve') {
+    if (decision.decision === 'fix') {
+      const r = fixResult(step, await readItems(io.stepDir), decision);
+      if ('invalid' in r) return escalate(`${path.join(io.stepDir, 'decision.json')} is invalid: ${r.invalid}`);
+      for (const [name, text] of Object.entries(r.files)) await writeFileAtomic(path.join(io.outputsDir, name), text);
+      status = r.status;
+    } else if (decision.decision === 'approve') {
       const via = decision.via === 'comment' ? `comment ${decision.url}` : 'perc approve';
       await writeFileAtomic(path.join(io.outputsDir, 'approval.md'), `Approved by @${decision.by} via ${via}.\n`);
       status = 'pass';
@@ -374,11 +438,13 @@ export function githubGate(o: {
 
   /** Best-effort: the comment shows the outcome, and a later run reuses the round only by reading it. */
   const recordOnComment = async (
+    step: Step,
     io: { stepDir: string },
     meta: IssueMeta,
     commentId: number,
     round: number,
     decision: Decision,
+    items: ItemsFile | undefined,
   ): Promise<void> => {
     try {
       // a legacy url without `#issuecomment-` has no id: id 0 could be any other comment
@@ -386,12 +452,15 @@ export function githubGate(o: {
         commentId > 0 ? (await o.gh.issue(meta.repo, meta.number)).comments.find((c) => c.id === commentId) : undefined;
       const parsed = current && parseGateComment(current.body);
       if (current && parsed) {
+        const fix = decision.decision === 'fix' ? fixResult(step, items, decision) : undefined;
         const next: GateComment =
           decision.decision === 'approve'
             ? { ...parsed, approvedBy: decision.by }
-            : decision.decision === 'fix'
-              ? withRejection(parsed, { round, by: decision.by, feedback: fixFeedback(decision) })
-              : withRejection(parsed, { round, by: decision.by, ...(decision.feedback !== undefined ? { feedback: decision.feedback } : {}) });
+            : fix !== undefined && 'status' in fix && fix.status === 'pass'
+              ? { ...parsed, approvedBy: decision.by, approved: `${fix.ticked} of ${fix.of} items go on.` }
+              : decision.decision === 'fix'
+                ? withRejection(parsed, { round, by: decision.by, feedback: fixFeedback(decision) })
+                : withRejection(parsed, { round, by: decision.by, ...(decision.feedback !== undefined ? { feedback: decision.feedback } : {}) });
         const body = renderGateComment(next);
         if (body !== current.body.replace(/\r\n/g, '\n')) {
           const bodyFile = path.join(io.stepDir, 'gate-comment.md');
@@ -445,7 +514,7 @@ export function githubGate(o: {
       if ('escalated' in waited) return waited.escalated;
       const { decision } = waited;
 
-      await recordOnComment(io, meta, commentId, round, decision);
+      await recordOnComment(step, io, meta, commentId, round, decision, items);
 
       await fs.rm(waitingPath, { force: true });
       wroteWaiting = false;
