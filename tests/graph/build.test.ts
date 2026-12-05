@@ -1329,7 +1329,7 @@ test('a stacking pipeline gets the stack step after implement\'s after-hooks', (
     name: 'stack',
     stage: 'implement',
     role: 'hook',
-    def: { builtin: 'percolator.stack' },
+    def: { builtin: 'percolator.stack', after: 'implement' },
     slotLast: false,
     source: 'core',
     layer: -1,

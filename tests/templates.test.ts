@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { loadUserConfig } from '../src/config/load.ts';
 import { selectProfile } from '../src/config/profile.ts';
 import { STAGES } from '../src/config/schema.ts';
-import { validate, validateAll } from '../src/validate.ts';
+import { validate, validateAll, validateText } from '../src/validate.ts';
 
 const TEMPLATE = path.resolve(import.meta.dirname, '..', 'templates', 'config.yaml');
 
@@ -40,6 +40,14 @@ test("the template's feature pipeline validates as the default", async () => {
     const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
     assert.equal(r.pipeline.name, 'feature');
     assert.equal(r.pipeline.default, true);
+  });
+});
+
+test('perc validate prints the stack step after implement', async () => {
+  await withTemplate(async (tmp, configFile) => {
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
+    const text = validateText([r]);
+    assert.ok(text.includes('\n6. stack (after implement): builtin percolator.stack\n'), text);
   });
 });
 

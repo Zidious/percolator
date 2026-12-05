@@ -877,7 +877,7 @@ function withStackStep(g: Graph): Graph {
     stage: 'implement',
     // a hook, so implement's contract is not checked on it
     role: 'hook',
-    def: { builtin: 'percolator.stack' },
+    def: { builtin: 'percolator.stack', after: 'implement' },
     slotLast: false,
     source: 'core',
     layer: -1,
