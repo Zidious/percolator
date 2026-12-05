@@ -3,43 +3,32 @@ import path from 'node:path';
 import { answerFindings, answerQuestions, saveState } from '../engine/state.ts';
 import type { Asking, RunState } from '../engine/state.ts';
 import type { Graph } from '../graph/build.ts';
+import { defaultReply } from '../tracker/gate-items.ts';
+import type { GateItem } from '../tracker/gate-items.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { plural } from '../util/plural.ts';
-import { splitListItems, splitSections } from '../util/sections.ts';
+import { findingItems } from '../util/sections.ts';
 import { stepDir } from '../workspace/run-dir.ts';
 
-/** The owner's answer to what a run asks: per question its text or null (N/A); or the 1-based findings they agree with. */
-export type Answer = { kind: 'questions'; answers: (string | null)[] } | { kind: 'findings'; agree: number[] };
+/**
+ * The owner's answer to what a run asks: per question its text or null (N/A); or the 1-based findings they agree with,
+ * with their notes (item number -> note; a noted item is ticked).
+ */
+export type Answer =
+  | { kind: 'questions'; answers: (string | null)[] }
+  | { kind: 'findings'; agree: number[]; notes: Record<string, string> };
 
 /** Raw values of `perc answer`'s repeatable flags. */
-export type AnswerFlags = { answer: string[]; na: string[]; agree: string[] };
+export type AnswerFlags = { answer: string[]; na: string[]; agree: string[]; reply: string[]; noReply: string[] };
+
+/** The owner's answer to a gate with findings: ticks, notes (a noted item is ticked), and the replies they edited or turned off. */
+export type GateAnswer = { agree: number[]; notes: Record<string, string>; replies: Record<string, { text: string; post: boolean }> };
+
+export { findingItems };
 
 /** An answer that does not fit what the run asks: a usage error (exit 2). */
 export class AnswerError extends UsageError {}
-
-/** Leading h1 title lines (`# Title`) and blank lines between them: the file's title, not a finding. */
-const LEADING_H1 = /^(?:[ \t]*\r?\n| {0,3}#(?:[ \t][^\n]*)?(?:\r?\n|$))+/;
-
-/**
- * One item per `## ` section of a findings file; the text before the first one is the reviewer's summary, often of
- * points they dismissed (as prose or a list), not a finding to tick or carry. Without any section, one item per
- * top-level numbered item (`splitListItems`) once a leading h1 title is dropped; none when blank.
- */
-export function findingItems(raw: string): string[] {
-  // a byte order mark (fs.readFile keeps it; PowerShell's Out-File writes one) would hide a leading h1 title
-  const md = raw.replace(/^\uFEFF/, '');
-  // a bare heading put first turns the text before the file's first heading into a section of its own
-  const [preamble, ...sections] = splitSections(`##\n${md}`);
-  // without sections the preamble is the whole file: split it untrimmed, so the first marker keeps its indent
-  if (sections.length === 0) return splitListItems(md.replace(LEADING_H1, ''));
-  const items: string[] = [];
-  for (const s of sections) {
-    const heading = s.title === '' ? '##' : `## ${s.title}`;
-    items.push(s.body === '' ? heading : `${heading}\n\n${s.body}`);
-  }
-  return items;
-}
 
 type FindingsAsking = Extract<Asking, { kind: 'findings' }>;
 
@@ -91,11 +80,13 @@ export async function askedItems(dir: string, state: RunState): Promise<string[]
   return (await splitFindings(dir, state.runId, asking)).items;
 }
 
+const refuse = (msg: string): never => {
+  throw new AnswerError(msg);
+};
+
 /** Check `flags` against what run `runId` asks (`items`); throws AnswerError naming what is wrong. */
 export function checkAnswer(runId: string, asking: Asking, items: readonly string[], flags: AnswerFlags): Answer {
-  const refuse = (msg: string): never => {
-    throw new AnswerError(msg);
-  };
+  if (flags.reply.length > 0 || flags.noReply.length > 0) refuse(`run ${runId}: --reply only answers a gate with replies`);
   if (asking.kind === 'questions') {
     if (flags.agree.length > 0) refuse(`run ${runId} is asking questions; answer them with --answer <n>=<text> or --na <n>`);
     const n = items.length;
@@ -126,23 +117,77 @@ export function checkAnswer(runId: string, asking: Asking, items: readonly strin
     }
     return { kind: 'questions', answers: answers as (string | null)[] };
   }
-  if (flags.answer.length > 0 || flags.na.length > 0) {
-    refuse(`run ${runId} is asking about findings; tick them with --agree <n>[,<n>…]`);
-  }
+  if (flags.na.length > 0) refuse(`run ${runId} is asking about findings; tick them with --agree <n>[,<n>…] (a note: --answer <n>=<note>)`);
+  return { kind: 'findings', ...checkTicks(runId, asking.stepId, items.length, flags) };
+}
+
+/** The findings `--agree` ticks and the notes `--answer <n>=<note>` gives (each ticks its item), checked against `count` items of `who`. */
+function checkTicks(runId: string, who: string, count: number, flags: AnswerFlags): { agree: number[]; notes: Record<string, string> } {
+  const inRange = (f: number) => {
+    if (count === 0) refuse(`run ${runId}: ${who} wrote no findings to tick; answer without --agree to move on past it`);
+    if (f < 1 || f > count) {
+      refuse(`run ${runId}: there is no finding ${f} (it lists ${count === 1 ? '1' : `1–${count}`}); tick them by the numbers perc status ${runId} lists`);
+    }
+  };
   const agree = new Set<number>();
   for (const raw of flags.agree) {
     for (const part of raw.split(',')) {
       if (!/^\d+$/.test(part.trim())) refuse(`run ${runId}: --agree needs finding numbers like 1,3, got "${raw}"`);
       const f = Number(part.trim());
-      if (items.length === 0) refuse(`run ${runId}: ${asking.stepId} wrote no findings to tick; answer without --agree to move on past it`);
-      if (f < 1 || f > items.length) {
-        const range = items.length === 1 ? '1' : `1–${items.length}`;
-        refuse(`run ${runId}: there is no finding ${f} (it lists ${range}); tick them by the numbers perc status ${runId} lists`);
-      }
+      inRange(f);
       agree.add(f);
     }
   }
-  return { kind: 'findings', agree: [...agree].sort((a, b) => a - b) };
+  const notes: Record<string, string> = {};
+  for (const raw of flags.answer) {
+    const m = /^(\d+)=([\s\S]*)$/.exec(raw);
+    if (!m) return refuse(`run ${runId}: --answer needs <n>=<note>, got "${raw}"`);
+    const f = Number(m[1]);
+    inRange(f);
+    if (m[2]!.trim() === '') refuse(`run ${runId}: note ${f} is empty; give text or tick it with --agree ${f}`);
+    if (notes[String(f)] !== undefined) refuse(`run ${runId}: item ${f} has two notes; give each note once`);
+    notes[String(f)] = m[2]!;
+    agree.add(f);
+  }
+  return { agree: [...agree].sort((a, b) => a - b), notes };
+}
+
+/**
+ * Check `flags` against the findings gate `gate` of run `runId` waits on (`items`, from its items.json). Replies hold
+ * only what the owner changed: an edited reply (`--reply <n>=<text>`) or one not to post (`--no-reply <n>`); the gate
+ * fills the rest from the drafts.
+ */
+export function checkGateAnswer(runId: string, gate: string, items: readonly GateItem[], flags: AnswerFlags): GateAnswer {
+  if (flags.na.length > 0) refuse(`run ${runId} is waiting at gate ${gate}; tick its findings with --agree <n>[,<n>…] (a note: --answer <n>=<note>)`);
+  const { agree, notes } = checkTicks(runId, gate, items.length, flags);
+  const item = (n: number, flag: string): GateItem => {
+    if (n < 1 || n > items.length) {
+      refuse(`run ${runId}: there is no finding ${n} (it lists ${items.length === 1 ? '1' : `1–${items.length}`}); tick them by the numbers perc status ${runId} lists`);
+    }
+    const it = items[n - 1]!;
+    if (it.reply === undefined) refuse(`run ${runId}: item ${n} has no drafted reply; leave out ${flag} ${n}`);
+    return it;
+  };
+  const ticked = (n: number) => agree.includes(n);
+  const replies: GateAnswer['replies'] = {};
+  for (const raw of flags.reply) {
+    const m = /^(\d+)=([\s\S]*)$/.exec(raw);
+    if (!m) return refuse(`run ${runId}: --reply needs <n>=<text>, got "${raw}"`);
+    const n = Number(m[1]);
+    const it = item(n, '--reply');
+    if (m[2]!.trim() === '') refuse(`run ${runId}: reply ${n} is empty; give text or use --no-reply ${n}`);
+    replies[String(n)] = { text: m[2]!, post: !it.bot && it.link !== undefined };
+  }
+  for (const raw of flags.noReply) {
+    if (!/^\d+$/.test(raw)) refuse(`run ${runId}: --no-reply needs an item number, got "${raw}"`);
+    const n = Number(raw);
+    const text = replies[String(n)]?.text ?? defaultReply(item(n, '--no-reply'), ticked(n))?.text;
+    if (text === undefined) {
+      refuse(`run ${runId}: item ${n} has no drafted reply ${ticked(n) ? 'if fixed' : 'if declined'}; leave out --no-reply ${n}`);
+    }
+    replies[String(n)] = { text: text!, post: false };
+  }
+  return { agree, notes, replies };
 }
 
 /**
@@ -183,7 +228,10 @@ export async function applyAnswer(dir: string, state: RunState, graph: Graph, a:
       const agreed: Record<string, string> = {};
       // a failing step none of whose findings is ticked gets an empty file, so the loop start does not see them
       for (const src of sources) {
-        const mine = a.agree.filter((n) => itemSteps[n - 1] === src.stepId).map((n) => items[n - 1]);
+        const noted = (n: number) => (a.notes[String(n)] === undefined ? items[n - 1]! : `${items[n - 1]!.trim()}
+
+**Owner's note:** ${a.notes[String(n)]}`);
+      const mine = a.agree.filter((n) => itemSteps[n - 1] === src.stepId).map(noted);
         const srcDir = stepDir(dir, src.stepId, src.attempt);
         const file = path.join(srcDir, 'agreed-findings.md');
         await fs.mkdir(srcDir, { recursive: true });

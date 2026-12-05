@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { findingItems } from '../run/answer.ts';
 import { readJson, writeFileAtomic } from '../util/fs.ts';
+import { findingItems } from '../util/sections.ts';
 import type { Decision } from './gate-store.ts';
 
 export type ItemTag = 'agree' | 'disagree' | 'owner';

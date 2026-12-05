@@ -8,7 +8,8 @@ import { loadState, newState, saveState } from '../../src/engine/state.ts';
 import type { Asking, RunState } from '../../src/engine/state.ts';
 import { buildGraph } from '../../src/graph/build.ts';
 import { mergeLayers } from '../../src/graph/merge.ts';
-import { AnswerError, applyAnswer, askedItems, checkAnswer, findingItems, numberFindings } from '../../src/run/answer.ts';
+import { AnswerError, applyAnswer, askedItems, checkAnswer, checkGateAnswer, findingItems, numberFindings } from '../../src/run/answer.ts';
+import { gateItem } from '../../src/tracker/gate-items.ts';
 import type { AnswerFlags } from '../../src/run/answer.ts';
 import { ask, FakeRuntime } from '../helpers/fake-runtime.ts';
 
@@ -38,7 +39,7 @@ async function tmp(): Promise<string> {
 }
 const rm = (d: string) => fs.rm(d, { recursive: true, force: true, maxRetries: 5 });
 
-const flags = (f: Partial<AnswerFlags> = {}): AnswerFlags => ({ answer: [], na: [], agree: [], ...f });
+const flags = (f: Partial<AnswerFlags> = {}): AnswerFlags => ({ answer: [], na: [], agree: [], reply: [], noReply: [], ...f });
 const questions: Asking = { kind: 'questions', stepId: 'plan.0', attempt: 1, items: ['a?', 'b?', 'c?'] };
 const findings: Asking = { kind: 'findings', stepId: 'review', attempt: 3, edgeId: 'review', findings: 'steps/review/3/outputs/findings.md' };
 
@@ -123,15 +124,88 @@ test('checkAnswer returns answers in question order, N/A as null, keeping later 
 
 test('checkAnswer for findings: ticked numbers sorted and unique, none by default, range and format checked', () => {
   const items = ['## A', '## B', '## C', '## D'];
-  assert.deepEqual(checkAnswer('r1', findings, items, flags({ agree: ['3,1', '3'] })), { kind: 'findings', agree: [1, 3] });
-  assert.deepEqual(checkAnswer('r1', findings, items, flags()), { kind: 'findings', agree: [] });
+  assert.deepEqual(checkAnswer('r1', findings, items, flags({ agree: ['3,1', '3'] })), { kind: 'findings', agree: [1, 3], notes: {} });
+  assert.deepEqual(checkAnswer('r1', findings, items, flags()), { kind: 'findings', agree: [], notes: {} });
   refuses(() => checkAnswer('r1', findings, items, flags({ agree: ['5'] })), 'run r1: there is no finding 5 (it lists 1–4); tick them by the numbers perc status r1 lists');
   refuses(() => checkAnswer('r1', findings, items, flags({ agree: ['a'] })), 'run r1: --agree needs finding numbers like 1,3, got "a"');
   refuses(
     () => checkAnswer('r1', findings, items, flags({ na: ['1'] })),
-    'run r1 is asking about findings; tick them with --agree <n>[,<n>…]',
+    'run r1 is asking about findings; tick them with --agree <n>[,<n>…] (a note: --answer <n>=<note>)',
   );
   refuses(() => checkAnswer('r1', findings, [], flags({ agree: ['1'] })), 'run r1: review wrote no findings to tick; answer without --agree to move on past it');
+});
+
+test('checkAnswer for findings: a note ticks its finding; malformed, empty or repeated notes are refused', () => {
+  const items = ['## A', '## B', '## C'];
+  assert.deepEqual(checkAnswer('r1', findings, items, flags({ agree: ['1'], answer: ['3=keep it = short'] })), {
+    kind: 'findings',
+    agree: [1, 3],
+    notes: { '3': 'keep it = short' },
+  });
+  refuses(() => checkAnswer('r1', findings, items, flags({ answer: ['x'] })), 'run r1: --answer needs <n>=<note>, got "x"');
+  refuses(() => checkAnswer('r1', findings, items, flags({ answer: ['2= '] })), 'run r1: note 2 is empty; give text or tick it with --agree 2');
+  refuses(() => checkAnswer('r1', findings, items, flags({ answer: ['2=a', '2=b'] })), 'run r1: item 2 has two notes; give each note once');
+  refuses(() => checkAnswer('r1', findings, items, flags({ answer: ['4=a'] })), 'run r1: there is no finding 4 (it lists 1–3); tick them by the numbers perc status r1 lists');
+});
+
+test('checkAnswer refuses --reply and --no-reply: only a gate has replies', () => {
+  refuses(() => checkAnswer('r1', findings, ['## A'], flags({ reply: ['1=x'] })), 'run r1: --reply only answers a gate with replies');
+  refuses(() => checkAnswer('r1', findings, ['## A'], flags({ noReply: ['1'] })), 'run r1: --reply only answers a gate with replies');
+  const items = questions.kind === 'questions' ? questions.items : [];
+  refuses(() => checkAnswer('r1', questions, items, flags({ reply: ['1=x'] })), 'run r1: --reply only answers a gate with replies');
+});
+
+const GATE_ITEMS = [
+  gateItem('## F1 Rename the flag [agree]\n\nAuthor: @bob\nComment: https://github.com/o/r/pull/1#discussion_r11\n\n### Reply if fixed\n\nRenamed.\n\n### Reply if declined\n\nKeeping it.'),
+  gateItem('## F2 Typo in the docs'),
+  gateItem('## F3 Lint [owner]\n\nAuthor: @ci[bot]\nComment: https://github.com/o/r/pull/1#discussion_r13\n\n### Reply if fixed\n\nFixed lint.'),
+];
+
+test('checkGateAnswer: ticks and notes; a note ticks its item; no flags ticks nothing', () => {
+  assert.deepEqual(checkGateAnswer('r1', 'approve-plan', GATE_ITEMS, flags({ agree: ['1'], answer: ['3=x'] })), {
+    agree: [1, 3],
+    notes: { '3': 'x' },
+    replies: {},
+  });
+  assert.deepEqual(checkGateAnswer('r1', 'approve-plan', GATE_ITEMS, flags()), { agree: [], notes: {}, replies: {} });
+  refuses(
+    () => checkGateAnswer('r1', 'approve-plan', GATE_ITEMS, flags({ agree: ['9'] })),
+    'run r1: there is no finding 9 (it lists 1–3); tick them by the numbers perc status r1 lists',
+  );
+  refuses(
+    () => checkGateAnswer('r1', 'approve-plan', [], flags({ agree: ['1'] })),
+    'run r1: approve-plan wrote no findings to tick; answer without --agree to move on past it',
+  );
+  refuses(
+    () => checkGateAnswer('r1', 'approve-plan', GATE_ITEMS, flags({ na: ['1'] })),
+    'run r1 is waiting at gate approve-plan; tick its findings with --agree <n>[,<n>…] (a note: --answer <n>=<note>)',
+  );
+});
+
+test('checkGateAnswer: edited replies and --no-reply only, on items with a drafted reply', () => {
+  assert.deepEqual(checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ agree: ['1'], reply: ['1=Done = thanks'] })), {
+    agree: [1],
+    notes: {},
+    replies: { '1': { text: 'Done = thanks', post: true } },
+  });
+  // a bot's comment gets no reply by default, an edited one included
+  assert.deepEqual(checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ reply: ['3=ok'] })).replies, { '3': { text: 'ok', post: false } });
+  // --no-reply keeps the draft for the final tick state (or the edit) and does not post it
+  assert.deepEqual(checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ agree: ['1'], noReply: ['1'] })).replies, { '1': { text: 'Renamed.', post: false } });
+  assert.deepEqual(checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ noReply: ['1'] })).replies, { '1': { text: 'Keeping it.', post: false } });
+  assert.deepEqual(checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ reply: ['1=Mine'], noReply: ['1'] })).replies, { '1': { text: 'Mine', post: false } });
+  refuses(() => checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ reply: ['2=hi'] })), 'run r1: item 2 has no drafted reply; leave out --reply 2');
+  refuses(() => checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ noReply: ['2'] })), 'run r1: item 2 has no drafted reply; leave out --no-reply 2');
+  refuses(() => checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ reply: ['x'] })), 'run r1: --reply needs <n>=<text>, got "x"');
+  refuses(() => checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ reply: ['1= '] })), 'run r1: reply 1 is empty; give text or use --no-reply 1');
+  refuses(() => checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ noReply: ['x'] })), 'run r1: --no-reply needs an item number, got "x"');
+  refuses(
+    () => checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ reply: ['5=x'] })),
+    'run r1: there is no finding 5 (it lists 1–3); tick them by the numbers perc status r1 lists',
+  );
+  // item 3 drafts only a reply if fixed: unticked, there is none to turn off
+  refuses(() => checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ noReply: ['3'] })), 'run r1: item 3 has no drafted reply if declined; leave out --no-reply 3');
+  assert.deepEqual(checkGateAnswer('r1', 'g', GATE_ITEMS, flags({ agree: ['3'], noReply: ['3'] })).replies, { '3': { text: 'Fixed lint.', post: false } });
 });
 
 function askingState(asking: Asking): RunState {
@@ -196,7 +270,7 @@ test('applyAnswer with ticked findings writes only those and sends the run back'
   try {
     const s = askingState(findings);
     const items = ['## A\n\nx', '## B\n\ny', '## C'];
-    const summary = await applyAnswer(d, s, graph, { kind: 'findings', agree: [2] }, items);
+    const summary = await applyAnswer(d, s, graph, { kind: 'findings', agree: [2], notes: {} }, items);
     assert.equal(summary, 'agreed with 1 of 3 findings of review; the run goes back to implement');
     assert.equal(await fs.readFile(path.join(d, 'steps', 'review', '3', 'agreed-findings.md'), 'utf8'), '## B\n\ny\n');
     const saved = await loadState(d);
@@ -207,11 +281,27 @@ test('applyAnswer with ticked findings writes only those and sends the run back'
   }
 });
 
+test("applyAnswer appends the owner's note to a noted finding in agreed-findings.md", async () => {
+  const d = await tmp();
+  try {
+    const s = askingState(findings);
+    const items = ['## A\n\nx', '## B\n\ny', '## C'];
+    const summary = await applyAnswer(d, s, graph, { kind: 'findings', agree: [2, 3], notes: { '2': 'only the README' } }, items);
+    assert.equal(summary, 'agreed with 2 of 3 findings of review; the run goes back to implement');
+    assert.equal(
+      await fs.readFile(path.join(d, 'steps', 'review', '3', 'agreed-findings.md'), 'utf8'),
+      "## B\n\ny\n\n**Owner's note:** only the README\n\n## C\n",
+    );
+  } finally {
+    await rm(d);
+  }
+});
+
 test('applyAnswer with no findings ticked writes nothing and moves on', async () => {
   const d = await tmp();
   try {
     const s = askingState(findings);
-    const summary = await applyAnswer(d, s, graph, { kind: 'findings', agree: [] }, ['## A', '## B', '## C']);
+    const summary = await applyAnswer(d, s, graph, { kind: 'findings', agree: [], notes: {} }, ['## A', '## B', '## C']);
     assert.equal(summary, 'agreed with none of 3 findings of review; the run moves on to deliver');
     await assert.rejects(fs.access(path.join(d, 'steps', 'review', '3', 'agreed-findings.md')));
     const saved = await loadState(d);
@@ -251,7 +341,7 @@ test('applyAnswer with ticks across two failing steps writes an agreed file for 
   const d = await tmp();
   try {
     const s = askingState({ ...twoFailing, items: ['## A0', '## B0', '## A1'], itemSteps: ['review.0', 'review.0', 'review.1'] });
-    const summary = await applyAnswer(d, s, graph, { kind: 'findings', agree: [2] }, ['## A0', '## B0', '## A1']);
+    const summary = await applyAnswer(d, s, graph, { kind: 'findings', agree: [2], notes: {} }, ['## A0', '## B0', '## A1']);
     assert.equal(summary, 'agreed with 1 of 3 findings of review.0, review.1; the run goes back to implement');
     assert.equal(await fs.readFile(path.join(d, 'steps', 'review.0', '3', 'agreed-findings.md'), 'utf8'), '## B0\n');
     assert.equal(await fs.readFile(path.join(d, 'steps', 'review.1', '3', 'agreed-findings.md'), 'utf8'), '');
@@ -270,7 +360,7 @@ test('applyAnswer splits the files again when the items carry no steps', async (
     await writeFindings(d, 'review.0', '## A0\n');
     await writeFindings(d, 'review.1', '## A1\n');
     const s = askingState(twoFailing);
-    await applyAnswer(d, s, graph, { kind: 'findings', agree: [2] }, ['## A0', '## A1']);
+    await applyAnswer(d, s, graph, { kind: 'findings', agree: [2], notes: {} }, ['## A0', '## A1']);
     assert.equal(await fs.readFile(path.join(d, 'steps', 'review.1', '3', 'agreed-findings.md'), 'utf8'), '## A1\n');
     assert.equal(await fs.readFile(path.join(d, 'steps', 'review.0', '3', 'agreed-findings.md'), 'utf8'), '');
   } finally {
@@ -286,7 +376,7 @@ test('applyAnswer: ticking 2 and 5 across a ## slot and a numbered-list slot wri
     const s = askingState(twoFailing);
     assert.equal(await numberFindings(d, s), true);
     const items = s.asking!.kind === 'findings' ? s.asking!.items! : [];
-    await applyAnswer(d, s, graph, { kind: 'findings', agree: [2, 5] }, items);
+    await applyAnswer(d, s, graph, { kind: 'findings', agree: [2, 5], notes: {} }, items);
     assert.equal(await fs.readFile(path.join(d, 'steps', 'review.0', '3', 'agreed-findings.md'), 'utf8'), '## B0\n\ny\n');
     assert.equal(await fs.readFile(path.join(d, 'steps', 'review.1', '3', 'agreed-findings.md'), 'utf8'), '2. **B1**\n   b\n');
   } finally {
@@ -298,7 +388,7 @@ test('applyAnswer at the end of the graph says the run moves on to the end', asy
   const d = await tmp();
   try {
     const g = { ...graph, steps: graph.steps.slice(0, reviewAt + 1) };
-    const summary = await applyAnswer(d, askingState(findings), g, { kind: 'findings', agree: [] }, ['## A']);
+    const summary = await applyAnswer(d, askingState(findings), g, { kind: 'findings', agree: [], notes: {} }, ['## A']);
     assert.equal(summary, 'agreed with none of 1 finding of review; the run moves on to the end');
   } finally {
     await rm(d);
@@ -398,7 +488,7 @@ test('#41 the summaries count in the singular for one', async () => {
     assert.equal(await applyAnswer(d, s, graph, { kind: 'questions', answers: ['Postgres'] }, ['Which DB?']), 'answered 1 question of plan.0');
     const g = { ...graph, steps: graph.steps.slice(0, reviewAt + 1) };
     assert.equal(
-      await applyAnswer(d, askingState(findings), g, { kind: 'findings', agree: [] }, ['## A']),
+      await applyAnswer(d, askingState(findings), g, { kind: 'findings', agree: [], notes: {} }, ['## A']),
       'agreed with none of 1 finding of review; the run moves on to the end',
     );
   } finally {

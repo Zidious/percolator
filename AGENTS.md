@@ -17,7 +17,7 @@ node src/cli.ts <command> …           # run perc from a checkout; `perc --help
 node src/cli.ts validate [--pipeline <name>]        # check every pipeline of the profile, or one
 node src/cli.ts run [<ticket>] [--pipeline <name>] [--input key=value]...  # start a run of a pipeline (default: the profile's); no ticket for ticket: none
 node src/cli.ts approve <id> [--pipeline <name>]  # answer a gate; --pipeline answers a router's pick-pipeline gate
-node src/cli.ts answer <id> [--answer <n>=<text>]... [--na <n>]... [--agree <n>,…]  # answer a run paused on questions or findings at a cap
+node src/cli.ts answer <id> [--answer <n>=<text>]... [--na <n>]... [--agree <n>,…] [--reply <n>=<text>]... [--no-reply <n>]...  # answer a run paused on questions or findings at a cap, or tick a gate's findings (--answer on findings: a note; --reply/--no-reply: a gate's drafted replies)
 node src/cli.ts subagent <id> <agent-id>  # write a readable view of a sub-agent of the run to <attempt dir>/subagents/<agent-id>.md and print its path
 node src/cli.ts pipelines [--repo <dir>] [--profile <name>] [--json]  # list the repo's pipelines (--json: the panel's contract)
 node src/cli.ts config show [<key>] [--pipeline <name>] [--repo <dir>] [--profile <name>] [--json]  # the effective config, with sources and locks
@@ -71,7 +71,7 @@ Read the module before changing it.
 | `src/adapters/` | agent argv builders (`claude`, `codex`, `command`); rules only one agent has go in its adapter's `check` |
 | `src/workspace/` | worktrees, run/step dirs, ground materialization, skill plugins |
 | `src/skill/` | the shipped percolator-config skill: perc skill prints it (skill.ts); install.ts: the agents' home skills folders and the stub perc skill install writes |
-| `src/util/` | paths, atomic fs, argv-only exec; `cron.ts` (cron with time zones, Intl only), `sections.ts` (`## ` sections of drafted issues and slices), `errors.ts` (`UsageError`) |
+| `src/util/` | paths, atomic fs, argv-only exec; `cron.ts` (cron with time zones, Intl only), `sections.ts` (`## ` sections of drafted issues and slices; `findingItems`, the items of a findings file), `errors.ts` (`UsageError`) |
 | `src/watch/` | `perc watch`: trigger polling, the firing ledger (`~/.percolator/watch/fired.json`), the watch loop; `heartbeat.ts`: its heartbeat (`watch.json`) and who is watching; `control.ts`: starting and stopping the watcher terminal |
 | `src/validate.ts` | config → graph validation pipeline |
 | `templates/` | recommended config written by `perc init` |
