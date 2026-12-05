@@ -244,7 +244,7 @@ export async function withStackLock<T>(runDirPath: string, fn: () => Promise<T>,
 export async function updateStack(runDirPath: string, change: (s: StackFile) => StackFile): Promise<StackFile> {
   return withStackLock(runDirPath, async () => {
     const s = await readStack(runDirPath);
-    if (s === undefined) throw new Error(`${path.join(runDirPath, STACK_FILE)} does not exist; the run has not cut a stack`);
+    if (s === undefined) throw new Error(`${path.join(runDirPath, STACK_FILE)} does not exist; resume the run so its stack step cuts the stack`);
     const next = change(s);
     await writeStack(runDirPath, next);
     return next;

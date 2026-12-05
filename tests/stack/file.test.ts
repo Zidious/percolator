@@ -7,7 +7,7 @@ import { saveState, newState } from '../../src/engine/state.ts';
 import { writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import {
-  findStackByPr, followedStacks, readPrDescription, readStack, updateStackPr, withStackLock, writePrDescription, writeStack,
+  findStackByPr, followedStacks, readPrDescription, readStack, updateStack, updateStackPr, withStackLock, writePrDescription, writeStack,
 } from '../../src/stack/file.ts';
 import type { StackFile } from '../../src/stack/file.ts';
 
@@ -78,6 +78,13 @@ test('updateStackPr patches one entry', async () => {
   assert.deepEqual(s.prs[1], { ...stackOf().prs[1]!, state: 'ready', head: 'abc' });
   assert.deepEqual((await readStack(d))!.prs[0], stackOf().prs[0]);
   await assert.rejects(updateStackPr(d, 9, {}), { message: `${path.join(d, 'stack.json')} lists no PR 9; restore the file or delete the run` });
+});
+
+test('updateStack on a run that cut no stack says to resume it', async () => {
+  const d = await tmp();
+  await assert.rejects(updateStack(d, (s) => s), {
+    message: `${path.join(d, 'stack.json')} does not exist; resume the run so its stack step cuts the stack`,
+  });
 });
 
 test('two updateStackPr calls at once on different PRs keep both changes', async () => {

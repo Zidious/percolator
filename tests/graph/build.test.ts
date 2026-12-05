@@ -1362,7 +1362,7 @@ test('the stack child graph starts with stack_seed and runs implement only on fi
 });
 
 test('a stack child cannot be built for a pipeline without stack', () => {
-  throwsAt(() => buildGraph(hotfix(), undefined, STACK_CHILD), 'config: pipeline "hotfix" has no stack; a stack child cannot be built', undefined);
+  throwsAt(() => buildGraph(hotfix(), undefined, STACK_CHILD), 'config: pipeline "hotfix" has no stack; add stack: to the pipeline', undefined);
 });
 
 test('implement with its own when cannot stack', () => {

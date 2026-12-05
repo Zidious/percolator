@@ -157,7 +157,7 @@ export function buildGraph(
 ): Graph {
   const { graph, fanStage, stack } = buildWhole(merged, home, o);
   if (typeof o.part === 'object' && 'stackChild' in o.part) {
-    if (!stack) throw new GraphError(`pipeline "${graph.pipeline}" has no stack; a stack child cannot be built`);
+    if (!stack) throw new GraphError(`pipeline "${graph.pipeline}" has no stack; add stack: to the pipeline`);
     return withStackGuards(sliceChild(graph, 'implement', STACK_CUT));
   }
   if (typeof o.part === 'object') return sliceChild(graph, o.part.sliceFrom);

@@ -479,6 +479,21 @@ test('a cherry-pick still in progress escalates and opens nothing', async () => 
   }
 });
 
+test('a stack PR whose parent cut no stack escalates and says to resume the parent', async () => {
+  const t = await stackSetup(1);
+  try {
+    await fs.rm(path.join(t.parentDir, 'stack.json'));
+    const out = await t.h(step, t.s.ctx, t.s.io);
+    assert.equal(out.status, 'escalate');
+    assert.equal(
+      out.reason,
+      `github.open_pr: ${path.join(t.parentDir, 'stack.json')} does not exist; perc resume ${PARENT} so its stack step cuts the stack, then perc resume ${PARENT}-p1`,
+    );
+  } finally {
+    await t.cleanup();
+  }
+});
+
 // --- a createPr answer that is no PR URL ---
 
 class OddUrlGh extends FakeGh {

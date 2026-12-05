@@ -69,7 +69,7 @@ export function githubOpenPr(o: {
     const notes = await noticedNotes(ctx, o.runDir);
     const rest = [description?.trim(), notes].filter((x): x is string => !!x).join('\n\n');
     const stackFile = sg === undefined ? undefined : await readStack(sg.parentDir);
-    if (sg !== undefined && stackFile === undefined) return { escalate: `${path.join(sg.parentDir, 'stack.json')} does not exist; the run has not cut a stack` };
+    if (sg !== undefined && stackFile === undefined) return { escalate: `${path.join(sg.parentDir, 'stack.json')} does not exist; perc resume ${sg.parent} so its stack step cuts the stack, then perc resume ${o.runId ?? ''}` };
     const body =
       sg !== undefined && stackFile !== undefined
         ? stackPrBody({
