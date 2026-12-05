@@ -10,7 +10,7 @@ import { escalate } from '../tracker/exits/latest.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
 import { splitSections } from '../util/sections.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
-import { readStack, stackFailure } from './file.ts';
+import { readStack, stackFailure, updateStackPr } from './file.ts';
 import { cliStackGit, unmerged } from './git.ts';
 import type { StackGit } from './git.ts';
 
@@ -23,7 +23,7 @@ const conflictFindings = (k: number, base: string, files: string[]): string =>
  * A stacked PR's intake: copies the parent's latest outputs (but `findings`: a reject there would make
  * implement's guard hold) and its `issue.json` into this run, writes `slice.md` (this PR's `stack.md` section),
  * and cherry-picks the PR's commits from the parent's branch onto the worktree. A branch already ahead of the commit it stood on
- * before the pick (`seed-from.txt`) counts as seeded. A conflict, or a cherry-pick found in progress, even between commits (a re-run after a crash), is left as it
+ * before the pick (`seed-from.txt`, else the PR's `seedFrom` in the parent's stack.json) counts as seeded. A conflict, or a cherry-pick found in progress, even between commits (a re-run after a crash), is left as it
  * is and passes with output `findings`, for the child's implement to resolve.
  */
 export function stackSeed(o: { runDir: string; meta: RunMeta; home: string; git?: StackGit }): StepHandler {
@@ -53,19 +53,23 @@ export function stackSeed(o: { runDir: string; meta: RunMeta; home: string; git?
         conflicts = await unmerged(worktree);
       } else {
         const head = await git.revParse(worktree, 'HEAD');
-        // judged against the commit the branch stood on before the pick, never the base ref, which a fetch moves
+        const stack = await readStack(parentDir);
+        const pr = stack?.prs.find((p) => p.k === part.k);
+        if (stack === undefined || pr === undefined) {
+          return escalate(`percolator.stack_seed: ${path.join(parentDir, 'stack.json')} lists no PR ${part.k}; restore the file or delete the run`);
+        }
+        // judged against the commit the branch stood on before the pick, never the base ref, which a fetch moves;
+        // kept in the parent's stack.json too, for a run deleted and started again on the branch it seeded
         const fromFile = path.join(o.runDir, 'seed-from.txt');
-        const from = (await exists(fromFile)) ? (await fs.readFile(fromFile, 'utf8')).trim() : undefined;
+        const from = (await exists(fromFile)) ? (await fs.readFile(fromFile, 'utf8')).trim() : pr.seedFrom;
         const seeded = head !== undefined && from !== undefined && head !== from && (await git.isAncestor(worktree, from, 'HEAD'));
         if (!seeded) {
-          const stack = await readStack(parentDir);
-          const pr = stack?.prs.find((p) => p.k === part.k);
-          if (stack === undefined || pr === undefined) {
-            return escalate(`percolator.stack_seed: ${path.join(parentDir, 'stack.json')} lists no PR ${part.k}; restore the file or delete the run`);
-          }
           const parentMeta = await readRunMeta(parentDir);
           const start = part.k === 1 ? await git.mergeBase(worktree, parentMeta.base, parentMeta.branch) : stack.prs[part.k - 2]!.end;
-          if (head !== undefined) await writeFileAtomic(fromFile, `${head}\n`);
+          if (head !== undefined) {
+            await writeFileAtomic(fromFile, `${head}\n`);
+            await updateStackPr(parentDir, part.k, { seedFrom: head });
+          }
           const picked = await git.cherryPick(worktree, start, pr.end);
           if (picked.conflicts.length > 0) conflicts = picked.conflicts;
         }

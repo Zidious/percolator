@@ -194,6 +194,27 @@ describe('stack seed', { concurrency: true }, () => {
     }
   });
 
+  test('a PR run deleted after seeding (its branch kept) is not picked again when it runs anew', async () => {
+    const fx = await setup();
+    try {
+      const child = await fx.child(1);
+      await seed(fx, child, fx.spy);
+      // a review fix on the seeded branch, then the run failed and was deleted as the parent says: the branch stays
+      await fs.writeFile(path.join(child.worktree, 'fix.txt'), 'fix\n');
+      await git(child.worktree, 'add', '.');
+      await git(child.worktree, 'commit', '--quiet', '-m', 'review fix');
+      await git(fx.e.root, 'worktree', 'remove', '--force', child.worktree);
+      await fs.rm(runDir(fx.e.home, child.runId), { recursive: true, force: true });
+      const again = await fx.child(1);
+      const r = await seed(fx, again, fx.spy);
+      assert.equal(r.outcome.status, 'pass', r.outcome.reason);
+      assert.deepEqual(fx.calls, ['cherryPick']);
+      assert.deepEqual(await subjects(again.worktree, `${again.base}..HEAD`), ['c1', 'c2', 'review fix']);
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
+
   test('a seeded branch is not picked again when the base ref moved after the pick', async () => {
     const fx = await setup();
     try {

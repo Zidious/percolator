@@ -39,6 +39,8 @@ export type StackPr = {
   promoteRun?: string;
   /** closed, and the owner chose onto-base */
   dropped?: true;
+  /** the head of the PR run's branch before its seed cherry-picked onto it: a branch ahead of it is seeded */
+  seedFrom?: string;
 };
 export type StackFile = {
   version: 1;
@@ -93,7 +95,7 @@ function badPr(p: unknown): boolean {
   if (!isNum(p.k) || !isStr(p.title) || !isStr(p.runId) || !isStr(p.branch) || !isStr(p.base) || !isStr(p.end)) return true;
   if (!isStr(p.state) || !PR_STATES.has(p.state)) return true;
   if (p.number !== undefined && !isNum(p.number)) return true;
-  if (!optStr(p.url) || !optStr(p.onto) || !optStr(p.head) || !optStr(p.promoteRun)) return true;
+  if (!optStr(p.url) || !optStr(p.onto) || !optStr(p.head) || !optStr(p.promoteRun) || !optStr(p.seedFrom)) return true;
   if (p.promote !== undefined && p.promote !== 'asked' && p.promote !== 'approved' && p.promote !== 'declined') return true;
   return p.dropped !== undefined && p.dropped !== true;
 }
