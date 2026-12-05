@@ -208,6 +208,44 @@
                       "type": "string",
                       "pattern": "^[a-z][a-z0-9_]*$"
                     },
+                    "findings": {
+                      "description": "Gate nodes only: the output whose items (one per \"## \" section) the owner ticks at this gate.",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
+                    "show": {
+                      "description": "Gate nodes only: outputs to post in the gate comment and show as tabs, in order.",
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      }
+                    },
+                    "ticked": {
+                      "description": "Gate nodes only, with findings: what ticked items mean: back (send them back to fix, the default) or forward (go on with only these).",
+                      "type": "string",
+                      "enum": [
+                        "back",
+                        "forward"
+                      ]
+                    },
+                    "noted": {
+                      "description": "Gate nodes only, with ticked: forward: where an item the owner noted goes: back (to the stage the gate follows, the default) or forward.",
+                      "type": "string",
+                      "enum": [
+                        "back",
+                        "forward"
+                      ]
+                    },
+                    "verify_only": {
+                      "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                      "type": "boolean"
+                    },
+                    "resolve": {
+                      "description": "github.pr_reply builtin only: resolve the review threads of the items that were applied.",
+                      "type": "boolean"
+                    },
                     "when": {
                       "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
                       "$ref": "#/$defs/__schema0"
@@ -359,6 +397,44 @@
                         "description": "Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.",
                         "type": "string",
                         "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "findings": {
+                        "description": "Gate nodes only: the output whose items (one per \"## \" section) the owner ticks at this gate.",
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "show": {
+                        "description": "Gate nodes only: outputs to post in the gate comment and show as tabs, in order.",
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]*$"
+                        }
+                      },
+                      "ticked": {
+                        "description": "Gate nodes only, with findings: what ticked items mean: back (send them back to fix, the default) or forward (go on with only these).",
+                        "type": "string",
+                        "enum": [
+                          "back",
+                          "forward"
+                        ]
+                      },
+                      "noted": {
+                        "description": "Gate nodes only, with ticked: forward: where an item the owner noted goes: back (to the stage the gate follows, the default) or forward.",
+                        "type": "string",
+                        "enum": [
+                          "back",
+                          "forward"
+                        ]
+                      },
+                      "verify_only": {
+                        "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                        "type": "boolean"
+                      },
+                      "resolve": {
+                        "description": "github.pr_reply builtin only: resolve the review threads of the items that were applied.",
+                        "type": "boolean"
                       },
                       "when": {
                         "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
@@ -520,6 +596,44 @@
                   "description": "Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.",
                   "type": "string",
                   "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                "findings": {
+                  "description": "Gate nodes only: the output whose items (one per \"## \" section) the owner ticks at this gate.",
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                "show": {
+                  "description": "Gate nodes only: outputs to post in the gate comment and show as tabs, in order.",
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$"
+                  }
+                },
+                "ticked": {
+                  "description": "Gate nodes only, with findings: what ticked items mean: back (send them back to fix, the default) or forward (go on with only these).",
+                  "type": "string",
+                  "enum": [
+                    "back",
+                    "forward"
+                  ]
+                },
+                "noted": {
+                  "description": "Gate nodes only, with ticked: forward: where an item the owner noted goes: back (to the stage the gate follows, the default) or forward.",
+                  "type": "string",
+                  "enum": [
+                    "back",
+                    "forward"
+                  ]
+                },
+                "verify_only": {
+                  "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                  "type": "boolean"
+                },
+                "resolve": {
+                  "description": "github.pr_reply builtin only: resolve the review threads of the items that were applied.",
+                  "type": "boolean"
                 },
                 "when": {
                   "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
@@ -1152,6 +1266,44 @@
                             "type": "string",
                             "pattern": "^[a-z][a-z0-9_]*$"
                           },
+                          "findings": {
+                            "description": "Gate nodes only: the output whose items (one per \"## \" section) the owner ticks at this gate.",
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_]*$"
+                          },
+                          "show": {
+                            "description": "Gate nodes only: outputs to post in the gate comment and show as tabs, in order.",
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9_]*$"
+                            }
+                          },
+                          "ticked": {
+                            "description": "Gate nodes only, with findings: what ticked items mean: back (send them back to fix, the default) or forward (go on with only these).",
+                            "type": "string",
+                            "enum": [
+                              "back",
+                              "forward"
+                            ]
+                          },
+                          "noted": {
+                            "description": "Gate nodes only, with ticked: forward: where an item the owner noted goes: back (to the stage the gate follows, the default) or forward.",
+                            "type": "string",
+                            "enum": [
+                              "back",
+                              "forward"
+                            ]
+                          },
+                          "verify_only": {
+                            "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                            "type": "boolean"
+                          },
+                          "resolve": {
+                            "description": "github.pr_reply builtin only: resolve the review threads of the items that were applied.",
+                            "type": "boolean"
+                          },
                           "when": {
                             "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
                             "$ref": "#/$defs/__schema0"
@@ -1303,6 +1455,44 @@
                               "description": "Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.",
                               "type": "string",
                               "pattern": "^[a-z][a-z0-9_]*$"
+                            },
+                            "findings": {
+                              "description": "Gate nodes only: the output whose items (one per \"## \" section) the owner ticks at this gate.",
+                              "type": "string",
+                              "pattern": "^[a-z][a-z0-9_]*$"
+                            },
+                            "show": {
+                              "description": "Gate nodes only: outputs to post in the gate comment and show as tabs, in order.",
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_]*$"
+                              }
+                            },
+                            "ticked": {
+                              "description": "Gate nodes only, with findings: what ticked items mean: back (send them back to fix, the default) or forward (go on with only these).",
+                              "type": "string",
+                              "enum": [
+                                "back",
+                                "forward"
+                              ]
+                            },
+                            "noted": {
+                              "description": "Gate nodes only, with ticked: forward: where an item the owner noted goes: back (to the stage the gate follows, the default) or forward.",
+                              "type": "string",
+                              "enum": [
+                                "back",
+                                "forward"
+                              ]
+                            },
+                            "verify_only": {
+                              "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                              "type": "boolean"
+                            },
+                            "resolve": {
+                              "description": "github.pr_reply builtin only: resolve the review threads of the items that were applied.",
+                              "type": "boolean"
                             },
                             "when": {
                               "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",
@@ -1464,6 +1654,44 @@
                         "description": "Gate nodes only: stop only when an earlier step wrote this output (like issues); otherwise pass at once. Default always stop.",
                         "type": "string",
                         "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "findings": {
+                        "description": "Gate nodes only: the output whose items (one per \"## \" section) the owner ticks at this gate.",
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "show": {
+                        "description": "Gate nodes only: outputs to post in the gate comment and show as tabs, in order.",
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]*$"
+                        }
+                      },
+                      "ticked": {
+                        "description": "Gate nodes only, with findings: what ticked items mean: back (send them back to fix, the default) or forward (go on with only these).",
+                        "type": "string",
+                        "enum": [
+                          "back",
+                          "forward"
+                        ]
+                      },
+                      "noted": {
+                        "description": "Gate nodes only, with ticked: forward: where an item the owner noted goes: back (to the stage the gate follows, the default) or forward.",
+                        "type": "string",
+                        "enum": [
+                          "back",
+                          "forward"
+                        ]
+                      },
+                      "verify_only": {
+                        "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                        "type": "boolean"
+                      },
+                      "resolve": {
+                        "description": "github.pr_reply builtin only: resolve the review threads of the items that were applied.",
+                        "type": "boolean"
                       },
                       "when": {
                         "description": "Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.",

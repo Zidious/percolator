@@ -218,6 +218,12 @@ Percolator ships a `percolator-config` skill. `perc skill` prints it from the pe
 | `timeout_s` | agent, script | Escalate to you if the step is not done after n seconds; its terminal keeps running, and `perc resume` re-attaches to it. Builtins and gates ignore it. |
 | `when` | all | Run the step only when its guard holds, else skip it: `{ output\|input: <key>, is\|in\|lt\|lte\|gt\|gte: <value> }` or `{ not: <guard> }` (see [Guards](pipelines.md#guards)). Not with `when_output`. |
 | `when_output` | gate | Short for `when: { output: <key> }`: stop only when an earlier step wrote this output (like `issues`); otherwise the gate is skipped. Rejected on any other kind. |
+| `findings` | gate | The output whose items (one per `## ` section) the owner ticks at this gate; `/percolator fix`, `perc answer` and the panel take the ticks. Rejected on any other kind. |
+| `show` | gate | Outputs to post in the gate comment and show as tabs, in order (at least one, output keys). Rejected on any other kind. |
+| `ticked` | gate | With `findings`: `back` (default) sends the ticked items back to the stage the gate follows; `forward` goes on with only the ticked ones. |
+| `noted` | gate | With `ticked: forward`: `back` (default) sends an item the owner noted back to the stage; `forward` lets it go on with its note. |
+| `verify_only` | gate | With `findings` and `ticked: back`: the round after a fix verifies only the ticked items instead of reviewing everything again. |
+| `resolve` | builtin | `github.pr_reply` only (resolve the threads of applied items). |
 | `required` | all | Locks the node: later layers may only restate it unchanged. |
 
 ## Hooks, gates and loops
