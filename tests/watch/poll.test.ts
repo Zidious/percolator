@@ -9,7 +9,13 @@ import { fire, loadLedger, markPrepared } from '../../src/watch/ledger.ts';
 import type { Ledger } from '../../src/watch/ledger.ts';
 import { pollTriggers, triggerId } from '../../src/watch/poll.ts';
 import type { Firing } from '../../src/watch/poll.ts';
+import { newState, saveState } from '../../src/engine/state.ts';
+import type { DriverDeps } from '../../src/run/prepare.ts';
+import { FakeHerdrApp } from '../helpers/fake-app.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
+import { FakeHc } from '../helpers/fake-hc.ts';
+import { FakeStackGit } from '../helpers/fake-stack-git.ts';
+import { PARENT, REPO as STACK_REPO, stackFixture, urlOf } from '../helpers/stack-fixture.ts';
 
 const REPO = 'github.com/o/r';
 
@@ -46,7 +52,12 @@ function polled(specs: Record<string, PipelineSpec>, at = '2026-11-22T09:00:00.0
   return { version: 1, fired: {}, lastPoll: Object.fromEntries(marks(specs).map((m) => [m, at])) };
 }
 
-type Opts = { h: string; gh: FakeGh; specs: Record<string, PipelineSpec>; ledger: Ledger; now: Date; live?: Set<string>; first?: boolean };
+type Opts = {
+  h: string; gh: FakeGh; specs: Record<string, PipelineSpec>; ledger: Ledger; now: Date; live?: Set<string>; first?: boolean;
+  runsHome?: string; git?: FakeStackGit;
+};
+
+const depsOf = (o: Opts): DriverDeps => ({ hc: new FakeHc(), app: new FakeHerdrApp(), gh: o.gh, home: o.runsHome ?? o.h, out: () => {}, entry: 'cli.js' });
 
 function poll(o: Opts): Promise<Firing[]> {
   return pollTriggers({
@@ -59,6 +70,12 @@ function poll(o: Opts): Promise<Firing[]> {
     ledger: o.ledger,
     liveRunOn: async (ref) => o.live?.has(ref) ?? false,
     ...(o.first !== undefined ? { first: o.first } : {}),
+    runsHome: o.runsHome ?? o.h,
+    approvers: async () => ['owner'],
+    git: o.git ?? new FakeStackGit(),
+    blockingRunOn: async (ref) => o.live?.has(ref) ?? false,
+    deps: depsOf(o),
+    log: () => {},
   });
 }
 
@@ -428,4 +445,28 @@ test("a restarted watcher's first poll still fires a labelled issue", async (t) 
   const specs = spec('hotfix', [{ label: 'hotfix' }]);
   const firings = await poll({ h, gh, specs, ledger: polled(specs), now: new Date('2026-11-22T10:00:00Z'), first: true });
   assert.deepEqual(firings.map((f) => f.key), [`label:${REPO}:hotfix:7`]);
+});
+
+test('a stack trigger adds the stack firings', async () => {
+  const fx = await stackFixture();
+  await saveState(fx.parentDir, { ...newState({ runId: PARENT, ticket: `${STACK_REPO}#5`, profile: 'work', groundVersions: {} }), status: 'completed' });
+  fx.gh.addIssue(STACK_REPO, 5);
+  fx.gh.prs.find((p) => p.number === 11)!.state = 'MERGED';
+  const specs: Record<string, PipelineSpec> = {
+    feature: {
+      name: 'feature', stages: ['intake', 'implement', 'deliver'], exit: 'pr', ticket: 'required', inputs: {}, default: true,
+      triggers: [{ stack: true }], stack: { on: { merged: 'stack-restack' } },
+    },
+  };
+  const firings = await poll({ h: fx.home, runsHome: fx.home, gh: fx.gh, git: fx.git, specs, ledger: polled(specs), now: new Date('2026-11-22T10:00:00Z') });
+  assert.deepEqual(firings, [
+    {
+      key: `stack:${STACK_REPO}:feature:${PARENT}:merged:#12:main`,
+      pipeline: 'stack-restack',
+      ticket: `${STACK_REPO}#5`,
+      inputs: { pr: urlOf(2) },
+      trigger: { kind: 'stack', detail: 'merged #12' },
+    },
+  ]);
+  await fx.cleanup();
 });

@@ -6,6 +6,12 @@ import type { TriggerKind } from '../config/triggers.ts';
 import { ISSUE_LIST_LIMIT, PR_LIST_LIMIT } from '../tracker/gh.ts';
 import type { Gh, PrRef } from '../tracker/gh.ts';
 import type { RunTrigger } from '../run/meta.ts';
+import type { DriverDeps } from '../run/prepare.ts';
+import { cliStackGit } from '../stack/git.ts';
+import type { StackGit } from '../stack/git.ts';
+import { pollStacks } from '../stack/watch.ts';
+import { exists } from '../util/fs.ts';
+import { runDir } from '../workspace/run-dir.ts';
 import { latestTick, parseCron } from '../util/cron.ts';
 import type { Ledger } from './ledger.ts';
 
@@ -57,6 +63,17 @@ export async function pollTriggers(o: {
   liveRunOn: (ticketRef: string) => Promise<boolean>;
   /** the first poll since the watcher started */
   first?: boolean;
+  /** where runs live (`home` is the ledger's) */
+  runsHome: string;
+  /** who may answer a stack's question on its ticket */
+  approvers: () => Promise<string[]>;
+  git?: StackGit;
+  /** whether a live run on the ticket blocks work on PR `pr` of a stack (0: no PR) */
+  blockingRunOn: (ticketRef: string, pr: number) => Promise<boolean>;
+  /** default: its run dir exists under `runsHome` */
+  runExists?: (runId: string) => Promise<boolean>;
+  deps: DriverDeps;
+  log: (s: string) => void;
 }): Promise<Firing[]> {
   const { repo, gh, ledger } = o;
   const out: Firing[] = [];
@@ -133,7 +150,27 @@ export async function pollTriggers(o: {
         },
         pr_opened: (t) => pollPrs('pr_opened', (pr) => t.pr_opened === true || !(t.pr_opened.not_author ?? []).includes(pr.author)),
         dependabot: () => pollPrs('dependabot', (pr) => DEPENDABOT.has(pr.author)),
-        stack: async () => {},
+        stack: async () => {
+          const firings = await pollStacks({
+            home: o.runsHome,
+            repo,
+            repoRoot: o.repoRoot,
+            spec,
+            gh,
+            git: o.git ?? cliStackGit,
+            now: o.now,
+            ledger,
+            first: firstPoll,
+            approvers: o.approvers,
+            liveRunOn: o.liveRunOn,
+            blockingRunOn: o.blockingRunOn,
+            runExists: o.runExists ?? ((id) => exists(runDir(o.runsHome, id))),
+            deps: o.deps,
+            log: o.log,
+          });
+          for (const f of firings) add(f);
+          ledger.lastPoll[mark] = o.now.toISOString();
+        },
         check_failed: async (t) => {
           const { branch, workflow } = t.check_failed;
           const runs = await gh.failedRuns(repo, workflow === undefined ? { branch } : { branch, workflow });
