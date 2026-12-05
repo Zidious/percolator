@@ -118,7 +118,9 @@ export function questionRecommendation(text: string): string | undefined {
 }
 
 /** What an earlier fix answer pre-sets on the current items, matched by label (case-insensitive): ticks (a noted item
- *  was ticked) and replies; not the notes, which the redo since then answered. */
+ *  was ticked) and replies; not the notes, which the redo since then answered. A reply the owner left as the earlier
+ *  item's draft is pre-set as the current item's draft for the same tick, so it still reads as unedited when the redo
+ *  rewrote the drafts. */
 export function presetFrom(items: GateItem[], earlier: { items: GateItem[]; decision: Decision }): Preset {
   const key = (s: string) => s.trim().toLowerCase();
   const byLabel = new Map<string, number>();
@@ -132,7 +134,10 @@ export function presetFrom(items: GateItem[], earlier: { items: GateItem[]; deci
     if (n === undefined) return;
     const p: Preset[string] = { ticked: agree.includes(n) || notes[String(n)] !== undefined };
     const reply = replies[String(n)];
-    if (reply !== undefined) p.reply = reply;
+    if (reply !== undefined) {
+      const draft = (item: GateItem | undefined) => (p.ticked ? item?.reply?.fixed : item?.reply?.declined) ?? '';
+      p.reply = reply.text === draft(earlier.items[n - 1]) ? { text: draft(it), post: reply.post } : reply;
+    }
     preset[String(i + 1)] = p;
   });
   return preset;

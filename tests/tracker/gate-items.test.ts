@@ -8,6 +8,7 @@ import {
   gateItem,
   gateItems,
   presetFrom,
+  presetReply,
   questionRecommendation,
   readItems,
   writeItems,
@@ -105,6 +106,28 @@ test('presetFrom matches by label, case-insensitively, and ignores numbers past 
     '3': { ticked: true, reply: { text: 'done', post: true } },
     '4': { ticked: false },
   });
+});
+
+test('presetFrom: an earlier reply left as its draft becomes the redo\'s new draft, so declining the item now gives the new declined draft', () => {
+  const draft = (fixed: string, declined: string) => `\n\n### Reply if fixed\n\n${fixed}\n\n### Reply if declined\n\n${declined}\n`;
+  const earlier = gateItems(`## Alpha${draft('Fixed v1.', 'Declined v1.')}\n## Beta${draft('Fixed b1.', 'Declined b1.')}`);
+  const decision: Decision = {
+    decision: 'fix',
+    agree: [1, 2],
+    notes: { '1': 'redo it' },
+    replies: { '1': { text: 'Fixed v1.', post: false }, '2': { text: 'My own words.', post: true } },
+    by: 'o',
+    via: 'local',
+  };
+  // the redo kept both titles but rewrote Alpha's drafts
+  const now = gateItems(`## Alpha${draft('Fixed v2.', 'Declined v2.')}\n## Beta${draft('Fixed b2.', 'Declined b2.')}`);
+  const preset = presetFrom(now, { items: earlier, decision });
+  assert.deepEqual(preset, {
+    '1': { ticked: true, reply: { text: 'Fixed v2.', post: false } },
+    '2': { ticked: true, reply: { text: 'My own words.', post: true } },
+  });
+  assert.deepEqual(presetReply(now[0]!, preset['1'], false), { text: 'Declined v2.', post: false });
+  assert.deepEqual(presetReply(now[1]!, preset['2'], false), { text: 'My own words.', post: true });
 });
 
 test('readItems: missing is undefined, bad JSON is an error naming the file, good round-trips', async () => {
