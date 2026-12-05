@@ -1287,6 +1287,44 @@ test('a fix ticking nothing on a ticked: forward gate declines every item', asyn
   }
 });
 
+test('an approve on a ticked: forward gate with items goes on with none: every item declined, the declined replies drafted', async () => {
+  const e = await setup();
+  try {
+    const out = await decideLocally(e, { ticked: 'forward' }, { decision: 'approve', by: OWNER }, PR_FINDINGS);
+    assert.equal(out.status, 'pass');
+    const [p1, p2, p3] = PR_FINDINGS.trim().split(/\n\n(?=## )/);
+    assert.equal(await readOut(e, 'approval.md'), `Approved by @${OWNER} via perc approve: 0 of 3 items go on.\n`);
+    assert.equal(await hasOut(e, 'ticked.md'), false);
+    assert.equal(await readOut(e, 'declined.md'), `Declined by @${OWNER} at approve-groom:\n\n${p1}\n\n${p2}\n\n${p3}\n`);
+    assert.deepEqual(JSON.parse(await readOut(e, 'replies.json')), [
+      { n: 1, id: 'F1', comment: 'https://github.com/o/r/pull/5#discussion_r11', body: 'Keeping it.', post: true, applied: false },
+      { n: 2, id: 'F2', comment: 'https://github.com/o/r/pull/5#discussion_r12', body: 'Not now.', post: false, applied: false },
+    ]);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('/percolator approve on a ticked: forward gate is recorded as an approval of none of the items', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e, { ticked: 'forward' });
+    e.onSleep.fn = (n) => {
+      if (n === 1) e.gh.addComment(REPO, 7, OWNER, '/percolator approve');
+    };
+    const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+    assert.equal(out.status, 'pass');
+    const recorded = parseGateComment(e.gh.bodies.at(-1)!)!;
+    assert.equal(recorded.approvedBy, OWNER);
+    assert.equal(recorded.approved, '0 of 3 items go on.');
+    const reply = (await e.gh.issue(REPO, 7)).comments.find((c) => c.body === '/percolator approve')!;
+    assert.equal(await readOut(e, 'approval.md'), `Approved by @${OWNER} via comment ${reply.url}: 0 of 3 items go on.\n`);
+    assert.equal(await readOut(e, 'declined.md'), `Declined by @${OWNER} at approve-groom:\n\n${F1}\n\n${F2}\n\n${F3}\n`);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
 test('a note on a ticked: forward, noted: back gate sends the answer back to redo the noted items', async () => {
   const e = await setup();
   try {

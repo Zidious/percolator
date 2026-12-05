@@ -191,7 +191,7 @@ test('perc answer on a gate with findings writes the decision, prints how many a
   }
 });
 
-test('perc answer on a gate with findings and nothing ticked approves', async () => {
+test('perc answer on a gate with findings and nothing ticked writes a fix that ticks none', async () => {
   const e = await setup();
   try {
     const { meta, stepDir } = await waitingGate(e, GATE_FINDINGS);
@@ -200,7 +200,7 @@ test('perc answer on a gate with findings and nothing ticked approves', async ()
     assert.equal(r.out, `answered approve-plan of run ${meta.runId}: 0 ticked\n`);
     assert.equal(
       await fs.readFile(path.join(stepDir, 'decision.json'), 'utf8'),
-      `${JSON.stringify({ decision: 'approve', by: 'perc-bot', via: 'local' }, null, 2)}\n`,
+      `${JSON.stringify({ decision: 'fix', agree: [], by: 'perc-bot', via: 'local' }, null, 2)}\n`,
     );
     assert.deepEqual(runCalls(e.deps.hc), []);
   } finally {

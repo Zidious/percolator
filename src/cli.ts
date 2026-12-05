@@ -432,14 +432,8 @@ async function answerGate(runId: string, dir: string, flags: AnswerFlags, deps: 
   const a = checkGateAnswer(runId, waiting.stepId, f.items, flags);
   const notes = Object.keys(a.notes).length === 0 ? {} : { notes: a.notes };
   const replies = Object.keys(a.replies).length === 0 ? {} : { replies: a.replies };
-  const by = await deciderLogin(deps.gh);
-  // nothing ticked approves; with replies changed it is a fix that ticks none, so the gate keeps the replies
-  await writeDecision(
-    dir,
-    a.agree.length === 0 && replies.replies === undefined
-      ? { decision: 'approve', by }
-      : { decision: 'fix', agree: a.agree, ...notes, ...replies, by },
-  );
+  // always a fix, even one that ticks none: the gate makes that an approve (ticked: back) or declines every item (forward)
+  await writeDecision(dir, { decision: 'fix', agree: a.agree, ...notes, ...replies, by: await deciderLogin(deps.gh) });
   deps.out(`answered ${waiting.stepId} of run ${runId}: ${a.agree.length} ticked`);
   return 0;
 }

@@ -183,7 +183,7 @@ export function fixResult(step: Step, f: ItemsFile | undefined, d: Decision): Fi
   }
   // a note ticks its item
   const nums = [...new Set([...(d.agree ?? []), ...Object.keys(notes).map(Number)])].sort((a, b) => a - b);
-  const via = d.via === 'comment' ? `comment ${d.url}` : 'perc answer';
+  const via = d.via === 'comment' ? `comment ${d.url}` : d.decision === 'approve' ? 'perc approve' : 'perc answer';
   const text = (n: number) => all[n - 1]!.text.trim();
   const noted = (n: number) => (notes[String(n)] === undefined ? text(n) : `${text(n)}\n\n**Owner's note:** ${notes[String(n)]}`);
   const block = (parts: string[]) => `${parts.join('\n\n')}\n`;
@@ -228,6 +228,18 @@ export function fixResult(step: Step, f: ItemsFile | undefined, d: Decision): Fi
   });
   if (replies.length > 0) files['replies.json'] = `${JSON.stringify(replies, null, 2)}\n`;
   return { status: 'pass', files, ticked: nums.length, of: all.length };
+}
+
+/**
+ * What a decision writes as a fix: a fix's result, or, on a ticked: forward gate with items, an approve's as a fix that
+ * ticks none (every item declined, the declined replies drafted); undefined for any other decision.
+ */
+export function asFix(step: Step, f: ItemsFile | undefined, d: Decision): FixResult | { invalid: string } | undefined {
+  if (d.decision === 'fix') return fixResult(step, f, d);
+  if (d.decision === 'approve' && step.def?.ticked === 'forward' && f !== undefined && f.items.length > 0) {
+    return fixResult(step, f, { ...d, agree: [] });
+  }
+  return undefined;
 }
 
 const escalate = (reason: string): NodeOutcome => ({ status: 'escalate', outputs: {}, reason });
@@ -293,8 +305,10 @@ export function githubGate(o: {
   ): Promise<NodeOutcome> => {
     await fs.mkdir(io.outputsDir, { recursive: true });
     let status: 'pass' | 'fail';
-    if (decision.decision === 'fix') {
-      const r = fix ?? fixResult(step, await readItems(io.stepDir), decision);
+    // only a fix, or an approve on a ticked: forward gate, reads the items
+    const readsItems = decision.decision === 'fix' || (decision.decision === 'approve' && step.def?.ticked === 'forward');
+    const r = fix ?? (readsItems ? asFix(step, await readItems(io.stepDir), decision) : undefined);
+    if (r !== undefined) {
       if ('invalid' in r) return invalidFix(io, r.invalid);
       for (const [name, text] of Object.entries(r.files)) await writeFileAtomic(path.join(io.outputsDir, name), text);
       status = r.status;
@@ -465,10 +479,10 @@ export function githubGate(o: {
       const parsed = current && parseGateComment(current.body);
       if (current && parsed) {
         const next: GateComment =
-          decision.decision === 'approve' || fix?.approve
-            ? { ...parsed, approvedBy: decision.by }
-            : fix?.status === 'pass'
-              ? { ...parsed, approvedBy: decision.by, approved: `${fix.ticked} of ${fix.of} items go on.` }
+          fix?.status === 'pass' && !fix.approve
+            ? { ...parsed, approvedBy: decision.by, approved: `${fix.ticked} of ${fix.of} items go on.` }
+            : decision.decision === 'approve' || fix?.approve
+              ? { ...parsed, approvedBy: decision.by }
               : decision.decision === 'fix'
                 ? withRejection(parsed, { round, by: decision.by, feedback: fixFeedback(decision) })
                 : withRejection(parsed, { round, by: decision.by, ...(decision.feedback !== undefined ? { feedback: decision.feedback } : {}) });
@@ -526,7 +540,7 @@ export function githubGate(o: {
       const { decision } = waited;
 
       // decided once: the comment records what the outputs say
-      const fix = decision.decision === 'fix' ? fixResult(step, items, decision) : undefined;
+      const fix = asFix(step, items, decision);
       if (fix !== undefined && 'invalid' in fix) return invalidFix(io, fix.invalid);
       await recordOnComment(io, meta, commentId, round, decision, fix);
 
