@@ -1,13 +1,12 @@
-import { commandText, parseGateCommand } from './gate-command.ts';
+import { parseGateCommand } from './gate-command.ts';
 import { parseGateComment } from './gate-comment.ts';
 import type { IssueComment } from './gh.ts';
 
-/** The decision a comment makes, if its first line is a command; a fix (readable or not) counts as a reject here. */
+/** The decision a comment makes, if its first line is an approve or reject command; the groom gate has no items and refuses a fix, so none is read. */
 export function parseCommand(body: string): { decision: 'approve' | 'reject'; feedback: string } | undefined {
   const cmd = parseGateCommand(body, Number.MAX_SAFE_INTEGER);
   if (!cmd) return undefined;
-  if (cmd.decision === 'approve' || cmd.decision === 'reject') return cmd;
-  return { decision: 'reject', feedback: commandText(body) };
+  return cmd.decision === 'approve' || cmd.decision === 'reject' ? cmd : undefined;
 }
 
 export type PriorDecision = { decision: 'approve' | 'reject'; by: string; url: string; feedback?: string };

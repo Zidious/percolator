@@ -190,14 +190,12 @@ test('an edited comment takes its groomed ticket from its outputs, not its rejec
   assert.equal(findPriorGroom([g], ['gabe']), undefined);
 });
 
-test('parseCommand reads a fix as a reject with the whole text as feedback', () => {
-  assert.deepEqual(parseCommand('/percolator fix 1, 3 7="x"\n\nmore'), { decision: 'reject', feedback: '1, 3 7="x"\n\nmore' });
-});
-
-test('parseCommand reads an unreadable fix as a reject with the whole text', () => {
-  assert.deepEqual(parseCommand('/percolator fix 3=oops\nwhy'), { decision: 'reject', feedback: '3=oops\nwhy' });
-  assert.deepEqual(parseCommand('/percolator fix'), { decision: 'reject', feedback: '' });
+test('parseCommand reads no decision in a fix: the groom gate has no items and refuses it', () => {
+  assert.equal(parseCommand('/percolator fix 1, 3 7="x"\n\nmore'), undefined);
+  assert.equal(parseCommand('/percolator fix 3=oops\nwhy'), undefined);
+  assert.equal(parseCommand('/percolator fix'), undefined);
   assert.equal(parseCommand('/percolator fixit 1'), undefined);
+  assert.deepEqual(parseCommand('/percolator reject too wide'), { decision: 'reject', feedback: 'too wide' });
 });
 
 test('a gate comment that recorded a fix counts as a reject with the fix as feedback', () => {
