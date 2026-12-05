@@ -504,10 +504,12 @@ test('stack needs a pr exit', () => {
   });
 });
 
-test('stack on a pipeline with ticket: none is refused', () => {
-  assert.throws(() => check(profileWith(stacker({ ticket: 'none' }))), {
-    message: `c.yaml:23: ${SP}.x.stack: stack: pipeline "x" has ticket: none, but each PR of a stack refers to its ticket; set ticket: required or remove stack`,
-  });
+test('stack on a pipeline without ticket: required is refused', () => {
+  for (const ticket of ['none', 'optional']) {
+    assert.throws(() => check(profileWith(stacker({ ticket }))), {
+      message: `c.yaml:23: ${SP}.x.stack: stack: pipeline "x" has ticket: ${ticket}, but each PR of a stack refers to its ticket; set ticket: required or remove stack`,
+    });
+  }
 });
 
 test('stack.on names an unknown pipeline', () => {

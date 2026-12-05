@@ -220,8 +220,8 @@ function checkStack(spec: PipelineSpec, merged: MergedPipeline, specs: Record<st
   if (spec.router === true) {
     throw fail(`stack: router "${p}" cannot stack PRs: a router hands its ticket on; remove stack`, at('.stack'));
   }
-  if (spec.ticket === 'none') {
-    throw fail(`stack: pipeline "${p}" has ticket: none, but each PR of a stack refers to its ticket; set ticket: required or remove stack`, at('.stack'));
+  if (spec.ticket !== 'required') {
+    throw fail(`stack: pipeline "${p}" has ticket: ${spec.ticket}, but each PR of a stack refers to its ticket; set ticket: required or remove stack`, at('.stack'));
   }
   if (spec.fan_out !== undefined) throw fail(`pipeline "${p}" cannot set both stack and fan_out; remove one`, at('.stack'));
   const stages = spec.stages ?? [];

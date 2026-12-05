@@ -156,6 +156,23 @@ describe('percolator.stack', { concurrency: true }, () => {
     }
   });
 
+  test('a run without a ticket escalates and writes no stack.json', async () => {
+    const fx = await setup();
+    try {
+      const { ticket: _t, issue: _i, ...noTicket } = fx.parent;
+      fx.parent = noTicket;
+      assert.deepEqual(await run(fx), {
+        status: 'escalate',
+        outputs: {},
+        reason: `percolator.stack: run ${fx.parent.runId} has no ticket, but each PR of a stack refers to its ticket; start it with a ticket or set ticket: required on pipeline "feature"`,
+      });
+      assert.equal(await readStack(fx.dir), undefined);
+      assert.deepEqual(fx.drivers(), []);
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
+
   test('a pipeline without stack escalates', async () => {
     const fx = await setup();
     try {

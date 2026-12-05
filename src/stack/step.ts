@@ -49,6 +49,11 @@ export function percolatorStack(o: {
         const parsed = parseStackMd(text);
         if ('error' in parsed) return escalate(`percolator.stack: ${parsed.error}`);
         if (parsed.cuts.length <= 1) return { status: 'pass', outputs: {} };
+        if (o.meta.ticket === undefined || o.meta.issue === undefined) {
+          return escalate(
+            `percolator.stack: run ${runId} has no ticket, but each PR of a stack refers to its ticket; start it with a ticket or set ticket: required on pipeline "${o.spec.name}"`,
+          );
+        }
         const checked = await checkCuts(o.git ?? cliStackGit, {
           worktree: o.meta.worktree,
           branch: o.meta.branch,
@@ -73,8 +78,8 @@ export function percolatorStack(o: {
           version: 1,
           parent: runId,
           pipeline: o.meta.pipeline,
-          ticket: o.meta.ticket ?? '',
-          issue: o.meta.issue ?? 0,
+          ticket: o.meta.ticket,
+          issue: o.meta.issue,
           repo: o.meta.repo,
           base,
           prs,
