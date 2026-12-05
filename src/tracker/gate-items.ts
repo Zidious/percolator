@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readJson, writeFileAtomic } from '../util/fs.ts';
-import { findingItems } from '../util/sections.ts';
+import { findingItems, itemLine } from '../util/sections.ts';
 import type { Decision } from './gate-store.ts';
 
 export type ItemTag = 'agree' | 'disagree' | 'owner';
@@ -77,8 +77,8 @@ export function followStage(steps: readonly { id: string; role: string; stage: s
 export function gateItem(text: string): GateItem {
   const heading = (text.split(/\r?\n/)[0] ?? '').replace(/^#{1,6}[ \t]*/, '').trim();
   const tagged = TAG.exec(heading);
-  const label = tagged ? heading.slice(0, tagged.index).trim() : heading;
-  const item: GateItem = { text, label, id: (label.split(/\s+/)[0] ?? '').replace(/[:.),]+$/, '') };
+  const label = withoutTag(itemLine(text)).trim();
+  const item: GateItem = { text, label, id: ((tagged ? heading.slice(0, tagged.index).trim() : heading).split(/\s+/)[0] ?? '').replace(/[:.),]+$/, '') };
   if (tagged) item.tag = tagged[1]!.toLowerCase() as ItemTag;
   const author = field(text, 'Author')?.replace(/^@/, '');
   if (author) {

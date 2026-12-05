@@ -193,3 +193,14 @@ test('gateItem drops trailing punctuation from the id', () => {
   assert.equal(gateItem('## F6, F7 Rename them').id, 'F6');
   assert.equal(gateItem('## F3: Rename it').label, 'F3: Rename it');
 });
+
+test('gateItems labels a numbered, bold findings file without the list marker or **', () => {
+  const items = gateItems('1. **Missing test** [agree]\n   no test covers x\n2. __Rename__ the flag\n');
+  assert.deepEqual(
+    items.map((i) => ({ label: i.label, id: i.id, tag: i.tag })),
+    [
+      { label: 'Missing test', id: '1', tag: 'agree' },
+      { label: 'Rename the flag', id: '2', tag: undefined },
+    ],
+  );
+});
