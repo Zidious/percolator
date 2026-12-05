@@ -382,13 +382,13 @@ export function githubGate(o: {
   const refused = new Set<number>();
 
   /** Best-effort: one reply per unreadable `/percolator fix` comment, saying why; the gate waits on. */
-  const refuse = async (io: { stepDir: string }, meta: IssueMeta, c: IssueComment, why: string): Promise<void> => {
+  const refuse = async (io: { stepDir: string }, meta: IssueMeta, c: IssueComment, why: string, items: number): Promise<void> => {
     if (refused.has(c.id)) return;
     try {
       const marker = refusedMarker(c.id);
       if (!(await o.gh.findComment(meta.repo, meta.number, marker))) {
         const bodyFile = path.join(io.stepDir, 'refused.md');
-        const text = `@${c.author} \`/percolator fix\` was not applied: ${why}. Reply again with numbers from the list above.`;
+        const text = `@${c.author} \`/percolator fix\` was not applied: ${why}.${items > 0 ? ' Reply again with numbers from the list above.' : ''}`;
         await writeFileAtomic(bodyFile, `${text}\n\n${marker}\n`);
         await o.gh.comment(meta.repo, meta.number, bodyFile);
       }
@@ -430,7 +430,7 @@ export function githubGate(o: {
             const cmd = parseGateCommand(c.body, itemCount);
             if (!cmd) continue;
             if (cmd.decision === 'invalid') {
-              await refuse(io, meta, c, cmd.why);
+              await refuse(io, meta, c, cmd.why, itemCount);
               continue;
             }
             const feedback = cmd.feedback === '' ? {} : { feedback: cmd.feedback };

@@ -1070,7 +1070,7 @@ test('/percolator fix on a gate without findings is refused, not read as a rejec
     const r = await refusals(e);
     assert.equal(r.length, 1);
     assert.ok(
-      r[0]!.body.startsWith(`@${OWNER} \`/percolator fix\` was not applied: this gate has no items to tick; reply /percolator approve or /percolator reject <what to change>. Reply again`),
+      r[0]!.body.startsWith(`@${OWNER} \`/percolator fix\` was not applied: this gate has no items to tick; reply /percolator approve or /percolator reject <what to change>.\n\n<!-- percolator:refused`),
       r[0]!.body,
     );
   } finally {
