@@ -199,3 +199,16 @@ test('parseCommand reads an unreadable fix as a reject with the whole text', () 
   assert.deepEqual(parseCommand('/percolator fix'), { decision: 'reject', feedback: '' });
   assert.equal(parseCommand('/percolator fixit 1'), undefined);
 });
+
+test('a gate comment that recorded a fix counts as a reject with the fix as feedback', () => {
+  const feedback = 'fix 1, 3\n3="shorter"\n\nkeep it short';
+  const g = c('bot', edited('r1', 'the ticket', {
+    items: [{ n: 1, label: 'A' }, { n: 2, label: 'B' }, { n: 3, label: 'C' }], ticked: 'back', backTo: 'groom',
+    rejected: [{ round: 1, by: 'alice', feedback }],
+  }));
+  assert.deepEqual(findPriorGroom([g], ['bot']), {
+    text: 'the ticket',
+    gateUrl: g.url,
+    decision: { decision: 'reject', by: 'alice', url: g.url, feedback },
+  });
+});

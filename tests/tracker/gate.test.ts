@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { RunContext } from '../../src/engine/runtime.ts';
 import type { Step } from '../../src/graph/build.ts';
-import { deciderLogin, githubGate } from '../../src/tracker/gate.ts';
+import { deciderLogin, githubGate, renderShown, showOutputs } from '../../src/tracker/gate.ts';
 import { readWaiting, writeDecision } from '../../src/tracker/gate-store.ts';
 import { parseGateComment, renderGateComment } from '../../src/tracker/gate-comment.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
@@ -761,5 +761,315 @@ test('a decision gives its outcome no reason: every gate loops back on reject, s
     } finally {
       await rm(e.runDir);
     }
+  }
+});
+
+const FINDINGS = '## F1 Too slow [agree]\n\nIt is slow.\n\n## F2 Naming\n\nBad names.\n\n## F3 Docs\n\nNo docs.\n';
+/** The gate ticks the `findings` groom wrote; the gate's own earlier `findings` and a later step's never count. */
+async function findingsGate(e: Env, def: Record<string, unknown> = {}, text = FINDINGS): Promise<Step> {
+  const dir = path.join(e.runDir, 'steps', 'groom', '1', 'outputs');
+  await fsp.writeFile(path.join(dir, 'findings.md'), text);
+  const own = path.join(e.runDir, 'steps', 'approve-groom', '0', 'outputs');
+  await fsp.mkdir(own, { recursive: true });
+  await fsp.writeFile(path.join(own, 'findings.md'), 'Rejected by @owner: no\n');
+  const later = path.join(e.runDir, 'steps', 'implement', '1', 'outputs');
+  await fsp.mkdir(later, { recursive: true });
+  await fsp.writeFile(path.join(later, 'findings.md'), '## L1 Later\n');
+  const step = { id: 'approve-groom', stage: 'groom', def: { kind: 'gate', findings: 'findings', ...def } } as unknown as Step;
+  const groom = { id: 'groom', stage: 'groom' } as Step;
+  e.ctx.graph = {
+    ...e.ctx.graph,
+    steps: [{ id: 'intake' } as Step, groom, step, { id: 'implement', stage: 'implement' } as Step],
+    failRoutes: { 'approve-groom': 'approve-groom' },
+    backEdges: { 'approve-groom': { id: 'approve-groom', fromStepId: 'approve-groom', toStepIndex: 1, jumpAfterIndex: 2, maxRounds: 3, onCap: 'escalate' } },
+  } as unknown as RunContext['graph'];
+  e.ctx.previousOutputs = {
+    intake: {},
+    groom: { findings: 'steps/groom/1/outputs/findings.md' },
+    'approve-groom': { findings: 'steps/approve-groom/0/outputs/findings.md' },
+    implement: { findings: 'steps/implement/1/outputs/findings.md' },
+  };
+  return step;
+}
+const readJsonFile = async (f: string) => JSON.parse(await fsp.readFile(f, 'utf8'));
+
+test("a findings gate writes items.json from the step before it and posts them as a checklist", async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e);
+    e.onSleep.fn = async (n) => {
+      if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+    };
+    const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+    assert.equal(out.status, 'pass');
+    const items = await readJsonFile(path.join(e.io.stepDir, 'items.json'));
+    assert.equal(items.source, 'steps/groom/1/outputs/findings.md');
+    assert.deepEqual(items.items.map((i: { label: string }) => i.label), ['F1 Too slow', 'F2 Naming', 'F3 Docs']);
+    assert.equal(items.preset, undefined);
+    const body = e.gh.bodies[0]!;
+    assert.ok(
+      body.startsWith(`<!-- percolator:gate run=r1 step=approve-groom -->
+**Percolator** needs approval to continue run \`r1\` (step \`approve-groom\`, round 1).
+
+### Items
+
+1. F1 Too slow \`[agree]\`
+2. F2 Naming
+3. F3 Docs
+
+### findings
+
+## F1 Too slow [agree]`),
+      body,
+    );
+    assert.ok(body.includes('`/percolator fix 1,3` to send those items back to groom ('), body);
+    assert.ok(body.includes('Locally: `perc answer r1 --agree 1,3 [--answer 3="<note>"]`'), body);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('items.json already in the attempt dir is reused, so a resume numbers the same items', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e);
+    const kept = { source: 'steps/groom/1/outputs/findings.md', items: [{ text: '## Kept', label: 'Kept', id: 'Kept' }] };
+    await fsp.writeFile(path.join(e.io.stepDir, 'items.json'), JSON.stringify(kept));
+    e.onSleep.fn = async (n) => {
+      if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+    };
+    await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+    assert.deepEqual(await readJsonFile(path.join(e.io.stepDir, 'items.json')), kept);
+    assert.ok(e.gh.bodies[0]!.includes('### Items\n\n1. Kept\n\n'), e.gh.bodies[0]);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a findings output with no items, or never written, makes a gate that says so', async () => {
+  for (const text of ['No findings.\n', undefined]) {
+    const e = await setup();
+    try {
+      const step = await findingsGate(e, {}, text ?? '');
+      if (text === undefined) e.ctx.previousOutputs.groom = {};
+      e.onSleep.fn = async (n) => {
+        if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+      };
+      await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+      const items = await readJsonFile(path.join(e.io.stepDir, 'items.json'));
+      assert.deepEqual(items.items, []);
+      const body = e.gh.bodies[0]!;
+      assert.ok(body.includes('round 1).\n\n_findings has no items to tick._\n\n'), body);
+      assert.ok(body.includes('Reply `/percolator approve` to continue, or `/percolator reject <what to change>` to send it back.\n'), body);
+    } finally {
+      await rm(e.runDir);
+    }
+  }
+});
+
+test('a ticked: forward, noted: back gate pre-sets the earlier fix answer on items matched by label', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e, { ticked: 'forward' });
+    const earlier = path.join(e.runDir, 'steps', 'approve-groom', '1');
+    await fsp.writeFile(
+      path.join(earlier, 'items.json'),
+      JSON.stringify({ items: [{ text: '## F2 Naming', label: 'f2 naming', id: 'F2' }, { text: '## Gone', label: 'Gone', id: 'Gone' }] }),
+    );
+    await fsp.writeFile(
+      path.join(earlier, 'decision.json'),
+      JSON.stringify({ decision: 'fix', agree: [1, 2], notes: { '1': 'shorter' }, by: OWNER, via: 'local' }),
+    );
+    const io2 = await attemptIo(e, 2);
+    e.onSleep.fn = async (n) => {
+      if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+    };
+    await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, io2);
+    const items = await readJsonFile(path.join(io2.stepDir, 'items.json'));
+    assert.deepEqual(items.preset, { '2': { ticked: true, note: 'shorter' } });
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('several shown outputs: a huge one becomes a path line, later ones still show, the checklist stays whole', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e, { show: ['a', 'b', 'c', 'never'] });
+    const dir = path.join(e.runDir, 'steps', 'groom', '1', 'outputs');
+    await fsp.writeFile(path.join(dir, 'a.md'), 'x'.repeat(70000));
+    await fsp.writeFile(path.join(dir, 'b.md'), 'B text.\n');
+    await fsp.writeFile(path.join(dir, 'c.md'), 'C text.\n');
+    e.ctx.previousOutputs.groom = {
+      ...e.ctx.previousOutputs.groom,
+      a: 'steps/groom/1/outputs/a.md',
+      b: 'steps/groom/1/outputs/b.md',
+      c: 'steps/groom/1/outputs/c.md',
+    };
+    e.onSleep.fn = async (n) => {
+      if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+    };
+    await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+    const body = e.gh.bodies[0]!;
+    assert.ok(body.length <= 65000, `body is ${body.length} chars`);
+    assert.ok(
+      body.includes(`### Items
+
+1. F1 Too slow \`[agree]\`
+2. F2 Naming
+3. F3 Docs
+
+### a
+
+_Too long for this comment (70000 characters): steps/groom/1/outputs/a.md in run r1._
+
+<details><summary>b</summary>
+
+B text.
+
+</details>
+
+<details><summary>c</summary>
+
+C text.
+
+</details>
+
+### never
+
+_Not written._
+
+Reply`),
+      body,
+    );
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('renderShown puts the first output in full and folds the later ones', async () => {
+  const e = await setup();
+  try {
+    const text = await renderShown(e.runDir, 'r1', [
+      { key: 'spec', rel: 'steps/groom/1/outputs/spec.md' },
+      { key: 'notes', rel: 'steps/groom/1/outputs/notes.md' },
+      { key: 'gone' },
+    ], 60000);
+    assert.equal(text, '### spec\n\nThe spec.\n\n<details><summary>notes</summary>\n\nSome notes.\n\n</details>\n\n### gone\n\n_Not written._');
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a show key resolves from the steps before the gate, never its own or a later output', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e, { show: ['findings'] });
+    assert.deepEqual(showOutputs(step, e.ctx), [{ key: 'findings', rel: 'steps/groom/1/outputs/findings.md' }]);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a checklist too long for the comment cuts its labels to 80, then points at the findings file', async () => {
+  for (const [count, len, expect] of [
+    [500, 190, 'cut'],
+    [3000, 150, 'many'],
+  ] as const) {
+    const e = await setup();
+    try {
+      const text = Array.from({ length: count }, (_, i) => `## ${String(i).padStart(4, '0')}${'y'.repeat(len)}`).join('\n\n');
+      const step = await findingsGate(e, {}, text);
+      e.onSleep.fn = async (n) => {
+        if (n === 1) await writeDecision(e.runDir, { decision: 'approve', by: OWNER });
+      };
+      await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+      const body = e.gh.bodies[0]!;
+      assert.ok(body.length <= 65000, `body is ${body.length} chars`);
+      if (expect === 'cut') {
+        assert.ok(body.includes(`\n1. 0000${'y'.repeat(75)}…\n2. 0001`), body.slice(0, 400));
+        assert.ok(body.includes(`\n500. 0499${'y'.repeat(75)}…\n`));
+      } else {
+        assert.ok(body.includes('round 1).\n\n_3000 items: see steps/groom/1/outputs/findings.md; answer by number._\n\n'), body.slice(0, 400));
+      }
+    } finally {
+      await rm(e.runDir);
+    }
+  }
+});
+
+test("an approver's /percolator fix from GitHub ends the wait with a fix decision; a non-approver's is ignored", async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e);
+    let fix: { url: string } | undefined;
+    e.onSleep.fn = (n) => {
+      if (n === 1) {
+        e.gh.addComment(REPO, 7, 'mallory', '/percolator fix 2');
+        fix = e.gh.addComment(REPO, 7, OWNER, '/percolator fix 1,3 3="say \\"why\\""\n\nkeep it short');
+      }
+    };
+    const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+    assert.equal(out.status, 'fail');
+    assert.deepEqual(await readJsonFile(path.join(e.io.stepDir, 'decision.json')), {
+      decision: 'fix', agree: [1, 3], notes: { '3': 'say "why"' }, feedback: 'keep it short', by: OWNER, via: 'comment', url: fix!.url,
+    });
+    const recorded = parseGateComment(e.gh.bodies.at(-1)!)!;
+    assert.deepEqual(recorded.rejected, [{ round: 1, by: OWNER, feedback: 'fix 1, 3\n3="say \\"why\\""\n\nkeep it short' }]);
+    assert.equal((recorded.items as unknown[]).length, 3);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+const refusals = async (e: Env) => (await e.gh.issue(REPO, 7)).comments.filter((c) => c.body.includes('<!-- percolator:refused'));
+
+test('an invalid /percolator fix gets one refusal across polls and a resume; a later valid one decides', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e);
+    let bad: { id: number } | undefined;
+    e.onSleep.fn = (n) => {
+      if (n === 1) bad = e.gh.addComment(REPO, 7, OWNER, '/percolator fix 1,9');
+      if (n === 4) throw new Error('driver killed');
+    };
+    const opts = { gh: e.gh, runDir: e.runDir, runId: 'r1', trackerPollMs: 2000, pollMs: 2000, ...e.opts };
+    await assert.rejects(githubGate(opts)(step, e.ctx, e.io), { message: 'driver killed' });
+    const once = await refusals(e);
+    assert.equal(once.length, 1);
+    assert.equal(
+      once[0]!.body,
+      `@${OWNER} \`/percolator fix\` was not applied: there is no item 9 (the gate lists 1–3). Reply again with numbers from the list above.\n\n<!-- percolator:refused comment=${bad!.id} -->\n`,
+    );
+    // the resume: a new driver, nothing in memory
+    e.onSleep.fn = (n) => {
+      if (n === 6) e.gh.addComment(REPO, 7, OWNER, '/percolator fix 2');
+    };
+    const out = await githubGate(opts)(step, e.ctx, e.io);
+    assert.equal(out.status, 'fail');
+    assert.equal((await refusals(e)).length, 1);
+    assert.deepEqual((await readJsonFile(path.join(e.io.stepDir, 'decision.json'))).agree, [2]);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('/percolator fix on a gate without findings is refused, not read as a reject', async () => {
+  const e = await setup();
+  try {
+    e.onSleep.fn = (n) => {
+      if (n === 1) e.gh.addComment(REPO, 7, OWNER, '/percolator fix 1');
+      if (n === 3) e.gh.addComment(REPO, 7, OWNER, '/percolator approve');
+    };
+    const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', trackerPollMs: 2000, pollMs: 2000, ...e.opts })(e.step, e.ctx, e.io);
+    assert.equal(out.status, 'pass');
+    const r = await refusals(e);
+    assert.equal(r.length, 1);
+    assert.ok(
+      r[0]!.body.startsWith(`@${OWNER} \`/percolator fix\` was not applied: this gate has no items to tick; reply /percolator approve or /percolator reject <what to change>. Reply again`),
+      r[0]!.body,
+    );
+  } finally {
+    await rm(e.runDir);
   }
 });

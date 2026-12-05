@@ -176,7 +176,7 @@ profiles:
 
 `extends` starts a profile from another one: that profile's pipelines, bindings, nodes, rules and `use` come first as their own layer, so this profile replaces a stage's binding or a node by name (as a whole: restate any key it should keep) and adds mappings, and a `required: true` there still locks. `tracker` and `runtime` are inherited unless this profile sets them, each as a whole block. `match` and `trust_repo_config` are never inherited. One level only: a profile cannot extend one that extends another.
 
-`tracker.approvers` lists the GitHub logins whose `/percolator approve` or `/percolator reject` comments count at a gate. Without it, only the GitHub user running `perc` counts. Local `perc approve`/`reject` record your `gh` login (the OS user if gh is not logged in).
+`tracker.approvers` lists the GitHub logins whose `/percolator approve`, `/percolator reject` or `/percolator fix` comments count at a gate. On a gate with `findings`, the comment numbers the items first; `/percolator fix 1,3 3="<note>"` ticks items 1 and 3 (a note ticks its item too), and text after a blank line is general feedback. A `fix` that names a number not in the list, names none, or has a note perc cannot read gets one reply saying why, and the gate keeps waiting. Without it, only the GitHub user running `perc` counts. Local `perc approve`/`reject` record your `gh` login (the OS user if gh is not logged in).
 
 | `runtime` key | What it does |
 |---|---|
@@ -219,7 +219,7 @@ Percolator ships a `percolator-config` skill. `perc skill` prints it from the pe
 | `when` | all | Run the step only when its guard holds, else skip it: `{ output\|input: <key>, is\|in\|lt\|lte\|gt\|gte: <value> }` or `{ not: <guard> }` (see [Guards](pipelines.md#guards)). Not with `when_output`. |
 | `when_output` | gate | Short for `when: { output: <key> }`: stop only when an earlier step wrote this output (like `issues`); otherwise the gate is skipped. Rejected on any other kind. |
 | `findings` | gate | The output whose items (one per `## ` section) the owner ticks at this gate; `/percolator fix`, `perc answer` and the panel take the ticks. Rejected on any other kind. |
-| `show` | gate | Outputs to post in the gate comment and show as tabs, in order (at least one, output keys). Rejected on any other kind. |
+| `show` | gate | Outputs to post in the gate comment and show as tabs, in order (at least one, output keys): the first in full, later ones folded; one too long for the comment is replaced by its path, and one never written says so. Rejected on any other kind. |
 | `ticked` | gate | With `findings`: `back` (default) sends the ticked items back to the stage the gate follows; `forward` goes on with only the ticked ones. |
 | `noted` | gate | With `ticked: forward`: `back` (default) sends an item the owner noted back to the stage; `forward` lets it go on with its note. |
 | `verify_only` | gate | With `findings` and `ticked: back`: the round after a fix verifies only the ticked items instead of reviewing everything again. |

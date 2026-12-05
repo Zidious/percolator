@@ -11,3 +11,9 @@ test('the comment markers keep their exact text, so a resume finds what an earli
   assert.equal(releaseMarker('r1'), '<!-- percolator:release run=r1 -->');
   assert.equal(reviewMarker('r1'), '<!-- percolator:review run=r1 -->');
 });
+
+test('the refusal and reply markers name what they answer', async () => {
+  const { refusedMarker, replyMarker } = await import('../../src/tracker/markers.ts');
+  assert.equal(refusedMarker(42), '<!-- percolator:refused comment=42 -->');
+  assert.equal(replyMarker('r1', 'F3'), '<!-- percolator:reply run=r1 item=F3 -->');
+});
