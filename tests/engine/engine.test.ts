@@ -1280,6 +1280,20 @@ test('a gate fix goes back to plan; the findings step then verifies only the tic
   assert.equal(rt.calls.filter((id) => id === 'approve-plan').length, 2);
 });
 
+test('a verify round after a gate fix that escalates (a question) verifies the ticked items again on resume', async () => {
+  const g = adviceGraph();
+  const rt = new FakeRuntime({ 'approve-plan': [gateFix(1)], 'plan-advice': [advice(1), esc('question')] });
+  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
+  assert.equal(s.status, 'paused');
+  s.status = 'running';
+  const rt2 = new FakeRuntime({ 'plan-advice': [advice(3)] });
+  const s2 = await runGraph(g, s, { runtime: rt2, save: saver().save });
+  assert.equal(s2.status, 'completed');
+  // the escalated attempt wrote no plan_review, yet the resumed one is still the verify round
+  assert.deepEqual(s2.history.filter((h) => h.stepId === 'plan-advice').map((h) => h.gateVerify), [undefined, 'approve-plan', 'approve-plan']);
+  assert.deepEqual(rt2.gateVerify[rt2.calls.indexOf('plan-advice')], { gate: 'approve-plan', key: 'plan_review' });
+});
+
 test("a gate fix at the gate's cap pauses as today, and a granted round sends the ticked items back", async () => {
   const g = adviceGraph();
   const rt = new FakeRuntime({ 'approve-plan': [gateFix(1), gateFix(2), gateFix(3)], 'plan-advice': [advice(1), advice(2), advice(3)] });

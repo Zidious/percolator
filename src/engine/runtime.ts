@@ -28,6 +28,8 @@ export type RunContext = {
   loops?: LoopRound[];
   /** set only when the step runs in a round granted at the cap of the findings loop its fail routes to */
   verify?: VerifyRound;
+  /** set only when the step runs in the round after the owner's fix at a verify_only gate (`gateVerifyOf`) */
+  gateVerify?: { gate: string; key: string };
   /** latest outputs per stepId */
   previousOutputs: Record<string, Record<string, string>>;
 };

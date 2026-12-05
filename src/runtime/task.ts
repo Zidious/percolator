@@ -136,7 +136,7 @@ export function buildTask(t: TaskInput): string {
   ];
 
   // a granted round at a findings cap, or the round after an owner's fix at a verify_only gate
-  const gateVerify = ctx.verify === undefined ? gateVerifyOf(step, ctx) : undefined;
+  const gateVerify = ctx.verify === undefined ? (ctx.gateVerify ?? gateVerifyOf(step, ctx)) : undefined;
   const contract = ctx.verify ? verifyBrief(step.stage, ctx.verify) : gateVerify ? gateVerifyBrief(gateVerify.gate, gateVerify.key) : undefined;
   if (isSlot) {
     const brief =

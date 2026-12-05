@@ -101,9 +101,18 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
     }
 
     const verify = verifyRoundOf(graph, state, step);
-    const ctx: RunContext = { state, graph, ...roundAt(i), ...(verify ? { verify } : {}), previousOutputs: latestOutputs(state) };
-    // the round after an owner's fix at a verify_only gate (its task says so too)
-    const gateVerify = verify ? undefined : gateVerifyOf(step, ctx);
+    const previousOutputs = latestOutputs(state);
+    // the round after an owner's fix at a verify_only gate (its task says so too); an attempt of it that escalated or
+    // broke its contract left no findings to find it by, so its re-run carries the round on
+    const gateVerify = verify ? undefined : (resumedGateVerify(graph, started ? last : undefined) ?? gateVerifyOf(step, { graph, previousOutputs }));
+    const ctx: RunContext = {
+      state,
+      graph,
+      ...roundAt(i),
+      ...(verify ? { verify } : {}),
+      ...(gateVerify ? { gateVerify } : {}),
+      previousOutputs,
+    };
     const startedAt = now();
     const outcome = await deps.runtime.executeStep(step, ctx);
     const endedAt = now();
@@ -376,6 +385,13 @@ export function gateVerifyOf(step: Step, ctx: Pick<RunContext, 'graph' | 'previo
     if (from?.id === step.id) return { gate: g.id, key };
   }
   return undefined;
+}
+
+/** The verify round an unfinished attempt (escalated, or a contract error) of the step ran in, if it ran in one. */
+function resumedGateVerify(graph: Graph, last: StepRecord | undefined): { gate: string; key: string } | undefined {
+  if (last?.gateVerify === undefined) return undefined;
+  const key = graph.steps.find((s) => s.id === last.gateVerify)?.def?.findings;
+  return key === undefined ? undefined : { gate: last.gateVerify, key };
 }
 
 export function graphFingerprint(graph: Graph): string {

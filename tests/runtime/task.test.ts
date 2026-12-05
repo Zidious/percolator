@@ -464,6 +464,19 @@ test('after a fix at a verify_only gate, its findings hook verifies only the tic
   assert.equal(gateVerifyOf(g.steps.find((s) => s.id === 'plan')!, ctx({ graph: g, previousOutputs: adviceOuts(fixed) })), undefined);
 });
 
+test('a verify round the engine carries over an escalated attempt (ctx.gateVerify) gets the verify brief though no findings are found', () => {
+  const g = adviceGraph();
+  // the escalated attempt recorded no plan_review: the outputs alone no longer name the findings writer
+  const outs = { ...adviceOuts(fixed), 'plan-advice': {} };
+  const step = g.steps.find((s) => s.id === 'plan-advice')!;
+  assert.equal(gateVerifyOf(step, ctx({ graph: g, previousOutputs: outs })), undefined);
+  const task = buildTask(
+    input({ step, ctx: ctx({ graph: g, previousOutputs: outs, gateVerify: { gate: 'approve-plan', key: 'plan_review' } }), mappings: [] }),
+  );
+  assert.ok(task.includes(`## Verify\n\n${gateVerifyBrief('approve-plan', 'plan_review')}`), task);
+  assert.ok(!task.includes('## Skills'), task);
+});
+
 test('no verify-only round after a reject or without verify_only', () => {
   const rejected = adviceOuts({ findings: 'steps/approve-plan/1/outputs/findings.md' });
   const after = adviceTask(adviceGraph(), 'plan-advice', rejected);

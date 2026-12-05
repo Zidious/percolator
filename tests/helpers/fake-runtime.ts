@@ -13,6 +13,8 @@ export class FakeRuntime implements Runtime {
   maxRoundsSeen: number[] = [];
   loopsSeen: LoopRound[][] = [];
   verifySeen: (VerifyRound | undefined)[] = [];
+  /** ctx.gateVerify seen by each call */
+  gateVerify: RunContext['gateVerify'][] = [];
   previous: Record<string, Record<string, string>>[] = [];
   readonly #script: Record<string, NodeOutcome[]>;
   readonly #used = new Map<string, number>();
@@ -27,6 +29,7 @@ export class FakeRuntime implements Runtime {
     this.maxRoundsSeen.push(ctx.maxRounds);
     this.loopsSeen.push(structuredClone(ctx.loops ?? []));
     this.verifySeen.push(structuredClone(ctx.verify));
+    this.gateVerify.push(structuredClone(ctx.gateVerify));
     this.previous.push(structuredClone(ctx.previousOutputs));
     const n = this.#used.get(step.id) ?? 0;
     this.#used.set(step.id, n + 1);
