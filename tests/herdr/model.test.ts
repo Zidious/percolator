@@ -178,6 +178,10 @@ import {
   startArgv,
   startFields,
   ticketRepo,
+  cardKeyOf,
+  cardFile,
+  cardKeyOp,
+  restoreItem,
 } from '../../herdr/mods/percolator/model.js';
 import type { Pipeline, PipelinesJson, SpaceInfo } from '../../herdr/mods/percolator/model.d.ts';
 
@@ -3599,4 +3603,88 @@ test('a findings gate with no items: an empty tab, nothing to send, approve as i
     { action: 'answer', label: 'Approve as is', none: true },
   ]);
   assert.deepEqual(answerArgv(run, noneForm(ask, form)), ['answer', run.id]);
+});
+
+// ── the card's keys and focus (#96, decision 15) ──
+
+test('cardKeyOf keys a card by run, step and attempt, as askOf does; null without one', () => {
+  assert.equal(cardKeyOf(gateRun()), `${gateRun().id}/approve-plan/2`);
+  assert.equal(cardKeyOf(gateRun()), askOf(gateRun())!.key);
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.equal(cardKeyOf(plain), `${plain.id}/approve-groom/1`, 'a plain gate with show has a card');
+  assert.equal(cardKeyOf(byId('t2')), null);
+  assert.equal(cardKeyOf(null), null);
+});
+
+test('cardFile is the file of the shown raw tab; null on the asking tab or a tab not written', () => {
+  const run = gateRun();
+  assert.equal(cardFile(run, 'steps/plan/1/outputs/plan.md'), '/runs/x/steps/plan/1/outputs/plan.md');
+  assert.equal(cardFile(run, 'ask'), null);
+  assert.equal(cardFile(run, 'pr_diff.md'), null);
+  assert.equal(cardFile(byId('t2'), 'ask'), null);
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.equal(cardFile(plain, 'ask'), '/runs/x/steps/plan/1/outputs/plan.md', 'a tab that is gone shows the first');
+});
+
+test('cardKeyOp: up and down move the cursor within the items, space ticks, n notes, enter expands, escape leaves', () => {
+  const run = gateRun();
+  const at = (cursor: number, tab = 'ask') => ({ tab, cursor });
+  assert.deepEqual(cardKeyOp('down', false, at(0), run), { op: 'cursor', i: 1 });
+  assert.deepEqual(cardKeyOp('down', false, at(3), run), { op: 'cursor', i: 3 });
+  assert.deepEqual(cardKeyOp('up', false, at(0), run), { op: 'cursor', i: 0 });
+  assert.deepEqual(cardKeyOp('up', false, at(2), run), { op: 'cursor', i: 1 });
+  assert.deepEqual(cardKeyOp('space', false, at(2), run), { op: 'tick', i: 2 });
+  assert.deepEqual(cardKeyOp('n', false, at(1), run), { op: 'note', i: 1 });
+  assert.deepEqual(cardKeyOp('enter', false, at(1), run), { op: 'expand', i: 1 });
+  assert.deepEqual(cardKeyOp('escape', false, at(1), run), { op: 'leave' });
+  assert.equal(cardKeyOp('a', false, at(1), run), null, "other keys are not the card's");
+});
+
+test('cardKeyOp: tab and right go to the next tab, shift-tab and left to the one before, round the strip', () => {
+  const run = gateRun();
+  const tabs = ['ask', 'steps/plan/1/outputs/plan.md', 'pr_diff.md'];
+  assert.deepEqual(cardKeyOp('tab', false, { tab: 'ask', cursor: 0 }, run), { op: 'tab', key: tabs[1] });
+  assert.deepEqual(cardKeyOp('right', false, { tab: tabs[1], cursor: 0 }, run), { op: 'tab', key: tabs[2] });
+  assert.deepEqual(cardKeyOp('tab', false, { tab: tabs[2], cursor: 0 }, run), { op: 'tab', key: 'ask' });
+  assert.deepEqual(cardKeyOp('tab', true, { tab: 'ask', cursor: 0 }, run), { op: 'tab', key: tabs[2] });
+  assert.deepEqual(cardKeyOp('left', false, { tab: tabs[1], cursor: 0 }, run), { op: 'tab', key: 'ask' });
+});
+
+test('cardKeyOp: on a question space toggles N/A and n goes to its answer; on a raw tab the item keys do nothing', () => {
+  const q = questionsRun();
+  assert.deepEqual(cardKeyOp('space', false, { tab: 'ask', cursor: 1 }, q), { op: 'na', i: 1 });
+  assert.deepEqual(cardKeyOp('n', false, { tab: 'ask', cursor: 0 }, q), { op: 'input', i: 0 });
+  for (const key of ['up', 'down', 'space', 'n', 'enter']) {
+    assert.deepEqual(cardKeyOp(key, false, { tab: 'steps/plan/1/outputs/plan.md', cursor: 0 }, gateRun()), { op: 'none' }, key);
+  }
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.deepEqual(cardKeyOp('space', false, { tab: 'steps/plan/1/outputs/plan.md', cursor: 0 }, plain), { op: 'none' });
+  assert.deepEqual(cardKeyOp('right', false, { tab: 'gone', cursor: 0 }, plain), { op: 'tab', key: 'pr_diff.md' }, 'a tab that is gone counts as the first');
+  assert.equal(cardKeyOp('down', false, { tab: 'ask', cursor: 0 }, byId('t2')), null, 'no card: no card keys');
+});
+
+test('restoreItem puts item i back as it was in the saved form: tick, note and reply; the rest stays', () => {
+  const ask = askOf(gateRun())!;
+  const saved = initialForm(ask);
+  let form = tickItem(ask, saved, 3);
+  form = setNote(ask, form, 1, 'rename it');
+  const back = restoreItem(form, saved, 1);
+  assert.equal(back.ticks[1], saved.ticks[1]);
+  assert.equal(back.notes[1], '');
+  assert.deepEqual(back.replies[1], saved.replies[1]);
+  assert.equal(back.ticks[3], true, 'another item keeps its change');
+});
+
+test("the key hints say the card's keys while it has focus, and tab card while the run has one", () => {
+  const rs = runs();
+  const base = '↑↓ runs · ←→ stops · ⏎ open agent · a approve · r reject · g grant / resume';
+  assert.equal(keyHints(gateRun(), rs, { focused: false }), `${base} · tab card · esc close`);
+  assert.equal(keyHints(gateRun(), rs, { focused: true }), '↑↓ items · space tick · n note · ⏎ expand · tab/←→ tabs · esc board');
+  assert.equal(keyHints(questionsRun(), rs, { focused: true }), '↑↓ items · space N/A · n answer · ⏎ expand · tab/←→ tabs · esc board');
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.equal(keyHints(plain, rs, { focused: true }), 'tab/←→ tabs · esc board');
 });

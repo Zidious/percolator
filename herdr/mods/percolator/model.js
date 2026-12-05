@@ -426,6 +426,54 @@ export function cardButtons(run, form) {
   ];
 }
 
+/** A card's key, by run, step and attempt (askOf's key when it asks): the panel keeps its state under it, so a new
+ *  ask starts afresh. Null when the run has no card. */
+export function cardKeyOf(run) {
+  const asked = run?.attention?.asked;
+  return asked && cardTabs(run).length > 0 ? `${run.id}/${asked.step}/${asked.attempt}` : null;
+}
+
+/** The card's shown tab: `tab`, else the first (a tab gone from a refresh); null when the run has no card. */
+const shownTab = (tabs, tab) => tabs.find((x) => x.key === tab) ?? tabs[0] ?? null;
+
+/** The file the card's shown tab reads (as perc gave it): a raw tab's `file`; null on the asking tab or a tab not
+ *  written. */
+export function cardFile(run, tab) {
+  return shownTab(cardTabs(run), tab)?.file ?? null;
+}
+
+/** What a key does in the card that has focus (decision 15), at `card` ({ tab, cursor }): `cursor` (↑/↓), `tick`
+ *  (space on a finding), `na` (space on a question), `note` (n on a finding), `input` (n on a question: its answer),
+ *  `expand` (enter), `tab` (tab/→ next, shift-tab/← before, round the strip), `leave` (escape, back to the board);
+ *  `none` for an item key on a raw tab. Null for a key that is not the card's, or a run with no card. */
+export function cardKeyOp(key, shift, card, run) {
+  const tabs = cardTabs(run);
+  if (tabs.length === 0) return null;
+  if (key === 'escape') return { op: 'leave' };
+  const at = Math.max(0, tabs.findIndex((x) => x.key === card.tab));
+  if (key === 'tab' || key === 'left' || key === 'right') {
+    const step = key === 'left' || (key === 'tab' && shift) ? -1 : 1;
+    return { op: 'tab', key: tabs[(at + step + tabs.length) % tabs.length].key };
+  }
+  if (!['up', 'down', 'space', 'n', 'enter'].includes(key)) return null;
+  const ask = askOf(run);
+  if (tabs[at].key !== 'ask' || !ask || ask.items.length === 0) return { op: 'none' };
+  const last = ask.items.length - 1;
+  const i = Math.min(Math.max(card.cursor, 0), last);
+  const questions = ask.kind === 'questions';
+  if (key === 'up') return { op: 'cursor', i: Math.max(0, i - 1) };
+  if (key === 'down') return { op: 'cursor', i: Math.min(last, i + 1) };
+  if (key === 'space') return { op: questions ? 'na' : 'tick', i };
+  if (key === 'n') return { op: questions ? 'input' : 'note', i };
+  return { op: 'expand', i };
+}
+
+/** `form` with item `i`'s tick, note and reply as they were in `saved` (escape drops a note's edit). */
+export function restoreItem(form, saved, i) {
+  const put = (list, from) => list.map((x, j) => (j === i ? from[j] : x));
+  return { ...form, ticks: put(form.ticks, saved.ticks), notes: put(form.notes, saved.notes), replies: put(form.replies, saved.replies) };
+}
+
 /** Seconds as "12s", "4m", "3h" or "2d". */
 export function duration(seconds) {
   const s = Math.max(0, seconds);
@@ -1129,8 +1177,16 @@ export function parentLink(run, runs) {
   return { text: `${fromLine(run, runs).text} · back to parent`, run: p.id };
 }
 
-/** The wide panel's key hints for the selected run (null: none): Esc goes back to a slice's parent. */
-export function keyHints(run, runs) {
+/** The wide panel's key hints for the selected run (null: none): Esc goes back to a slice's parent; tab goes into the
+ *  run's card, whose own keys show while it has focus (`card.focused`). */
+export function keyHints(run, runs, card = null) {
+  if (card?.focused && run) {
+    const ask = askOf(run);
+    const tabs = 'tab/←→ tabs · esc board';
+    if (!ask) return tabs;
+    const q = ask.kind === 'questions';
+    return `↑↓ items · space ${q ? 'N/A' : 'tick'} · n ${q ? 'answer' : 'note'} · ⏎ expand · ${tabs}`;
+  }
   const esc = run && parentLink(run, runs) ? 'esc parent' : 'esc close';
   const keys = [];
   for (const [action, { key }] of Object.entries(ACTIONS)) {
@@ -1140,7 +1196,8 @@ export function keyHints(run, runs) {
     else keys.push({ key, actions: [action] });
   }
   const acts = keys.map((k) => `${k.key} ${k.actions.join(' / ')}`).join(' · ');
-  return `↑↓ runs · ←→ stops · ⏎ open agent · ${acts} · ${esc}`;
+  const tabCard = run && cardTabs(run).length > 0 ? ' · tab card' : '';
+  return `↑↓ runs · ←→ stops · ⏎ open agent · ${acts}${tabCard} · ${esc}`;
 }
 
 // ── the watcher (`perc watch`) ──

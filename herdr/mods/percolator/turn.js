@@ -517,12 +517,7 @@ function attentionBox(p, t, r, kind, narrow, fill = false) {
               }),
             )
           : x === 'answer'
-            ? [
-                button(t, 'act-answer', ACTIONS.answer.label, ACTIONS.answer.style, (_e, cx) => p.submitAnswer(cx), {
-                  busy: p.busy === 'answer',
-                  disabled: Boolean(p.busy),
-                }),
-              ]
+            ? [] // only the card answers
             : [
               button(t, `act-${x}`, ACTIONS[x]?.label ?? x, ACTIONS[x]?.style ?? '', (_e, cx) => p.act(x, cx), {
                 busy: p.busy === x,

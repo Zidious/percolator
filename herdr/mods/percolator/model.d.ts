@@ -86,9 +86,18 @@ export type CardTab = { key: string; label: string; file?: string; missing?: tru
 export declare function cardTabs(run: RunStatusJson | null | undefined): CardTab[];
 export type CardButton = { action: 'answer' | 'agree-all' | 'approve' | 'reject'; label: string; none?: true; disabled?: true };
 export declare function cardButtons(run: RunStatusJson, form: AskForm | null): CardButton[];
+export declare function cardKeyOf(run: RunStatusJson | null | undefined): string | null;
+export declare function cardFile(run: RunStatusJson, tab: string): string | null;
+export type CardKeyOp =
+  | { op: 'cursor' | 'tick' | 'na' | 'note' | 'input' | 'expand'; i: number }
+  | { op: 'tab'; key: string }
+  | { op: 'leave' }
+  | { op: 'none' };
+export declare function cardKeyOp(key: string, shift: boolean, card: { tab: string; cursor: number }, run: RunStatusJson): CardKeyOp | null;
+export declare function restoreItem(form: AskForm, saved: AskForm, i: number): AskForm;
 export declare function linkedLine(run: RunStatusJson, runs: RunStatusJson[]): { text: string; run: string | null } | null;
 export declare function parentLink(run: RunStatusJson, runs: RunStatusJson[]): { text: string; run: string } | null;
-export declare function keyHints(run: RunStatusJson | null, runs: RunStatusJson[]): string;
+export declare function keyHints(run: RunStatusJson | null, runs: RunStatusJson[], card?: { focused: boolean } | null): string;
 export type SliceRow = { index: number; title: string; id: string; status: RunStatusJson['status'] | 'pending'; stepLabel: string; prUrl?: string };
 export declare function sliceRows(run: RunStatusJson, runs: RunStatusJson[]): SliceRow[];
 export declare function fanOutRow(rows: PipeRow[]): number;
