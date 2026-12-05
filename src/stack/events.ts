@@ -26,6 +26,19 @@ export type StackAction =
   | { kind: 'wait-closed' }
   | { kind: 'event'; event: StackEvent; k: number; key: string; detail: string };
 
+/** The newest failed run of each workflow (gh lists newest first) on `head`; a run gh gave no head for counts as on it. */
+export function latestOnHead(runs: FailedRun[], head: string | undefined): FailedRun[] {
+  const seen = new Set<string>();
+  const out: FailedRun[] = [];
+  for (const r of runs) {
+    if (r.headSha !== undefined && head !== undefined && head !== '' && r.headSha !== head) continue;
+    if (seen.has(r.workflowName)) continue;
+    seen.add(r.workflowName);
+    out.push(r);
+  }
+  return out;
+}
+
 /** Reads a stack's state on GitHub (issue, PRs, failed runs) and origin (the base head). Never writes. */
 export async function observeStack(o: {
   gh: Gh; git: StackGit; repoRoot: string; stack: StackFile; now: Date; runExists: (runId: string) => Promise<boolean>;
@@ -131,7 +144,7 @@ export function stackActions(o: {
   }
 
   for (const p of open) {
-    for (const r of obs.failures[p.number!] ?? []) {
+    for (const r of latestOnHead(obs.failures[p.number!] ?? [], view(p)?.headRefOid)) {
       const id = r.attempt > 1 ? `${r.databaseId}.${r.attempt}` : `${r.databaseId}`;
       actions.push(event('checks_failed', p, `:${id}`, `${r.workflowName} failed on PR #${p.number}: ${r.url}`));
     }

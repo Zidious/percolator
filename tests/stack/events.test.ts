@@ -171,14 +171,22 @@ test('PR 2 changed: updated for PR 3, then (after PR 3\'s onto moves) none', () 
   assert.deepEqual(actions(after, obs(after, { 2: { headRefOid: 'head2b' } })), []);
 });
 
-test('checks fail: one event per failure, keyed by attempt', () => {
+test('checks fail: one event per failing workflow, keyed by attempt', () => {
   const s = stack();
-  const run = (databaseId: number, attempt: number) => ({ databaseId, attempt, url: `https://github.com/o/r/actions/runs/${databaseId}`, workflowName: 'CI' });
-  assert.deepEqual(actions(s, obs(s, {}, { failures: { 11: [run(5, 1)], 13: [run(7, 2), run(8, 1)] } })), [
+  const run = (databaseId: number, attempt: number, workflowName = 'CI') => ({ databaseId, attempt, url: `https://github.com/o/r/actions/runs/${databaseId}`, workflowName });
+  assert.deepEqual(actions(s, obs(s, {}, { failures: { 11: [run(5, 1)], 13: [run(7, 2), run(8, 1, 'lint')] } })), [
     { kind: 'event', event: 'checks_failed', k: 1, key: `${PREFIX}:checks_failed:#11:5`, detail: 'CI failed on PR #11: https://github.com/o/r/actions/runs/5' },
     { kind: 'event', event: 'checks_failed', k: 3, key: `${PREFIX}:checks_failed:#13:7.2`, detail: 'CI failed on PR #13: https://github.com/o/r/actions/runs/7' },
-    { kind: 'event', event: 'checks_failed', k: 3, key: `${PREFIX}:checks_failed:#13:8`, detail: 'CI failed on PR #13: https://github.com/o/r/actions/runs/8' },
+    { kind: 'event', event: 'checks_failed', k: 3, key: `${PREFIX}:checks_failed:#13:8`, detail: 'lint failed on PR #13: https://github.com/o/r/actions/runs/8' },
   ]);
+});
+
+test('checks fail on an older head: nothing fires, and only the newest run of a workflow on the current head does', () => {
+  const s = stack();
+  const run = (databaseId: number, workflowName: string, headSha: string) => ({ databaseId, attempt: 1, url: `u${databaseId}`, workflowName, headSha });
+  const head = s.prs[2]!.head!;
+  const got = actions(s, obs(s, {}, { failures: { 13: [run(9, 'test', 'stale'), run(8, 'lint', 'stale'), run(7, 'test', head), run(6, 'test', head)] } }));
+  assert.deepEqual(got.map((a) => (a.kind === 'event' ? a.key : a.kind)), [`${PREFIX}:checks_failed:#13:7`]);
 });
 
 test('events come in priority order', () => {

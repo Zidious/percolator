@@ -147,8 +147,9 @@ function poll(fx: Fx, o: PollOpts = {}): Promise<Firing[]> {
 }
 
 const calls = (fx: Fx, method: string) => fx.gh.calls.filter((c) => c.method === method).map((c) => c.args);
+/** Each failure is its own workflow: the watcher keeps only the newest failed run of a workflow. */
 const failRun = (fx: Fx, k: number, id: number) =>
-  fx.gh.runs.push({ databaseId: id, attempt: 1, url: `https://github.com/o/r/actions/runs/${id}`, workflowName: 'CI', repo: fx.parent.repo, branch: fx.stack.prs[k - 1]!.branch });
+  fx.gh.runs.push({ databaseId: id, attempt: 1, url: `https://github.com/o/r/actions/runs/${id}`, workflowName: `CI-${id}`, repo: fx.parent.repo, branch: fx.stack.prs[k - 1]!.branch });
 
 /** PR 1 merged and PR 2 restacked onto main: the bottom of the stack is PR 2, its promote asked by `promoteRun`. */
 async function promoteWaiting(promoteRun = 'promote-run'): Promise<Fx> {

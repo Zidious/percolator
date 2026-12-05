@@ -6,7 +6,7 @@ import type { StackJson, StackPrJson } from '../run/status-json.ts';
 import type { FailedRun, PrView } from '../tracker/gh.ts';
 import { validate } from '../validate.ts';
 import { runDir } from '../workspace/run-dir.ts';
-import { observeStack, stackActions } from './events.ts';
+import { latestOnHead, observeStack, stackActions } from './events.ts';
 import type { StackEvent } from './events.ts';
 import { readStack, readStackSeen } from './file.ts';
 import type { StackFile, StackPr, StackPrState } from './file.ts';
@@ -61,19 +61,6 @@ export const pendingCommand = (ticket: string, pipeline: string, p: StackPr): st
   `perc run ${ticket} --pipeline ${pipeline} --input pr=${p.url ?? `#${p.number}`}`;
 
 const exists = (p: string): Promise<boolean> => fs.stat(p).then(() => true, () => false);
-
-/** The newest failed run of each workflow (gh lists newest first) on `head`; a run gh gave no head for counts as on it. */
-function latestOnHead(runs: FailedRun[], head: string | undefined): FailedRun[] {
-  const seen = new Set<string>();
-  const out: FailedRun[] = [];
-  for (const r of runs) {
-    if (r.headSha !== undefined && head !== undefined && head !== '' && r.headSha !== head) continue;
-    if (seen.has(r.workflowName)) continue;
-    seen.add(r.workflowName);
-    out.push(r);
-  }
-  return out;
-}
 
 /**
  * The lines `perc status <id>` adds for a stack: events waiting to start a run (from the watcher's last poll, or
