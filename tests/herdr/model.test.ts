@@ -3302,14 +3302,14 @@ test('initialForm starts [agree] and pre-set items ticked, with pre-set notes an
   assert.equal(form.na, undefined);
 });
 
-test('initialForm takes the pre-set over the tag: an [agree] item pre-set unticked, a note, an edited reply', () => {
+test('initialForm takes the pre-set over the tag: an [agree] item pre-set unticked, a pre-set tick, an edited reply', () => {
   const items = structuredClone(GATE_ITEMS);
   items[0]!.ticked = false;
-  Object.assign(items[2]!, { ticked: true, note: 'only the heading' });
+  items[2]!.ticked = true;
   items[3]!.reply = { ...items[3]!.reply!, text: 'Next release.', post: false };
   const form = initialForm(askOf(gateRun({ items }))!);
   assert.deepEqual(form.ticks, [false, false, true, false]);
-  assert.deepEqual(form.notes, ['', '', 'only the heading', '']);
+  assert.deepEqual(form.notes, ['', '', '', '']);
   assert.deepEqual(form.replies[3], { text: 'Next release.', post: false, edited: true });
 });
 
@@ -3413,6 +3413,24 @@ test('cardButtons at a findings gate (ticked back): send the ticked (and noted) 
   form.notes[2] = '';
   assert.deepEqual(cardButtons(run, form)[0], { action: 'answer', label: 'Send 0 back to plan', disabled: true });
   assert.equal(cardButtons(gateRun({ backTo: undefined }), initialForm(askOf(run)!))[0]!.label, 'Send 1 back');
+});
+
+test('a noted-back forward gate: the button says a note sends the answer back to its stage; the form starts without notes', () => {
+  // an earlier perc wrote a pre-set note; the redo since then answered it
+  const items = [{ ...GATE_ITEMS[0]!, note: 'old note' }, ...GATE_ITEMS.slice(1)];
+  const run = gateRun({ ticked: 'forward', noted: 'back', backTo: 'plan', items });
+  const ask = askOf(run)!;
+  assert.deepEqual([ask.ticked, ask.noted, ask.backTo], ['forward', 'back', 'plan']);
+  const form = initialForm(ask);
+  assert.deepEqual(form.notes, ['', '', '', '']);
+  assert.equal(cardButtons(run, form)[0]!.label, 'Apply 1', 'no note: the ticked items go on');
+  const noted = setNote(ask, form, 2, 'redo this one');
+  assert.deepEqual(cardButtons(run, noted).slice(0, 2), [
+    { action: 'answer', label: 'Send 2 back to plan' },
+    { action: 'answer', label: 'Apply none', none: true },
+  ]);
+  const fwd = gateRun({ ticked: 'forward', noted: 'forward', backTo: undefined });
+  assert.equal(cardButtons(fwd, setNote(askOf(fwd)!, initialForm(askOf(fwd)!), 2, 'n'))[0]!.label, 'Apply 2', 'noted: forward: a note goes on');
 });
 
 test('cardButtons at a forward gate, at the cap, on questions and at a plain gate', () => {

@@ -221,12 +221,13 @@ const FINDING_KINDS = ['findings', 'gate-findings'];
 
 /** What a run paused on questions or findings (at a gate or the cap) asks, its items numbered from 1 as `perc answer`
  *  takes them, each with what perc sends of it (tag, tick, note, recommendation, PR fields, reply); at a gate, what
- *  ticked items mean (`ticked`) and where they go back to (`backTo`). `key` changes with every new ask, so a form's state
+ *  ticked items mean (`ticked`), what a note means at a ticked: forward gate (`noted`: back sends the whole answer
+ *  back) and where they go back to (`backTo`). `key` changes with every new ask, so a form's state
  *  is not carried over. Null when it asks nothing (a plain gate's card has only tabs and buttons). */
 export function askOf(run) {
   const a = run?.attention;
   if (!a || !attentionOf(a.kind)?.asks || !a.asked) return null;
-  const { step, attempt, items, ticked, backTo } = a.asked;
+  const { step, attempt, items, ticked, noted, backTo } = a.asked;
   const kind = FINDING_KINDS.includes(a.kind) ? 'findings' : 'questions';
   return {
     kind: a.kind,
@@ -234,6 +235,7 @@ export function askOf(run) {
     attempt,
     key: `${run.id}/${step}/${attempt}`,
     ...(ticked !== undefined ? { ticked } : {}),
+    ...(noted !== undefined ? { noted } : {}),
     ...(backTo !== undefined ? { backTo } : {}),
     items: items.map(({ text, label: _label, ...rest }, i) => ({
       ...rest,
@@ -253,14 +255,14 @@ const replyPosts = (item) => item.link !== undefined && !/\[bot\]$/i.test(item.a
 /** Whether answering the form sends item `i`: ticked, or noted (a note ticks its item). */
 const sends = (form, i) => Boolean(form.ticks[i]) || (form.notes?.[i] ?? '').trim() !== '';
 
-/** A new ask's form: findings ticked as perc pre-sets them (an earlier answer, else an `[agree]` tag), their pre-set
- *  notes, each reply as perc drafts it (edited when it differs from the draft for its tick), nothing expanded; questions
- *  also get an empty answer each, none N/A. */
+/** A new ask's form: findings ticked as perc pre-sets them (an earlier answer, else an `[agree]` tag), no notes (an
+ *  earlier answer's notes asked for the redo that came before this ask), each reply as perc drafts it (edited when it
+ *  differs from the draft for its tick), nothing expanded; questions also get an empty answer each, none N/A. */
 export function initialForm(ask) {
   const ticks = ask.items.map((it) => it.ticked ?? it.tag === 'agree');
   return {
     ticks,
-    notes: ask.items.map((it) => it.note ?? ''),
+    notes: ask.items.map(() => ''),
     replies: ask.items.map((it, i) => {
       if (!it.reply) return null;
       const draft = draftOf(it, ticks[i]);
@@ -413,12 +415,15 @@ export function cardButtons(run, form) {
   // no form yet: what perc pre-sets
   const f = form ?? initialForm(ask);
   const n = ask.items.filter((_, i) => sends(f, i)).length;
+  const back = `Send ${n} back${ask.backTo ? ` to ${ask.backTo}` : ''}`;
+  // at a ticked: forward gate under noted: back (the default), a note sends the whole answer back
+  const noted = ask.items.some((_, i) => (f.notes?.[i] ?? '').trim() !== '');
   const [some, none] =
     ask.kind === 'findings'
       ? [`One more round for ${n}`, 'Deliver as is']
       : ask.ticked === 'forward'
-        ? [`Apply ${n}`, 'Apply none']
-        : [`Send ${n} back${ask.backTo ? ` to ${ask.backTo}` : ''}`, 'Approve as is'];
+        ? [(ask.noted ?? 'back') === 'back' && noted ? back : `Apply ${n}`, 'Apply none']
+        : [back, 'Approve as is'];
   return [
     { action: 'answer', label: some, ...(n === 0 ? { disabled: true } : {}) },
     { action: 'answer', label: none, none: true },

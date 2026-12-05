@@ -221,7 +221,7 @@ test("graph.json records a gate's findings, show and ticked keys, and still load
               deliver: { builtin: 'github.open_pr' },
             },
             nodes: {
-              'approve-plan': { kind: 'gate', after: 'plan', findings: 'plan_review', show: ['plan_review', 'plan'], ticked: 'forward' },
+              'approve-plan': { kind: 'gate', after: 'plan', findings: 'plan_review', show: ['plan_review', 'plan'], ticked: 'forward', noted: 'forward' },
               'approve-impl': { kind: 'gate', after: 'implement', show: ['diff'] },
             },
           },
@@ -233,14 +233,14 @@ test("graph.json records a gate's findings, show and ticked keys, and still load
   const g = buildGraph(merged);
   const rg = toRunGraph(g);
   const step = (id: string) => rg.steps.find((s) => s.id === id)!;
-  assert.deepEqual(step('approve-plan'), { id: 'approve-plan', stage: 'plan', role: 'node', kind: 'gate', findings: 'plan_review', show: ['plan_review', 'plan'], ticked: 'forward' });
+  assert.deepEqual(step('approve-plan'), { id: 'approve-plan', stage: 'plan', role: 'node', kind: 'gate', findings: 'plan_review', show: ['plan_review', 'plan'], ticked: 'forward', noted: 'forward' });
   assert.deepEqual(step('approve-impl'), { id: 'approve-impl', stage: 'implement', role: 'node', kind: 'gate', show: ['diff'] });
-  assert.ok(rg.steps.filter((s) => !s.id.startsWith('approve-') || s.id === 'approve-groom').every((s) => !('findings' in s) && !('show' in s) && !('ticked' in s)));
+  assert.ok(rg.steps.filter((s) => !s.id.startsWith('approve-') || s.id === 'approve-groom').every((s) => !('findings' in s) && !('show' in s) && !('ticked' in s) && !('noted' in s)));
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-graph-'));
   try {
     await writeRunGraph(dir, g);
     assert.deepEqual(await readRunGraph(dir), rg);
-    const old = { ...rg, steps: rg.steps.map(({ findings: _f, show: _s, ticked: _t, ...s }) => s) };
+    const old = { ...rg, steps: rg.steps.map(({ findings: _f, show: _s, ticked: _t, noted: _n, ...s }) => s) };
     await fs.writeFile(path.join(dir, 'graph.json'), JSON.stringify(old));
     assert.deepEqual(await readRunGraph(dir), old);
   } finally {

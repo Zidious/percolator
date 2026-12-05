@@ -270,13 +270,13 @@ test('the fixture has a gate asking to tick findings back, a forward gate with r
   assert.deepEqual([gate.attention.kind, gate.attention.actions, gate.attention.asked.ticked, gate.attention.asked.backTo], ['gate-findings', ['answer', 'reject'], 'back', 'plan']);
   assert.deepEqual(cardTabs(gate).map((t: any) => t.label), ['Concerns · 4', 'plan.md', 'risks.md']);
   assert.deepEqual(gate.attention.asked.items.map((i: any) => [i.tag ?? null, i.ticked]), [['agree', true], [null, true], ['disagree', false], ['owner', false]]);
-  assert.equal(gate.attention.asked.items[1].note, 'also update docs/steering.md');
   assert.ok(gate.timeline.some((e: any) => e.step === 'approve-plan' && e.decision?.decision === 'fix' && e.decision.ticked === 2));
   assert.deepEqual(cardButtons(gate, null).map((b: any) => b.label), ['Send 2 back to plan', 'Approve as is', 'Reject…']);
 
   const fwd = of('pr-feedback');
   assert.equal(fwd.pipeline, 'pr-feedback');
-  assert.equal(fwd.attention.asked.ticked, 'forward');
+  assert.deepEqual([fwd.attention.asked.ticked, fwd.attention.asked.noted, fwd.attention.asked.backTo], ['forward', 'back', 'triage']);
+  assert.equal(cardButtons(fwd, null)[0].label, 'Apply 2', 'no note yet: the ticked items go on');
   assert.equal(cardTabs(fwd)[0].label, 'Feedback · 3');
   const [a, b, bot] = fwd.attention.asked.items;
   assert.deepEqual([a.author, a.link, a.location, a.reply.post], ['reviewer-a', 'https://github.com/Zidious/percolator/pull/101#discussion_r1001', 'src/tracker/gh.ts:42', true]);
@@ -321,23 +321,23 @@ test('every ask in every fixture follows the status contract (src/run/status-jso
       if (asked === undefined) continue;
       seen++;
       const at = `${f} ${r.id}`;
-      only(asked, ['step', 'stage', 'attempt', 'items', 'tabs', 'ticked', 'backTo'], at);
+      only(asked, ['step', 'stage', 'attempt', 'items', 'tabs', 'ticked', 'noted', 'backTo'], at);
       str(asked.step, `${at} step`);
       assert.equal(typeof asked.attempt, 'number', `${at} attempt`);
       assert.ok(Array.isArray(asked.items) && Array.isArray(asked.tabs), at);
       if (asked.stage !== undefined) str(asked.stage, `${at} stage`);
-      if (asked.ticked !== undefined || asked.backTo !== undefined) assert.equal(r.attention.kind, 'gate-findings', `${at}: ticked/backTo only on gate-findings`);
+      if (asked.ticked !== undefined || asked.noted !== undefined || asked.backTo !== undefined) assert.equal(r.attention.kind, 'gate-findings', `${at}: ticked/noted/backTo only on gate-findings`);
+      if (asked.noted !== undefined) assert.ok(asked.ticked === 'forward' && ['back', 'forward'].includes(asked.noted), `${at} noted only with ticked: forward`);
       if (asked.ticked !== undefined) assert.ok(['back', 'forward'].includes(asked.ticked), `${at} ticked`);
       if (asked.backTo !== undefined) str(asked.backTo, `${at} backTo`);
       asked.items.forEach((it: any, i: number) => {
         const w = `${at} item ${i + 1}`;
-        only(it, ['text', 'label', 'tag', 'recommendation', 'ticked', 'note', 'author', 'link', 'location', 'reply'], w);
+        only(it, ['text', 'label', 'tag', 'recommendation', 'ticked', 'author', 'link', 'location', 'reply'], w);
         str(it.text, `${w} text`);
         str(it.label, `${w} label`);
         if (it.tag !== undefined) assert.ok(['agree', 'disagree', 'owner'].includes(it.tag), `${w} tag`);
-        for (const k of ['recommendation', 'note', 'author', 'link', 'location']) if (it[k] !== undefined) str(it[k], `${w} ${k}`);
+        for (const k of ['recommendation', 'author', 'link', 'location']) if (it[k] !== undefined) str(it[k], `${w} ${k}`);
         if (it.ticked !== undefined) assert.equal(typeof it.ticked, 'boolean', `${w} ticked`);
-        if ((it.note ?? '').trim() !== '') assert.equal(it.ticked, true, `${w}: a noted item is ticked`);
         if (it.reply !== undefined) {
           only(it.reply, ['fixed', 'declined', 'text', 'post'], `${w} reply`);
           assert.equal(typeof it.reply.post, 'boolean', `${w} reply.post`);

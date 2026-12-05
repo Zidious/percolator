@@ -239,11 +239,10 @@ const waitingAttempt = (state: RunState, w: Waiting): number => {
   return Number.isInteger(n) && n > 0 ? n : (state.executed[w.stepId] ?? 0) + 1;
 };
 
-/** A gate item as `perc status` gives it: whether it starts ticked (its pre-set, else its `[agree]` tag), its note, and the reply its tick state gives. */
+/** A gate item as `perc status` gives it: whether it starts ticked (its pre-set, else its `[agree]` tag) and the reply its tick state gives. */
 function gateItemJson(it: GateItem, p: Preset[string] | undefined): AskedItemJson {
   const ticked = p?.ticked ?? it.tag === 'agree';
   const out: AskedItemJson = { text: it.text, label: it.label, ...(it.tag !== undefined ? { tag: it.tag } : {}), ticked };
-  if (p?.note !== undefined) out.note = p.note;
   if (it.author !== undefined) out.author = it.author;
   if (it.link !== undefined) out.link = it.link;
   if (it.location !== undefined) out.location = it.location;
@@ -380,12 +379,20 @@ const gateFindings: AttentionCheck = async (o) => {
   // an unreadable items.json shows as a plain gate; perc answer names the file
   const f = await readItems(waiting.stepDir).catch(() => undefined);
   if (f === undefined) return undefined;
-  const ticked = o.steps.find((s) => s.id === waiting.stepId)?.ticked ?? 'back';
+  const gate = o.steps.find((s) => s.id === waiting.stepId);
+  const ticked = gate?.ticked ?? 'back';
+  // a ticked: forward gate sends its whole answer back when a note asks for a redo (noted: back, the default)
+  const noted = ticked === 'forward' ? (gate?.noted ?? 'back') : undefined;
   const back = gateBackTo(waiting.stepId, o.steps, o.loops, state.rounds);
   const backTo = back.backTo ?? followStage(o.steps, waiting.stepId);
   const findingsStep = findingsStepOf(waiting.stepId, o.steps, state, f.source) ?? waiting.stepId;
-  const x: Partial<YourTurnInput> =
-    ticked === 'back' ? { findingsStep, ticked, ...back, ...(backTo !== undefined ? { backTo } : {}) } : { findingsStep, ticked };
+  const goesBack = ticked === 'back' || noted === 'back';
+  const x: Partial<YourTurnInput> = {
+    findingsStep,
+    ticked,
+    ...(noted !== undefined ? { noted } : {}),
+    ...(goesBack ? { ...back, ...(backTo !== undefined ? { backTo } : {}) } : {}),
+  };
   return {
     kind: 'gate-findings',
     since: waiting.since,
@@ -399,7 +406,8 @@ const gateFindings: AttentionCheck = async (o) => {
       items: f.items.map((it, i) => gateItemJson(it, f.preset?.[String(i + 1)])),
       tabs: gateTabs(dir, waiting.stepId, o.steps, state),
       ticked,
-      ...(ticked === 'back' && backTo !== undefined ? { backTo } : {}),
+      ...(noted !== undefined ? { noted } : {}),
+      ...(goesBack && backTo !== undefined ? { backTo } : {}),
     },
   };
 };

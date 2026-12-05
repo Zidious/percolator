@@ -886,7 +886,7 @@ test('a ticked: forward, noted: back gate pre-sets the earlier fix answer on ite
     };
     await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, io2);
     const items = await readJsonFile(path.join(io2.stepDir, 'items.json'));
-    assert.deepEqual(items.preset, { '2': { ticked: true, note: 'shorter' } });
+    assert.deepEqual(items.preset, { '2': { ticked: true } });
   } finally {
     await rm(e.runDir);
   }

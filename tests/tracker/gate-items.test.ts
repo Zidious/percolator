@@ -88,7 +88,7 @@ test('questionRecommendation takes the text after the last Recommended:', () => 
   assert.equal(questionRecommendation('No advice here'), undefined);
 });
 
-test('presetFrom matches by label, case-insensitively, and ignores numbers past the lists', () => {
+test('presetFrom matches by label, case-insensitively, and ignores numbers past the lists; a note ticks but is not pre-set (the redo answered it)', () => {
   const earlier = gateItems('## Alpha\n\n## Beta\n\n## Gamma\n');
   const decision: Decision = {
     decision: 'fix',
@@ -100,7 +100,7 @@ test('presetFrom matches by label, case-insensitively, and ignores numbers past 
   };
   const now = gateItems('## gamma\n\n## Delta\n\n## ALPHA [agree]\n\n## Beta\n');
   assert.deepEqual(presetFrom(now, { items: earlier, decision }), {
-    '1': { ticked: true, note: 'rename it' },
+    '1': { ticked: true },
     '3': { ticked: true, reply: { text: 'done', post: true } },
     '4': { ticked: false },
   });

@@ -31,6 +31,8 @@ export type YourTurnInput = {
   /** gate-findings: the step that wrote the items, and what ticked items mean (default back) */
   findingsStep?: string;
   ticked?: 'back' | 'forward';
+  /** gate-findings with ticked: forward: what a note means (default back: it sends the whole answer back) */
+  noted?: 'back' | 'forward';
   /** findings, cap: the stage a granted round goes back to; gate: the stage a reject goes back to (none: a reject ends the run); gate-findings: where ticked items go back to */
   backTo?: string;
   /** gate: its loop is on its last round, so a reject pauses at this cap of rounds (asking which findings to fix, for a stage loop) */
@@ -116,7 +118,9 @@ export function yourTurn(a: YourTurnInput): { message: string; detail?: string; 
             : `tick the findings of ${a.findingsStep} to send back${to}`,
         detail:
           a.ticked === 'forward'
-            ? 'Ticked items go on, with your notes; the others are declined.'
+            ? a.noted === 'forward'
+              ? 'Ticked items go on, with your notes; the others are declined.'
+              : `Ticked items go on and the others are declined; a note on an item sends the whole answer back${to} to redo the noted items${a.capRounds !== undefined ? `, which on this last round pauses the run at its cap (${plural(a.capRounds, 'round')})` : ''}.`
             : a.capRounds !== undefined
               ? `Ticked items go back${to}, with your notes; on this last round that pauses the run at its cap (${plural(a.capRounds, 'round')}). With none ticked, the run goes on.`
               : `Ticked items go back${to} for one more round, with your notes; with none ticked, the run goes on.`,

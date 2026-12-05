@@ -2513,7 +2513,7 @@ const tab = (e: Env, m: RunMeta, step: string, attempt: number, key: string) => 
   file: path.join(e.dir(m), rel(step, attempt, key)),
 });
 
-type GateOpts = { findings?: string; show?: string[]; ticked?: 'back' | 'forward'; items?: string[]; preset?: Preset; rounds?: number };
+type GateOpts = { findings?: string; show?: string[]; ticked?: 'back' | 'forward'; noted?: 'back' | 'forward'; items?: string[]; preset?: Preset; rounds?: number };
 
 /**
  * A run waiting at gate approve-plan (after plan and its plan-advice agent, with a loop back to plan); with `items`,
@@ -2531,6 +2531,7 @@ async function waitAtFindingsGate(e: Env, m: RunMeta, o: GateOpts = {}): Promise
     ...(o.findings !== undefined ? { findings: o.findings } : {}),
     ...(o.show !== undefined ? { show: o.show } : {}),
     ...(o.ticked !== undefined ? { ticked: o.ticked } : {}),
+    ...(o.noted !== undefined ? { noted: o.noted } : {}),
   };
   g.steps.splice(at, 0, { id: 'plan-advice', stage: 'plan', role: 'node', kind: 'agent' }, gateStep);
   g.loops.push({ id: 'approve-plan', from: 'approve-plan', to: 'plan', max: 3, atCap: 'escalate' });
@@ -2568,7 +2569,7 @@ test('a gate with items asks to tick them: gate-findings with tags, presets, rep
       findings: 'plan_review',
       show: ['plan_review', 'plan', 'risks'],
       items: ['## F1 Missing test [agree]\n\nwhy', '## F2 Typo [owner]', REPLY_ITEM, '## F4 Lint [AGREE]'],
-      preset: { '1': { ticked: false }, '2': { ticked: true, note: 'only the README' } },
+      preset: { '1': { ticked: false }, '2': { ticked: true } },
     });
     const run = (await e.status(m)) as Readable;
     assert.deepEqual(run.attention, {
@@ -2584,7 +2585,7 @@ test('a gate with items asks to tick them: gate-findings with tags, presets, rep
         attempt: 1,
         items: [
           { text: '## F1 Missing test [agree]\n\nwhy', label: 'F1 Missing test', tag: 'agree', ticked: false },
-          { text: '## F2 Typo [owner]', label: 'F2 Typo', tag: 'owner', ticked: true, note: 'only the README' },
+          { text: '## F2 Typo [owner]', label: 'F2 Typo', tag: 'owner', ticked: true },
           {
             text: REPLY_ITEM,
             label: 'F3 Rename the flag',
@@ -2623,12 +2624,40 @@ test('a ticked: forward gate asks for the items to go on with; a preset reply wi
     const a = ((await e.status(m)) as Readable).attention!;
     assert.equal(a.kind, 'gate-findings');
     assert.equal(a.message, 'tick the items of plan-advice to go on with');
-    assert.equal(a.detail, 'Ticked items go on, with your notes; the others are declined.');
-    assert.equal(a.asked?.ticked, 'forward');
-    assert.equal('backTo' in a.asked!, false);
+    assert.equal(a.detail, 'Ticked items go on and the others are declined; a note on an item sends the whole answer back to plan to redo the noted items.');
+    assert.deepEqual([a.asked?.ticked, a.asked?.noted, a.asked?.backTo], ['forward', 'back', 'plan']);
     assert.deepEqual(a.asked?.items[0]?.reply, { fixed: 'Renamed.', declined: 'Keeping it.', text: 'Done in abc.', post: false });
     // no show: the tabs are the outputs the gate posts, as review lists them
     assert.deepEqual(a.asked?.tabs, [tab(e, m, 'plan-advice', 1, 'plan_review')]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a ticked: forward, noted: forward gate lets noted items go on: nothing goes back', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { findings: 'plan_review', ticked: 'forward', noted: 'forward', items: ['## F1 x'] });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.equal(a.detail, 'Ticked items go on, with your notes; the others are declined.');
+    assert.equal(a.asked?.noted, 'forward');
+    assert.equal('backTo' in a.asked!, false);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a noted-back forward gate on the last round of its loop says a note pauses at the cap', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { findings: 'plan_review', ticked: 'forward', items: ['## F1 x'], rounds: 2 });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.equal(
+      a.detail,
+      'Ticked items go on and the others are declined; a note on an item sends the whole answer back to plan to redo the noted items, which on this last round pauses the run at its cap (3 rounds).',
+    );
   } finally {
     await e.cleanup();
   }

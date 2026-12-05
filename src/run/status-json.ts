@@ -9,8 +9,8 @@ export type Action = 'approve' | 'pick' | 'reject' | 'grant' | 'resume' | 'answe
 export type ReviewItem = { step: string; key: string; path: string };
 /**
  * One item of what a run asks: its text and label (its tag dropped); a finding's tag and whether it starts ticked (gate,
- * cap); a question's recommendation; a gate item's pre-set note, its PR fields, and its reply drafts with the reply its
- * tick state gives (`text`, `post`).
+ * cap); a question's recommendation; a gate item's PR fields, and its reply drafts with the reply its tick state gives
+ * (`text`, `post`).
  */
 export type AskedItemJson = {
   text: string;
@@ -18,7 +18,6 @@ export type AskedItemJson = {
   tag?: 'agree' | 'disagree' | 'owner';
   recommendation?: string;
   ticked?: boolean;
-  note?: string;
   author?: string;
   link?: string;
   location?: string;
@@ -33,8 +32,12 @@ export type AskedJson = {
   attempt: number;
   items: AskedItemJson[];
   tabs: TabJson[];
-  /** gate-findings only: what ticked items mean, and (back) the stage they go back to */
+  /**
+   * gate-findings only: what ticked items mean; with ticked: forward, what a note means (back: it sends the whole answer
+   * back); and the stage they go back to (ticked: back, or noted: back)
+   */
   ticked?: 'back' | 'forward';
+  noted?: 'back' | 'forward';
   backTo?: string;
 };
 export type AttentionJson = {

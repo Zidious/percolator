@@ -16,8 +16,9 @@ export type GateItem = {
   location?: string;
   reply?: { fixed?: string; declined?: string };
 };
-/** Per item number (1-based, as a string): what the owner's earlier answer pre-sets. */
-export type Preset = Record<string, { ticked: boolean; note?: string; reply?: { text: string; post: boolean } }>;
+/** Per item number (1-based, as a string): what the owner's earlier answer pre-sets (its notes asked for the redo that
+ *  came before this ask, so they are not pre-set). */
+export type Preset = Record<string, { ticked: boolean; reply?: { text: string; post: boolean } }>;
 export type ItemsFile = { source?: string; items: GateItem[]; preset?: Preset };
 
 const TAG = /\s*\[(agree|disagree|owner)\]\s*$/i;
@@ -111,7 +112,8 @@ export function questionRecommendation(text: string): string | undefined {
   return rec === '' ? undefined : rec;
 }
 
-/** What an earlier fix answer pre-sets on the current items, matched by label (case-insensitive). */
+/** What an earlier fix answer pre-sets on the current items, matched by label (case-insensitive): ticks (a noted item
+ *  was ticked) and replies; not the notes, which the redo since then answered. */
 export function presetFrom(items: GateItem[], earlier: { items: GateItem[]; decision: Decision }): Preset {
   const key = (s: string) => s.trim().toLowerCase();
   const byLabel = new Map<string, number>();
@@ -123,9 +125,7 @@ export function presetFrom(items: GateItem[], earlier: { items: GateItem[]; deci
   items.forEach((it, i) => {
     const n = byLabel.get(key(it.label));
     if (n === undefined) return;
-    const note = notes[String(n)];
-    const p: Preset[string] = { ticked: agree.includes(n) || note !== undefined };
-    if (note !== undefined) p.note = note;
+    const p: Preset[string] = { ticked: agree.includes(n) || notes[String(n)] !== undefined };
     const reply = replies[String(n)];
     if (reply !== undefined) p.reply = reply;
     preset[String(i + 1)] = p;

@@ -49,6 +49,7 @@ export type Ask = {
   attempt: number;
   key: string;
   ticked?: 'back' | 'forward';
+  noted?: 'back' | 'forward';
   backTo?: string;
   items: AskItem[];
 };
