@@ -1330,6 +1330,23 @@ test('a fix on a ticked: forward gate goes on with the ticked items, declines th
   }
 });
 
+test('the replies of a findings file with ## **F1** headings carry the plain id, the key of commits.md', async () => {
+  const e = await setup();
+  try {
+    const bold = PR_FINDINGS.replace('## F1 ', '## **F1** ').replace('## F2 ', '## `F2` ');
+    const out = await decideLocally(
+      e,
+      { ticked: 'forward' },
+      { decision: 'fix', agree: [1], replies: { '1': { text: 'Fixed in {commit}.', post: true } }, by: OWNER },
+      bold,
+    );
+    assert.equal(out.status, 'pass');
+    assert.deepEqual(JSON.parse(await readOut(e, 'replies.json')).map((r: { id: string }) => r.id), ['F1', 'F2']);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
 test('a fix ticking nothing on a ticked: forward gate declines every item', async () => {
   const e = await setup();
   try {

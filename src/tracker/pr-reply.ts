@@ -122,8 +122,11 @@ export function githubPrReply(o: {
       if (id === undefined || roots.has(id) || !(r.post || (step.def?.resolve === true && r.applied))) continue;
       const root = await o.gh.reviewThreadRoot(pr.repo, pr.number, Number(id));
       if (root === undefined) {
+        const posts = r.post;
+        const resolves = step.def?.resolve === true && r.applied;
+        const skip = posts && resolves ? 'its post and applied' : posts ? 'its post' : 'its applied';
         return {
-          escalate: `comment ${id} of item ${r.id} is on no review thread of ${pr.repo}#${pr.number}; fix its Comment: link in ${rel} (or leave the item unposted) and resume the run`,
+          escalate: `comment ${id} of item ${r.id} is on no review thread of ${pr.repo}#${pr.number}; fix its Comment: link in ${rel} (or set ${skip} to false) and resume the run`,
         };
       }
       roots.set(id, root);

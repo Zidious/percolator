@@ -338,10 +338,29 @@ test('pr_reply escalates a discussion link on no review thread before posting an
     assert.deepEqual(out, {
       status: 'escalate',
       outputs: {},
-      reason: `github.pr_reply: comment 99 of item F2 is on no review thread of ${REPO}#4; fix its Comment: link in steps/gate/1/outputs/replies.json (or leave the item unposted) and resume the run`,
+      reason: `github.pr_reply: comment 99 of item F2 is on no review thread of ${REPO}#4; fix its Comment: link in steps/gate/1/outputs/replies.json (or set its post and applied to false) and resume the run`,
     });
     assert.deepEqual(gh.calls.filter((c) => c.method === 'replyToReviewComment' || c.method === 'resolveReviewThread'), []);
   } finally {
     await rm(s.runDir);
   }
 });
+
+for (const [name, r, resolve, advice] of [
+  ['an item that would only post', { post: true, applied: false }, false, 'set its post to false'],
+  ['an item that would only resolve', { post: false, applied: true }, true, 'set its applied to false'],
+] as const) {
+  test(`pr_reply escalates a link on no thread for ${name} with advice that gets the run past it`, async () => {
+    const s = await setup({ replies: [{ n: 1, id: 'F1', comment: `${PR}#discussion_r99`, body: 'Fixed.', ...r }] });
+    try {
+      const out = await mk(s, seeded())(step(resolve), s.ctx, s.io);
+      assert.deepEqual(out, {
+        status: 'escalate',
+        outputs: {},
+        reason: `github.pr_reply: comment 99 of item F1 is on no review thread of ${REPO}#4; fix its Comment: link in steps/gate/1/outputs/replies.json (or ${advice}) and resume the run`,
+      });
+    } finally {
+      await rm(s.runDir);
+    }
+  });
+}
