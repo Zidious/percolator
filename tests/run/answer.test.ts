@@ -150,10 +150,19 @@ test('checkAnswer for findings: a note ticks its finding; malformed, empty or re
 });
 
 test('checkAnswer refuses --reply and --no-reply: only a gate has replies', () => {
-  refuses(() => checkAnswer('r1', findings, ['## A'], flags({ reply: ['1=x'] })), 'run r1: --reply only answers a gate with replies');
-  refuses(() => checkAnswer('r1', findings, ['## A'], flags({ noReply: ['1'] })), 'run r1: --reply only answers a gate with replies');
+  refuses(
+    () => checkAnswer('r1', findings, ['## A'], flags({ reply: ['1=x'] })),
+    'run r1: --reply only answers a gate with replies; tick findings with --agree <n> (a note: --answer <n>=<note>)',
+  );
+  refuses(
+    () => checkAnswer('r1', findings, ['## A'], flags({ noReply: ['1'] })),
+    'run r1: --no-reply only answers a gate with replies; tick findings with --agree <n> (a note: --answer <n>=<note>)',
+  );
   const items = questions.kind === 'questions' ? questions.items : [];
-  refuses(() => checkAnswer('r1', questions, items, flags({ reply: ['1=x'] })), 'run r1: --reply only answers a gate with replies');
+  refuses(
+    () => checkAnswer('r1', questions, items, flags({ noReply: ['1'] })),
+    'run r1: --no-reply only answers a gate with replies; answer the questions with --answer <n>=<text> or --na <n>',
+  );
 });
 
 const GATE_ITEMS = [

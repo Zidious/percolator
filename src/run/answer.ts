@@ -84,7 +84,10 @@ const refuse = (msg: string): never => {
 
 /** Check `flags` against what run `runId` asks (`items`); throws AnswerError naming what is wrong. */
 export function checkAnswer(runId: string, asking: Asking, items: readonly string[], flags: AnswerFlags): Answer {
-  if (flags.reply.length > 0 || flags.noReply.length > 0) refuse(`run ${runId}: --reply only answers a gate with replies`);
+  if (flags.reply.length > 0 || flags.noReply.length > 0) {
+    const next = asking.kind === 'questions' ? 'answer the questions with --answer <n>=<text> or --na <n>' : 'tick findings with --agree <n> (a note: --answer <n>=<note>)';
+    refuse(`run ${runId}: ${flags.reply.length > 0 ? '--reply' : '--no-reply'} only answers a gate with replies; ${next}`);
+  }
   if (asking.kind === 'questions') {
     if (flags.agree.length > 0) refuse(`run ${runId} is asking questions; answer them with --answer <n>=<text> or --na <n>`);
     const n = items.length;
