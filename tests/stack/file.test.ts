@@ -63,6 +63,14 @@ test('closedAsk.consumed is the id of a refused answer comment; another type is 
   await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: closedAsk; restore it or delete the run` });
 });
 
+test('closedRounds counts reopened questions by PR number; another type is named', async () => {
+  const d = await tmp();
+  await writeStack(d, { ...stackOf(), closedRounds: { '12': 1 } });
+  assert.deepEqual((await readStack(d))?.closedRounds, { '12': 1 });
+  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), closedRounds: { '12': 'x' } }));
+  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: closedRounds; restore it or delete the run` });
+});
+
 test('cutAt is optional, and a string when present', async () => {
   const d = await tmp();
   await writeStack(d, { ...stackOf(), cutAt: '2026-12-01T00:00:00.000Z' });
