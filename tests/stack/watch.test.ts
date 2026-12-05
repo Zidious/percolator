@@ -425,6 +425,29 @@ test('an answer that fails is logged and the stack keeps waiting', async () => {
   await fx.e.cleanup();
 });
 
+test('an answer that cannot be carried out is read once; a corrected answer after it is taken', async () => {
+  const fx = await asked();
+  // no PR above #12 is still open, so onto-base has nothing to move
+  const s0 = (await readStack(fx.dir))!;
+  await writeStack(fx.dir, { ...s0, prs: s0.prs.map((p) => (p.k === 3 ? { ...p, dropped: true as const } : p)) });
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack onto-base');
+  await poll(fx);
+  const refusal = `the stack of run ${fx.parent.runId} has no open PR above #12 to move; perc status ${fx.parent.runId} shows it`;
+  assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId}: onto-base: ${refusal}; answer again with another command on #5`]);
+  assert.equal((await readStack(fx.dir))!.followed, true);
+  // the same answer is not read again on the next polls
+  await poll(fx);
+  assert.equal(fx.logs.length, 1);
+
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack drop');
+  await poll(fx);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.followed, false);
+  assert.equal(s.reason, 'dropped');
+  assert.equal(s.closedAsk, undefined);
+  await fx.e.cleanup();
+});
+
 test('the ticket closed by hand ends the stack', async () => {
   const fx = await setup();
   fx.gh.issues.get(`${fx.parent.repo}#5`)!.state = 'CLOSED';

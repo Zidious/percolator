@@ -11,7 +11,7 @@ import type { Ledger } from '../watch/ledger.ts';
 import type { Firing } from '../watch/poll.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { closedAskBody, parseStackCommand, stackPrBody } from './body.ts';
-import { answerClosed } from './closed.ts';
+import { AnswerRefused, answerClosed } from './closed.ts';
 import { observeStack, stackActions } from './events.ts';
 import type { StackAction, StackEvent, StackObservation } from './events.ts';
 import { followedStacks, readPrDescription, readStackSeen, updateStack, writeStackSeen } from './file.ts';
@@ -288,17 +288,25 @@ async function act(
     case 'wait-closed': {
       const ask = stack.closedAsk!;
       const approvers = new Set((await o.approvers()).map((x) => x.toLowerCase()));
-      const since = Date.parse(ask.at);
-      const answer = (await o.gh.issue(stack.repo, stack.issue)).comments
+      const since = Date.parse(ask.consumed ?? ask.at);
+      const answered = (await o.gh.issue(stack.repo, stack.issue)).comments
         .filter((c) => Date.parse(c.createdAt) > since && approvers.has(c.author.toLowerCase()))
-        .map((c) => parseStackCommand(c.body))
-        .find((x) => x !== undefined);
-      if (answer === undefined) return;
+        .map((c) => ({ at: c.createdAt, answer: parseStackCommand(c.body) }))
+        .find((x) => x.answer !== undefined);
+      if (answered === undefined) return;
+      const answer = answered.answer!;
       // replan starts a run of the pipeline without a `pr` input, which prepareRun refuses beside any live run on
       // the ticket (a promote gate waiting too): it waits for none, instead of failing on every poll
       if (answer === 'replan' && live) return;
-      const said = await answerClosed({ deps: o.deps, runDir: dir, stack, answer });
-      o.log(`${who}: ${answer}: ${said}`);
+      try {
+        const said = await answerClosed({ deps: o.deps, runDir: dir, stack, answer });
+        o.log(`${who}: ${answer}: ${said}`);
+      } catch (err) {
+        if (!(err instanceof AnswerRefused)) throw err;
+        // a retry cannot fix it: the answer is consumed, so a corrected one after it is read
+        await updateStack(dir, (s) => (s.closedAsk === undefined ? s : { ...s, closedAsk: { ...s.closedAsk, consumed: answered.at } }));
+        o.log(`${who}: ${answer}: ${err.message}; answer again with another command on #${stack.issue}`);
+      }
       return;
     }
   }

@@ -5,6 +5,9 @@ import { validate } from '../validate.ts';
 import { readStack, readStackSeen, seenGone, updateStack } from './file.ts';
 import type { StackFile, StackPr, StackSeen } from './file.ts';
 
+/** An answer that cannot be carried out however often it is tried (the state it needs is gone); the watcher reads it once. */
+export class AnswerRefused extends Error {}
+
 export type ClosedAnswer = 'onto-base' | 'drop' | 'replan';
 
 /** Whether a PR is still open: it has a number, is neither merged, closed nor dropped, and the watcher did not see it merged or closed. */
@@ -34,7 +37,7 @@ export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack:
   if (o.answer === 'onto-base') {
     const first = above[0];
     if (first === undefined) {
-      throw new Error(
+      throw new AnswerRefused(
         `the stack of run ${stack.parent} has no open PR above #${ask.number} to move; perc status ${stack.parent} shows it`,
       );
     }

@@ -42,7 +42,8 @@ export type StackFile = {
   prs: StackPr[];
   followed: boolean;
   reason?: 'merged' | 'ticket closed' | 'dropped' | 'replanned' | 'closed';
-  closedAsk?: { k: number; number: number; commentUrl?: string; at: string };
+  /** `consumed`: createdAt of the last answer comment read and refused, so only answers after it are read */
+  closedAsk?: { k: number; number: number; commentUrl?: string; at: string; consumed?: string };
   /** when the stack step cut the stack (ISO); written once, kept by every later write; absent in older files */
   cutAt?: string;
   /** GitHub work the watcher owes after changing this file (a fold, a PR marked closed), done on its next poll if it failed */
@@ -93,7 +94,7 @@ function badField(s: unknown): string | undefined {
   if (s.reason !== undefined && (!isStr(s.reason) || !REASONS.has(s.reason))) return 'reason';
   if (s.closedAsk !== undefined) {
     const c = s.closedAsk;
-    if (!isObj(c) || !isNum(c.k) || !isNum(c.number) || !isStr(c.at) || !optStr(c.commentUrl)) return 'closedAsk';
+    if (!isObj(c) || !isNum(c.k) || !isNum(c.number) || !isStr(c.at) || !optStr(c.commentUrl) || !optStr(c.consumed)) return 'closedAsk';
   }
   if (s.repair !== undefined) {
     const r = s.repair;
