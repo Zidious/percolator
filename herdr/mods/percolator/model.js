@@ -902,7 +902,9 @@ function fromLine(run, runs) {
   if (!run.parent) return null;
   const p = runs.find((r) => r.id === run.parent && r.status !== 'unreadable');
   if (!p) return { text: `↳ from ${run.parent}`, run: null };
-  const slice = (p.children ?? []).find((c) => c.id === run.id && c.slice)?.slice;
+  const entry = (p.children ?? []).find((c) => c.id === run.id);
+  if (entry?.part) return { text: `↳ PR ${entry.part.k} of ${entry.part.n} of ${p.ticket ? `#${p.ticket.number}` : p.pipeline}: ${entry.part.title}`, run: p.id };
+  const slice = entry?.slice;
   if (slice) return { text: `↳ slice ${slice.index} of ${p.ticket ? `#${p.ticket.number}` : p.pipeline}: ${slice.title}`, run: p.id };
   const own = p.ticket && run.ticket && p.ticket.ref === run.ticket.ref;
   return { text: `↳ from ${p.ticket && !own ? `#${p.ticket.number}` : p.pipeline}`, run: p.id };
@@ -914,6 +916,12 @@ function startedLine(run, runs) {
   const children = run.children ?? [];
   if (children.length === 0) return null;
   const first = children.find((c) => runs.some((r) => r.id === c.id && r.status !== 'unreadable'))?.id ?? null;
+  if (children.some((c) => c.part)) {
+    const prs = run.stack?.prs;
+    const n = prs ? prs.length : children.length;
+    const open = prs ? prs.filter((x) => x.state === 'draft' || x.state === 'ready').length : children.filter((c) => c.status !== 'completed' && c.status !== 'failed').length;
+    return { text: `→ ${n} PRs · ${open} open`, run: first };
+  }
   const slices = children.filter((c) => c.slice);
   if (slices.length === 0) return { text: `→ ${children.length} run${children.length === 1 ? '' : 's'}`, run: first };
   const n = slices.length;
@@ -1535,6 +1543,20 @@ export function fanOutRow(rows) {
   return rows.findLastIndex((r) => r.type === 'stage');
 }
 
+// ── stacked PRs ──
+
+/** A stacking parent's PRs, one row each (`PR <k>/<n> #<number> <title> · <state> · → <base>`, no number before the PR is
+ *  opened), then one per event the watcher saw waiting (`pending: <event> #<n>`). A PR row carries its URL and its run;
+ *  empty for a run without a stack. */
+export function stackRows(run) {
+  if (run.status === 'unreadable' || !run.stack) return [];
+  const { prs = [], pending = [] } = run.stack;
+  return [
+    ...prs.map((p) => ({ text: `PR ${p.k}/${prs.length} ${p.number === null ? '' : `#${p.number} `}${p.title} · ${p.state} · → ${p.base}`, url: p.url ?? null, run: p.run ?? null })),
+    ...pending.map((e) => ({ text: `pending: ${e.event} #${e.number}`, url: null, run: null })),
+  ];
+}
+
 /** A pipeline row's label: a preview's exits as alternatives (`pr_review | none`), the stage of a `<stage>.<n>` step (the router's `route.3` reads `route`), else the step id. */
 export function stageName(step) {
   if (step.exits) return step.exits.join(' | ');
@@ -1548,6 +1570,7 @@ const TRIGGER_WORDS = {
   pr_opened: 'PR',
   dependabot: 'Dependabot PR',
   check_failed: 'failed check on',
+  stack: 'stack event',
 };
 
 /** The header's line for a run a trigger started ("Started by label ready"); null for a manual run. */
@@ -1634,6 +1657,8 @@ const BUILTIN_WORDS = {
   'github.release': 'Publish a release',
   'github.pr_review': 'Review the pull request',
   'github.private_fork_pr': 'Open a private fork pull request',
+  'stack.promote': 'Mark the stacked pull request ready',
+  'github.pr_comment': 'Comment on the pull request',
   'percolator.route_rules': 'Route by label',
   'percolator.route': 'Hand off to the picked pipeline',
   'percolator.fan_out': 'Fan out into slices',
@@ -1695,6 +1720,8 @@ const EXIT_WORDS = {
   release: 'ends with a release',
   pr_review: 'ends with a pull request review',
   private_fork_pr: 'ends with a private fork pull request',
+  stack_promote: 'ends by promoting a stacked pull request',
+  pr_comment: 'ends with a comment on a pull request',
 };
 const TICKET_WORDS = { required: 'needs a ticket', optional: 'ticket optional', none: 'no ticket' };
 
@@ -1726,7 +1753,7 @@ export function yamlish(value) {
   return lines(value, '').join('\n');
 }
 
-const EXIT_BUILTINS = ['github.open_pr', 'github.comment', 'github.open_issues', 'percolator.report', 'github.release', 'github.pr_review', 'github.private_fork_pr'];
+const EXIT_BUILTINS = ['github.open_pr', 'github.comment', 'github.open_issues', 'percolator.report', 'github.release', 'github.pr_review', 'github.private_fork_pr', 'stack.promote', 'github.pr_comment'];
 const PIPELINE_PILLS = ['exit', 'ticket', 'inputs'];
 const PIPELINE_FLOW_KEYS = ['bindings', 'nodes', 'rules', 'use', ...PIPELINE_PILLS];
 

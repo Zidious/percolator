@@ -293,6 +293,8 @@ test('--help lists the run commands', async () => {
         "      write a readable view of one of a run's sub-agents and print its path",
         '  approve <run-id> [--pipeline <name>] | reject <run-id> <feedback>',
         '      answer the approval gate a run is waiting at (--pipeline: the pipeline a pick-pipeline gate goes with)',
+        '  stack <run-id> onto-base|drop|replan',
+        '      answer a stack whose PR was closed without merging',
         '  clean <run-id> [--force]',
         "      remove a finished run's terminals and worktree (keeps the branch and the run record; perc delete removes it all)",
         '  delete <run-id>... [--yes] | delete --finished [--yes]',

@@ -13,3 +13,6 @@ export const exitMarker = (runId: string, stepId: string): string => `<!-- perco
 export const issueMarker = (runId: string, n: string): string => `<!-- percolator:issue run=${runId} n=${n} -->`;
 export const releaseMarker = (runId: string): string => `<!-- percolator:release run=${runId} -->`;
 export const reviewMarker = (runId: string): string => `<!-- percolator:review run=${runId} -->`;
+export const stackMarker = (runId: string, k: number, n: number): string => `<!-- percolator:stack run=${runId} k=${k} n=${n} -->`;
+export const stackClosedMarker = (runId: string, pr: number, round = 0): string =>
+  `<!-- percolator:stack-closed run=${runId} pr=${pr}${round > 0 ? ` round=${round}` : ''} -->`;

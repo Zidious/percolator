@@ -16,9 +16,15 @@ export type IssueHit = { number: number; url: string; body: string };
 export type PrReview = { body: string; url: string };
 export type AdvisoryFork = { fullName: string; cloneUrl: string };
 export type IssueRef = { number: number; url: string };
+export type PrState = 'OPEN' | 'CLOSED' | 'MERGED';
+export type PrView = {
+  number: number; url: string; state: PrState; isDraft: boolean; baseRefName: string; headRefName: string; headRefOid: string;
+  mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+};
 export type PrRef = { number: number; url: string; author: string };
 /** `attempt` counts re-runs of the same run (1 for the first). */
-export type FailedRun = { databaseId: number; attempt: number; url: string; workflowName: string };
+/** `headSha`: the commit the run checked, when gh says */
+export type FailedRun = { databaseId: number; attempt: number; url: string; workflowName: string; headSha?: string };
 
 export interface Gh {
   issue(repo: string, n: number): Promise<Issue>;
@@ -30,8 +36,17 @@ export interface Gh {
   deleteComment(repo: string, id: number): Promise<boolean>;
   user(): Promise<string>;
   findPr(repo: string, head: string): Promise<{ number: number; url: string } | undefined>;
-  createPr(repo: string, o: { base: string; head: string; title: string; bodyFile: string }): Promise<string>;
+  /** Returns the new PR's URL; `draft` opens it as a draft. */
+  createPr(repo: string, o: { base: string; head: string; title: string; bodyFile: string; draft?: boolean }): Promise<string>;
   editPr(repo: string, n: number, bodyFile: string): Promise<void>;
+  /** The PR in any state (unlike `findPr`, which lists open ones only). */
+  prView(repo: string, n: number): Promise<PrView>;
+  /** Marks a draft PR ready for review. */
+  readyPr(repo: string, n: number): Promise<void>;
+  /** Changes the PR's base branch. */
+  retargetPr(repo: string, n: number, base: string): Promise<void>;
+  /** Closes the PR (without merging) leaving `comment` on it. */
+  closePr(repo: string, n: number, comment: string): Promise<void>;
   /** Returns the new issue's URL. */
   createIssue(repo: string, o: { title: string; bodyFile: string }): Promise<string>;
   /**
@@ -174,12 +189,39 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
       noDash('pr create', 'base', p.base);
       noDash('pr create', 'head', p.head);
       const out = await call('pr create', [
-        'pr', 'create', '--repo', repo, '--base', p.base, '--head', p.head, `--title=${p.title}`, '--body-file', p.bodyFile,
+        'pr', 'create', '--repo', repo, '--base', p.base, '--head', p.head, `--title=${p.title}`, ...(p.draft ? ['--draft'] : []), '--body-file', p.bodyFile,
       ]);
       return out.trim();
     },
     async editPr(repo, n, bodyFile) {
       await call('pr edit', ['pr', 'edit', '--repo', repo, '--body-file', bodyFile, '--', String(n)]);
+    },
+    async prView(repo, n) {
+      const out = await call('pr view', [
+        'pr', 'view', '--repo', repo, '--json', 'number,url,state,isDraft,baseRefName,headRefName,headRefOid,mergeable', '--', String(n),
+      ]);
+      const j = parseJson('pr view', out) as Record<string, unknown>;
+      const mergeable = j['mergeable'];
+      return {
+        number: Number(j['number']),
+        url: String(j['url'] ?? ''),
+        state: String(j['state']) as PrState,
+        isDraft: j['isDraft'] === true,
+        baseRefName: String(j['baseRefName'] ?? ''),
+        headRefName: String(j['headRefName'] ?? ''),
+        headRefOid: String(j['headRefOid'] ?? ''),
+        mergeable: mergeable === 'MERGEABLE' || mergeable === 'CONFLICTING' ? mergeable : 'UNKNOWN',
+      };
+    },
+    async readyPr(repo, n) {
+      await call('pr ready', ['pr', 'ready', '--repo', repo, '--', String(n)]);
+    },
+    async retargetPr(repo, n, base) {
+      noDash('pr edit', 'base', base);
+      await call('pr edit', ['pr', 'edit', '--repo', repo, '--base', base, '--', String(n)]);
+    },
+    async closePr(repo, n, comment) {
+      await call('pr close', ['pr', 'close', '--repo', repo, '--comment', comment, '--', String(n)]);
     },
     async createIssue(repo, p) {
       const out = await call('issue create', ['issue', 'create', '--repo', repo, `--title=${p.title}`, '--body-file', p.bodyFile]);
@@ -259,11 +301,12 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
       noDash('run list', 'branch', p.branch);
       if (p.workflow !== undefined) noDash('run list', 'workflow', p.workflow);
       const out = await call('run list', [
-        'run', 'list', '--repo', repo, '--branch', p.branch, '--status', 'failure', '--json', 'databaseId,attempt,url,workflowName', '--limit', '20',
+        'run', 'list', '--repo', repo, '--branch', p.branch, '--status', 'failure', '--json', 'databaseId,attempt,url,workflowName,headSha', '--limit', '20',
         ...(p.workflow === undefined ? [] : ['--workflow', p.workflow]),
       ]);
       return list(parseJson('run list', out)).map((r) => ({
         databaseId: Number(r['databaseId']), attempt: Number(r['attempt'] ?? 1), url: String(r['url'] ?? ''), workflowName: String(r['workflowName'] ?? ''),
+        ...(typeof r['headSha'] === 'string' ? { headSha: r['headSha'] } : {}),
       }));
     },
   };

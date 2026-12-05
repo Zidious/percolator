@@ -3,8 +3,13 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
+import type { RunContext } from '../../src/engine/runtime.ts';
+import { newState, saveState } from '../../src/engine/state.ts';
+import type { Step } from '../../src/graph/build.ts';
+import { githubGate } from '../../src/tracker/gate.ts';
+import { FakeGh } from '../helpers/fake-gh.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
-import { driverName, detectBase, listRuns, newRunId, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
+import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { makeRepo, git } from '../helpers/git-repo.ts';
 
@@ -221,6 +226,156 @@ test('detectBase gives origin/main, else the current branch', async () => {
     await git(root, 'remote', 'remove', 'origin');
     await git(root, 'checkout', '--quiet', '-b', 'topic');
     assert.equal(await detectBase(root), 'topic');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('stack round-trips in run.json', async () => {
+  const { dir, cleanup } = await tmp();
+  try {
+    const m: RunMeta = { ...meta('p1-p2', '2026-01-01T00:00:00.000Z'), parent: 'p1', stack: { parent: 'p1', k: 2, n: 3, title: 'Cut the stack' } };
+    await writeRunMeta(dir, m);
+    assert.deepEqual(await readRunMeta(dir), m);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('run.json with a bad stack is invalid', async () => {
+  const { dir, cleanup } = await tmp();
+  try {
+    const bad = { ...meta('p1-p1', 'x'), parent: 'p', stack: { parent: 'p', k: '1' } };
+    await fs.writeFile(path.join(dir, 'run.json'), JSON.stringify(bad));
+    await assert.rejects(readRunMeta(dir), {
+      message: `Run metadata ${path.join(dir, 'run.json')} is missing or invalid: stack`,
+    });
+  } finally {
+    await cleanup();
+  }
+});
+
+/** A run on o/r#7 in `status`; `promote` writes its stack-promote.json, `waiting` its waiting.json. */
+async function liveRun(
+  home: string,
+  runId: string,
+  status: 'running' | 'paused',
+  o: { promote?: { number: number; stepId: string }; waiting?: string } = {},
+): Promise<void> {
+  const dir = path.join(home, '.percolator', 'runs', runId);
+  await fs.mkdir(dir, { recursive: true });
+  await writeRunMeta(dir, { ...meta(runId, '2026-01-01T00:00:00.000Z'), pipeline: 'stack-restack' });
+  await saveState(dir, { ...newState({ runId, ticket: 'o/r#7', profile: 'work', groundVersions: {} }), status });
+  if (o.promote !== undefined) await fs.writeFile(path.join(dir, 'stack-promote.json'), JSON.stringify(o.promote));
+  if (o.waiting !== undefined) {
+    await fs.writeFile(path.join(dir, 'waiting.json'), JSON.stringify({ stepId: o.waiting, stepDir: path.join(dir, 'steps', o.waiting, '1'), since: 'x' }));
+  }
+}
+
+test('a run waiting at a promote gate blocks only its own PR', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    // a gate waits inside its step: the run is running while waiting.json names the step
+    await liveRun(home, 'ev', 'running', { promote: { number: 12, stepId: 'promote' }, waiting: 'promote' });
+    assert.deepEqual(await blockingRunOn(home, 'o/r#7', 12), { runId: 'ev', pipeline: 'stack-restack', status: 'running' });
+    assert.equal(await blockingRunOn(home, 'o/r#7', 13), undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a running run blocks every PR', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    // stack-promote.json is written, but the gate is not waiting (no waiting.json): the step is still working
+    await liveRun(home, 'ev', 'running', { promote: { number: 12, stepId: 'promote' } });
+    assert.deepEqual(await blockingRunOn(home, 'o/r#7', 13), { runId: 'ev', pipeline: 'stack-restack', status: 'running' });
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a run paused for another reason blocks every PR', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'ev', 'paused');
+    assert.deepEqual(await blockingRunOn(home, 'o/r#7', 13), { runId: 'ev', pipeline: 'stack-restack', status: 'paused' });
+    assert.equal(await blockingRunOn(home, 'o/r#8', 13), undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a stale stack-promote.json whose step is not the one waiting does not exempt the run', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'ev', 'running', { promote: { number: 12, stepId: 'promote' }, waiting: 'approve-fix' });
+    assert.deepEqual(await blockingRunOn(home, 'o/r#7', 13), { runId: 'ev', pipeline: 'stack-restack', status: 'running' });
+  } finally {
+    await cleanup();
+  }
+});
+
+test('blockingRunOn exempts a linked child from its parent and siblings, like liveRunOn', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'p', 'running');
+    assert.equal(await blockingRunOn(home, 'o/r#7', 13, { parent: 'p' }), undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a paused run whose waiting.json names its promote step is exempt too', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'ev', 'paused', { promote: { number: 12, stepId: 'promote' }, waiting: 'promote' });
+    assert.equal(await blockingRunOn(home, 'o/r#7', 13), undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('while the real gate waits in a running run, only its own PR is blocked', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'ev', 'running', { promote: { number: 12, stepId: 'promote' } });
+    const dir = path.join(home, '.percolator', 'runs', 'ev');
+    const sd = path.join(dir, 'steps', 'promote', '1');
+    const seen: unknown[] = [];
+    const gate = githubGate({
+      gh: new FakeGh(),
+      runDir: dir,
+      runId: 'ev',
+      now: () => 0,
+      sleep: async () => {
+        seen.push((await blockingRunOn(home, 'o/r#7', 13))?.runId, (await blockingRunOn(home, 'o/r#7', 12))?.runId);
+        await fs.writeFile(path.join(sd, 'decision.json'), JSON.stringify({ decision: 'approve', by: 'owner', via: 'local' }));
+      },
+    });
+    const step = { id: 'promote', def: { builtin: 'stack.promote' } } as unknown as Step;
+    const ctx = { state: { history: [] }, graph: { steps: [step] }, previousOutputs: {} } as unknown as RunContext;
+    await fs.mkdir(sd, { recursive: true });
+    const out = await gate(step, ctx, { stepDir: sd, outputsDir: path.join(sd, 'gate') });
+    assert.equal(out.status, 'pass');
+    assert.deepEqual(seen, [undefined, 'ev']);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('gatesWaitingOn lists the other live runs on the ticket whose gate waits', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'a', 'running', { waiting: 'promote' });
+    await liveRun(home, 'b', 'paused', { waiting: 'approve-fix' });
+    await liveRun(home, 'c', 'running');
+    const done = path.join(home, '.percolator', 'runs', 'd');
+    await liveRun(home, 'd', 'running', { waiting: 'promote' });
+    await saveState(done, { ...newState({ runId: 'd', ticket: 'o/r#7', profile: 'work', groundVersions: {} }), status: 'completed' });
+    assert.deepEqual((await gatesWaitingOn(home, 'o/r#7', 'a')).sort(), ['b']);
+    assert.deepEqual((await gatesWaitingOn(home, 'o/r#7', 'x')).sort(), ['a', 'b']);
+    assert.deepEqual(await gatesWaitingOn(home, 'o/r#8', 'a'), []);
   } finally {
     await cleanup();
   }

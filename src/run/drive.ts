@@ -6,6 +6,7 @@ import type { RunState } from '../engine/state.ts';
 import type { Runtime } from '../engine/runtime.ts';
 import { HerdrRuntime, sweepTerminals } from '../runtime/herdr-runtime.ts';
 import type { Attention } from '../runtime/herdr-runtime.ts';
+import type { StackTask } from '../runtime/task.ts';
 import { githubGate } from '../tracker/gate.ts';
 import { sweepLeftovers, writeFileAtomic } from '../util/fs.ts';
 import type { ValidateResult } from '../validate.ts';
@@ -15,12 +16,19 @@ import { numberFindings } from './answer.ts';
 import { builtinHandlers } from './builtins.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
+import { gatesWaitingOn } from './meta.ts';
 import type { RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { reusePriorGroom } from './reuse-groom.ts';
 import { prUrl } from './outputs.ts';
 import { checkResumable } from './resumable.ts';
 import { skipDecidedRoute } from './route.ts';
+
+/** What implement's brief says about a stack: a stack child's part, else the cut of a stacking pipeline. */
+export function stackTask(meta: Pick<RunMeta, 'stack'>, pipeline: { stack?: unknown }): { stack?: StackTask } {
+  if (meta.stack !== undefined) return { stack: { part: { k: meta.stack.k, n: meta.stack.n } } };
+  return pipeline.stack !== undefined ? { stack: { cut: true } } : {};
+}
 
 /**
  * Drive run `runId` from its saved state until it completes, fails or pauses, after `checkResumable`.
@@ -63,6 +71,18 @@ async function driveHeld(
     deps.out(`${a.stepId}: working again`);
     attentionWrite = attentionWrite.then(() => fs.rm(attentionFile, { force: true })).catch(() => {});
   };
+  // one gate for the run: gate steps, and stack.promote asking before it readies a PR
+  const gate = githubGate({
+    gh: deps.gh,
+    runDir: dir,
+    runId,
+    ...(v.tracker?.approvers !== undefined ? { approvers: v.tracker.approvers } : {}),
+    ...(sleep !== undefined ? { sleep } : {}),
+    now: nowMs,
+    ...(meta.ticket !== undefined ? { otherGatesWaiting: async () => (await gatesWaitingOn(deps.home, meta.ticket!, runId)).length > 0 } : {}),
+    onWaiting: (stepId, url) =>
+      deps.out(`${stepId}: waiting for approval: ${url ?? `perc approve ${runId} | perc reject ${runId} <feedback>`}`),
+  });
   const runtime = new HerdrRuntime({
     hc: deps.hc,
     runId,
@@ -71,6 +91,7 @@ async function driveHeld(
     pipeline: meta.pipeline,
     inputs: meta.inputs,
     declaredInputs: Object.keys(v.pipeline.inputs),
+    ...stackTask(meta, v.pipeline),
     entry: deps.entry,
     runDir: dir,
     worktree: meta.worktree,
@@ -81,17 +102,8 @@ async function driveHeld(
     ...(meta.space !== undefined ? { space: meta.space } : {}),
     keepTerminals: meta.keepTerminals,
     outliveParent: true,
-    builtins: builtinHandlers({ deps, meta, v, dir, runId, now }),
-    gate: githubGate({
-      gh: deps.gh,
-      runDir: dir,
-      runId,
-      ...(v.tracker?.approvers !== undefined ? { approvers: v.tracker.approvers } : {}),
-      ...(sleep !== undefined ? { sleep } : {}),
-      now: nowMs,
-      onWaiting: (stepId, url) =>
-        deps.out(`${stepId}: waiting for approval: ${url ?? `perc approve ${runId} | perc reject ${runId} <feedback>`}`),
-    }),
+    builtins: builtinHandlers({ deps, meta, v, dir, runId, now, gate }),
+    gate,
     onAttention,
     onAttentionCleared,
     ...(sleep !== undefined ? { sleep } : {}),

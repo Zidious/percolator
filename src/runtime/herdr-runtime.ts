@@ -17,6 +17,7 @@ import { buildSkillPlugins, findSkill, stepDir } from '../workspace/run-dir.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
 import { collectOutputs, readDone } from './outcome.ts';
 import { buildTask } from './task.ts';
+import type { StackTask } from './task.ts';
 
 export type Attention = { stepId: string; terminal: string; kind: 'blocked' | 'error' | 'idle' };
 export type StepIo = { stepDir: string; outputsDir: string };
@@ -41,6 +42,8 @@ export type HerdrRuntimeOptions = {
   inputs?: Record<string, string>;
   /** the inputs the pipeline declares: one the run was not given renders as '' in {{input_<name>}} */
   declaredInputs?: readonly string[];
+  /** a stacking pipeline's run: implement's brief describes the stack */
+  stack?: StackTask;
   /** absolute path of the perc CLI entry: a script with `stdout` runs through `perc capture`; default none */
   entry?: string;
   keepTerminals?: boolean;
@@ -224,6 +227,7 @@ export class HerdrRuntime implements Runtime {
         pipeline: o.pipeline ?? ctx.graph.pipeline,
         inputs: o.inputs ?? {},
         ...(o.declaredInputs !== undefined ? { declaredInputs: o.declaredInputs } : {}),
+        ...(o.stack !== undefined ? { stack: o.stack } : {}),
       });
       await writeFileAtomic(taskFile, text);
     }
@@ -386,8 +390,9 @@ export class HerdrRuntime implements Runtime {
       }
     }
 
+    const transcript = await this.#saveTranscript(n, io);
+    if (!isAgent && result.status === 'fail') await failureFindings(step.id, result.reason, transcript, io.outputsDir);
     const outcome = await this.#collect(result, io);
-    await this.#saveTranscript(n, io);
     if (!o.keepTerminals) {
       await hc.kill(n);
       await hc.rm(n);
@@ -435,4 +440,28 @@ export class HerdrRuntime implements Runtime {
     await writeFileAtomic(file, text);
     return file;
   }
+}
+
+/** Lines of a failed command's output its findings quote. */
+const FAILURE_TAIL_LINES = 50;
+
+/**
+ * A command step that fails without writing findings gets its failure as findings: the reason and the last lines
+ * of its output (from its saved transcript, when there is one), so the stage a loop goes back to learns what failed.
+ */
+async function failureFindings(stepId: string, reason: string | undefined, transcript: string, outputsDir: string): Promise<void> {
+  const file = path.join(outputsDir, 'findings.md');
+  // Any non-empty findings.<ext> is the step's own: collectOutputs keys files by name without extension.
+  const names = await fs.readdir(outputsDir).catch(() => [] as string[]);
+  for (const name of names.filter((n) => path.parse(n).name === 'findings')) {
+    const own = await fs.lstat(path.join(outputsDir, name)).then((st) => st.isFile() && st.size > 0, () => false);
+    if (own) return;
+  }
+  const lines = (await fs.readFile(transcript, 'utf8').catch(() => '')).split(/\r?\n/).map((l) => l.trimEnd());
+  while (lines.length > 0 && lines.at(-1) === '') lines.pop();
+  const tail = lines.slice(-FAILURE_TAIL_LINES);
+  const head = `## ${stepId} failed: ${reason ?? 'it failed'}\n`;
+  const quote = tail.length === 0 ? '' : `\nThe last ${tail.length} lines of its output:\n\n${'```'}\n${tail.join('\n')}\n${'```'}\n`;
+  await fs.mkdir(outputsDir, { recursive: true });
+  await writeFileAtomic(file, head + quote);
 }

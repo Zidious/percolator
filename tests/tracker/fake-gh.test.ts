@@ -152,3 +152,38 @@ test('FakeGh failedRuns filters by repo, branch and workflow', async () => {
   assert.deepEqual(await gh.failedRuns(R, { branch: 'main', workflow: 'ci.yml' }), [{ ...ci, attempt: 2 }]);
   assert.throws(() => gh.rerun(99), { message: 'FakeGh: no run 99' });
 });
+
+test('FakeGh draft PRs: createPr draft, readyPr, retargetPr, closePr, prView', async () => {
+  const R = 'github.com/o/r';
+  const gh = new FakeGh();
+  await gh.createPr(R, { base: 'main', head: 'h', title: 't', bodyFile: 'b', draft: true });
+  assert.equal(gh.prs[0]!.draft, true);
+  assert.deepEqual(await gh.prView(R, 1), {
+    number: 1, url: `https://${R}/pull/1`, state: 'OPEN', isDraft: true, baseRefName: 'main', headRefName: 'h', headRefOid: '', mergeable: 'MERGEABLE',
+  });
+  await gh.readyPr(R, 1);
+  assert.equal(gh.prs[0]!.draft, false);
+  await gh.retargetPr(R, 1, 'dev');
+  assert.equal(gh.prs[0]!.base, 'dev');
+  await gh.closePr(R, 1, 'bye');
+  assert.equal(gh.prs[0]!.state, 'CLOSED');
+  assert.equal(gh.prs[0]!.closeComment, 'bye');
+  assert.equal((await gh.prView(R, 1)).state, 'CLOSED');
+  assert.equal(await gh.findPr(R, 'h'), undefined);
+});
+
+test('FakeGh prView of an unknown number throws GhError', async () => {
+  await assert.rejects(new FakeGh().prView('github.com/o/r', 5), {
+    name: 'GhError', message: 'gh pr view failed: no pull request found',
+  });
+});
+
+test('FakeGh prView reports seeded headSha, mergeable and state', async () => {
+  const R = 'github.com/o/r';
+  const gh = new FakeGh();
+  gh.addPr(R, { number: 4, headSha: 'deadbeef', mergeable: 'CONFLICTING', state: 'MERGED' });
+  const v = await gh.prView(R, 4);
+  assert.equal(v.headRefOid, 'deadbeef');
+  assert.equal(v.mergeable, 'CONFLICTING');
+  assert.equal(v.state, 'MERGED');
+});

@@ -17,10 +17,12 @@ import { validate } from '../validate.ts';
 import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { defaultWorktreeDir, ensureWorktree, excludeWorktreesDir, removeWorktree } from '../workspace/worktree.ts';
 import { writeRunGraph } from './graph-file.ts';
+import { findStackByPr } from '../stack/file.ts';
+import { stackPipelines } from '../config/pipelines.ts';
 import { checkRequest } from './request.ts';
-import { detectBase, driverName, liveRunOn, newRunId, spaceName, writeRunMeta } from './meta.ts';
+import { blockingRunOn, detectBase, driverName, liveRunOn, newRunId, spaceName, writeRunMeta } from './meta.ts';
 import { pipelineFor } from './pick-pipeline.ts';
-import type { FanOutMeta, RunMeta, RunTrigger } from './meta.ts';
+import type { FanOutMeta, RunMeta, RunTrigger, StackMeta } from './meta.ts';
 
 export type DriverDeps = {
   hc: Hc;
@@ -74,7 +76,9 @@ export async function prepareRun(
     parent?: string;
     /** a fan-out slice: the run builds the slice's graph (from `fanOut.from` on) and records it in run.json */
     fanOut?: FanOutMeta;
-    /** the base branch (a fan-out slice uses its parent's); default runtime.base, else detected */
+    /** one PR's run of a stack: the run builds the stack child's graph (from implement on) and records it in run.json */
+    stack?: StackMeta;
+    /** the base branch (a linked child is given its own); default the pipeline's stack.base, else runtime.base, else detected */
     base?: string;
     /** the `perc watch` trigger that starts the run, recorded in run.json */
     trigger?: RunTrigger;
@@ -90,6 +94,7 @@ export async function prepareRun(
       ...(o.profile !== undefined ? { profile: o.profile } : {}),
       ...(pipeline !== undefined ? { pipeline } : {}),
       ...(o.fanOut !== undefined ? { sliceFrom: o.fanOut.from } : {}),
+      ...(o.stack !== undefined ? { stackChild: true } : {}),
     });
   let v = await validateFor(o.pipeline);
   const inputs = o.inputs ?? {};
@@ -132,8 +137,18 @@ export async function prepareRun(
     checkRequest(v.pipeline, o.ticket, inputs);
   }
   const pipeline = v.pipeline.name;
+  // an event pipeline of a stack acts on the PR in its `pr` input: its PR's code, and only a run on that PR blocks it
+  const prInput = inputs.pr;
+  const knownRepo = ref?.repo ?? originRepo;
+  const stackPr =
+    prInput !== undefined && knownRepo !== undefined && stackPipelines(v.pipelines).has(pipeline)
+      ? await findStackByPr(deps.home, knownRepo, prInput)
+      : undefined;
   if (ticket !== undefined) {
-    const live = await liveRunOn(deps.home, ticket, o.parent !== undefined ? { parent: o.parent } : {});
+    const except = o.parent !== undefined ? { parent: o.parent } : {};
+    const prNumber = stackPr?.pr.number;
+    const live =
+      prNumber !== undefined ? await blockingRunOn(deps.home, ticket, prNumber, except) : await liveRunOn(deps.home, ticket, except);
     if (live !== undefined) {
       throw new Error(
         `ticket ${ticket} already has a live run ${live.runId} (pipeline ${live.pipeline}, ${live.status}); finish or delete it first (perc delete ${live.runId})`,
@@ -151,7 +166,14 @@ export async function prepareRun(
   const now = (deps.now ?? (() => new Date()))();
   const runId = o.runId ?? newRunId({ ...(ref !== undefined ? { issue: ref.number } : {}), pipeline }, now);
   const branch = `percolator/${runId}`;
-  const base = o.base ?? v.runtime?.base ?? (await detectBase(repoRoot));
+  // the fetch below brings origin/<PR branch> up to date
+  const eventBase = o.base === undefined ? stackPr : undefined;
+  const base =
+    o.base ??
+    (eventBase !== undefined ? `origin/${eventBase.pr.branch}` : undefined) ??
+    v.pipeline.stack?.base ??
+    v.runtime?.base ??
+    (await detectBase(repoRoot));
   if (base === 'HEAD') {
     throw new Error(`cannot detect a base branch (HEAD is detached); set runtime.base in profile "${v.profile}"`);
   }
@@ -195,6 +217,7 @@ export async function prepareRun(
     repo,
     ...(o.parent !== undefined ? { parent: o.parent } : {}),
     ...(o.fanOut !== undefined ? { fanOut: o.fanOut } : {}),
+    ...(o.stack !== undefined ? { stack: o.stack } : {}),
     ...(o.trigger !== undefined ? { trigger: o.trigger } : {}),
     repoRoot,
     configFile,

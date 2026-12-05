@@ -3,13 +3,14 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import fsp from 'node:fs/promises';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunState } from '../../src/engine/state.ts';
-import { deleteIds, deleteRun, isFinished, planDelete } from '../../src/run/delete.ts';
+import { deleteFinished, deleteIds, deleteRun, isFinished, planDelete } from '../../src/run/delete.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
 import { statusJson } from '../../src/run/status.ts';
+import type { StackFile } from '../../src/stack/file.ts';
 import { renderGateComment } from '../../src/tracker/gate-comment.ts';
 import { removeWorktree } from '../../src/workspace/worktree.ts';
 import { git } from '../helpers/git-repo.ts';
@@ -663,4 +664,115 @@ test('deleteIds reports each unknown id on stderr, deletes the rest, and returns
   } finally {
     await e.cleanup();
   }
+});
+
+describe('deleting a stack parent', { concurrency: true }, () => {
+  const stackFile = (m: RunMeta, states: ('draft' | 'ready' | 'merged' | 'closed')[]): StackFile => ({
+    version: 1, parent: m.runId, pipeline: 'feature', ticket: m.ticket ?? '#5', issue: 5, repo: m.repo, base: 'main', followed: true,
+    prs: states.map((state, i) => ({
+      k: i + 1, title: `T${i + 1}`, runId: `${m.runId}-p${i + 1}`, branch: `percolator/${m.runId}-p${i + 1}`, base: 'main', end: 'abc1234',
+      number: 11 + i, url: `https://github.com/o/r/pull/${11 + i}`, state,
+    })),
+  });
+
+  function capture(e: Env): void {
+    const lines: string[] = [];
+    captured.set(e.deps, lines);
+    e.deps.out = (l: string) => void lines.push(l);
+  }
+
+  async function finishedStack(e: Env, states: ('draft' | 'ready' | 'merged' | 'closed')[], over: Partial<StackFile> = {}): Promise<RunMeta> {
+    capture(e);
+    const m = await e.prepare();
+    await e.edit(m, (s) => (s.status = 'completed'));
+    await fs.writeFile(path.join(e.dir(m), 'stack.json'), JSON.stringify({ ...stackFile(m, states), ...over }));
+    return m;
+  }
+
+  const captured = new WeakMap<object, string[]>();
+  const outLines = (e: Env): string[] => captured.get(e.deps) ?? [];
+  const io = () => {
+    const o = { err: '', stderr: (s: string) => void (o.err += s) };
+    return o;
+  };
+
+  test('deleteFinished keeps a run whose stack has open PRs and says so', async () => {
+    const e = await setup();
+    try {
+      const m = await finishedStack(e, ['merged', 'draft', 'ready']);
+      assert.equal(await deleteFinished(true, e.deps, io()), 0);
+      assert.ok(outLines(e).includes(`kept run ${m.runId}: its stack has open PRs (#12, #13); perc delete ${m.runId} to delete it anyway`));
+      assert.equal(await exists(e.dir(m)), true);
+      assert.equal(await exists(m.worktree), true);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('deleteFinished deletes a run whose stack is all merged or closed, or no longer followed', async () => {
+    const e = await setup();
+    try {
+      const m = await finishedStack(e, ['merged', 'closed']);
+      assert.equal(await deleteFinished(true, e.deps, io()), 0);
+      await assertDeleted(e, m);
+      const f = await finishedStack(e, ['draft'], { followed: false });
+      assert.equal(await deleteFinished(true, e.deps, io()), 0);
+      await assertDeleted(e, f);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('deleteFinished treats a broken stack.json as no open PRs', async () => {
+    const e = await setup();
+    try {
+      const m = await e.prepare();
+      await e.edit(m, (s) => (s.status = 'completed'));
+      await fs.writeFile(path.join(e.dir(m), 'stack.json'), '{"version": 1, "prs": [');
+      assert.equal(await deleteFinished(true, e.deps, io()), 0);
+      await assertDeleted(e, m);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('deleteIds deletes a run with open stack PRs and says its stack is no longer followed', async () => {
+    const e = await setup();
+    try {
+      const m = await finishedStack(e, ['draft', 'ready']);
+      assert.equal(await deleteIds([m.runId], true, e.deps, io()), 0);
+      assert.ok(outLines(e).includes(`run ${m.runId}'s stack (#11, #12) is no longer followed by perc watch`));
+      await assertDeleted(e, m);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('deleting the finished child runs of a kept stack leaves its descriptions', async () => {
+    const e = await setup();
+    try {
+      const m = await finishedStack(e, ['draft']);
+      await fs.mkdir(path.join(e.dir(m), 'stack-prs'));
+      await fs.writeFile(path.join(e.dir(m), 'stack-prs', '11.md'), 'description');
+      assert.equal(await deleteFinished(true, e.deps, io()), 0);
+      assert.equal(await fs.readFile(path.join(e.dir(m), 'stack-prs', '11.md'), 'utf8'), 'description');
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('deleteFinished deletes a run whose open-looking stack PRs the watcher saw merged or closed', async () => {
+    const e = await setup();
+    try {
+      const m = await finishedStack(e, ['draft', 'ready']);
+      const view = (state: string) => ({ state, isDraft: false, baseRefName: 'main', headRefName: 'b', headRefOid: 'h', mergeable: 'MERGEABLE', url: 'u' });
+      await fs.writeFile(path.join(e.dir(m), 'stack-seen.json'), JSON.stringify({
+        version: 1, at: new Date().toISOString(), issueState: 'OPEN', pending: [], prs: { 11: view('MERGED'), 12: view('CLOSED') },
+      }));
+      assert.equal(await deleteFinished(true, e.deps, io()), 0);
+      await assertDeleted(e, m);
+    } finally {
+      await e.cleanup();
+    }
+  });
 });

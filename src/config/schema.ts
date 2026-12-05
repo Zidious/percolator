@@ -341,7 +341,7 @@ export const PipelineInputSchema = z.strictObject({
   description: z.string().optional().describe('What the input is; shown as the field hint when starting a run.'),
 });
 
-/** What starts a run of a pipeline from perc watch: one of five shapes, told apart by their key. */
+/** What starts a run of a pipeline from perc watch: one of six shapes, told apart by their key. */
 export const TriggerSchema = z.union([
   z
     .strictObject({
@@ -378,8 +378,43 @@ export const TriggerSchema = z.union([
         .describe('Which failed check runs start a run; the run gets inputs branch and run_url.'),
     })
     .describe('Start a run when a check fails on a branch.'),
+  z
+    .strictObject({ stack: z.literal(true).describe('true') })
+    .describe("Follow the stacks of this pipeline's runs: start its stack.on pipelines on their events."),
 ]);
 export type Trigger = z.infer<typeof TriggerSchema>;
+
+/** The events of a stack that perc watch starts a pipeline for. */
+export const STACK_EVENT_KEYS = ['merged', 'base_moved', 'updated', 'checks_failed'] as const;
+export type StackEventKey = (typeof STACK_EVENT_KEYS)[number];
+
+export const StackSchema = z
+  .strictObject({
+    base: z
+      .string()
+      .optional()
+      .describe("Branch PR 1 targets and the run works from; default runtime.base, else the repo's default branch."),
+    first_pr: z
+      .enum(['ready', 'draft'])
+      .optional()
+      .describe('How PR 1 opens: ready or draft; default ready. PRs 2… always open as drafts.'),
+    promote: z
+      .enum(['ask', 'auto'])
+      .optional()
+      .describe('Opening a draft for review once the PR below it merged: ask (a gate on the ticket) or auto; default ask.'),
+    on: z
+      .strictObject({
+        merged: z.string().optional().describe('Pipeline started when the PR below merged.'),
+        base_moved: z.string().optional().describe('Pipeline started when the stack base moved on.'),
+        updated: z.string().optional().describe('Pipeline started when the PR below was updated.'),
+        checks_failed: z.string().optional().describe('Pipeline started when a check of a PR fails.'),
+        closed: z.literal('ask').optional().describe('ask: a PR closed without merging asks the owner what to do.'),
+      })
+      .optional()
+      .describe('The pipeline perc watch starts for each event of the stack: merged, base_moved, updated, checks_failed (each takes input pr and the stack\'s ticket); closed: ask.'),
+  })
+  .describe('Open the PRs of this pipeline as a stack: one PR per section of implement\'s stack.md, each on the one below.');
+export type StackConfig = z.infer<typeof StackSchema>;
 
 export const PipelineSchema = z.strictObject({
   default: z
@@ -455,7 +490,7 @@ export const PipelineSchema = z.strictObject({
   triggers: z
     .array(TriggerSchema)
     .optional()
-    .describe('What starts runs of this pipeline while perc watch runs: schedule, label, pr_opened, dependabot or check_failed.'),
+    .describe('What starts runs of this pipeline while perc watch runs: schedule, label, pr_opened, dependabot, check_failed or stack.'),
   fan_out: z
     .strictObject({
       stage: StageNameSchema.describe('Stage run once per slice, each in its own linked run; neither intake nor the exit stage.'),
@@ -469,6 +504,7 @@ export const PipelineSchema = z.strictObject({
     })
     .optional()
     .describe('Run one stage, and every stage after it, once per slice in parallel linked runs; the run waits for them all.'),
+  stack: StackSchema.optional(),
   next: z
     .string()
     .optional()

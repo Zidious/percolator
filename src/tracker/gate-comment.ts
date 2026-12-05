@@ -10,7 +10,8 @@ export type GateComment = {
   approvedBy?: string;
 };
 
-const REPLY_PREFIX = 'Reply `/percolator approve`';
+// no closing backtick: older comments read `/percolator approve`, newer ones name the run after it
+const REPLY_PREFIX = 'Reply `/percolator approve';
 const DETAILS_OPEN = '<details><summary>Rejected rounds</summary>';
 const DETAILS_CLOSE = '</details>';
 const MARKER_RE = new RegExp(`^${GATE_MARKER} run=(\\S+) step=(\\S+) -->$`);
@@ -26,7 +27,7 @@ export function renderGateComment(c: GateComment): string {
   ];
   if (c.outputs !== '') lines.push(c.outputs, '');
   lines.push(
-    `${REPLY_PREFIX} to continue, or \`/percolator reject <what to change>\` to send it back.`,
+    `${REPLY_PREFIX} ${c.runId}\` to continue, or \`/percolator reject ${c.runId} <what to change>\` to send it back.`,
     `Locally: \`perc approve ${c.runId}\` or \`perc reject ${c.runId} "<what to change>"\`.`,
   );
   if (c.rejected.length > 0) {

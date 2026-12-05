@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadState } from '../engine/state.ts';
 import { cliGit } from '../grounds/git.ts';
-import { liveRunOn, newRunId, readRunMeta } from '../run/meta.ts';
+import { blockingRunOn, liveRunOn, newRunId, readRunMeta } from '../run/meta.ts';
 import { launchDriver, prepareRun } from '../run/prepare.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import { ghRepo, sshHostname } from '../tracker/remote.ts';
@@ -95,8 +95,10 @@ export async function watchLoop(o: WatchOptions, deps: DriverDeps & { signal?: A
   // a repo's poll, and every run it fires, always finishes: a stop is honoured only between repos
   const stopped = async (): Promise<boolean> => deps.signal?.aborted === true || (byRequest = await asked());
   // repos not yet recovered after the restart, and not yet polled once since it: kept per repo, so a repo
-  // whose first poll fails (validate, origin, gh) still gets both on its first poll that gets that far
-  const fresh = { recover: new Set(o.repos), seed: new Set(o.repos) };
+  // whose first poll fails (validate, origin, gh) still gets both on its first poll that gets that far; and the
+  // run dirs whose broken stack.json this watcher already logged, and when it started
+  // (wall-clock time, compared with each stack's cutAt, or stack.json's birthtime in a file written before cutAt)
+  const fresh = { recover: new Set(o.repos), seed: new Set(o.repos), stacksLogged: new Set<string>(), started: new Date() };
   // beat before the first pass and after each repo, so a long pass (recovery, slow grounds) never looks dead
   const polls: Record<string, PollResult> = {};
   const beat = (): Promise<void> => writeHeartbeat(deps, o, startedAt, now(), polls);
@@ -128,13 +130,14 @@ async function pollRepo(
   o: WatchOptions,
   deps: DriverDeps,
   ledger: Ledger,
-  fresh: { recover: Set<string>; seed: Set<string> },
+  fresh: { recover: Set<string>; seed: Set<string>; stacksLogged: Set<string>; started: Date },
 ): Promise<{ error?: string }> {
   const now = (deps.now ?? (() => new Date()))();
   const ledgerHome = percDir(deps.home);
   const log = (s: string) => deps.out(`watch: ${s}`);
   let repo: string;
   let specs;
+  let approvers: () => Promise<string[]>;
   let pickError: string | undefined;
   try {
     const v = await validate({
@@ -144,6 +147,8 @@ async function pollRepo(
       ...(o.profile !== undefined ? { profile: o.profile } : {}),
     });
     specs = v.pipelines;
+    const configured = v.tracker?.approvers;
+    approvers = async () => configured ?? [await deps.gh.user()];
     const picked = o.pick?.[repoDir];
     if (picked !== undefined) {
       for (const name of picked) {
@@ -235,6 +240,15 @@ async function pollRepo(
       ledger,
       first: fresh.seed.has(repoDir),
       liveRunOn: async (ref) => (await liveRunOn(deps.home, formatTicket(parseTicket(ref, repo)))) !== undefined,
+      runsHome: deps.home,
+      approvers,
+      // a run waiting at a promote gate blocks only its own PR
+      blockingRunOn: async (ref, pr) => (await blockingRunOn(deps.home, formatTicket(parseTicket(ref, repo)), pr)) !== undefined,
+      deps,
+      log,
+      // a broken stack.json is logged once while this watcher runs
+      stacksLogged: fresh.stacksLogged,
+      watchStarted: fresh.started,
     });
   } catch (err) {
     ledger.lastPoll = marks;

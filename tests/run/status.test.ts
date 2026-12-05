@@ -8,6 +8,8 @@ import type { RunState, StepRecord } from '../../src/engine/state.ts';
 import { listRuns, writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
+import { writeStack } from '../../src/stack/file.ts';
+import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
 import { sessionLogFinder } from '../../src/run/session.ts';
 import { driverAlive, runStatusJson, statusJson, transcriptIn } from '../../src/run/status.ts';
@@ -167,6 +169,7 @@ function expected(m: RunMeta, over: Record<string, unknown>): Record<string, unk
     graph: 'full',
     trigger: null,
     comment: null,
+    stack: null,
     ...over,
   };
 }
@@ -1244,15 +1247,26 @@ test('status json reads runs four at a time, in listRuns order', async () => {
     }
     let inFlight = 0;
     let most = 0;
+    // a barrier, not a delay: every read waits until four are in flight, then all go on (later reads pass
+    // straight through), so the peak is four whatever the load; a limit below four would never fill it, and the
+    // fallback timer opens it so the test fails on `most` instead of hanging
+    let open: () => void = () => {};
+    const opened = new Promise<void>((r) => {
+      open = r;
+    });
+    const fallback = setTimeout(() => open(), 5000);
     const get = e.deps.hc.get.bind(e.deps.hc);
     e.deps.hc.get = async (name) => {
       inFlight++;
       most = Math.max(most, inFlight);
-      await new Promise((r) => setTimeout(r, 20));
+      // a moment more, so a fifth read a looser limit would let in arrives before the four go on
+      if (inFlight === 4) setTimeout(() => open(), 50);
+      await opened;
       inFlight--;
       return get(name);
     };
     const j = await statusJson(e.deps);
+    clearTimeout(fallback);
     assert.deepEqual(
       j.runs.map((r) => r.id),
       (await listRuns(e.home)).map((l) => l.meta!.runId),
@@ -2473,4 +2487,67 @@ test('#41 runAgain quotes a profile with a blank', () => {
     runAgain({ ticket: 'o/r#1', pipeline: 'feature', repoRoot: '/repo', profile: 'work laptop' }),
     'perc run o/r#1 --pipeline feature --repo /repo --profile "work laptop"',
   );
+});
+
+async function stacking(e: Env, firstRun?: string): Promise<{ parent: RunMeta; stack: StackFile }> {
+  const parent = await e.prepare();
+  const pr = (k: number, state: StackPr['state']): StackPr => ({
+    k, title: `Part ${k}`, runId: k === 1 && firstRun !== undefined ? firstRun : `${parent.runId}-p${k}`, branch: `percolator/${parent.runId}-p${k}`,
+    base: k === 1 ? 'main' : `percolator/${parent.runId}-p${k - 1}`, end: String(k).repeat(7),
+    ...(state === 'pending' ? {} : { number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}` }), state,
+  });
+  const stack: StackFile = {
+    version: 1, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: parent.repo, base: 'main',
+    prs: [pr(1, 'ready'), pr(2, 'draft'), pr(3, 'pending')], followed: true,
+  };
+  await writeStack(e.dir(parent), stack);
+  return { parent, stack };
+}
+
+test("a stacking parent's JSON has the stack with each PR, its base and state", async () => {
+  const e = await setup();
+  try {
+    const { parent, stack } = await stacking(e);
+    const j = ((await statusJson(e.deps)).runs.find((r) => r.id === parent.runId) as Readable).stack;
+    assert.deepEqual(j, {
+      base: 'main', followed: true, reason: null, seenAt: null, pending: [], asking: null,
+      prs: stack.prs.map((p) => ({
+        k: p.k, title: p.title, run: p.runId, branch: p.branch, base: p.base, number: p.number ?? null, url: p.url ?? null, state: p.state,
+      })),
+    });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a run without a stack has stack: null, and a broken stack.json reads as stack: null', async () => {
+  const e = await setup();
+  try {
+    const { parent } = await stacking(e);
+    await fs.writeFile(path.join(e.dir(parent), 'stack.json'), '{ "version": 1, "prs": [');
+    const plain = await e.prepare('#6');
+    const runs = (await statusJson(e.deps)).runs as Readable[];
+    assert.equal(runs.find((r) => r.id === parent.runId)!.stack, null);
+    assert.deepEqual(runs.find((r) => r.id === parent.runId)!.children, []);
+    assert.equal(runs.find((r) => r.id === plain.runId)!.stack, null);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('children of a stack carry part k of n, pending until started', async () => {
+  const e = await setup();
+  try {
+    const first = await e.prepare('#6');
+    const { parent, stack } = await stacking(e, first.runId);
+    const child = await rewriteMeta(e, first, { parent: parent.runId, stack: { parent: parent.runId, k: 1, n: 3, title: 'Part 1' } });
+    const of = ((await statusJson(e.deps)).runs.find((r) => r.id === parent.runId) as Readable).children;
+    assert.deepEqual(of.map((c) => [c.id, c.status, c.part]), [
+      [child.runId, 'running', { k: 1, n: 3, title: 'Part 1' }],
+      [stack.prs[1]!.runId, 'pending', { k: 2, n: 3, title: 'Part 2' }],
+      [stack.prs[2]!.runId, 'pending', { k: 3, n: 3, title: 'Part 3' }],
+    ]);
+  } finally {
+    await e.cleanup();
+  }
 });

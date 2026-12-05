@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { loadUserConfig } from '../src/config/load.ts';
 import { selectProfile } from '../src/config/profile.ts';
 import { STAGES } from '../src/config/schema.ts';
-import { validate, validateAll } from '../src/validate.ts';
+import { validate, validateAll, validateText } from '../src/validate.ts';
 
 const TEMPLATE = path.resolve(import.meta.dirname, '..', 'templates', 'config.yaml');
 
@@ -40,6 +40,14 @@ test("the template's feature pipeline validates as the default", async () => {
     const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
     assert.equal(r.pipeline.name, 'feature');
     assert.equal(r.pipeline.default, true);
+  });
+});
+
+test('perc validate prints the stack step after implement', async () => {
+  await withTemplate(async (tmp, configFile) => {
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
+    const text = validateText([r]);
+    assert.ok(text.includes('\n6. stack (after implement): builtin percolator.stack\n'), text);
   });
 });
 
@@ -134,7 +142,7 @@ test('the commented example pipelines validate once uncommented', async () => {
   await withTemplate(async (tmp, configFile) => {
     await fs.writeFile(configFile, uncommentExamples(await fs.readFile(TEMPLATE, 'utf8')));
     const rs = await validateAll({ configFile, cwd: tmp, profile: 'default', home: tmp });
-    assert.deepEqual(rs.map((r) => r.pipeline.name), ['feature', 'dd-alert', 'hotfix', 'triage', 'epic', 'pr-review']);
+    assert.deepEqual(rs.map((r) => r.pipeline.name), ['feature', 'stack-restack', 'stack-checks', 'dd-alert', 'hotfix', 'triage', 'epic', 'pr-review']);
     const triage = rs.find((r) => r.pipeline.name === 'triage')!;
     assert.equal(triage.pipeline.router, true);
     assert.deepEqual(triage.pipeline.choose?.from, ['feature', 'hotfix']);
@@ -169,5 +177,60 @@ test("the template's commented pr-review pipeline validates when uncommented", a
     assert.deepEqual(def('assess').when, { output: 'reviewers', lt: 2 });
     assert.deepEqual(def('post').when, { output: 'reviewers', lt: 2 });
     assert.equal(def('done').when, undefined);
+  });
+});
+
+test("the template's feature pipeline stacks big changes and perc watch follows its stacks", async () => {
+  await withTemplate(async (tmp, configFile) => {
+    const config = await loadUserConfig(configFile);
+    const feature = config.profiles['default']!.pipelines!['feature']!;
+    assert.deepEqual(feature.stack, {
+      first_pr: 'ready',
+      promote: 'ask',
+      on: { merged: 'stack-restack', base_moved: 'stack-restack', updated: 'stack-restack', checks_failed: 'stack-checks', closed: 'ask' },
+    });
+    assert.deepEqual(feature.triggers, [{ stack: true }]);
+    const implement = (feature.bindings as Record<string, { prompt?: unknown }>)['implement']!;
+    assert.match(implement.prompt as string, /Aim for about 500 net changed lines per pull request\./);
+    assert.match(implement.prompt as string, /Every PR must merge cleanly on the one below it\. Small work stays one PR\./);
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
+    assert.ok(r.graph.steps.some((s) => s.def.builtin === 'percolator.stack'), 'the feature graph has the stack step');
+    assert.deepEqual(r.stackChild?.steps[0]!.def, { builtin: 'percolator.stack_seed' });
+  });
+});
+
+test("the template's stack-restack pipeline rebases, resolves, reviews what changed, verifies, pushes and promotes", async () => {
+  await withTemplate(async (tmp, configFile) => {
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp, pipeline: 'stack-restack' });
+    assert.equal(r.pipeline.inputs['pr']?.required, true);
+    assert.deepEqual(r.pipeline.stages, ['intake', 'rebase', 'resolve', 'review', 'verify', 'push', 'promote']);
+    assert.deepEqual(r.graph.exits, ['stack_promote']);
+    const def = (id: string) => r.graph.steps.find((s) => s.id === id)!.def;
+    assert.equal(def('rebase').builtin, 'stack.rebase');
+    assert.equal(def('push').builtin, 'stack.push');
+    assert.equal(def('promote').builtin, 'stack.promote');
+    assert.deepEqual(def('review').when, { output: 'patch_changed', is: 'true' });
+    assert.equal(def('review').skill, 'deep-dive-review');
+    assert.match(def('review').prompt as string, /git diff <new_base>\.\.\.HEAD/);
+    assert.deepEqual(def('verify').command, ['pnpm', 'test']);
+    assert.deepEqual(def('verify').on_fail, { back_to: 'resolve', max_rounds: 3 });
+    // the guard reads the latest patch_changed: resolve writes it when it changed the code, so review sees its fixes
+    assert.match(def('resolve').prompt as string, /patch_changed\.md/);
+  });
+});
+
+test("the template's stack-checks pipeline triages a failed check, fixes it after approval when this PR caused it, and comments", async () => {
+  await withTemplate(async (tmp, configFile) => {
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp, pipeline: 'stack-checks' });
+    assert.equal(r.pipeline.inputs['pr']?.required, true);
+    assert.deepEqual(r.pipeline.stages, ['intake', 'triage', 'investigate', 'fix', 'push', 'post']);
+    assert.deepEqual(r.graph.exits, ['pr_comment']);
+    const step = (id: string) => r.graph.steps.find((s) => s.id === id)!;
+    const related = { output: 'cause', is: 'related' };
+    assert.equal(step('approve-fix').def.kind, 'gate');
+    assert.deepEqual(step('approve-fix').def.when, related);
+    for (const id of ['investigate', 'fix', 'push']) assert.deepEqual(step(id).def.when, related, `${id} runs only on a related cause`);
+    assert.deepEqual(step('fix').def.skill, 'superpowers:test-driven-development');
+    assert.match(step('triage').def.prompt as string, /write cause: declined/);
   });
 });

@@ -4,7 +4,7 @@
 import { div, svg } from 'gpui-kit';
 import { v_flex, h_flex } from 'gpui-base';
 import { terminals } from 'herdr';
-import { ago, canPick, deleteView, driverPeek, fanOutRow, hookNote, nowTone, parentLink, pipelineChip, pipelineMarks, pipelineRows, pipelineSpans, roundView, runNextChoices, sliceRows, slotOpensAgent, stageName, stageNote, textTone, ticketTitle, took, triggerLine } from './model.js';
+import { ago, canPick, deleteView, driverPeek, fanOutRow, hookNote, nowTone, parentLink, pipelineChip, pipelineMarks, pipelineRows, pipelineSpans, roundView, runNextChoices, sliceRows, slotOpensAgent, stackRows, stageName, stageNote, textTone, ticketTitle, took, triggerLine } from './model.js';
 import { chip, inlineReader, link, own } from './ui.js';
 
 const GUTTER = 26; // loop spans
@@ -293,6 +293,9 @@ export function pipeline(p, t, r, fold, narrow, under = true) {
   const { active, reached: last, stripAt } = pipelineMarks(rows, p.stopSel);
   const slices = sliceRows(r, p.runs ?? []);
   const fanAt = slices.length > 0 ? fanOutRow(rows) : -1;
+  const stack = stackRows(r);
+  // a stacking parent's PRs hang under its implement stage, where the stack step sits
+  const stackAt = stack.length > 0 ? Math.max(rows.findLastIndex((x) => x.type === 'stage' && x.step.stage === 'implement'), 0) : -1;
 
   const below = (i, el) =>
     h_flex()
@@ -329,6 +332,7 @@ export function pipeline(p, t, r, fold, narrow, under = true) {
         const out = [line];
         // a fan-out parent's slices, one sub-row each, under its fan-out step in either layout
         if (i === fanAt) out.push(below(i, sliceList(p, t, slices)));
+        if (i === stackAt) out.push(below(i, stackList(p, t, stack)));
         if (!under) return out;
         if (i === active) out.push(below(i, p.activeSlot ? p.activeSlot(t, r, narrow) : div()));
         if (i === stripAt) out.push(below(i, stopStrip(p, t, r)));
@@ -373,6 +377,42 @@ function sliceList(p, t, slices) {
             .on_click((_e, cx) => {
               if (!p.rows().some((x) => x.id === s.id)) p.filter = 'all';
               p.select(s.id, cx);
+              cx.notify();
+            }),
+        );
+      }),
+    );
+}
+
+/** One sub-row per PR of a stack (then one per pending event): its text, and a PR link; clicking a PR whose run is listed
+ *  selects that run (on All when the Active tab hides it). */
+function stackList(p, t, rows) {
+  return v_flex()
+    .flex_none()
+    .mb(6)
+    .gap(1)
+    .children(
+      rows.map((s, i) => {
+        const listed = s.run !== null && (p.runs ?? []).some((x) => x.id === s.run);
+        const row = h_flex()
+          .id(`stack-${i}`)
+          .min_w(0)
+          .py(2)
+          .gap(6)
+          .items_center()
+          .text_size(11)
+          .child(div().min_w(0).truncate().text_color(s.run === null ? t.muted : t.foreground).child(s.text))
+          .child(div().flex_1())
+          .when(s.url !== null, (el) => el.child(link(t, `stack-pr-${i}`, 'PR ↗', (_e, cx) => cx.open_url(s.url))));
+        if (!listed) return row;
+        return own(
+          row
+            .cursor_pointer()
+            .tooltip(s.run)
+            .hover((st) => st.bg(t.raised))
+            .on_click((_e, cx) => {
+              if (!p.rows().some((x) => x.id === s.run)) p.filter = 'all';
+              p.select(s.run, cx);
               cx.notify();
             }),
         );

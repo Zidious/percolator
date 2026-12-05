@@ -82,7 +82,7 @@ nodes:
     on_fail: { back_to: implement, max_rounds: 2 }
 ```
 
-The command runs in the run's worktree; a non-zero exit is a fail. `stdout: <key>` saves what it prints as that output. An argument that starts with `-` only because of an `{input_<name>}` fails the step. `max_rounds` counts failed rounds, the first run included: `2` means one retry, then the run pauses and escalates to the owner. (The review loop is different: at its cap it asks the owner which findings to fix.) Each time review sends the work back to implement, the command runs again and its round count starts fresh; add `once: true` if it should not re-run at all after it has passed. A hook sits on a stage's edge: `after: implement` and `before: review` both place a node between implement and review, so pick the one that reads best (several nodes on one hook point run in YAML order).
+The command runs in the run's worktree; a non-zero exit is a fail, and when the command wrote no `findings.md` Percolator writes one with the failure and the last 50 lines of its output, so the stage it loops back to sees what failed. `stdout: <key>` saves what it prints as that output. An argument that starts with `-` only because of an `{input_<name>}` fails the step. `max_rounds` counts failed rounds, the first run included: `2` means one retry, then the run pauses and escalates to the owner. (The review loop is different: at its cap it asks the owner which findings to fix.) Each time review sends the work back to implement, the command runs again and its round count starts fresh; add `once: true` if it should not re-run at all after it has passed. A hook sits on a stage's edge: `after: implement` and `before: review` both place a node between implement and review, so pick the one that reads best (several nodes on one hook point run in YAML order).
 
 **A human sign-off after a stage**:
 
@@ -161,7 +161,7 @@ pipelines:
     outputs:
       gather: [evidence]             # the stage must write outputs/evidence.md
       diagnose: [diagnosis]
-    exit: none                       # how the run ends: pr, comment, issue, none, release, pr_review, private_fork_pr (see "Exits")
+    exit: none                       # how the run ends: pr, comment, issue, none, release, pr_review, private_fork_pr, stack_promote, pr_comment (see "Exits")
     bindings:
       gather: { agent: claude, model: sonnet, prompt: "Collect what {{input_alert_url}} points at into evidence.md." }
       diagnose: { agent: claude, model: opus }
@@ -191,8 +191,10 @@ The last stage of every pipeline is its exit: a builtin Percolator runs itself, 
 | `release` | `github.release` | `tag`, `release_notes` | input `tag`, or `tag` under `outputs` of an earlier stage; a tag that already has another release escalates | `release_url` |
 | `pr_review` | `github.pr_review` | `review` (required) | input `pr` | `review_url` |
 | `private_fork_pr` | `github.private_fork_pr` | `pr_body` (optional) | input `advisory` (a GHSA id) | `pr_url` |
+| `stack_promote` | `stack.promote` | | a ticket on every run; input `pr` (a PR of a stack) | `promoted` |
+| `pr_comment` | `github.pr_comment` | `comment` (required) | input `pr` | `comment_url` |
 
-`perc validate` refuses an exit whose needs are missing and says what to declare; an input an exit needs (`pr`, `advisory`) must be declared with `required: true`. `pr_review` posts a comment review only; it never approves or requests changes. `private_fork_pr` opens the PR in the advisory's temporary private fork, without `Closes #N`.
+`perc validate` refuses an exit whose needs are missing and says what to declare; an input an exit needs (`pr`, `advisory`) must be declared with `required: true`. `pr_review` posts a comment review only; it never approves or requests changes. `private_fork_pr` opens the PR in the advisory's temporary private fork, without `Closes #N`. `stack_promote` readies a stack's draft PR once it is the bottom of the stack: with the stacking pipeline's `stack.promote: ask` (default) it asks on the ticket like a gate first, and a reject keeps the draft and still ends the run done; `auto` readies it at once.
 
 **Approve drafted issues before they are opened** (`approve-issue`): a gate node before the exit stage, with `when_output`, so it stops only when the stage before wrote drafts:
 
@@ -325,7 +327,7 @@ review → implement (max 3, ask)
 
 ## What the config cannot do
 
-- **Turn off the groom approval and keep groom.** Every run of the `feature` pipeline pauses at `approve-groom` after `groom`; a rejection re-runs `groom` (at most 3 times, then escalates). It is built in, which is why `perc validate` lists it although the config never mentions it, and no key removes it while `groom` is a stage. The gate belongs to groom: a `feature` whose own `stages` leave out `groom` has no `approve-groom` gate, and neither does a pipeline without groom (like `hotfix`). Offer instead: `tracker.approvers` to let others approve, answering faster with `perc approve <run-id>` or a `/percolator approve` comment on the issue, or a pipeline without groom for the tickets that need no grooming. Extra gates can be added as nodes with `kind: gate`.
+- **Turn off the groom approval and keep groom.** Every run of the `feature` pipeline pauses at `approve-groom` after `groom`; a rejection re-runs `groom` (at most 3 times, then escalates). It is built in, which is why `perc validate` lists it although the config never mentions it, and no key removes it while `groom` is a stage. The gate belongs to groom: a `feature` whose own `stages` leave out `groom` has no `approve-groom` gate, and neither does a pipeline without groom (like `hotfix`). Offer instead: `tracker.approvers` to let others approve, answering faster with `perc approve <run-id>` or a `/percolator approve <run-id>` comment on the issue, or a pipeline without groom for the tickets that need no grooming. Extra gates can be added as nodes with `kind: gate`.
 - **Remove or change a locked target** (`required: true` in a ground). Validation reports the lock and the file that set it; tell the user to change the ground or ask its owner.
 - **Set `effort` on codex or command.** Offer to keep the stage on claude with that effort, or to switch without it.
 - **Give one gate its own approvers.** `tracker.approvers` applies to all gates of the profile.

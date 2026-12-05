@@ -72,6 +72,8 @@ export async function checkResumable(
     pipeline: meta.pipeline,
     // a fan-out slice runs its slice's graph
     ...(meta.fanOut !== undefined ? { sliceFrom: meta.fanOut.from } : {}),
+    // a PR run of a stack runs the stack child's graph
+    ...(meta.stack !== undefined ? { stackChild: true } : {}),
   });
   if (state.graphFingerprint !== undefined && state.graphFingerprint !== graphFingerprint(v.graph)) {
     throw new Error(`run ${runId} was started with a different graph (its config or the Percolator version changed since); start a new run`);

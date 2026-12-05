@@ -1,16 +1,25 @@
 import { checkGhsa, GhError } from '../../src/tracker/gh.ts';
 import type {
-  AdvisoryFork, FailedRun, Gh, Issue, IssueComment, IssueHit, IssueRef, PrRef, PrReview,
+  AdvisoryFork, FailedRun, Gh, Issue, IssueComment, IssueHit, IssueRef, PrRef, PrReview, PrState, PrView,
 } from '../../src/tracker/gh.ts';
 
 export type FakeGhMethod =
   | 'issue' | 'comment' | 'editComment' | 'deleteComment' | 'user' | 'findPr' | 'createPr' | 'editPr'
   | 'createIssue' | 'myIssues' | 'findComment' | 'release' | 'createRelease' | 'prReviews' | 'postReview' | 'advisoryFork'
-  | 'listIssues' | 'listPrs' | 'failedRuns';
+  | 'listIssues' | 'listPrs' | 'failedRuns' | 'prView' | 'readyPr' | 'retargetPr' | 'closePr';
 export type FakePr = {
   number: number; url: string; repo: string; base: string; head: string; title: string; body: string;
   /** Defaults to the fake's user when unset. */
   author?: string;
+  /** Defaults to 'OPEN'; only open PRs are found by `findPr` and listed by `listPrs`. */
+  state?: PrState;
+  draft?: boolean;
+  /** The head commit `prView` reports (default ''). */
+  headSha?: string;
+  /** Default 'MERGEABLE'. */
+  mergeable?: PrView['mergeable'];
+  /** The comment `closePr` left. */
+  closeComment?: string;
 };
 export type FakeRun = FailedRun & { repo: string; branch: string; workflow?: string };
 export type FakeRelease = { repo: string; tag: string; target: string; notes: string; url: string };
@@ -75,6 +84,11 @@ export class FakeGh implements Gh {
 
   fail(method: FakeGhMethod, message: string): void {
     this.failures.set(method, message);
+  }
+
+  /** Undo `fail(method)`. */
+  heal(method: FakeGhMethod): void {
+    this.failures.delete(method);
   }
 
   private enter(method: FakeGhMethod, args: unknown[]): void {
@@ -144,17 +158,17 @@ export class FakeGh implements Gh {
 
   async findPr(repo: string, head: string): Promise<{ number: number; url: string } | undefined> {
     this.enter('findPr', [repo, head]);
-    const p = this.prs.find((x) => x.repo === repo && x.head === head);
+    const p = this.prs.find((x) => x.repo === repo && x.head === head && (x.state ?? 'OPEN') === 'OPEN');
     return p ? { number: p.number, url: p.url } : undefined;
   }
 
-  async createPr(repo: string, o: { base: string; head: string; title: string; bodyFile: string }): Promise<string> {
+  async createPr(repo: string, o: { base: string; head: string; title: string; bodyFile: string; draft?: boolean }): Promise<string> {
     this.enter('createPr', [repo, o]);
     const number = this.nextPr++;
     const url = `https://${repo}/pull/${number}`;
     const body = this.readFile(o.bodyFile);
     this.bodies.push(body);
-    this.prs.push({ number, url, repo, base: o.base, head: o.head, title: o.title, body });
+    this.prs.push({ number, url, repo, base: o.base, head: o.head, title: o.title, body, ...(o.draft ? { draft: true } : {}) });
     return url;
   }
 
@@ -164,6 +178,38 @@ export class FakeGh implements Gh {
     if (!p) throw new GhError('pr edit', `no pull request found for ${repo}#${n}`);
     p.body = this.readFile(bodyFile);
     this.bodies.push(p.body);
+  }
+
+  private pr(repo: string, n: number, sub: string): FakePr {
+    const p = this.prs.find((x) => x.repo === repo && x.number === n);
+    if (!p) throw new GhError(sub, 'no pull request found');
+    return p;
+  }
+
+  async prView(repo: string, n: number): Promise<PrView> {
+    this.enter('prView', [repo, n]);
+    const p = this.pr(repo, n, 'pr view');
+    return {
+      number: p.number, url: p.url, state: p.state ?? 'OPEN', isDraft: p.draft === true, baseRefName: p.base, headRefName: p.head,
+      headRefOid: p.headSha ?? '', mergeable: p.mergeable ?? 'MERGEABLE',
+    };
+  }
+
+  async readyPr(repo: string, n: number): Promise<void> {
+    this.enter('readyPr', [repo, n]);
+    this.pr(repo, n, 'pr ready').draft = false;
+  }
+
+  async retargetPr(repo: string, n: number, base: string): Promise<void> {
+    this.enter('retargetPr', [repo, n, base]);
+    this.pr(repo, n, 'pr edit').base = base;
+  }
+
+  async closePr(repo: string, n: number, comment: string): Promise<void> {
+    this.enter('closePr', [repo, n, comment]);
+    const p = this.pr(repo, n, 'pr close');
+    p.state = 'CLOSED';
+    p.closeComment = comment;
   }
 
   private inRepo(repo: string): Issue[] {
@@ -273,7 +319,7 @@ export class FakeGh implements Gh {
 
   async listPrs(repo: string): Promise<PrRef[]> {
     this.enter('listPrs', [repo]);
-    return this.prs.filter((p) => p.repo === repo).map((p) => ({ number: p.number, url: p.url, author: p.author ?? this.userLogin }));
+    return this.prs.filter((p) => p.repo === repo && (p.state ?? 'OPEN') === 'OPEN').map((p) => ({ number: p.number, url: p.url, author: p.author ?? this.userLogin }));
   }
 
   async failedRuns(repo: string, o: { branch: string; workflow?: string }): Promise<FailedRun[]> {
@@ -281,6 +327,6 @@ export class FakeGh implements Gh {
     return this.runs
       .filter((r) => r.repo === repo && r.branch === o.branch)
       .filter((r) => o.workflow === undefined || r.workflow === o.workflow || r.workflowName === o.workflow)
-      .map((r) => ({ databaseId: r.databaseId, attempt: r.attempt, url: r.url, workflowName: r.workflowName }));
+      .map((r) => ({ databaseId: r.databaseId, attempt: r.attempt, url: r.url, workflowName: r.workflowName, ...(r.headSha !== undefined ? { headSha: r.headSha } : {}) }));
   }
 }

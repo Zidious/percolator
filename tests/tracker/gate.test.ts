@@ -96,7 +96,7 @@ Some notes.
 
 The spec.
 
-Reply \`/percolator approve\` to continue, or \`/percolator reject <what to change>\` to send it back.
+Reply \`/percolator approve r1\` to continue, or \`/percolator reject r1 <what to change>\` to send it back.
 Locally: \`perc approve r1\` or \`perc reject r1 "<what to change>"\`.
 `;
 
@@ -761,5 +761,68 @@ test('a decision gives its outcome no reason: every gate loops back on reject, s
     } finally {
       await rm(e.runDir);
     }
+  }
+});
+
+test('with two gates waiting on the ticket a bare command answers neither; a named one answers only its run', async () => {
+  const a = await setup();
+  const b = await setup();
+  try {
+    // both runs share one issue: b's gate reads a's fake gh
+    const gh = a.gh;
+    const replies: Record<string, string> = {};
+    a.onSleep.fn = (n) => {
+      if (n === 1) gh.addComment(REPO, 7, OWNER, '/percolator approve');
+      if (n === 2) replies.r2 = gh.addComment(REPO, 7, OWNER, '/percolator reject r2 not this one').url;
+      if (n === 3) replies.r1 = gh.addComment(REPO, 7, OWNER, '/percolator approve r1').url;
+    };
+    b.onSleep.fn = a.onSleep.fn;
+    const others = async () => true;
+    const outA = await githubGate({ gh, runDir: a.runDir, runId: 'r1', ...a.opts, otherGatesWaiting: others, trackerPollMs: 0 })(a.step, a.ctx, a.io);
+    assert.equal(outA.status, 'pass');
+    assert.equal(await fsp.readFile(path.join(a.io.outputsDir, 'approval.md'), 'utf8'), `Approved by @${OWNER} via comment ${replies.r1}.\n`);
+    const outB = await githubGate({ gh, runDir: b.runDir, runId: 'r2', ...b.opts, otherGatesWaiting: others, trackerPollMs: 0 })(b.step, b.ctx, b.io);
+    assert.equal(outB.status, 'fail');
+    assert.equal(await fsp.readFile(path.join(b.io.outputsDir, 'findings.md'), 'utf8'), `Rejected by @${OWNER}: not this one\n`);
+  } finally {
+    await rm(a.runDir);
+    await rm(b.runDir);
+  }
+});
+
+test('a single gate on the ticket still answers a bare command, and skips one naming another run', async () => {
+  const e = await setup();
+  try {
+    let bare = '';
+    e.onSleep.fn = (n) => {
+      if (n === 1) e.gh.addComment(REPO, 7, OWNER, '/percolator approve t7-20261204-042211-d6f4-p2');
+      if (n === 2) bare = e.gh.addComment(REPO, 7, OWNER, '/percolator reject tighten the plan').url;
+    };
+    const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts, otherGatesWaiting: async () => false, trackerPollMs: 0 })(e.step, e.ctx, e.io);
+    assert.equal(out.status, 'fail');
+    assert.equal(await fsp.readFile(path.join(e.io.outputsDir, 'findings.md'), 'utf8'), `Rejected by @${OWNER}: tighten the plan\n`);
+    assert.ok(bare !== '');
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a bare command skipped while another gate waited is never taken later, after that gate ended', async () => {
+  const e = await setup();
+  try {
+    let othersWaiting = true;
+    let named = '';
+    e.onSleep.fn = (n) => {
+      if (n === 1) e.gh.addComment(REPO, 7, OWNER, '/percolator approve');
+      // the other gate was answered by name and ended
+      if (n === 2) othersWaiting = false;
+      if (n === 4) named = e.gh.addComment(REPO, 7, OWNER, '/percolator reject r1 not yet').url;
+    };
+    const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts, otherGatesWaiting: async () => othersWaiting, trackerPollMs: 0 })(e.step, e.ctx, e.io);
+    assert.equal(out.status, 'fail');
+    assert.equal(await fsp.readFile(path.join(e.io.outputsDir, 'findings.md'), 'utf8'), `Rejected by @${OWNER}: not yet\n`);
+    assert.ok(named !== '');
+  } finally {
+    await rm(e.runDir);
   }
 });
