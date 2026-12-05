@@ -302,7 +302,7 @@ async function act(
       const since = Date.parse(ask.at);
       // the latest answer decides: a newer one supersedes an older one that keeps failing
       const answered = (await o.gh.issue(stack.repo, stack.issue)).comments
-        .filter((c) => Date.parse(c.createdAt) > since && c.id > (ask.consumed ?? 0) && approvers.has(c.author.toLowerCase()))
+        .filter((c) => Date.parse(c.createdAt) > since && (ask.consumed === undefined || c.id > ask.consumed) && approvers.has(c.author.toLowerCase()))
         .map((c) => ({ id: c.id, answer: parseStackCommand(c.body) }))
         .filter((x) => x.answer !== undefined)
         .at(-1);

@@ -489,6 +489,16 @@ test('/percolator stack drop from an approver drops; from someone else is ignore
   await fx.e.cleanup();
 });
 
+test('an approver answer whose comment id parsed as 0 is taken when nothing was consumed', async () => {
+  const fx = await asked();
+  const c = fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack drop');
+  c.id = 0;
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'closePr').map((a) => a[1]), [13]);
+  assert.equal((await readStack(fx.dir))!.reason, 'dropped');
+  await fx.e.cleanup();
+});
+
 test('an answer that fails is logged and the stack keeps waiting', async () => {
   const fx = await asked();
   fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack drop');
