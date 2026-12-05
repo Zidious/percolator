@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { PipelineSpec } from '../../src/config/pipelines.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
+import { deleteFinished } from '../../src/run/delete.ts';
 import { readStack, readStackSeen, writePrDescription, writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { pollStacks } from '../../src/stack/watch.ts';
@@ -413,6 +414,24 @@ test('a merged PR stays merged whatever GitHub shows later', async () => {
   fx.ghPr(11).state = 'OPEN';
   await poll(fx);
   assert.equal((await readStack(fx.dir))!.prs[0]!.state, 'merged');
+  await fx.e.cleanup();
+});
+
+test('perc delete --finished keeps the run of a stack whose closed PR was reopened', async () => {
+  const fx = await setup({ n: 3 });
+  const kept = `kept run ${fx.parent.runId}: its stack has open PRs (#11, #12, #13); perc delete ${fx.parent.runId} to delete it anyway`;
+  const del = async (): Promise<string[]> => {
+    const out: string[] = [];
+    await deleteFinished(true, { ...fx.e.deps, out: (l: string) => void out.push(l) }, { stderr: () => {} });
+    return out;
+  };
+  fx.ghPr(12).state = 'CLOSED';
+  await poll(fx);
+  assert.equal((await readStack(fx.dir))!.prs[1]!.state, 'closed');
+  fx.ghPr(12).state = 'OPEN';
+  await poll(fx);
+  assert.ok((await del()).includes(kept));
+  await fs.access(fx.dir);
   await fx.e.cleanup();
 });
 
