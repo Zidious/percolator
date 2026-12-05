@@ -220,6 +220,22 @@ for (const [name, text, why] of [
   });
 }
 
+test('pr_reply escalates two items with one id before posting anything: their marker and commit would collide', async () => {
+  const s = await setup({ replies: [REPLIES[0]!, { ...REPLIES[1]!, id: 'Rename' }, { ...REPLIES[2]!, id: 'Rename' }] });
+  try {
+    const gh = seeded();
+    const out = await mk(s, gh)(step(), s.ctx, s.io);
+    assert.deepEqual(out, {
+      status: 'escalate',
+      outputs: {},
+      reason: 'github.pr_reply: steps/gate/1/outputs/replies.json has two items with id Rename; give each item its own id (## F<n> …) and resume the run',
+    });
+    assert.deepEqual(gh.calls, []);
+  } finally {
+    await rm(s.runDir);
+  }
+});
+
 test('pr_reply escalates a gh failure; the resume posts only what was not posted', async () => {
   const s = await setup({ replies: REPLIES, commits: 'F1 abcdef0\nF3 1234567\n' });
   try {

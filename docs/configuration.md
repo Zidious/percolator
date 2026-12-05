@@ -312,7 +312,7 @@ nodes:
 - **A review comment link** (an item's `Comment:` with `#discussion_r<id>`) must point at the first comment of its thread: GitHub refuses a reply to a reply, and the step escalates. A link to another PR or an issue is skipped (`skipped: <link> is not a PR comment`).
 - **`resolve: true`** resolves the review thread of every applied item whose link is a review comment, posted or not.
 - **Output** `replies_posted`: one line per item, `<item id>: <reply link>` or `<item id>: skipped: <why>`, with ` (thread resolved)` when it resolved one. No `replies` output: it passes with `No replies to post.`; a `replies` output whose file is gone escalates (`github.pr_reply: <path> is missing; restore it (or answer the gate again) and resume the run`).
-- A `replies.json` it cannot read escalates: `github.pr_reply: <path> is invalid: <why>; fix it and resume the run`; a `gh` failure, or `git rev-parse` failing for `{commit}`, escalates with the `github.pr_reply: ` prefix.
+- A `replies.json` it cannot read escalates: `github.pr_reply: <path> is invalid: <why>; fix it and resume the run`; so do two items with one id (their marker and `commits.md` line would collide), before anything is posted: `github.pr_reply: <path> has two items with id <id>; give each item its own id (## F<n> …) and resume the run`; a `gh` failure, or `git rev-parse` failing for `{commit}`, escalates with the `github.pr_reply: ` prefix.
 
 ## Grounds: shared policy from git
 

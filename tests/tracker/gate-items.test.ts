@@ -69,6 +69,7 @@ test('gateItem marks a [bot] author', () => {
   const i = gateItem('## F1 x\n\nAuthor: @github-actions[bot]\n\n### Reply if fixed\nok');
   assert.equal(i.author, 'github-actions[bot]');
   assert.equal(i.bot, true);
+  assert.equal(gateItem('## F1 x\n\nAuthor: @Renovate[BOT]').bot, true, 'whatever the case, as the panel reads it');
 });
 
 test('defaultReply picks the section for the tick state', () => {

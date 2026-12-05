@@ -76,6 +76,11 @@ export function githubPrReply(o: {
     const replies = parseReplies(text);
     if (!Array.isArray(replies)) return { escalate: `${rel} is invalid: ${replies.why}; fix it and resume the run` };
     if (replies.length === 0) return { write: { replies_posted: 'No replies to post.' } };
+    // the reply marker and commits.md key on the id: a second item with it would read as already posted
+    const twice = replies.find((r, i) => replies.findIndex((x) => x.id === r.id) !== i);
+    if (twice !== undefined) {
+      return { escalate: `${rel} has two items with id ${twice.id}; give each item its own id (## F<n> …) and resume the run` };
+    }
 
     const ref = o.inputs['pr']?.trim() || (await latestOutput(ctx, o.runDir, 'pr_url'))?.trim();
     if (!ref) return { escalate: 'no PR to reply on; give the run --input pr=<n> or run it after github.open_pr' };

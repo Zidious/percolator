@@ -3506,6 +3506,9 @@ test("cardItems shows a bot's or a CI item's Post reply off and not switchable (
   const rows = cardItems(ask, initialForm(ask)) as CardFinding[];
   assert.deepEqual(rows[1]!.reply, { text: 'Keeping it: the flag is public.', post: false, switchable: false });
   assert.deepEqual(rows[3]!.reply, { text: 'Later.', post: false, switchable: false });
+  items[1]!.author = 'Renovate[BOT]';
+  const upper = askOf(gateRun({ items }))!;
+  assert.equal((cardItems(upper, initialForm(upper)) as CardFinding[])[1]!.reply!.switchable, false, 'whatever the case, as perc reads it');
 });
 
 test('cardItems draws each question: its text, its recommendation, N/A and expanded', () => {

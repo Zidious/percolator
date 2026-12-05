@@ -83,7 +83,8 @@ export function gateItem(text: string): GateItem {
   const author = field(text, 'Author')?.replace(/^@/, '');
   if (author) {
     item.author = author;
-    if (author.endsWith('[bot]')) item.bot = true;
+    // bot logins end [bot]; read it whatever the case, as the panel does
+    if (/\[bot\]$/i.test(author)) item.bot = true;
   }
   const link = field(text, 'Comment');
   if (link) item.link = link;
