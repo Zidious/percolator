@@ -8,6 +8,7 @@ import type { RunMeta } from '../../src/run/meta.ts';
 import { readStack, readStackSeen, writePrDescription, writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { pollStacks } from '../../src/stack/watch.ts';
+import { fire } from '../../src/watch/ledger.ts';
 import type { Ledger } from '../../src/watch/ledger.ts';
 import type { Firing } from '../../src/watch/poll.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
@@ -229,7 +230,7 @@ test('a merged event whose run was deleted while it still holds fires again', as
   const key = `${fx.prefix}:merged:#12:main`;
   fx.ledger.fired[key] = { runId: 'deleted-run', at: NOW.toISOString(), prepared: true };
   const firings = await poll(fx, { gone: new Set(['deleted-run']) });
-  assert.deepEqual(firings.map((f) => f.key), [`${key}:deleted-run`]);
+  assert.deepEqual(firings.map((f) => f.key), [key]);
   await fx.e.cleanup();
 });
 
@@ -694,7 +695,7 @@ test('a state event whose start failed before its run existed fires again on a l
   // fired, never prepared: prepareRun threw before the run dir was written
   fx.ledger.fired[key] = { runId: 'never-started', at: NOW.toISOString() };
   const firings = await poll(fx, { gone: new Set(['never-started']) });
-  assert.deepEqual(firings.map((f) => f.key), [`${key}:never-started`]);
+  assert.deepEqual(firings.map((f) => f.key), [key]);
   // a failed check is not retried that way: it fires once
   const fx2 = await setup();
   failRun(fx2, 2, 76);
@@ -702,6 +703,23 @@ test('a state event whose start failed before its run existed fires again on a l
   assert.deepEqual(await poll(fx2, { gone: new Set(['never-started']) }), []);
   await fx.e.cleanup();
   await fx2.e.cleanup();
+});
+
+test('a state event whose start keeps failing retries under one key, one ledger entry', async () => {
+  const fx = await setup();
+  fx.ghPr(11).state = 'MERGED';
+  const key = `${fx.prefix}:merged:#12:main`;
+  const gone = new Set<string>();
+  for (let i = 1; i <= 4; i++) {
+    const firings = await poll(fx, { gone });
+    assert.deepEqual(firings.map((f) => f.key), [key], `poll ${i}`);
+    // each start fails before its run dir exists, as with Herdr closed
+    const fired = await fire(fx.e.home, fx.ledger, firings[0]!, async () => { throw new Error('herdr is closed'); }, () => `try-${i}`);
+    assert.deepEqual(fired, { runId: `try-${i}`, error: 'herdr is closed' });
+    gone.add(`try-${i}`);
+    assert.deepEqual(Object.keys(fx.ledger.fired), [key], `poll ${i}`);
+  }
+  await fx.e.cleanup();
 });
 
 test('the watcher records a PR it saw merged in stack.json, once', async () => {
