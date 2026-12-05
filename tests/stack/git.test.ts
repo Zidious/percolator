@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { cliStackGit } from '../../src/stack/git.ts';
+import { cliStackGit, pushRefusal } from '../../src/stack/git.ts';
 import { git, makeRepo } from '../helpers/git-repo.ts';
 
 async function commitFile(cwd: string, file: string, content: string, msg: string): Promise<string> {
@@ -170,6 +170,21 @@ describe('cliStackGit', () => {
     }
   });
 
+  it("pushLease reports a push origin refused (a hook) with git's reason, not as a stale lease", async () => {
+    const cwd = env.root;
+    await git(cwd, 'checkout', '--quiet', '-B', 'hooked', 'origin/main');
+    await commitFile(cwd, 'h.txt', 'h', 'h1');
+    const hook = path.join(env.origin, 'hooks', 'pre-receive');
+    await fs.writeFile(hook, '#!/bin/sh\necho "pushes to this branch need a review"\nexit 1\n', { mode: 0o755 });
+    try {
+      const r = await cliStackGit.pushLease(cwd, 'hooked', '');
+      assert.deepEqual(r, { refused: 'pushes to this branch need a review; HEAD -> hooked (pre-receive hook declined)' });
+    } finally {
+      await fs.rm(hook, { force: true });
+      await git(cwd, 'checkout', '--quiet', 'main');
+    }
+  });
+
   it('isAncestor with a ref named like an error is not an ancestor, not a throw', async () => {
     const { cwd, heads } = await stack();
     await git(cwd, 'branch', 'error-fatal-x', heads[2]!);
@@ -200,5 +215,38 @@ describe('cliStackGit', () => {
     await assert.rejects(cliStackGit.revParse(env.root, '--output=x'), { message: 'git: ref must not start with "-": --output=x' });
     await assert.rejects(cliStackGit.remoteHead(env.root, '-b'), { message: 'git: ref must not start with "-": -b' });
     await assert.rejects(cliStackGit.rebaseOnto(env.root, 'main', '-x'), { message: 'git: ref must not start with "-": -x' });
+  });
+});
+
+describe('pushRefusal', () => {
+  it('reads a stale lease as lease-failed', () => {
+    const stderr = [
+      'To github.com:o/r.git',
+      ' ! [rejected]        HEAD -> percolator/t5-p2 (stale info)',
+      "error: failed to push some refs to 'github.com:o/r.git'",
+    ].join('\n');
+    assert.deepEqual(pushRefusal(stderr), { lease: true });
+  });
+
+  it("reads a protected branch as refused, with GitHub's reason", () => {
+    const stderr = [
+      'remote: error: GH006: Protected branch update failed for refs/heads/percolator/t5-p2.',
+      'remote: error: Cannot force-push to this branch',
+      'To github.com:o/r.git',
+      ' ! [remote rejected] HEAD -> percolator/t5-p2 (protected branch hook declined)',
+      "error: failed to push some refs to 'github.com:o/r.git'",
+    ].join('\n');
+    assert.deepEqual(pushRefusal(stderr), {
+      refused: 'error: GH006: Protected branch update failed for refs/heads/percolator/t5-p2.; error: Cannot force-push to this branch; HEAD -> percolator/t5-p2 (protected branch hook declined)',
+    });
+  });
+
+  it('reads a rejection that is not a stale lease as refused', () => {
+    const stderr = [' ! [rejected]        HEAD -> percolator/t5-p2 (fetch first)', "error: failed to push some refs to 'o'"].join('\n');
+    assert.deepEqual(pushRefusal(stderr), { refused: 'HEAD -> percolator/t5-p2 (fetch first)' });
+  });
+
+  it('is undefined for a failure that is not a refusal', () => {
+    assert.equal(pushRefusal("fatal: 'origin' does not appear to be a git repository"), undefined);
   });
 });

@@ -12,7 +12,7 @@ export class FakeStackGit implements StackGit {
   conflicts: string[][] = [];
   changed = false;
   rangeText = '';
-  lease: 'pushed' | 'lease-failed' = 'pushed';
+  lease: 'pushed' | 'lease-failed' | { refused: string } = 'pushed';
   inProgressState: 'cherry-pick' | 'rebase' | undefined;
   /** what `unmerged` lists */
   unmergedFiles: string[] = [];
@@ -59,7 +59,7 @@ export class FakeStackGit implements StackGit {
     this.record('rangeDiff', cwd, oldRange, newRange);
     return { changed: this.changed, text: this.rangeText };
   }
-  async pushLease(cwd: string, branch: string, expected: string): Promise<'pushed' | 'lease-failed'> {
+  async pushLease(cwd: string, branch: string, expected: string): Promise<'pushed' | 'lease-failed' | { refused: string }> {
     this.record('pushLease', cwd, branch, expected);
     return this.lease;
   }

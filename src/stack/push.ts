@@ -47,7 +47,14 @@ export function stackPush(o: StackEventOptions): StepHandler {
           }
           lease = start;
         }
-        if ((await git.pushLease(wt, pr.branch, lease)) === 'lease-failed') {
+        const pushed = await git.pushLease(wt, pr.branch, lease);
+        if (typeof pushed === 'object') {
+          // origin refused it for its own reasons: a new run would be refused the same way
+          return escalate(
+            `stack.push: origin refused the push to ${pr.branch} (PR #${n}): ${pushed.refused}; let Percolator push to that branch (branch protection or a hook), then perc resume ${o.runId}`,
+          );
+        }
+        if (pushed === 'lease-failed') {
           // a resume would take the same lease again: only a new run, started from origin's head, keeps their commits
           return escalate(
             `stack.push: someone pushed to ${pr.branch} (PR #${n}) since Percolator read it, so a resume would fail again; perc delete ${o.runId}, and the next run on PR #${n} builds on their commits (perc watch starts it again for any event but a failed check)`,

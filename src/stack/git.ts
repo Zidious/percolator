@@ -19,6 +19,20 @@ async function runGitStatus(args: string[], cwd: string): Promise<{ code: number
   }
 }
 
+/**
+ * What a failed push's stderr says: the lease went stale (git's `(stale info)`: origin no longer has the expected
+ * head), or origin refused it for another reason (`[rejected]` or `[remote rejected]`: a protected branch, a hook),
+ * with the `remote:` lines and the refused ref's line as the reason; undefined when it is neither.
+ */
+export function pushRefusal(stderr: string): { lease: true } | { refused: string } | undefined {
+  const lines = stderr.split(/\r?\n/);
+  const refs = lines.map((l) => /^\s*!\s+\[(?:remote )?rejected\]\s+(.*)$/.exec(l)?.[1]?.trim()).filter((x): x is string => x !== undefined);
+  if (refs.length === 0) return undefined;
+  if (refs.every((r) => r.endsWith('(stale info)'))) return { lease: true };
+  const remote = lines.map((l) => /^remote:\s*(.*)$/.exec(l)?.[1]?.trim()).filter((x): x is string => x !== undefined && x !== '');
+  return { refused: [...remote, ...refs.map((r) => r.replace(/\s+/g, ' '))].join('; ') };
+}
+
 export interface StackGit {
   fetch(cwd: string): Promise<void>;
   /** The commit `ref` names, or undefined when it does not exist. */
@@ -34,8 +48,12 @@ export interface StackGit {
   /** The files a stopped cherry-pick or rebase left unmerged. */
   unmerged(cwd: string): Promise<string[]>;
   rangeDiff(cwd: string, oldRange: string, newRange: string): Promise<{ changed: boolean; text: string }>;
-  /** Push HEAD to `origin/<branch>` only if the remote still has `expected` ('' = the branch must not exist). */
-  pushLease(cwd: string, branch: string, expected: string): Promise<'pushed' | 'lease-failed'>;
+  /**
+   * Push HEAD to `origin/<branch>` only if the remote still has `expected` ('' = the branch must not exist): `lease-failed`
+   * when it no longer has, `refused` with git's reason when origin refused the push for anything else (a protected
+   * branch, a hook).
+   */
+  pushLease(cwd: string, branch: string, expected: string): Promise<'pushed' | 'lease-failed' | { refused: string }>;
   remoteHead(cwd: string, branch: string): Promise<string | undefined>;
 }
 
@@ -138,7 +156,8 @@ export const cliStackGit: StackGit = {
     const args = ['push', '--quiet', `--force-with-lease=refs/heads/${branch}:${expected}`, 'origin', `HEAD:refs/heads/${branch}`];
     const { code, stderr } = await runGitStatus(args, cwd);
     if (code === 0) return 'pushed';
-    if (/stale info|\[rejected\]|rejected/.test(stderr)) return 'lease-failed';
+    const refusal = pushRefusal(stderr);
+    if (refusal !== undefined) return 'lease' in refusal ? 'lease-failed' : refusal;
     throw new Error(`git ${args.join(' ')} failed: ${stderr}`);
   },
   async remoteHead(cwd, branch) {

@@ -218,3 +218,21 @@ test('a resume after a push without a rebase file to a draft pushes nothing and 
     await fx.cleanup();
   }
 });
+
+test('a push origin refuses (a protected branch, a hook) escalates with its reason, not as someone pushing', async () => {
+  const fx = await stackFixture();
+  try {
+    await rebasedPr2(fx);
+    fx.git.lease = { refused: 'error: GH006: Protected branch update failed; HEAD -> x (protected branch hook declined)' };
+    const before = await fx.stack();
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.deepEqual(r.outcome, {
+      status: 'escalate',
+      outputs: {},
+      reason: `stack.push: origin refused the push to ${branchOf(2)} (PR #12): error: GH006: Protected branch update failed; HEAD -> x (protected branch hook declined); let Percolator push to that branch (branch protection or a hook), then perc resume ${EVENT}`,
+    });
+    assert.deepEqual(await fx.stack(), before);
+  } finally {
+    await fx.cleanup();
+  }
+});
