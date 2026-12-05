@@ -103,7 +103,7 @@ async function setup(o: { n?: number; prs?: Record<number, Partial<StackPr>> } =
   };
 }
 
-const SPEC_ON = { merged: 'stack-restack', checks_failed: 'stack-checks' };
+const SPEC_ON = { merged: 'stack-restack', checks_failed: 'stack-checks', closed: 'ask' };
 
 function spec(on: Record<string, string> = SPEC_ON): PipelineSpec {
   return {
@@ -556,5 +556,19 @@ test('a PR marked closed while a run is live renders now and leaves the owed ret
   await poll(fx);
   assert.deepEqual(calls(fx, 'retargetPr'), [[fx.parent.repo, 12, owed.base]]);
   assert.equal((await readStack(fx.dir))!.repair, undefined);
+  await fx.e.cleanup();
+});
+
+test('closing PR 2 without stack.on.closed: ask stops following the stack and asks nothing', async () => {
+  const fx = await setup({ n: 4 });
+  fx.ghPr(12).state = 'CLOSED';
+  assert.deepEqual(await poll(fx, { spec: spec({ merged: 'stack-restack' }) }), []);
+  assert.equal(fx.gh.issues.get(`${fx.parent.repo}#5`)!.comments.length, 0);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.followed, false);
+  assert.equal(s.reason, 'closed');
+  assert.equal(s.closedAsk, undefined);
+  assert.deepEqual(calls(fx, 'closePr'), []);
+  assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId} ended: closed`]);
   await fx.e.cleanup();
 });

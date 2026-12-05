@@ -86,7 +86,7 @@ export async function pendingText(o: { deps: DriverDeps; runDir: string; stack: 
         runExists: (id) => exists(runDir(deps.home, id)),
       });
       const keyPrefix = `stack:${stack.repo}:${stack.pipeline}:${stack.parent}`;
-      for (const a of stackActions({ stack, obs, keyPrefix })) {
+      for (const a of stackActions({ stack, obs, keyPrefix, ...(on.closed !== undefined ? { closed: on.closed } : {}) })) {
         if (a.kind !== 'event') continue;
         const p = stack.prs.find((x) => x.k === a.k);
         const pipeline = pipelineOf[a.event];

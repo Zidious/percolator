@@ -55,7 +55,11 @@ export async function observeStack(o: {
  * What the watcher should do next, in priority order; the caller acts on the first it can.
  * Reads only PR states and recorded heads and bases, never how a PR was merged (squash, merge commit or rebase read the same).
  */
-export function stackActions(o: { stack: StackFile; obs: StackObservation; keyPrefix: string }): StackAction[] {
+export function stackActions(o: {
+  stack: StackFile; obs: StackObservation; keyPrefix: string;
+  /** stack.on.closed: with 'ask', a PR closed below open ones asks the owner; without it the stack ends ('closed') */
+  closed?: 'ask';
+}): StackAction[] {
   const { stack, obs, keyPrefix } = o;
   const prs = [...stack.prs].sort((a, b) => a.k - b.k);
   const view = (p: StackPr): PrView | undefined => (p.number === undefined ? undefined : obs.prs[p.number]);
@@ -82,7 +86,7 @@ export function stackActions(o: { stack: StackFile; obs: StackObservation; keyPr
   const actions: StackAction[] = [];
   for (const p of prs) {
     if (state(p) !== 'CLOSED' || p.dropped === true) continue;
-    if (open.some((a) => a.k > p.k)) return [{ kind: 'ask-closed', k: p.k }];
+    if (open.some((a) => a.k > p.k)) return [o.closed === 'ask' ? { kind: 'ask-closed', k: p.k } : { kind: 'end', reason: 'closed' }];
     if (p.state !== 'closed') actions.push({ kind: 'mark-closed', k: p.k });
   }
 

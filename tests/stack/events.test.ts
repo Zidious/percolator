@@ -37,7 +37,7 @@ function obs(s: StackFile, views: Record<number, Partial<PrView>> = {}, o: Parti
   return { at: '2026-12-04T00:00:00.000Z', issueState: 'OPEN', prs, baseHead: 'base0', failures: {}, goneRuns: [], ...o };
 }
 
-const actions = (s: StackFile, o: StackObservation) => stackActions({ stack: s, obs: o, keyPrefix: PREFIX });
+const actions = (s: StackFile, o: StackObservation) => stackActions({ stack: s, obs: o, keyPrefix: PREFIX, closed: 'ask' });
 
 test('observeStack reads the issue, every PR, the base head, failed runs of open PRs and gone promote runs', async () => {
   const gh = new FakeGh();
@@ -239,4 +239,13 @@ test('a stack with a dropped PR ends merged once nothing is open', () => {
   assert.deepEqual(actions(s, obs(s, { 1: { state: 'MERGED' }, 2: { state: 'CLOSED' }, 3: { state: 'MERGED' } })), [
     { kind: 'end', reason: 'merged' },
   ]);
+});
+
+test('PR 2 closed without merging and no stack.on.closed: ask ends the stack as closed', () => {
+  const s = stack();
+  const o = obs(s, { 2: { state: 'CLOSED' } }, { failures: { 13: [{ databaseId: 9, attempt: 1, url: 'u9', workflowName: 'CI' }] } });
+  assert.deepEqual(stackActions({ stack: s, obs: o, keyPrefix: PREFIX }), [{ kind: 'end', reason: 'closed' }]);
+  // an ask posted before the setting was removed is still waited on
+  const asked = stack(undefined, { closedAsk: { k: 2, number: 12, at: '2026-12-04T00:00:00.000Z' } });
+  assert.deepEqual(stackActions({ stack: asked, obs: o, keyPrefix: PREFIX }), [{ kind: 'wait-closed' }]);
 });

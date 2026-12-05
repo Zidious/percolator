@@ -84,8 +84,10 @@ export async function pollStacks(o: PollStacksOptions): Promise<Firing[]> {
 
 async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): Promise<Firing | undefined> {
   const obs = await observeStack({ gh: o.gh, git: o.git, repoRoot: o.repoRoot, stack, now: o.now, runExists: o.runExists });
-  const actions = stackActions({ stack, obs, keyPrefix: `stack:${o.repo}:${o.spec.name}:${stack.parent}` });
   const on = o.spec.stack?.on ?? {};
+  const actions = stackActions({
+    stack, obs, keyPrefix: `stack:${o.repo}:${o.spec.name}:${stack.parent}`, ...(on.closed !== undefined ? { closed: on.closed } : {}),
+  });
   const pipelineOf = (e: StackEvent): string | undefined => on[ON_KEY[e]];
   const prOf = (k: number): StackPr => stack.prs.find((p) => p.k === k)!;
   const at = o.now.toISOString();
