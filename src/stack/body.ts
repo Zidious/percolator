@@ -29,17 +29,23 @@ export function closedAskBody(o: { parent: string; k: number; n: number; closed:
     stackClosedMarker(o.parent, o.closed, o.round),
     `PR #${o.closed} (part ${o.k} of ${o.n}) was closed without merging. What should happen to the PRs above it (${all})?`,
     '',
-    `- \`/percolator stack onto-base\`: move #${o.above[0]} onto ${o.base} without #${o.closed}'s commits, and carry on`,
-    `- \`/percolator stack drop\`: close ${all} and stop following the stack`,
-    `- \`/percolator stack replan\`: close ${all} and start a new run on this issue`,
+    `- \`/percolator stack ${o.parent} onto-base\`: move #${o.above[0]} onto ${o.base} without #${o.closed}'s commits, and carry on`,
+    `- \`/percolator stack ${o.parent} drop\`: close ${all} and stop following the stack`,
+    `- \`/percolator stack ${o.parent} replan\`: close ${all} and start a new run on this issue`,
     '',
     `Or locally: \`perc stack ${o.parent} onto-base|drop|replan\`.`,
     '',
   ].join('\n');
 }
 
-/** The owner's answer on the ticket: the first line of a comment, `/percolator stack onto-base|drop|replan`. */
-export function parseStackCommand(body: string): 'onto-base' | 'drop' | 'replan' | undefined {
-  const m = /^\/percolator\s+stack\s+(onto-base|drop|replan)\s*$/.exec(body.split(/\r?\n/, 1)[0] ?? '');
-  return m === null ? undefined : (m[1] as 'onto-base' | 'drop' | 'replan');
+export type StackAnswer = 'onto-base' | 'drop' | 'replan';
+
+/**
+ * The owner's answer on the ticket: the first line of a comment, `/percolator stack [<run-id>] onto-base|drop|replan`.
+ * The question names the parent run; a bare answer (older questions, or typed by hand) names none.
+ */
+export function parseStackCommand(body: string): { answer: StackAnswer; runId?: string } | undefined {
+  const m = /^\/percolator\s+stack\s+(?:(\S+)\s+)?(onto-base|drop|replan)\s*$/.exec(body.split(/\r?\n/, 1)[0] ?? '');
+  if (m === null) return undefined;
+  return { answer: m[2] as StackAnswer, ...(m[1] !== undefined ? { runId: m[1] } : {}) };
 }

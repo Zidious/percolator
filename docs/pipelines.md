@@ -407,14 +407,14 @@ A draft whose foreign commits Percolator did not push stops the run: `stack.reba
 ```text
 PR #12 (part 2 of 3) was closed without merging. What should happen to the PRs above it (#13)?
 
-- `/percolator stack onto-base`: move #13 onto main without #12's commits, and carry on
-- `/percolator stack drop`: close #13 and stop following the stack
-- `/percolator stack replan`: close #13 and start a new run on this issue
+- `/percolator stack <run> onto-base`: move #13 onto main without #12's commits, and carry on
+- `/percolator stack <run> drop`: close #13 and stop following the stack
+- `/percolator stack <run> replan`: close #13 and start a new run on this issue
 
 Or locally: `perc stack <run> onto-base|drop|replan`.
 ```
 
-If the closed PR is reopened before it is answered, the question is dropped and the stack goes on; closing it again posts a new question, and an answer given to the earlier one does not count. An approver's reply (the first line of the comment; the latest one after the question decides) or `perc stack <run> <answer>` decides: `onto-base` marks the closed PR dropped, so the next poll starts `on.merged` for the PR above it, which rebases it onto what is below the closed PR; `drop` closes the PRs above with `Closed by Percolator: PR #12 below it was closed without merging (drop chosen on #95).` and stops following the stack; `replan` closes them the same way and starts a new run of the stacking pipeline on the ticket; while any run on the ticket is live (a promote gate waiting too), `perc watch` holds a replan reply until none is, and the stack stays followed and asking until the new run has started, so a refused or failed start can simply be answered again. A reply that can never be carried out (`onto-base` with no open PR above the closed one) is logged and not read again; a newer reply supersedes an older one, so a reply that keeps failing is replaced by posting another. `perc stack` on a stack not waiting for an answer says `the stack of run <run> is not waiting for an answer about a closed PR; perc status <run> shows it`.
+If the closed PR is reopened before it is answered, the question is dropped and the stack goes on; closing it again posts a new question, and an answer given to the earlier one does not count. An approver's reply (the first line of the comment; the latest one after the question decides) or `perc stack <run> <answer>` decides: `onto-base` marks the closed PR dropped, so the next poll starts `on.merged` for the PR above it, which rebases it onto what is below the closed PR; `drop` closes the PRs above with `Closed by Percolator: PR #12 below it was closed without merging (drop chosen on #95).` and stops following the stack; `replan` closes them the same way and starts a new run of the stacking pipeline on the ticket; while any run on the ticket is live (a promote gate waiting too), `perc watch` holds a replan reply until none is, and the stack stays followed and asking until the new run has started, so a refused or failed start can simply be answered again. A reply names the stack's run, as the question does; one that names another run is not read. A reply without a run (`/percolator stack drop`) is taken only while no other stack on the ticket waits for an answer; given while another does, it is logged and never taken, by either stack, so reply again naming the run. A reply that can never be carried out (`onto-base` with no open PR above the closed one) is logged and not read again; a newer reply supersedes an older one, so a reply that keeps failing is replaced by posting another. `perc stack` on a stack not waiting for an answer says `the stack of run <run> is not waiting for an answer about a closed PR; perc status <run> shows it`.
 
 **Status and delete.**
 

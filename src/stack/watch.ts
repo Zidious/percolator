@@ -14,7 +14,7 @@ import { closedAskBody, parseStackCommand, stackPrBody } from './body.ts';
 import { AnswerRefused, answerClosed } from './closed.ts';
 import { observeStack, stackActions } from './events.ts';
 import type { StackAction, StackEvent, StackObservation } from './events.ts';
-import { followedStacks, readPrDescription, readStackSeen, updateStack, writeStackSeen } from './file.ts';
+import { followedStacks, otherClosedAsks, readPrDescription, readStackSeen, updateStack, writeStackSeen } from './file.ts';
 import type { PendingEvent, StackFile, StackPr, StackPrState, StackRepair } from './file.ts';
 import type { StackGit } from './git.ts';
 import { pendingCommand } from './status.ts';
@@ -303,14 +303,30 @@ async function act(
       const ask = stack.closedAsk!;
       const approvers = new Set((await o.approvers()).map((x) => x.toLowerCase()));
       const since = Date.parse(ask.at);
-      // the latest answer decides: a newer one supersedes an older one that keeps failing
-      const answered = (await o.gh.issue(stack.repo, stack.issue)).comments
+      const skipped = new Set(ask.skipped ?? []);
+      const commands = (await o.gh.issue(stack.repo, stack.issue)).comments
         .filter((c) => Date.parse(c.createdAt) > since && (ask.consumed === undefined || c.id > ask.consumed) && approvers.has(c.author.toLowerCase()))
-        .map((c) => ({ id: c.id, answer: parseStackCommand(c.body) }))
-        .filter((x) => x.answer !== undefined)
-        .at(-1);
+        .map((c) => ({ id: c.id, cmd: parseStackCommand(c.body) }))
+        .filter((x) => x.cmd !== undefined && (x.cmd.runId === undefined ? !skipped.has(x.id) : x.cmd.runId === stack.parent));
+      // an answer naming no run while another stack on the ticket asks too could be meant for either: skipped for
+      // good (that stack may stop asking later, and the answer still was not meant for this one for sure)
+      let taken = commands;
+      const bare = commands.filter((x) => x.cmd!.runId === undefined);
+      if (bare.length > 0 && (await otherClosedAsks(o.home, o.repo, stack.issue, stack.parent)).length > 0) {
+        taken = commands.filter((x) => x.cmd!.runId !== undefined);
+        const ids = bare.map((x) => x.id);
+        await updateStack(dir, (s) =>
+          s.closedAsk === undefined ? s : { ...s, closedAsk: { ...s.closedAsk, skipped: [...(s.closedAsk.skipped ?? []), ...ids] } },
+        );
+        for (const x of bare) {
+          const a = x.cmd!.answer;
+          o.log(`${who}: /percolator stack ${a} on #${stack.issue} names no run, and another stack waits for an answer there too; answer with /percolator stack ${stack.parent} ${a}`);
+        }
+      }
+      // the latest answer decides: a newer one supersedes an older one that keeps failing
+      const answered = taken.at(-1);
       if (answered === undefined) return;
-      const answer = answered.answer!;
+      const answer = answered.cmd!.answer;
       // replan starts a run of the pipeline without a `pr` input, which prepareRun refuses beside any live run on
       // the ticket (a promote gate waiting too): it waits for none, instead of failing on every poll
       if (answer === 'replan' && live) return;

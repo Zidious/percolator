@@ -47,9 +47,9 @@ test('closedAskBody is the exact question', () => {
       '<!-- percolator:stack-closed run=run1 pr=12 -->',
       'PR #12 (part 2 of 4) was closed without merging. What should happen to the PRs above it (#13, #14)?',
       '',
-      "- `/percolator stack onto-base`: move #13 onto main without #12's commits, and carry on",
-      '- `/percolator stack drop`: close #13, #14 and stop following the stack',
-      '- `/percolator stack replan`: close #13, #14 and start a new run on this issue',
+      "- `/percolator stack run1 onto-base`: move #13 onto main without #12's commits, and carry on",
+      '- `/percolator stack run1 drop`: close #13, #14 and stop following the stack',
+      '- `/percolator stack run1 replan`: close #13, #14 and start a new run on this issue',
       '',
       'Or locally: `perc stack run1 onto-base|drop|replan`.',
       '',
@@ -58,9 +58,16 @@ test('closedAskBody is the exact question', () => {
 });
 
 test('parseStackCommand reads the first line only', () => {
-  assert.equal(parseStackCommand('/percolator stack drop\nthanks'), 'drop');
-  assert.equal(parseStackCommand('/percolator  stack onto-base  '), 'onto-base');
-  assert.equal(parseStackCommand('/percolator stack replan'), 'replan');
+  assert.deepEqual(parseStackCommand('/percolator stack drop\nthanks'), { answer: 'drop' });
+  assert.deepEqual(parseStackCommand('/percolator  stack onto-base  '), { answer: 'onto-base' });
+  assert.deepEqual(parseStackCommand('/percolator stack replan'), { answer: 'replan' });
   assert.equal(parseStackCommand('/percolator stack later'), undefined);
   assert.equal(parseStackCommand('thanks\n/percolator stack drop'), undefined);
+});
+
+test('parseStackCommand reads the run an answer names', () => {
+  assert.deepEqual(parseStackCommand('/percolator stack t95-20261204-042211-d6f4 drop'), { answer: 'drop', runId: 't95-20261204-042211-d6f4' });
+  assert.deepEqual(parseStackCommand('/percolator stack  run1  onto-base'), { answer: 'onto-base', runId: 'run1' });
+  assert.equal(parseStackCommand('/percolator stack run1 later'), undefined);
+  assert.equal(parseStackCommand('/percolator stack run1 run2 drop'), undefined);
 });

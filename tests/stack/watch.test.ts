@@ -352,9 +352,9 @@ test('closing PR 2 posts the question once', async () => {
       `<!-- percolator:stack-closed run=${fx.parent.runId} pr=12 -->`,
       'PR #12 (part 2 of 4) was closed without merging. What should happen to the PRs above it (#13, #14)?',
       '',
-      `- \`/percolator stack onto-base\`: move #13 onto main without #12's commits, and carry on`,
-      '- `/percolator stack drop`: close #13, #14 and stop following the stack',
-      '- `/percolator stack replan`: close #13, #14 and start a new run on this issue',
+      `- \`/percolator stack ${fx.parent.runId} onto-base\`: move #13 onto main without #12's commits, and carry on`,
+      `- \`/percolator stack ${fx.parent.runId} drop\`: close #13, #14 and stop following the stack`,
+      `- \`/percolator stack ${fx.parent.runId} replan\`: close #13, #14 and start a new run on this issue`,
       '',
       `Or locally: \`perc stack ${fx.parent.runId} onto-base|drop|replan\`.`,
       '',
@@ -486,6 +486,57 @@ test('/percolator stack drop from an approver drops; from someone else is ignore
   assert.equal(s.followed, false);
   assert.equal(s.reason, 'dropped');
   assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId}: drop: closed #13; the stack of run ${fx.parent.runId} is no longer followed`]);
+  await fx.e.cleanup();
+});
+
+/** A second completed stack on #5 (run `OTHER`, PRs #21 and #22), PR #21 closed and its question asked. */
+const OTHER = 't5-20260304-050607-ef01';
+async function otherAsked(fx: Fx): Promise<string> {
+  await fakeRunDir(fx.e.home, { runId: OTHER, repoRoot: fx.e.root, configFile: fx.e.configFile });
+  const dir = runDir(fx.e.home, OTHER);
+  const branch = (k: number): string => `percolator/${OTHER}-p${k}`;
+  const prs: StackPr[] = [1, 2].map((k) => ({
+    k, title: `Other ${k}`, runId: `${OTHER}-p${k}`, branch: branch(k), base: k === 1 ? 'main' : branch(1), end: String(k).repeat(7),
+    number: 20 + k, url: fx.url(20 + k), state: k === 1 ? 'closed' : 'draft', onto: k === 1 ? 'base0' : 'other1', head: `other${k}`,
+  }));
+  await writeStack(dir, { ...fx.stack, parent: OTHER, prs, closedAsk: { k: 1, number: 21, at: '2025-12-31T00:00:00.000Z' } });
+  await writeStackSeen(dir, { version: 1, at: '2026-12-01T00:00:00.000Z', prs: {}, issueState: 'OPEN', pending: [], seeded: true });
+  for (const p of prs) {
+    fx.gh.prs.push({ number: p.number!, url: p.url!, repo: fx.parent.repo, base: p.base, head: p.branch, title: p.title, body: '', draft: p.state === 'draft', headSha: p.head! });
+  }
+  fx.ghPr(21).state = 'CLOSED';
+  return dir;
+}
+
+test('a bare answer while two stacks on the ticket wait is taken by neither, for good; a named one by its stack only', async () => {
+  const fx = await asked();
+  const other = await otherAsked(fx);
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack drop');
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'closePr'), []);
+  assert.deepEqual(fx.logs.sort(), [
+    `stack of run ${fx.parent.runId}: /percolator stack drop on #5 names no run, and another stack waits for an answer there too; answer with /percolator stack ${fx.parent.runId} drop`,
+    `stack of run ${OTHER}: /percolator stack drop on #5 names no run, and another stack waits for an answer there too; answer with /percolator stack ${OTHER} drop`,
+  ]);
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', `/percolator stack ${OTHER} drop`);
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'closePr').map((a) => a[1]), [22]);
+  assert.equal((await readStack(other))!.reason, 'dropped');
+  // the other question is gone, but the bare answer was ambiguous when given: it stays unanswered
+  await poll(fx);
+  assert.equal((await readStack(fx.dir))!.followed, true);
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', `/percolator stack ${fx.parent.runId} drop`);
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'closePr').map((a) => a[1]), [22, 13]);
+  await fx.e.cleanup();
+});
+
+test('an answer naming another run is not taken', async () => {
+  const fx = await asked();
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', `/percolator stack ${OTHER} drop`);
+  await poll(fx);
+  assert.deepEqual(calls(fx, 'closePr'), []);
+  assert.equal((await readStack(fx.dir))!.followed, true);
   await fx.e.cleanup();
 });
 

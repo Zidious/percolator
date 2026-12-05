@@ -54,6 +54,15 @@ test('a stack.json with a repair the watcher owes round-trips; a malformed one i
   await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: repair; restore it or delete the run` });
 });
 
+test('closedAsk.skipped lists the ids of bare answers skipped as ambiguous; another type is named', async () => {
+  const d = await tmp();
+  const ask = { k: 2, number: 12, at: '2026-12-01T00:00:00.000Z' };
+  await writeStack(d, { ...stackOf(), closedAsk: { ...ask, skipped: [7, 9] } });
+  assert.deepEqual((await readStack(d))?.closedAsk?.skipped, [7, 9]);
+  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), closedAsk: { ...ask, skipped: ['7'] } }));
+  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: closedAsk; restore it or delete the run` });
+});
+
 test('closedAsk.consumed is the id of a refused answer comment; another type is named', async () => {
   const d = await tmp();
   const ask = { k: 2, number: 12, at: '2026-12-01T00:00:00.000Z' };
