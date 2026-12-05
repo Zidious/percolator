@@ -16,8 +16,9 @@ export const own = (el) => el.on_mouse_down('left', (_e, cx) => cx.stop_propagat
 /** `el` as a vertical scroll area named `id`, as tall as its content until its parent runs out, with the theme's bar.
  *  Not overflow_y_scrollbar(): that wraps the element, so its flex sizing never reaches the layout.
  *  The wheel over it scrolls only it, also at its ends: GPUI's own scrolling doesn't stop the event, so the wrapper
- *  does, after the area has scrolled, or the scroll areas around it (the panel) would scroll too. */
-export const scrollY = (id, el) =>
+ *  does, after the area has scrolled, or the scroll areas around it (the panel) would scroll too. A `handle` (a
+ *  ScrollHandle) lets the script scroll a child into view. */
+export const scrollY = (id, el, handle = null) =>
   div()
     .id(`${id}-area`)
     .on_scroll_wheel((_e, cx) => cx.stop_propagation())
@@ -25,7 +26,7 @@ export const scrollY = (id, el) =>
     .flex()
     .flex_col()
     .min_h(0)
-    .child(el.id(id).min_h(0).overflow_y_scroll())
+    .child(el.id(id).min_h(0).overflow_y_scroll().when(Boolean(handle), (e) => e.track_scroll(handle)))
     .child(Scrollbar.vertical(id).absolute().inset_0());
 
 /** A small raised link-like control; `disabled` dims it and takes no clicks. */

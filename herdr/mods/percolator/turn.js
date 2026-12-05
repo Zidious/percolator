@@ -169,7 +169,7 @@ function rawTab(p, t, tab) {
 /** The card that answers what the run asks (cardTabs): its tabs, the shown one's body (the items, or a raw file), with
  *  its state from the panel (`p.cardOf(r)`: { form, tab, cursor, noting, focused }); a click on it gives it focus. Null
  *  when the run has no card or the panel has no state for it yet. */
-function askCard(p, t, r) {
+function askCard(p, t, r, fill = false) {
   const tabs = cardTabs(r);
   const c = tabs.length > 0 ? p.cardOf(r) : null;
   if (!c) return null;
@@ -185,20 +185,24 @@ function askCard(p, t, r) {
         link(t, `card-tab-${x.key}`, x.label, (_e, cx) => p.cardTab(x.key, cx)).when(x.key === shown.key, (el) => el.text_color(t.accent)),
       ),
     );
-  const body =
-    shown.key === 'ask' && ask && c.form
-      ? v_flex().flex_none().gap(4).children(cardItems(ask, c.form).map((x, i) => cardItem(p, t, c, x, i, busy, ask.key)))
-      : shown.key === 'ask'
-        ? div()
-        : rawTab(p, t, shown);
+  const items = shown.key === 'ask' && ask && c.form;
+  const body = items
+    ? v_flex().when(!fill, (el) => el.flex_none()).gap(4).children(cardItems(ask, c.form).map((x, i) => cardItem(p, t, c, x, i, busy, ask.key)))
+    : shown.key === 'ask'
+      ? div()
+      : rawTab(p, t, shown);
+  // two columns (`fill`): the items (or the file) scroll under the tabs, so the buttons below stay in view; the cursor's
+  // item is scrolled into view through p.cardScroll (its direct children are the items)
+  const scrolled = fill && scrollY('card-body', items ? body : v_flex().child(body), p.cardScroll ?? null);
   return own(
     v_flex()
       .id('card')
-      .flex_none()
+      .when(fill, (el) => el.flex_shrink_1().min_h(0))
+      .when(!fill, (el) => el.flex_none())
       .gap(8)
       .on_click((_e, cx) => p.cardFocus(cx))
       .child(strip)
-      .child(body),
+      .child(scrolled || body),
   );
 }
 
@@ -500,7 +504,7 @@ function attentionBox(p, t, r, kind, narrow, fill = false) {
   const card = agentCard(r, terminals(), agents(), Date.now());
   const live = Boolean(agentAddress(r, terminals()));
   const drv = boxDriver(r);
-  const asking = askCard(p, t, r); // the card, when the run has one: its buttons stand for the attention's
+  const asking = askCard(p, t, r, fill); // the card, when the run has one: its buttons stand for the attention's
   const buttons = h_flex()
     .flex_none()
     .flex_wrap()
@@ -582,7 +586,7 @@ function attentionBox(p, t, r, kind, narrow, fill = false) {
           ),
         ),
     !asking && Boolean(p.boxFile) && inlineReader(p, t, p.boxFile, 'box-reader'),
-    asking,
+    !fill && asking, // in two columns the card scrolls its own items, below the body
   ].filter(Boolean);
   const foot = [
     (Boolean(asking) || acts.length > 0 || Boolean(a.commentUrl) || live || Boolean(drv)) && buttons,
@@ -604,6 +608,7 @@ function attentionBox(p, t, r, kind, narrow, fill = false) {
     .children(head)
     .when(!fill, (el) => el.children(body))
     .when(fill && body.length > 0, (el) => el.child(scrollY('box-body', v_flex().gap(8).children(body))))
+    .when(fill && Boolean(asking), (el) => el.child(asking))
     .children(foot);
   return said(p, t, box);
 }

@@ -406,7 +406,7 @@ function panelAsking(run: any, more: Record<string, unknown> = {}) {
       const f: Field = { value: () => v, set_value: (x: string) => { v = x; on.change?.({ notify() {} }); }, focus() { f.focused = true; }, focused: false, multi, on };
       return f;
     },
-    picker: { start: { mode: 'new', error: null, said: null }, startRun: () => performed.push({ action: 'startRun', argv: [] }), closeStart() {} },
+    picker: { start: null, startRun: () => performed.push({ action: 'startRun', argv: [] }), closeStart() { this.start = null; } },
     perform: (action: string, argv: string[]) => performed.push({ action, argv }),
     ...more,
   });
@@ -1999,6 +1999,7 @@ function boxPanel(kind: 'questions' | 'findings', items = SIX, review: unknown[]
   const ask = askOfCard(run);
   const card = { form: firstFormOf(ask), tab: 'ask', cursor: 0, noting: null, focused: false };
   Object.assign(made.p, {
+    cardScroll: { scroll_to_item() {} },
     cardOf: () => card,
     cardField: () => ({}),
     readerMaxH: () => 300,
@@ -2026,18 +2027,20 @@ test('in two columns an asking box scrolls its questions and reader and keeps Su
     const { p, run, card } = boxPanel('questions');
     p.actError = 'Answer question 6 or mark it N/A';
     const root = turn(p, d.t, run, false, ['box'], true);
-    const body = must(root, 'box-body').at(-1)!;
-    assert.ok(callsOf(body).includes('overflow_y_scroll'), callsOf(body).join(' '));
-    assert.ok(under(must(root, 'card-na-6'), 'box-body'), 'the sixth N/A tick scrolls with the body');
+    const body = must(root, 'card-body').at(-1)!;
+    assert.ok(callsOf(body).includes('overflow_y_scroll') && !callsOf(body).includes('flex_none'), `it shrinks to the room left: ${callsOf(body).join(' ')}`);
+    assert.ok(body.calls.some((c) => c.name === 'track_scroll' && c.args[0] === p.cardScroll), 'the cursor can scroll its item into view');
+    assert.ok(under(must(root, 'card-na-6'), 'card-body'), 'the sixth N/A tick scrolls in the card');
+    assert.ok(!under(must(root, 'card-tab-ask'), 'card-body'), 'the tabs stay above the items');
     card.tab = 'steps/plan/1/outputs/plan.md';
     const read = turn(p, d.t, run, false, ['box'], true);
-    assert.ok(under(must(read, 'card-reader-frame'), 'box-body'), "a raw tab's reader scrolls with the body");
+    assert.ok(under(must(read, 'card-reader-frame'), 'card-body'), "a raw tab's reader scrolls in the card");
     assert.ok(!under(must(read, 'card-tab-ask'), 'card-reader-frame'), 'the tabs stay above it');
     const answer = must(root, 'card-btn-answer');
-    assert.ok(under(answer, 'attention-box') && !under(answer, 'box-body'), 'Submit is in the box, outside the scroll');
+    assert.ok(under(answer, 'attention-box') && !under(answer, 'card-body'), 'Submit is in the box, outside the scroll');
     const box = must(root, 'attention-box').at(-1)!;
     assert.ok(callsOf(box).includes('min_h') && !callsOf(box).includes('flex_none'), callsOf(box).join(' '));
-    const outside = box.kids.filter((k) => !pathTo(k, 'box-body'));
+    const outside = box.kids.filter((k) => !pathTo(k, 'card-body'));
     assert.ok(outside.some((k) => holdsText(k, 'Answer question 6 or mark it N/A')), 'the error is outside the scroll');
   } finally {
     d.done();
@@ -2051,9 +2054,9 @@ test('in two columns a box with little in it stays as tall as its content, the b
     const root = turn(p, d.t, run, false, ['box'], true);
     const box = must(root, 'attention-box').at(-1)!;
     assert.ok(!callsOf(box).includes('flex_1') && !callsOf(box).includes('flex_grow'), callsOf(box).join(' '));
-    const at = box.kids.findIndex((k) => pathTo(k, 'box-body'));
+    const at = box.kids.findIndex((k) => pathTo(k, 'card-body'));
     assert.ok(at >= 0, idsIn(root).join(' | '));
-    assert.ok(pathTo(box.kids[at + 1], 'card-btn-answer'), 'the buttons come right after the body');
+    assert.ok(pathTo(box.kids[at + 1], 'card-btn-answer'), 'the buttons come right after the card');
   } finally {
     d.done();
   }
@@ -2064,8 +2067,8 @@ test('in two columns the findings ticks and a gate reader scroll while Submit, S
   try {
     const f = boxPanel('findings');
     const froot = turn(f.p, d.t, f.run, false, ['box'], true);
-    assert.ok(under(must(froot, 'card-tick-6'), 'box-body'), 'the sixth tick scrolls');
-    assert.ok(!under(must(froot, 'card-btn-answer'), 'box-body'), 'the buttons stay in view');
+    assert.ok(under(must(froot, 'card-tick-6'), 'card-body'), 'the sixth tick scrolls');
+    assert.ok(!under(must(froot, 'card-btn-answer'), 'card-body'), 'the buttons stay in view');
     const g = boxPanel('questions');
     g.run.attention = { kind: 'gate', message: 'groom is waiting for you', actions: ['approve', 'reject'], review: [PLAN] };
     g.p.rejecting = true;
@@ -2738,4 +2741,109 @@ test('a run that asks with nothing listed to answer offers no Submit: the card i
   } finally {
     d.done();
   }
+});
+
+// ── fix round 1 (10c review) ──
+
+test('a focused card gives up the keys while the start picker is open: Esc closes the picker, space ticks nothing, hints are the board\'s', () => {
+  const { p, cx } = panelAsking(gateAsking());
+  p.syncAsks();
+  const card = p.cards['r1/approve-plan/1'];
+  p.cardFocus(cx);
+  p.picker.start = { mode: 'new' };
+  p.key('space', cx);
+  assert.deepEqual(card.form.ticks, [true, false, false], 'the hidden card ticks nothing');
+  assert.ok(!p.hintText().startsWith('↑↓ items'), p.hintText());
+  p.key('escape', cx);
+  assert.equal(p.picker.start, null, 'Esc closes the picker first');
+  p.key('down', cx);
+  assert.equal(card.cursor, 1, 'back on the runs, the card has the keys again');
+});
+
+test('Tab does not give the card the keys while the reject box is open or another tab shows', () => {
+  const { p, cx } = panelAsking(gateAsking());
+  p.syncAsks();
+  p.rejecting = true;
+  p.key('tab', cx);
+  assert.equal(p.cardFocused, false);
+  p.rejecting = false;
+  p.filter = 'config';
+  p.key('tab', cx);
+  assert.equal(p.cardFocused, false);
+  p.filter = 'active';
+  p.key('tab', cx);
+  assert.equal(p.cardFocused, true);
+  p.rejecting = true;
+  p.key('escape', cx);
+  assert.equal(p.rejecting, false, 'Esc closes the reject box, not the card');
+  assert.equal(p.cardFocused, true);
+});
+
+test('a late change event from the panel setting a reply field is no edit', () => {
+  const { p, cx } = panelAsking(gateAsking());
+  p.syncAsks();
+  p.cardTick(1, cx);
+  p.cardField('reply', 1).on.change(cx); // Herdr may emit it after set_value returned
+  assert.equal(p.cards['r1/approve-plan/1'].form.replies[1].edited, false);
+});
+
+test('while an answer is being sent, the buttons and Enter in an answer field send nothing more', () => {
+  const { p, cx, performed } = panelAsking(asking('questions'));
+  p.syncAsks();
+  p.cardField('input', 0).set_value('a');
+  p.cardField('input', 1).set_value('b');
+  p.busy = 'answer';
+  p.cardPress({ action: 'answer', label: 'Submit' }, cx);
+  p.cardField('input', 1).on.submit(cx);
+  assert.deepEqual(performed, []);
+});
+
+test('while a card field has the keyboard, space and n type, and Esc leaves the field through typedKey', () => {
+  const { p, cx } = panelAsking(gateAsking());
+  p.syncAsks();
+  const card = p.cards['r1/approve-plan/1'];
+  p.cardNote(1, cx);
+  const note = p.cardField('note', 1);
+  note.on.focus(cx);
+  p.typing = true;
+  note.set_value('x');
+  const stop = { notify() {}, stop_propagation() {}, stopped: 0 };
+  for (const key of ['space', 'n']) p.onKeyDown({ key, modifiers: {} }, stop);
+  assert.deepEqual(card.form.ticks, [true, true, false], 'only the note ticked item 2');
+  assert.equal(card.noting, 1);
+  p.onKeyDown({ key: 'escape', modifiers: {} }, stop);
+  assert.deepEqual(card.form.ticks, [true, false, false], 'Esc dropped the note and its tick');
+  assert.equal(note.value(), '');
+});
+
+test("clicking the selected run's own board row gives the keys back to the board", () => {
+  const { p, cx } = panelAsking(gateAsking());
+  p.syncAsks();
+  p.cardFocus(cx);
+  p.select('r1', cx);
+  assert.equal(p.cardFocused, false);
+});
+
+test("Enter in an answer field of a card that is not the selected run's sends nothing", () => {
+  const other: any = asking('questions');
+  other.id = 'r2';
+  const { p, cx, performed } = panelAsking(asking('questions'));
+  p.runs.push(other);
+  p.syncAsks();
+  const field = p.cards['r2/plan/1'].fields.input[0];
+  field.set_value('a');
+  field.on.submit(cx);
+  assert.deepEqual(performed, []);
+  assert.equal(p.actError, null);
+});
+
+test('moving the cursor scrolls its item into view', () => {
+  const scrolled: number[] = [];
+  const { p, cx } = panelAsking(gateAsking(), { cardScroll: { scroll_to_item: (i: number) => scrolled.push(i) } });
+  p.syncAsks();
+  p.cardFocus(cx);
+  p.key('down', cx);
+  p.key('down', cx);
+  p.key('up', cx);
+  assert.deepEqual(scrolled, [1, 2, 1]);
 });
