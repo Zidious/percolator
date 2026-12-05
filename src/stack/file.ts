@@ -4,6 +4,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { listRuns } from '../run/meta.ts';
 import type { PrView } from '../tracker/gh.ts';
+import { oneLine } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { runDir } from '../workspace/run-dir.ts';
 
@@ -12,7 +13,7 @@ export class StackFileError extends Error {}
 
 /** What a stack builtin escalates with for an error it did not expect: the error, and the next step unless its own text has one. */
 export const stackFailure = (err: unknown, runId: string): string => {
-  const text = err instanceof Error ? err.message : String(err);
+  const text = oneLine(err instanceof Error ? err.message : String(err));
   return err instanceof StackFileError ? text : `${text}; fix the cause, then perc resume ${runId}`;
 };
 

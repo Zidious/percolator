@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { gitEnv, redactUrls, runGit } from '../grounds/git.ts';
+import { oneLine } from '../util/errors.ts';
 
 const execFileP = promisify(execFile);
 
@@ -114,7 +115,7 @@ export const cliStackGit: StackGit = {
     if (code === 0) return true;
     // exit 1 = not an ancestor; any other code (bad ref, not a repo) is a real failure
     if (code === 1) return false;
-    throw new Error(`git merge-base --is-ancestor ${a} ${b} failed: ${stderr}`);
+    throw new Error(`git merge-base --is-ancestor ${a} ${b} failed: ${oneLine(stderr)}`);
   },
   async mergeBase(cwd, a, b) {
     assertRef(a);
@@ -158,7 +159,7 @@ export const cliStackGit: StackGit = {
     if (code === 0) return 'pushed';
     const refusal = pushRefusal(stderr);
     if (refusal !== undefined) return 'lease' in refusal ? 'lease-failed' : refusal;
-    throw new Error(`git ${args.join(' ')} failed: ${stderr}`);
+    throw new Error(`git ${args.join(' ')} failed: ${oneLine(stderr)}`);
   },
   async remoteHead(cwd, branch) {
     assertRef(branch);

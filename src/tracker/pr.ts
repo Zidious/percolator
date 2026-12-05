@@ -5,6 +5,7 @@ import { stackPrBody } from '../stack/body.ts';
 import { readStack, updateStackPr, writePrDescription } from '../stack/file.ts';
 import { cliStackGit } from '../stack/git.ts';
 import type { StackGit } from '../stack/git.ts';
+import { oneLine } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import type { Gh } from './gh.ts';
 import { defineExit } from './exits/define.ts';
@@ -117,7 +118,7 @@ export function githubOpenPr(o: {
         const made = await o.gh.findPr(repo, o.branch);
         if (!made) {
           return {
-            escalate: `gh pr create printed "${url.trim().slice(0, 200)}", not a PR URL, and no open PR has the branch ${o.branch}; check the repository's PRs, then ${resumeRun}`,
+            escalate: `gh pr create printed "${oneLine(url).slice(0, 200)}", not a PR URL, and no open PR has the branch ${o.branch}; check the repository's PRs, then ${resumeRun}`,
           };
         }
         url = made.url;

@@ -7,7 +7,7 @@ import { saveState, newState } from '../../src/engine/state.ts';
 import { writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import {
-  findStackByPr, followedStacks, readPrDescription, readStack, updateStack, updateStackPr, withStackLock, writePrDescription, writeStack,
+  findStackByPr, followedStacks, readPrDescription, readStack, stackFailure, updateStack, updateStackPr, withStackLock, writePrDescription, writeStack,
 } from '../../src/stack/file.ts';
 import type { StackFile } from '../../src/stack/file.ts';
 
@@ -281,4 +281,12 @@ test('a lock someone else took over meanwhile is left alone', async () => {
   const theirs = JSON.stringify({ pid: 7, at: new Date().toISOString() });
   await withStackLock(d, async () => { await fs.writeFile(lock, theirs); });
   assert.equal(await fs.readFile(lock, 'utf8'), theirs);
+});
+
+test('an unexpected stack error over several lines escalates as one line with the resume step', () => {
+  const err = new Error('git cherry-pick a..b failed: error: could not apply a\nhint: after resolving the conflicts\nhint: run git cherry-pick --continue\n');
+  assert.equal(
+    stackFailure(err, 'r1'),
+    'git cherry-pick a..b failed: error: could not apply a hint: after resolving the conflicts hint: run git cherry-pick --continue; fix the cause, then perc resume r1',
+  );
 });

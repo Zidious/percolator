@@ -162,7 +162,12 @@ describe('cliStackGit', () => {
     await git(cwd, 'remote', 'add', 'dead', path.join(path.dirname(cwd), 'no-such-remote.git'));
     await git(cwd, 'remote', 'set-url', 'origin', path.join(path.dirname(cwd), 'no-such-remote.git'));
     try {
-      await assert.rejects(cliStackGit.pushLease(cwd, 'rejected-x', ''), /no-such-remote/);
+      await assert.rejects(cliStackGit.pushLease(cwd, 'rejected-x', ''), (err: Error) => {
+        assert.match(err.message, /no-such-remote/);
+        // git's stderr runs over several lines; the error is one
+        assert.doesNotMatch(err.message, /\n/);
+        return true;
+      });
     } finally {
       await git(cwd, 'remote', 'set-url', 'origin', env.origin);
       await git(cwd, 'remote', 'remove', 'dead');

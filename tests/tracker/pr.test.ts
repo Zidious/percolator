@@ -516,7 +516,7 @@ class OddUrlGh extends FakeGh {
   override async createPr(repo: string, o: { base: string; head: string; title: string; bodyFile: string; draft?: boolean }): Promise<string> {
     await super.createPr(repo, o);
     if (this.hide) this.prs.pop();
-    return 'created';
+    return 'created\n  (a warning gh printed)\n';
   }
   hide = false;
 }
@@ -552,7 +552,7 @@ test('a createPr answer without a PR URL and no PR on the branch escalates and s
     assert.equal(out.status, 'escalate');
     assert.equal(
       out.reason,
-      `github.open_pr: gh pr create printed "created", not a PR URL, and no open PR has the branch percolator/${PARENT}-p1; check the repository's PRs, then perc resume ${PARENT}-p1`,
+      `github.open_pr: gh pr create printed "created (a warning gh printed)", not a PR URL, and no open PR has the branch percolator/${PARENT}-p1; check the repository's PRs, then perc resume ${PARENT}-p1`,
     );
     assert.equal((await readStack(t.parentDir))!.prs[0]!.number, undefined);
   } finally {
