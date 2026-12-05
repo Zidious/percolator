@@ -39,13 +39,25 @@ test('the fixture is what perc writes: hooks carry their plain stage, loops go b
   assert.equal(runs.find((r: any) => r.id.startsWith('t17-')).currentStep, 'implement.1');
 });
 
-test('the fixture is schema 3: every readable run has its pipeline, inputs, parent, children and opened issues', () => {
+test('the fixture is schema 4: every readable run has its pipeline, inputs, parent, children and opened issues', () => {
   const j = readFixture('status.json');
-  assert.equal(j.schema, 3);
+  assert.equal(j.schema, 4);
   for (const r of j.runs.filter((r: any) => r.status !== 'unreadable')) {
     assert.equal(typeof r.pipeline, 'string', r.id);
     assert.equal(typeof r.inputs, 'object', r.id);
     assert.ok('ticket' in r && 'parent' in r && Array.isArray(r.children) && Array.isArray(r.opened), r.id);
+  }
+});
+
+test('every ask in the fixtures is schema 4: items with their text and label, and tabs', () => {
+  for (const f of ['status.json', 'watch-off.json']) {
+    const asks = readFixture(f).runs.filter((r: any) => r.attention?.asked !== undefined);
+    for (const r of asks) {
+      const { items, tabs } = r.attention.asked;
+      assert.ok(items.every((i: any) => typeof i.text === 'string' && typeof i.label === 'string'), `${f} ${r.id}`);
+      assert.ok(Array.isArray(tabs), `${f} ${r.id}`);
+    }
+    if (f === 'status.json') assert.ok(asks.length > 0);
   }
 });
 
@@ -64,7 +76,7 @@ test('the fixture has a ticketless run and a hotfix run', () => {
 });
 
 test('the empty fixture has no runs and no watcher', () =>
-  assert.deepEqual(readFixture('empty.json'), { schema: 3, runs: [], watcher: { alive: false, repos: [] } }));
+  assert.deepEqual(readFixture('empty.json'), { schema: 4, runs: [], watcher: { alive: false, repos: [] } }));
 
 test("status.json's watcher has a failed poll and active runs started by triggers", () => {
   const j = readFixture('status.json');
@@ -219,7 +231,7 @@ test('watch-pipelines.json is schema 2 and each listed repo has a pipeline with 
 
 test('watch-off.json is a status with no watcher and runs started by triggers', () => {
   const j = readFixture('watch-off.json');
-  assert.equal(j.schema, 3);
+  assert.equal(j.schema, 4);
   assert.deepEqual(j.watcher, { alive: false, repos: [] });
   assert.ok(j.runs.some((r: any) => r.trigger !== null && r.pipeline === 'triage'));
 });

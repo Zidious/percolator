@@ -12,7 +12,7 @@ import type { Gh, IssueComment } from './gh.ts';
 import { cutLabel, fixFeedback, LABEL_MAX, parseGateComment, renderGateComment, withRejection } from './gate-comment.ts';
 import type { GateComment } from './gate-comment.ts';
 import { parseGateCommand } from './gate-command.ts';
-import { defaultReply, gateItems, presetFrom, readItems, writeItems } from './gate-items.ts';
+import { defaultReply, gateItems, outputBefore, presetFrom, readItems, writeItems } from './gate-items.ts';
 import type { ItemsFile } from './gate-items.ts';
 import { DecisionSchema, earlierDecision, earlierGate, gateJson, readGate, readJson, waitingFile } from './gate-store.ts';
 import type { Decision, SavedGate, Waiting } from './gate-store.ts';
@@ -77,20 +77,13 @@ function previousStepOutputs(step: Step, ctx: RunContext): Record<string, string
 }
 
 /** The latest output `key` of the steps before the gate (nearest first): never the gate's own or a later step's. */
-function outputBefore(step: Step, ctx: RunContext, key: string): string | undefined {
-  const steps = ctx.graph.steps;
-  const at = steps.findIndex((s) => s.id === step.id);
-  for (let i = (at < 0 ? steps.length : at) - 1; i >= 0; i--) {
-    const rel = ctx.previousOutputs[steps[i]!.id]?.[key];
-    if (rel !== undefined) return rel;
-  }
-  return undefined;
-}
+const relBefore = (step: Step, ctx: RunContext, key: string): string | undefined =>
+  outputBefore(ctx.graph.steps, step.id, ctx.previousOutputs, key)?.rel;
 
 /** Each `show` key of the gate with its latest output before the gate (`rel` absent when none wrote it). */
 export function showOutputs(step: Step, ctx: RunContext): { key: string; rel?: string }[] {
   return (step.def?.show ?? []).map((key) => {
-    const rel = outputBefore(step, ctx, key);
+    const rel = relBefore(step, ctx, key);
     return rel === undefined ? { key } : { key, rel };
   });
 }
@@ -126,7 +119,7 @@ export async function renderShown(runDir: string, runId: string, shown: { key: s
 
 /** The items of the gate's findings output, with the preset an earlier fix answer gives them. */
 async function findingsItems(step: Step, ctx: RunContext, runDir: string, stepDir: string): Promise<ItemsFile> {
-  const rel = outputBefore(step, ctx, step.def!.findings!);
+  const rel = relBefore(step, ctx, step.def!.findings!);
   const text = rel === undefined ? '' : (await fs.readFile(path.resolve(runDir, rel), 'utf8').catch(() => '')).trim();
   const items = gateItems(text);
   const f: ItemsFile = { ...(rel === undefined ? {} : { source: toPosix(rel) }), items };

@@ -13,6 +13,8 @@ import { sessionLogFinder } from '../../src/run/session.ts';
 import { driverAlive, runStatusJson, statusJson, transcriptIn } from '../../src/run/status.ts';
 import { attentionNext, runAgain, yourTurn } from '../../src/run/next-steps.ts';
 import type { AttentionJson, RunStatusJson, TimelineJson } from '../../src/run/status-json.ts';
+import { gateItem, writeItems } from '../../src/tracker/gate-items.ts';
+import type { Preset } from '../../src/tracker/gate-items.ts';
 import { NOW, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
 
@@ -1216,7 +1218,7 @@ test('status json keeps going past a broken run', async () => {
     const badStateFile = path.join(e.dir(badState), 'state.json');
     await fs.writeFile(badStateFile, '{not json');
     assert.deepEqual(await statusJson(e.deps), {
-      schema: 3,
+      schema: 4,
       runs: [
         {
           id: noState.runId,
@@ -1269,7 +1271,7 @@ test('status json never loads config', async () => {
   try {
     const m = await e.prepare();
     await fs.rm(e.configFile);
-    assert.deepEqual(await statusJson(e.deps), { schema: 3, runs: [expected(m, { ...FRESH, attention: { kind: 'stalled', since: m.createdAt, ...STALLED_FRESH, actions: ['resume'] }, timeline: freshTimeline(m) })], watcher: { alive: false, repos: [] } });
+    assert.deepEqual(await statusJson(e.deps), { schema: 4, runs: [expected(m, { ...FRESH, attention: { kind: 'stalled', since: m.createdAt, ...STALLED_FRESH, actions: ['resume'] }, timeline: freshTimeline(m) })], watcher: { alive: false, repos: [] } });
   } finally {
     await e.cleanup();
   }
@@ -1289,13 +1291,13 @@ async function ticketless(e: Env): Promise<RunMeta> {
   return rewriteMeta(e, m, { pipeline: 'dd-alert', inputs: { alert_url: 'https://dd/x' } }, ['ticket', 'issue']);
 }
 
-test('statusJson is schema 3 with pipeline and inputs', async () => {
+test('statusJson is schema 4 with pipeline and inputs', async () => {
   const e = await setup();
   try {
     const m = await e.prepare();
     const hotfix = await rewriteMeta(e, m, { pipeline: 'hotfix', inputs: { service: 'api', note: 'a=b c' } });
     const j = await statusJson(e.deps);
-    assert.equal(j.schema, 3);
+    assert.equal(j.schema, 4);
     const r = j.runs[0] as Readable;
     assert.deepEqual([r.pipeline, r.inputs, r.ticket, r.parent, r.children], ['hotfix', hotfix.inputs, { ref: TICKET, number: 5 }, null, []]);
   } finally {
@@ -2027,7 +2029,15 @@ test('paused on questions', async () => {
       detail: 'Answer each one or mark it N/A; plan then runs again with your answers.',
       review: [{ step: 'plan', key: 'notes', path: path.join(e.dir(m), plan) }],
       actions: ['answer'],
-      asked: { step: 'plan', attempt: 1, items: ['Which DB?', 'Keep v1?'] },
+      asked: {
+        step: 'plan',
+        attempt: 1,
+        items: [
+          { text: 'Which DB?', label: 'Which DB?' },
+          { text: 'Keep v1?', label: 'Keep v1?' },
+        ],
+        tabs: [{ label: 'notes.md', path: plan.split(path.sep).join('/'), file: path.join(e.dir(m), plan) }],
+      },
     });
   } finally {
     await e.cleanup();
@@ -2093,7 +2103,15 @@ test('paused on findings at a cap, split from the findings file when state has n
       detail: 'Tick the findings to fix: the run goes back to implement for one more round with only those. With none ticked, it moves on.',
       review: [{ step: 'review', key: 'findings', path: path.join(e.dir(m), findings) }],
       actions: ['answer'],
-      asked: { step: 'review', attempt: 3, items: ['## Missing test\n\nwhy', '## Typo'] },
+      asked: {
+        step: 'review',
+        attempt: 3,
+        items: [
+          { text: '## Missing test\n\nwhy', label: 'Missing test', ticked: false },
+          { text: '## Typo', label: 'Typo', ticked: false },
+        ],
+        tabs: [{ label: 'findings.md', path: findings.split(path.sep).join('/'), file: path.join(e.dir(m), findings) }],
+      },
     });
   } finally {
     await e.cleanup();
@@ -2142,7 +2160,7 @@ test('yourTurn findings with nothing to tick says the only answer is to move on,
     next: ['perc answer r1'],
   });
   const run = { id: 'r1', ticket: null, pipeline: 'feature', inputs: {}, repo: '/repo' };
-  const a = { kind: 'findings' as const, since: T1, message: '', actions: ['answer' as const], asked: { step: 'report', attempt: 2, items: [] } };
+  const a = { kind: 'findings' as const, since: T1, message: '', actions: ['answer' as const], asked: { step: 'report', attempt: 2, items: [], tabs: [] } };
   assert.deepEqual(attentionNext(a, run), f.next);
   const back = yourTurn({ ...TURN, kind: 'findings', step: 'review', backTo: 'fix' });
   assert.equal(back.detail, 'Tick the findings to fix: the run goes back to fix for one more round with only those. With none ticked, it moves on.');
@@ -2444,7 +2462,20 @@ test('#41 two review slots at the cap: the message names the stage, not only the
     const r = (await e.status(m)) as Readable;
     assert.equal(r.attention?.message, 'review hit its cap with findings left');
     // the panel's row names the stage too; the answer still goes to the slot that decided
-    assert.deepEqual(r.attention?.asked, { step: 'review.1', stage: 'review', attempt: 3, items: ['## A0', '## A1'] });
+    // both slots wrote findings.md: each tab names its step
+    assert.deepEqual(r.attention?.asked, {
+      step: 'review.1',
+      stage: 'review',
+      attempt: 3,
+      items: [
+        { text: '## A0', label: 'A0', ticked: false },
+        { text: '## A1', label: 'A1', ticked: false },
+      ],
+      tabs: [
+        { label: 'review.0 · findings.md', path: posix(f0), file: path.join(e.dir(m), f0) },
+        { label: 'review.1 · findings.md', path: posix(f1), file: path.join(e.dir(m), f1) },
+      ],
+    });
   } finally {
     await e.cleanup();
   }
@@ -2473,4 +2504,286 @@ test('#41 runAgain quotes a profile with a blank', () => {
     runAgain({ ticket: 'o/r#1', pipeline: 'feature', repoRoot: '/repo', profile: 'work laptop' }),
     'perc run o/r#1 --pipeline feature --repo /repo --profile "work laptop"',
   );
+});
+
+const posix = (p: string) => p.split(path.sep).join('/');
+const tab = (e: Env, m: RunMeta, step: string, attempt: number, key: string) => ({
+  label: `${key}.md`,
+  path: posix(rel(step, attempt, key)),
+  file: path.join(e.dir(m), rel(step, attempt, key)),
+});
+
+type GateOpts = { findings?: string; show?: string[]; ticked?: 'back' | 'forward'; items?: string[]; preset?: Preset; rounds?: number };
+
+/**
+ * A run waiting at gate approve-plan (after plan and its plan-advice agent, with a loop back to plan); with `items`,
+ * the gate wrote them to items.json from plan-advice's `plan_review`.
+ */
+async function waitAtFindingsGate(e: Env, m: RunMeta, o: GateOpts = {}): Promise<void> {
+  const file = path.join(e.dir(m), 'graph.json');
+  const g = JSON.parse(await fs.readFile(file, 'utf8'));
+  const at = g.steps.findIndex((s: { id: string }) => s.id === 'plan') + 1;
+  const gateStep = {
+    id: 'approve-plan',
+    stage: 'plan',
+    role: 'node',
+    kind: 'gate',
+    ...(o.findings !== undefined ? { findings: o.findings } : {}),
+    ...(o.show !== undefined ? { show: o.show } : {}),
+    ...(o.ticked !== undefined ? { ticked: o.ticked } : {}),
+  };
+  g.steps.splice(at, 0, { id: 'plan-advice', stage: 'plan', role: 'node', kind: 'agent' }, gateStep);
+  g.loops.push({ id: 'approve-plan', from: 'approve-plan', to: 'plan', max: 3, atCap: 'escalate' });
+  await fs.writeFile(file, JSON.stringify(g));
+  await e.edit(m, (s) => {
+    s.currentStep = 'approve-plan';
+    s.rounds['approve-plan'] = o.rounds ?? 0;
+    s.history.push(
+      rec('intake', 1, 'pass'),
+      rec('groom', 1, 'pass', { groomed_ticket: rel('groom', 1, 'groomed_ticket') }),
+      rec('approve-groom', 1, 'pass'),
+      rec('plan', 1, 'pass', { plan: rel('plan', 1, 'plan') }),
+      rec('plan-advice', 1, 'pass', { plan_review: rel('plan-advice', 1, 'plan_review') }),
+    );
+  });
+  const stepDir = path.join(e.dir(m), 'steps', 'approve-plan', '1');
+  await writeJson(path.join(e.dir(m), 'waiting.json'), { stepId: 'approve-plan', stepDir, since: NOW.toISOString(), commentUrl: URL });
+  if (o.items !== undefined) {
+    await writeItems(stepDir, {
+      source: posix(rel('plan-advice', 1, 'plan_review')),
+      items: o.items.map(gateItem),
+      ...(o.preset !== undefined ? { preset: o.preset } : {}),
+    });
+  }
+}
+
+const REPLY_ITEM =
+  '## F3 Rename the flag\n\nAuthor: @bob\nComment: https://github.com/o/r/pull/1#discussion_r11\nLocation: src/cli.ts:12\n\n### Reply if fixed\n\nRenamed.\n\n### Reply if declined\n\nKeeping it.';
+
+test('a gate with items asks to tick them: gate-findings with tags, presets, replies and the shown outputs as tabs', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, {
+      findings: 'plan_review',
+      show: ['plan_review', 'plan', 'risks'],
+      items: ['## F1 Missing test [agree]\n\nwhy', '## F2 Typo [owner]', REPLY_ITEM, '## F4 Lint [AGREE]'],
+      preset: { '1': { ticked: false }, '2': { ticked: true, note: 'only the README' } },
+    });
+    const run = (await e.status(m)) as Readable;
+    assert.deepEqual(run.attention, {
+      kind: 'gate-findings',
+      since: NOW.toISOString(),
+      message: 'tick the findings of plan-advice to send back to plan',
+      detail: 'Ticked items go back to plan for one more round, with your notes; with none ticked, the run goes on.',
+      commentUrl: URL,
+      review: [{ step: 'plan-advice', key: 'plan_review', path: path.join(e.dir(m), rel('plan-advice', 1, 'plan_review')) }],
+      actions: ['answer', 'reject'],
+      asked: {
+        step: 'approve-plan',
+        attempt: 1,
+        items: [
+          { text: '## F1 Missing test [agree]\n\nwhy', label: 'F1 Missing test', tag: 'agree', ticked: false },
+          { text: '## F2 Typo [owner]', label: 'F2 Typo', tag: 'owner', ticked: true, note: 'only the README' },
+          {
+            text: REPLY_ITEM,
+            label: 'F3 Rename the flag',
+            ticked: false,
+            author: 'bob',
+            link: 'https://github.com/o/r/pull/1#discussion_r11',
+            location: 'src/cli.ts:12',
+            reply: { fixed: 'Renamed.', declined: 'Keeping it.', text: 'Keeping it.', post: true },
+          },
+          { text: '## F4 Lint [AGREE]', label: 'F4 Lint', tag: 'agree', ticked: true },
+        ],
+        tabs: [
+          tab(e, m, 'plan-advice', 1, 'plan_review'),
+          tab(e, m, 'plan', 1, 'plan'),
+          { label: 'risks.md', path: 'risks.md', missing: true },
+        ],
+        ticked: 'back',
+        backTo: 'plan',
+      },
+    });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a ticked: forward gate asks for the items to go on with; a preset reply wins over the draft', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, {
+      findings: 'plan_review',
+      ticked: 'forward',
+      items: [REPLY_ITEM],
+      preset: { '1': { ticked: true, reply: { text: 'Done in abc.', post: false } } },
+    });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.equal(a.kind, 'gate-findings');
+    assert.equal(a.message, 'tick the items of plan-advice to go on with');
+    assert.equal(a.detail, 'Ticked items go on, with your notes; the others are declined.');
+    assert.equal(a.asked?.ticked, 'forward');
+    assert.equal('backTo' in a.asked!, false);
+    assert.deepEqual(a.asked?.items[0]?.reply, { fixed: 'Renamed.', declined: 'Keeping it.', text: 'Done in abc.', post: false });
+    // no show: the tabs are the outputs the gate posts, as review lists them
+    assert.deepEqual(a.asked?.tabs, [tab(e, m, 'plan-advice', 1, 'plan_review')]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a gate with items on the last round of its loop says sending items back pauses at the cap', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { findings: 'plan_review', items: ['## F1 x'], rounds: 2 });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.equal(a.detail, 'Ticked items go back to plan, with your notes; on this last round that pauses the run at its cap (3 rounds). With none ticked, the run goes on.');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a gate with findings whose items.json is not written yet is a plain gate; with show it carries the tabs', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { findings: 'plan_review', show: ['plan'] });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.deepEqual([a.kind, a.message, a.actions], ['gate', 'approve-plan is waiting for approval', ['approve', 'reject']]);
+    assert.deepEqual(a.asked, { step: 'approve-plan', attempt: 1, items: [], tabs: [tab(e, m, 'plan', 1, 'plan')] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("a gate's findings and show keys resolve from steps before it, never its own earlier findings", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { findings: 'findings', show: ['findings'], items: ['## F1 x'] });
+    await e.edit(m, (s) => {
+      s.history.push(
+        rec('plan-advice', 2, 'pass', { findings: rel('plan-advice', 2, 'findings') }),
+        rec('approve-plan', 1, 'fail', { findings: rel('approve-plan', 1, 'findings') }),
+        rec('plan', 2, 'pass', { plan: rel('plan', 2, 'plan') }),
+      );
+    });
+    // the gate's second attempt waits
+    const stepDir = path.join(e.dir(m), 'steps', 'approve-plan', '2');
+    await writeJson(path.join(e.dir(m), 'waiting.json'), { stepId: 'approve-plan', stepDir, since: NOW.toISOString(), commentUrl: URL });
+    await writeItems(stepDir, { source: posix(rel('plan-advice', 2, 'findings')), items: [gateItem('## F1 x')] });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.equal(a.message, 'tick the findings of plan-advice to send back to plan');
+    assert.equal(a.asked?.attempt, 2);
+    assert.deepEqual(a.asked?.tabs, [tab(e, m, 'plan-advice', 2, 'findings')]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a gate with items answered while the driver is dead asks to resume', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { findings: 'plan_review', items: ['## F1 x'] });
+    await writeJson(path.join(e.dir(m), 'steps', 'approve-plan', '1', 'decision.json'), { decision: 'fix', agree: [1], by: 'alice', via: 'local' });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.deepEqual([a.kind, a.message, a.actions], ['stalled', 'answered; resume to continue', ['resume']]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a gate attempt answered with a fix shows as a fix with how many items were ticked', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.status = 'paused';
+      s.currentStep = 'plan';
+      s.history.push(
+        rec('approve-groom', 1, 'fail', { findings: rel('approve-groom', 1, 'findings') }),
+        rec('approve-groom', 2, 'pass', { approval: rel('approve-groom', 2, 'approval') }),
+      );
+    });
+    await writeJson(path.join(e.dir(m), 'steps', 'approve-groom', '1', 'decision.json'), { decision: 'fix', agree: [1, 3], notes: { '4': 'x' }, by: 'zidious', via: 'local' });
+    await writeJson(path.join(e.dir(m), 'steps', 'approve-groom', '2', 'decision.json'), { decision: 'fix', agree: [2], by: 'octo', via: 'comment' });
+    assert.deepEqual(
+      gateEntries(await timelineOf(e, m)).map((x) => x.kind === 'attempt' && x.decision),
+      [{ decision: 'fix', ticked: 3, by: 'zidious' }, { decision: 'fix', ticked: 1, by: 'octo' }],
+    );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('findings at a cap carry their tags, [agree] ones ticked, and tabs: the step\'s outputs, then its inputs, deduped', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    const findings = rel('review', 3, 'findings');
+    await e.edit(m, (s) => {
+      s.status = 'paused';
+      s.currentStep = 'review';
+      s.pausedReason = 'findings: review reached 3 rounds';
+      s.rounds['review'] = 3;
+      s.asking = { kind: 'findings', stepId: 'review', attempt: 3, edgeId: 'review', findings: posix(findings), items: ['## Missing test [agree]\n\nwhy', '## **Typo**'] };
+      s.history.push(
+        rec('groom', 1, 'pass', { groomed_ticket: rel('groom', 1, 'groomed_ticket') }),
+        rec('implement', 3, 'pass', { summary: rel('implement', 3, 'summary'), findings: findings }),
+        rec('review', 3, 'fail', { notes: rel('review', 3, 'notes'), findings }),
+      );
+    });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.deepEqual(a.asked, {
+      step: 'review',
+      attempt: 3,
+      items: [
+        { text: '## Missing test [agree]\n\nwhy', label: 'Missing test', tag: 'agree', ticked: true },
+        { text: '## **Typo**', label: 'Typo', ticked: false },
+      ],
+      tabs: [
+        tab(e, m, 'review', 3, 'findings'),
+        tab(e, m, 'review', 3, 'notes'),
+        tab(e, m, 'groom', 1, 'groomed_ticket'),
+        tab(e, m, 'implement', 3, 'summary'),
+      ],
+    });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('questions carry the recommendation each one ends with', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.status = 'paused';
+      s.currentStep = 'plan';
+      s.asking = { kind: 'questions', stepId: 'plan', attempt: 1, items: ['Which DB?\n\nRecommended: Postgres, as today.', 'Keep v1?'] };
+      s.history.push(rec('plan', 1, 'escalate', { notes: rel('plan', 1, 'notes') }));
+    });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.deepEqual(a.asked?.items, [
+      { text: 'Which DB?\n\nRecommended: Postgres, as today.', label: 'Which DB?', recommendation: 'Postgres, as today.' },
+      { text: 'Keep v1?', label: 'Keep v1?' },
+    ]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('yourTurn gate-findings names the findings step and where ticked items go, and attentionNext agrees', () => {
+  const back = yourTurn({ ...TURN, kind: 'gate-findings', step: 'approve-plan', findingsStep: 'plan-advice', ticked: 'back', backTo: 'plan' });
+  assert.deepEqual(back, {
+    message: 'tick the findings of plan-advice to send back to plan',
+    detail: 'Ticked items go back to plan for one more round, with your notes; with none ticked, the run goes on.',
+    next: ['perc answer r1 --agree <n>[,<n>…] [--answer <n>="<note>"]', 'perc approve r1', 'perc reject r1 "<what to change>"'],
+  });
+  const run = { id: 'r1', ticket: null, pipeline: 'feature', inputs: {}, repo: '/repo' };
+  assert.deepEqual(attentionNext({ kind: 'gate-findings', since: T1, message: '', actions: ['answer', 'reject'] }, run), back.next);
 });

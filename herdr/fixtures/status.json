@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 4,
   "runs": [
     {
       "id": "t8-20261121-091502-a41c",
@@ -1156,9 +1156,16 @@
           "step": "plan",
           "attempt": 1,
           "items": [
-            "Should a question with an empty answer count as N/A, or be refused?",
-            "Keep the old \"deliver at cap\" behaviour behind a config switch for perc watch runs?"
-          ]
+            {
+              "text": "Should a question with an empty answer count as N/A, or be refused?",
+              "label": "Should a question with an empty answer count as N/A, or be refused?"
+            },
+            {
+              "text": "Keep the old \"deliver at cap\" behaviour behind a config switch for perc watch runs?",
+              "label": "Keep the old \"deliver at cap\" behaviour behind a config switch for perc watch runs?"
+            }
+          ],
+          "tabs": []
         }
       },
       "steps": [
@@ -1288,12 +1295,37 @@
           "step": "plan",
           "attempt": 1,
           "items": [
-            "Should the box or the column scroll?",
-            "Keep the reader capped at half the area inside the scrolling body, or let it take its full height and scroll with the questions?",
-            "Shoot the short window at the pop-out size, or resize it?",
-            "Draw a scrollbar on the box body?",
-            "Should an action error stay under the buttons, outside the scroll, so it is always in view after Submit?",
-            "Leave the one-column layout as it is?"
+            {
+              "text": "Should the box or the column scroll?",
+              "label": "Should the box or the column scroll?"
+            },
+            {
+              "text": "Keep the reader capped at half the area inside the scrolling body, or let it take its full height and scroll with the questions?",
+              "label": "Keep the reader capped at half the area inside the scrolling body, or let it take its full height and scroll with the questions?"
+            },
+            {
+              "text": "Shoot the short window at the pop-out size, or resize it?",
+              "label": "Shoot the short window at the pop-out size, or resize it?"
+            },
+            {
+              "text": "Draw a scrollbar on the box body?",
+              "label": "Draw a scrollbar on the box body?"
+            },
+            {
+              "text": "Should an action error stay under the buttons, outside the scroll, so it is always in view after Submit?",
+              "label": "Should an action error stay under the buttons, outside the scroll, so it is always in view after Submit?"
+            },
+            {
+              "text": "Leave the one-column layout as it is?",
+              "label": "Leave the one-column layout as it is?"
+            }
+          ],
+          "tabs": [
+            {
+              "label": "groomed_ticket.md",
+              "path": "samples/groomed_ticket.md",
+              "file": "samples/groomed_ticket.md"
+            }
           ]
         }
       },
@@ -1424,8 +1456,23 @@
           "step": "review",
           "attempt": 3,
           "items": [
-            "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.",
-            "## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text."
+            {
+              "text": "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.",
+              "label": "Retry only transient errors",
+              "ticked": false
+            },
+            {
+              "text": "## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text.",
+              "label": "Missing test for the retry ceiling",
+              "ticked": false
+            }
+          ],
+          "tabs": [
+            {
+              "label": "findings-sections.md",
+              "path": "samples/findings-sections.md",
+              "file": "samples/findings-sections.md"
+            }
           ]
         }
       },
@@ -1674,11 +1721,43 @@
           "stage": "review",
           "attempt": 3,
           "items": [
-            "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.",
-            "## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text.",
-            "1. **Answers lost on a contract error** (`src/engine/engine.ts:75`).\n   The re-run no longer lists answers.\n   Change: keep them until the step passes.",
-            "2. **Enter in an answer field starts a run** (`herdr/mods/percolator/main.js:445`).\n   Change: give answer fields their own submit.",
-            "3. **The summary says \"answered 1 questions\"**.\n   Change: use the singular."
+            {
+              "text": "## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.",
+              "label": "Retry only transient errors",
+              "ticked": false
+            },
+            {
+              "text": "## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text.",
+              "label": "Missing test for the retry ceiling",
+              "ticked": false
+            },
+            {
+              "text": "1. **Answers lost on a contract error** (`src/engine/engine.ts:75`).\n   The re-run no longer lists answers.\n   Change: keep them until the step passes.",
+              "label": "Answers lost on a contract error (src/engine/engine.ts:75).",
+              "ticked": false
+            },
+            {
+              "text": "2. **Enter in an answer field starts a run** (`herdr/mods/percolator/main.js:445`).\n   Change: give answer fields their own submit.",
+              "label": "Enter in an answer field starts a run (herdr/mods/percolator/main.js:445).",
+              "ticked": false
+            },
+            {
+              "text": "3. **The summary says \"answered 1 questions\"**.\n   Change: use the singular.",
+              "label": "The summary says \"answered 1 questions\".",
+              "ticked": false
+            }
+          ],
+          "tabs": [
+            {
+              "label": "findings-sections.md",
+              "path": "samples/findings-sections.md",
+              "file": "samples/findings-sections.md"
+            },
+            {
+              "label": "findings-list.md",
+              "path": "samples/findings-list.md",
+              "file": "samples/findings-list.md"
+            }
           ]
         }
       },

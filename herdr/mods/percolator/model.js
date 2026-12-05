@@ -223,7 +223,7 @@ export function askOf(run) {
     step,
     attempt,
     key: `${run.id}/${step}/${attempt}`,
-    items: items.map((text, i) => ({ n: i + 1, label: itemLabel(text, i + 1, a.kind), text })),
+    items: items.map(({ text }, i) => ({ n: i + 1, label: itemLabel(text, i + 1, a.kind), text })),
   };
 }
 

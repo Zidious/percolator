@@ -364,7 +364,7 @@ function missingOutputs(step: Step, outcome: NodeOutcome, graph: Graph): string[
 const recordsOutputs = (h: StepRecord) => h.status !== 'contract_error' && h.status !== 'skipped';
 
 /** Copies of each step's latest valid (non-contract_error, non-skipped) outputs: a runtime cannot alter history. */
-function latestOutputs(state: RunState): Record<string, Record<string, string>> {
+export function latestOutputs(state: RunState): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
   for (const h of state.history) if (recordsOutputs(h)) out[h.stepId] = h.outputs;
   // the owner's answers override the outputs of the step they answer

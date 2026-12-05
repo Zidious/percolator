@@ -18,6 +18,10 @@ export type RunGraphStep = {
   when?: string;
   /** one of the pipeline's exits (in order, the first that runs wins); a fan-out parent has none */
   exit?: true;
+  /** a gate only: the output whose items it ticks (`perc status` reads its items.json), the outputs it shows, what ticked items mean */
+  findings?: string;
+  show?: string[];
+  ticked?: 'back' | 'forward';
 };
 export type RunGraphLoop = { id: string; from: string; to: string; max: number; atCap: 'continue' | 'escalate' };
 export type RunGraph = { version: 1; steps: RunGraphStep[]; loops: RunGraphLoop[] };
@@ -33,6 +37,9 @@ const RunGraphSchema = z.strictObject({
       choices: z.array(z.string()).optional(),
       when: z.string().optional(),
       exit: z.literal(true).optional(),
+      findings: z.string().optional(),
+      show: z.array(z.string()).optional(),
+      ticked: z.enum(['back', 'forward']).optional(),
     }),
   ),
   loops: z.array(
@@ -59,6 +66,9 @@ export function toRunGraph(g: Graph): RunGraph {
       ...(s.choices !== undefined ? { choices: s.choices } : {}),
       ...(guard !== undefined ? { when: describeGuard(guard) } : {}),
       ...(g.exitSteps.includes(s.id) ? { exit: true as const } : {}),
+      ...(s.def?.findings !== undefined ? { findings: s.def.findings } : {}),
+      ...(s.def?.show !== undefined ? { show: [...s.def.show] } : {}),
+      ...(s.def?.findings !== undefined && s.def.ticked !== undefined ? { ticked: s.def.ticked } : {}),
       };
     }),
     loops: Object.values(g.backEdges).map((e) => ({

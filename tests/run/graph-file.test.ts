@@ -204,3 +204,46 @@ test('toRunGraph marks the exit steps, and a graph.json without the flag still r
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("graph.json records a gate's findings, show and ticked keys, and still loads a graph.json without them", async () => {
+  const merged = mergePipelines([
+    {
+      source: 'profile:default',
+      fragment: {
+        pipelines: {
+          feature: {
+            bindings: {
+              intake: { builtin: 'github.intake' },
+              groom: { agent: 'claude' },
+              plan: { agent: 'claude' },
+              implement: { agent: 'claude' },
+              review: { agent: 'claude' },
+              deliver: { builtin: 'github.open_pr' },
+            },
+            nodes: {
+              'approve-plan': { kind: 'gate', after: 'plan', findings: 'plan_review', show: ['plan_review', 'plan'], ticked: 'forward' },
+              'approve-impl': { kind: 'gate', after: 'implement', show: ['diff'] },
+            },
+          },
+        },
+      },
+      locator: { file: 'c.yaml', lines: {}, prefix: 'profiles.default' },
+    },
+  ]).feature!;
+  const g = buildGraph(merged);
+  const rg = toRunGraph(g);
+  const step = (id: string) => rg.steps.find((s) => s.id === id)!;
+  assert.deepEqual(step('approve-plan'), { id: 'approve-plan', stage: 'plan', role: 'node', kind: 'gate', findings: 'plan_review', show: ['plan_review', 'plan'], ticked: 'forward' });
+  assert.deepEqual(step('approve-impl'), { id: 'approve-impl', stage: 'implement', role: 'node', kind: 'gate', show: ['diff'] });
+  assert.ok(rg.steps.filter((s) => !s.id.startsWith('approve-') || s.id === 'approve-groom').every((s) => !('findings' in s) && !('show' in s) && !('ticked' in s)));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-graph-'));
+  try {
+    await writeRunGraph(dir, g);
+    assert.deepEqual(await readRunGraph(dir), rg);
+    const old = { ...rg, steps: rg.steps.map(({ findings: _f, show: _s, ticked: _t, ...s }) => s) };
+    await fs.writeFile(path.join(dir, 'graph.json'), JSON.stringify(old));
+    assert.deepEqual(await readRunGraph(dir), old);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

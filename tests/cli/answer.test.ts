@@ -366,7 +366,7 @@ test('windows path in a pause reason prints unchanged', async () => {
     for (const c of [String.fromCharCode(13), String.fromCharCode(9), String.fromCharCode(1)]) assert.ok(!text.includes(c), JSON.stringify(c));
     const json = JSON.parse((await e.perc(['status', '--json'])).out);
     const run = json.runs[0];
-    assert.equal(run.attention.asked.items[0], `Which of ${WIN}?`);
+    assert.equal(run.attention.asked.items[0].text, `Which of ${WIN}?`);
     assert.ok(JSON.stringify(run).includes(JSON.stringify(WIN).slice(1, -1)));
   } finally {
     await e.cleanup();
@@ -415,6 +415,27 @@ test('perc status labels keep __dirname and __init__.py in a ## title', async ()
     const lines = (await e.perc(['status', m.runId])).out.split('\n');
     const j = lines.findIndex((l) => l.startsWith('  1. '));
     assert.deepEqual(lines.slice(j, j + 2), ['  1. __dirname is undefined', '  2. __init__.py is missing']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('perc status on a gate with items lists them with their tags and how to answer', async () => {
+  const e = await setup();
+  try {
+    const { meta } = await waitingGate(e, ['## F1 Rename the flag [agree]\n\nwhy', '## F2 Typo  [OWNER]', '## F3 Lint']);
+    const out = (await e.perc(['status', meta.runId])).out.split('\n');
+    const i = out.findIndex((l) => l.startsWith('your turn: '));
+    assert.equal(out[i], 'your turn: tick the findings of review to send back to deliver');
+    const j = out.indexOf('  1. F1 Rename the flag [agree]');
+    assert.deepEqual(out.slice(j, j + 6), [
+      '  1. F1 Rename the flag [agree]',
+      '  2. F2 Typo [owner]',
+      '  3. F3 Lint',
+      `  next: perc answer ${meta.runId} --agree <n>[,<n>…] [--answer <n>="<note>"]`,
+      `  next: perc approve ${meta.runId}`,
+      `  next: perc reject ${meta.runId} "<what to change>"`,
+    ]);
   } finally {
     await e.cleanup();
   }

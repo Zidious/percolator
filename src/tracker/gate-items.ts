@@ -40,6 +40,28 @@ const field = (text: string, name: string): string | undefined => {
   return m?.[1];
 };
 
+/** `label` without the `[agree]`, `[disagree]` or `[owner]` tag it may end with. */
+export const withoutTag = (label: string): string => label.replace(TAG, '');
+
+/**
+ * The latest output `key` of the steps before gate `gateId` in `steps` (nearest first), with the step that wrote it:
+ * never the gate's own or a later step's. `outputs` are each step's latest outputs (the engine's `previousOutputs`).
+ */
+export function outputBefore(
+  steps: readonly { id: string }[],
+  gateId: string,
+  outputs: Record<string, Record<string, string>>,
+  key: string,
+): { step: string; rel: string } | undefined {
+  const at = steps.findIndex((s) => s.id === gateId);
+  for (let i = (at < 0 ? steps.length : at) - 1; i >= 0; i--) {
+    const step = steps[i]!.id;
+    const rel = outputs[step]?.[key];
+    if (rel !== undefined) return { step, rel };
+  }
+  return undefined;
+}
+
 /** One finding as the gate shows it: its tag, label and id, and the PR fields it carries. */
 export function gateItem(text: string): GateItem {
   const heading = (text.split(/\r?\n/)[0] ?? '').replace(/^#{1,6}[ \t]*/, '').trim();

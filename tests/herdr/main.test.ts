@@ -370,11 +370,14 @@ test('picking the same repo spelled differently does not reload its pipelines', 
   assert.equal(p.start.said, 'started r1', 'the same repo is no new pick: nothing is reset or reloaded');
 });
 
+/** Asked items as `perc status --json` (schema 4) gives them. */
+const askedItems = (texts: string[]) => texts.map((text) => ({ text, label: text.replace(/^#+\s*/, '') }));
+
 const asking = (kind: 'questions' | 'findings') => ({
   id: 'r1',
   repo: 'C:/src/app',
   createdAt: '2026-11-23T00:00:00Z',
-  attention: { kind, asked: { step: kind === 'questions' ? 'plan' : 'review', attempt: 1, items: ['## A', '## B'] }, actions: ['answer'] },
+  attention: { kind, asked: { step: kind === 'questions' ? 'plan' : 'review', attempt: 1, items: askedItems(['## A', '## B']), tabs: [] }, actions: ['answer'] },
 });
 
 /** A panel selecting `run`, with perform recorded instead of spawning perc. */
@@ -744,7 +747,7 @@ test('a delete of two runs that removes the selected one and fails on the other 
   const stderr = 'run r2: worktree w2 is still in use; close what holds it and run perc delete r2 again\n';
   const { p, cx, done } = panelDeleting('r1', async (_node: unknown, argv: unknown) =>
     (argv as string[]).includes('status')
-      ? { code: 0, stdout: JSON.stringify({ schema: 3, runs: [{ id: 'r2' }, { id: 'r3' }] }), stderr: '' }
+      ? { code: 0, stdout: JSON.stringify({ schema: 4, runs: [{ id: 'r2' }, { id: 'r3' }] }), stderr: '' }
       : { code: 1, stdout: 'deleted run r1: …\n', stderr },
   );
   fakes.terminals = () => [];
@@ -1796,7 +1799,7 @@ const SIX = ['One?', 'Two?', 'Three?', 'Four?', 'Five?', 'Six?'];
 /** A panel asking `kind` (six items, a file to read unless `review` is empty), ready to draw its box. */
 function boxPanel(kind: 'questions' | 'findings', items = SIX, review: unknown[] = [PLAN]) {
   const run: any = asking(kind);
-  run.attention.asked.items = items;
+  run.attention.asked.items = askedItems(items);
   run.attention.review = review;
   const made = panelAsking(run);
   made.p.syncAsks();

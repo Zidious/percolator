@@ -21,14 +21,17 @@ export type YourTurnInput = {
   profile?: string;
   config?: string;
   reason?: string;
-  decision?: 'approve' | 'reject';
+  decision?: 'approve' | 'reject' | 'fix';
   terminal?: string;
   agentState?: string;
   /** a failed fan-out slice: its parent run, which starts the slice again once it is deleted */
   sliceOf?: string;
   /** a pick-pipeline gate: the pipelines `perc approve --pipeline` may name */
   choices?: string[];
-  /** findings, cap: the stage a granted round goes back to; gate: the stage a reject goes back to (none: a reject ends the run) */
+  /** gate-findings: the step that wrote the items, and what ticked items mean (default back) */
+  findingsStep?: string;
+  ticked?: 'back' | 'forward';
+  /** findings, cap: the stage a granted round goes back to; gate: the stage a reject goes back to (none: a reject ends the run); gate-findings: where ticked items go back to */
   backTo?: string;
   /** gate: its loop is on its last round, so a reject pauses at this cap of rounds (asking which findings to fix, for a stage loop) */
   capRounds?: number;
@@ -103,6 +106,20 @@ export function yourTurn(a: YourTurnInput): { message: string; detail?: string; 
           `perc reject ${a.runId} "<what to change>"`,
         ],
       };
+    case 'gate-findings':
+      return {
+        message:
+          a.ticked === 'forward'
+            ? `tick the items of ${a.findingsStep} to go on with`
+            : `tick the findings of ${a.findingsStep} to send back to ${a.backTo}`,
+        detail:
+          a.ticked === 'forward'
+            ? 'Ticked items go on, with your notes; the others are declined.'
+            : a.capRounds !== undefined
+              ? `Ticked items go back to ${a.backTo}, with your notes; on this last round that pauses the run at its cap (${plural(a.capRounds, 'round')}). With none ticked, the run goes on.`
+              : `Ticked items go back to ${a.backTo} for one more round, with your notes; with none ticked, the run goes on.`,
+        next: [`perc answer ${a.runId} --agree <n>[,<n>…] [--answer <n>="<note>"]`, `perc approve ${a.runId}`, `perc reject ${a.runId} "<what to change>"`],
+      };
     case 'cap':
       return {
         message: `${a.step} hit its cap (${a.reason})`,
@@ -148,7 +165,10 @@ export function yourTurn(a: YourTurnInput): { message: string; detail?: string; 
         next: [runAgain(a), `perc delete ${a.runId}`, `perc clean ${a.runId}`],
       };
     case 'stalled':
-      if (a.decision !== undefined) return { message: `${a.decision === 'approve' ? 'approved' : 'rejected'}; resume to continue`, next: resume };
+      if (a.decision !== undefined) {
+        const done = a.decision === 'approve' ? 'approved' : a.decision === 'reject' ? 'rejected' : 'answered';
+        return { message: `${done}; resume to continue`, next: resume };
+      }
       return {
         message: `the driver stopped while ${a.step} was running`,
         detail: `Nothing is driving this run. Resume picks up at ${a.step}.`,

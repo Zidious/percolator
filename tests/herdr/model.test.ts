@@ -395,21 +395,21 @@ test('needsCount counts runs with attention; runningCount counts running runs th
   assert.equal(runningCount([]), 0);
 });
 
-test('readStatus accepts schema 3', () => {
+test('readStatus accepts schema 4', () => {
   assert.deepEqual(readStatus(RAW), { ok: true, data: load() });
 });
 
-test('readStatus refuses schema 2', () => {
-  assert.deepEqual(readStatus('{"schema":2,"runs":[]}'), {
+test('readStatus refuses schema 3', () => {
+  assert.deepEqual(readStatus('{"schema":3,"runs":[]}'), {
     ok: false,
-    error: 'perc status --json returned schema 2; update the Percolator panel',
+    error: 'perc status --json returned schema 3; update the Percolator panel',
   });
 });
 
 test('readStatus refuses another schema and says to update the panel', () => {
-  assert.deepEqual(readStatus('{"schema":4,"runs":[]}'), {
+  assert.deepEqual(readStatus('{"schema":5,"runs":[]}'), {
     ok: false,
-    error: 'perc status --json returned schema 4; update the Percolator panel',
+    error: 'perc status --json returned schema 5; update the Percolator panel',
   });
 });
 
@@ -1327,7 +1327,7 @@ test("t26's asked items are its two files split, review.0's first, with clean la
   const { findingItems } = await import('../../src/run/answer.ts');
   const read = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'herdr', 'fixtures', f), 'utf8');
   const r = readable('t26');
-  assert.deepEqual(r.attention!.asked!.items, [...findingItems(read('samples/findings-sections.md')), ...findingItems(read('samples/findings-list.md'))]);
+  assert.deepEqual(r.attention!.asked!.items.map((i) => i.text), [...findingItems(read('samples/findings-sections.md')), ...findingItems(read('samples/findings-list.md'))]);
   assert.deepEqual(askOf(r)!.items.map((i) => i.label), [
     'Retry only transient errors',
     'Missing test for the retry ceiling',
@@ -2078,7 +2078,7 @@ test('askOf gives what a run asks, keyed by run, step and attempt; null otherwis
 test('askOf keeps the backslashes of a Windows path in label and text', () => {
   const WIN = String.raw`C:\Users\me\.percolator\runs\t95-x\steps\plan\1\artifacts\d.md`;
   const run = JSON.parse(JSON.stringify(byId('t25'))) as Readable;
-  run.attention!.asked!.items = [`Read ${WIN}?`];
+  run.attention!.asked!.items = [{ text: `Read ${WIN}?`, label: `Read ${WIN}?` }];
   const item = askOf(run)!.items[0]!;
   assert.equal(item.label, `Read ${WIN}?`);
   assert.equal(item.text, `Read ${WIN}?`);

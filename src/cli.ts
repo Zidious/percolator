@@ -26,7 +26,7 @@ import type { DriverDeps } from './run/prepare.ts';
 import type { AnswerFlags } from './run/answer.ts';
 import { runStatusJson, statusJson } from './run/status.ts';
 import { runSubagent } from './run/subagent-view.ts';
-import { historyLines, itemLine, questionLines, runDetail } from './run/status-text.ts';
+import { historyLines, questionLines, runDetail } from './run/status-text.ts';
 import { attentionNext } from './run/next-steps.ts';
 import { deciderLogin } from './tracker/gate.ts';
 import { readItems } from './tracker/gate-items.ts';
@@ -468,7 +468,7 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
       if (a.detail !== undefined) deps.out(`  ${a.detail}`);
       for (const r of a.review ?? []) deps.out(`  read: ${r.path}`);
       for (const [i, item] of (a.asked?.items ?? []).entries()) {
-        for (const l of a.kind === 'questions' ? questionLines(i + 1, item) : [`  ${i + 1}. ${itemLine(item)}`]) deps.out(l);
+        for (const l of a.kind === 'questions' ? questionLines(i + 1, item.text) : [`  ${i + 1}. ${item.label}${item.tag !== undefined ? ` [${item.tag}]` : ''}`]) deps.out(l);
       }
       for (const n of attentionNext(a, run)) deps.out(`  next: ${n}`);
     }
