@@ -281,10 +281,21 @@ export function replyFor(item, ticked, form) {
   return { text: draftOf(item, ticked) ?? '', post: r.post, edited: false };
 }
 
-/** `form` with item `i` (0-based) ticked or unticked, its reply following. */
+/** `form` with item `i`'s reply following whether the form sends it (ticked or noted). */
+const followReply = (ask, form, i) => ({
+  ...form,
+  replies: form.replies.map((r, j) => (j === i ? replyFor(ask.items[j], sends(form, j), form) : r)),
+});
+
+/** `form` with item `i` (0-based) ticked or unticked, its reply following (a noted item stays sent). */
 export function tickItem(ask, form, i) {
-  const ticks = form.ticks.map((t, j) => (j === i ? !t : t));
-  return { ...form, ticks, replies: form.replies.map((r, j) => (j === i ? replyFor(ask.items[j], ticks[j], form) : r)) };
+  return followReply(ask, { ...form, ticks: form.ticks.map((t, j) => (j === i ? !t : t)) }, i);
+}
+
+/** `form` with item `i`'s note set to `text`: a note ticks its item (clearing it leaves the tick); its reply follows. */
+export function setNote(ask, form, i, text) {
+  const ticks = text.trim() === '' ? form.ticks : form.ticks.map((t, j) => (j === i ? true : t));
+  return followReply(ask, { ...form, ticks, notes: form.notes.map((n, j) => (j === i ? text : n)) }, i);
 }
 
 /** `form` as the none button sends it (Approve as is, Apply none, Deliver as is): nothing ticked, no notes, replies
@@ -313,6 +324,7 @@ export function agreeAll(ask, form) {
  *  items is always answered this way, nothing ticked included. */
 export function answerArgv(run, form) {
   const ask = askOf(run);
+  if (!ask) throw new Error(`run ${run.id} asks nothing to answer; refresh the panel`);
   const argv = ['answer', run.id];
   if (ask.kind === 'questions') {
     form.inputs.forEach((v, i) => {
@@ -339,6 +351,7 @@ export function answerArgv(run, form) {
       if (!blank) argv.push('--reply', `${it.n}=${r.text}`);
       else if (r.post) throw new Error(`Write the reply to item ${it.n} or untick Post reply`);
     }
+    // perc can only turn posting off: a bot's or CI item's reply never posts, whatever `post` says (R19)
     if (!r.post && replyPosts(it) && (draft !== undefined || (r.edited && !blank))) noReply.push('--no-reply', String(it.n));
   });
   return [...argv, ...noReply];
@@ -356,7 +369,8 @@ export function cardItems(ask, form) {
     if (ask.kind === 'questions') {
       return { ...base, ...(it.recommendation !== undefined ? { recommendation: it.recommendation } : {}), na: Boolean(form.na?.[i]), expanded: Boolean(form.expanded[i]) };
     }
-    const r = form.replies[i];
+    // the reply as perc posts it: a noted item is sent, so its unedited reply is the fixed draft
+    const r = replyFor(it, sends(form, i), form);
     const switchable = replyPosts(it);
     return {
       ...base,
@@ -387,7 +401,7 @@ export function cardTabs(run) {
 
 /** The card's buttons for a form (decision 15): findings send the ticked (and noted) ones, or `none` (noneForm), then
  *  Reject… where the run offers it; questions Agree to all recommended (off when none has one) and Submit; a plain gate
- *  its approve and reject. Sending nothing is off. */
+ *  its approve and reject. Sending nothing is off; with no form, the form perc pre-sets counts. */
 export function cardButtons(run, form) {
   const a = run?.attention;
   const ask = askOf(run);
@@ -396,7 +410,9 @@ export function cardButtons(run, form) {
     const none = ask.items.every((it) => it.recommendation === undefined);
     return [{ action: 'agree-all', label: 'Agree to all recommended', ...(none ? { disabled: true } : {}) }, { action: 'answer', label: 'Submit' }];
   }
-  const n = ask.items.filter((_, i) => sends(form, i)).length;
+  // no form yet: what perc pre-sets
+  const f = form ?? initialForm(ask);
+  const n = ask.items.filter((_, i) => sends(f, i)).length;
   const [some, none] =
     ask.kind === 'findings'
       ? [`One more round for ${n}`, 'Deliver as is']

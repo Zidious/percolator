@@ -61,6 +61,7 @@ export type AskForm = { ticks: boolean[]; notes: string[]; replies: (FormReply |
 export declare function initialForm(ask: Ask): AskForm;
 export declare function replyFor(item: AskItem, ticked: boolean, form: AskForm): FormReply | null;
 export declare function tickItem(ask: Ask, form: AskForm, i: number): AskForm;
+export declare function setNote(ask: Ask, form: AskForm, i: number, text: string): AskForm;
 export declare function noneForm(ask: Ask, form: AskForm): AskForm;
 export declare function agreeAll(ask: Ask, form: AskForm): AskForm;
 /** perc answer's argv for a form; throws the reason it cannot go yet */

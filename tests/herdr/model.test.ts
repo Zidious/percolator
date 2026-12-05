@@ -31,6 +31,7 @@ import {
   initialForm,
   replyFor,
   tickItem,
+  setNote,
   noneForm,
   itemLabel,
   ago,
@@ -3525,4 +3526,77 @@ test('the history notes a fix with how many items were ticked', () => {
   assert.equal(timelineRows(run, 0).find((r) => r.key === 'approve-groom#1')!.note, '2 ticked by @zidious');
   at.decision = { decision: 'fix', ticked: 0 };
   assert.equal(timelineRows(run, 0).find((r) => r.key === 'approve-groom#1')!.note, 'None ticked');
+});
+
+test('setNote ticks the item and its unedited reply follows; clearing the note leaves the tick', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  const noted = setNote(ask, form, 1, 'later');
+  assert.deepEqual(noted.ticks, [true, true, false, false]);
+  assert.deepEqual(noted.notes, ['', 'later', '', '']);
+  assert.deepEqual(noted.replies[1], { text: 'Renamed in {commit}.', post: true, edited: false });
+  assert.deepEqual(form.notes, ['', '', '', ''], 'the form it was given is unchanged');
+  const cleared = setNote(ask, noted, 1, '');
+  assert.deepEqual([cleared.ticks[1], cleared.notes[1], cleared.replies[1]!.text], [true, '', 'Renamed in {commit}.']);
+});
+
+test('a noted item stays sent when unticked: its reply stays the fixed draft, as perc posts it', () => {
+  const ask = askOf(gateRun())!;
+  const noted = setNote(ask, initialForm(ask), 1, 'later');
+  const unticked = tickItem(ask, noted, 1);
+  assert.equal(unticked.ticks[1], false);
+  assert.deepEqual(unticked.replies[1], { text: 'Renamed in {commit}.', post: true, edited: false });
+});
+
+test('cardItems shows a noted, unticked item the reply perc posts for it (the fixed draft)', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  form.notes[1] = 'later';
+  assert.equal((cardItems(ask, form) as CardFinding[])[1]!.reply!.text, 'Renamed in {commit}.');
+  const run = gateRun();
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1,2', '--answer', '2=later']);
+});
+
+test('cardButtons without a form counts what perc pre-sets', () => {
+  assert.deepEqual(cardButtons(gateRun(), null)[0], { action: 'answer', label: 'Send 1 back to plan' });
+  assert.deepEqual(cardButtons(byId('t24'), null)[0], { action: 'answer', label: 'One more round for 0', disabled: true });
+});
+
+test('answerArgv refuses a run that asks nothing', () => {
+  const run = byId('t2');
+  assert.throws(() => answerArgv(run, initialForm(askOf(gateRun())!)), { message: `run ${run.id} asks nothing to answer; refresh the panel` });
+});
+
+test("answerArgv never asks perc to post a bot's reply, whatever the form says (R19)", () => {
+  const items = structuredClone(GATE_ITEMS);
+  items[1]!.author = 'github-actions[bot]';
+  items[1]!.reply = { ...items[1]!.reply!, post: false };
+  const run = gateRun({ items });
+  const form = initialForm(askOf(run)!);
+  form.replies[1] = { ...form.replies[1]!, post: true };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1']);
+  form.replies[1] = { ...form.replies[1]!, post: false };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1'], 'off by default: nothing to turn off');
+});
+
+test('answerArgv leaves out --no-reply for an item with no draft for its tick state', () => {
+  const items = structuredClone(GATE_ITEMS);
+  items[3]!.reply = { fixed: 'Split.', post: true } as never;
+  const run = gateRun({ items });
+  const form = initialForm(askOf(run)!);
+  assert.deepEqual(form.replies[3], { text: '', post: true, edited: false });
+  form.replies[3] = { ...form.replies[3]!, post: false };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1']);
+});
+
+test('a findings gate with no items: an empty tab, nothing to send, approve as is answers', () => {
+  const run = gateRun({ items: [] });
+  const ask = askOf(run)!;
+  const form = initialForm(ask);
+  assert.deepEqual(cardTabs(run)[0], { key: 'ask', label: 'Concerns · 0' });
+  assert.deepEqual(cardButtons(run, form).slice(0, 2), [
+    { action: 'answer', label: 'Send 0 back to plan', disabled: true },
+    { action: 'answer', label: 'Approve as is', none: true },
+  ]);
+  assert.deepEqual(answerArgv(run, noneForm(ask, form)), ['answer', run.id]);
 });
