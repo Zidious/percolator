@@ -288,11 +288,13 @@ async function act(
     case 'wait-closed': {
       const ask = stack.closedAsk!;
       const approvers = new Set((await o.approvers()).map((x) => x.toLowerCase()));
-      const since = Date.parse(ask.consumed ?? ask.at);
+      const since = Date.parse(ask.at);
+      // the latest answer decides: a newer one supersedes an older one that keeps failing
       const answered = (await o.gh.issue(stack.repo, stack.issue)).comments
-        .filter((c) => Date.parse(c.createdAt) > since && approvers.has(c.author.toLowerCase()))
-        .map((c) => ({ at: c.createdAt, answer: parseStackCommand(c.body) }))
-        .find((x) => x.answer !== undefined);
+        .filter((c) => Date.parse(c.createdAt) > since && c.id > (ask.consumed ?? 0) && approvers.has(c.author.toLowerCase()))
+        .map((c) => ({ id: c.id, answer: parseStackCommand(c.body) }))
+        .filter((x) => x.answer !== undefined)
+        .at(-1);
       if (answered === undefined) return;
       const answer = answered.answer!;
       // replan starts a run of the pipeline without a `pr` input, which prepareRun refuses beside any live run on
@@ -304,7 +306,7 @@ async function act(
       } catch (err) {
         if (!(err instanceof AnswerRefused)) throw err;
         // a retry cannot fix it: the answer is consumed, so a corrected one after it is read
-        await updateStack(dir, (s) => (s.closedAsk === undefined ? s : { ...s, closedAsk: { ...s.closedAsk, consumed: answered.at } }));
+        await updateStack(dir, (s) => (s.closedAsk === undefined ? s : { ...s, closedAsk: { ...s.closedAsk, consumed: answered.id } }));
         o.log(`${who}: ${answer}: ${err.message}; answer again with another command on #${stack.issue}`);
       }
       return;

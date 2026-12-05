@@ -448,6 +448,25 @@ test('an answer that cannot be carried out is read once; a corrected answer afte
   await fx.e.cleanup();
 });
 
+test('a newer answer supersedes an older one that keeps failing', async () => {
+  const fx = await asked({ repo: true });
+  // the replan cannot start (no config to start from), poll after poll
+  await fs.rm(fx.e.configFile);
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack replan');
+  await poll(fx);
+  await poll(fx);
+  assert.equal(fx.logs.length, 2);
+  assert.equal((await readStack(fx.dir))!.followed, true);
+
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack drop');
+  await poll(fx);
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.followed, false);
+  assert.equal(s.reason, 'dropped');
+  assert.deepEqual(calls(fx, 'closePr').map((a) => a[1]), [13]);
+  await fx.e.cleanup();
+});
+
 test('the ticket closed by hand ends the stack', async () => {
   const fx = await setup();
   fx.gh.issues.get(`${fx.parent.repo}#5`)!.state = 'CLOSED';
