@@ -44,7 +44,7 @@ test('closedAskBody is the exact question', () => {
   assert.equal(
     closedAskBody({ parent: 'run1', k: 2, n: 4, closed: 12, above: [13, 14], base: 'main', issue: 95 }),
     [
-      '<!-- percolator:stack-closed run=run1 k=2 -->',
+      '<!-- percolator:stack-closed run=run1 pr=12 -->',
       'PR #12 (part 2 of 4) was closed without merging. What should happen to the PRs above it (#13, #14)?',
       '',
       "- `/percolator stack onto-base`: move #13 onto main without #12's commits, and carry on",

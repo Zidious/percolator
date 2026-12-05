@@ -347,7 +347,7 @@ test('closing PR 2 posts the question once', async () => {
   assert.equal(
     asks[0]!.body,
     [
-      `<!-- percolator:stack-closed run=${fx.parent.runId} k=2 -->`,
+      `<!-- percolator:stack-closed run=${fx.parent.runId} pr=12 -->`,
       'PR #12 (part 2 of 4) was closed without merging. What should happen to the PRs above it (#13, #14)?',
       '',
       `- \`/percolator stack onto-base\`: move #13 onto main without #12's commits, and carry on`,
@@ -366,6 +366,25 @@ test('closing PR 2 posts the question once', async () => {
   await poll(fx);
   assert.equal(fx.gh.issues.get(`${fx.parent.repo}#5`)!.comments.length, 1);
   assert.equal((await readStack(fx.dir))!.closedAsk?.commentUrl, asks[0]!.url);
+  await fx.e.cleanup();
+});
+
+test('a different PR closed at the same position after a fold is asked about anew', async () => {
+  const fx = await setup({ n: 4 });
+  fx.ghPr(12).state = 'CLOSED';
+  await poll(fx);
+  const comments = fx.gh.issues.get(`${fx.parent.repo}#5`)!.comments;
+  assert.equal(comments.length, 1);
+  // answered and carried out; a fold since renumbered the PRs, so #13 now sits at k=2
+  const s = (await readStack(fx.dir))!;
+  const prs = s.prs.filter((p) => p.number !== 12).map((p, i) => ({ ...p, k: i + 1 }));
+  await writeStack(fx.dir, { ...s, prs, closedAsk: undefined });
+  fx.ghPr(13).state = 'CLOSED';
+  await poll(fx);
+  assert.equal(comments.length, 2);
+  assert.match(comments[1]!.body, /^<!-- percolator:stack-closed run=\S+ pr=13 -->\nPR #13 \(part 2 of 3\) was closed/);
+  assert.equal((await readStack(fx.dir))!.closedAsk?.number, 13);
+  assert.equal((await readStack(fx.dir))!.closedAsk?.commentUrl, comments[1]!.url);
   await fx.e.cleanup();
 });
 

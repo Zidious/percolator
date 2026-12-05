@@ -270,15 +270,15 @@ async function act(
         .sort((x, y) => x.k - y.k)
         .filter((p) => p.k > a.k && p.number !== undefined && obs.prs[p.number]?.state === 'OPEN')
         .map((p) => p.number!);
-      const found = await o.gh.findComment(stack.repo, stack.issue, stackClosedMarker(stack.parent, a.k));
+      const found = await o.gh.findComment(stack.repo, stack.issue, stackClosedMarker(stack.parent, closed.number!));
       let ask: { commentUrl: string; at: string };
       if (found !== undefined) ask = { commentUrl: found.url, at: found.createdAt };
       else {
         const body = closedAskBody({ parent: stack.parent, k: a.k, n: stack.prs.length, closed: closed.number!, above, base: stack.base, issue: stack.issue });
-        const file = await bodyFile(dir, `closed-${a.k}.md`, body);
+        const file = await bodyFile(dir, `closed-${closed.number}.md`, body);
         const url = await o.gh.comment(stack.repo, stack.issue, file);
         // GitHub's time, which answers are compared with
-        const posted = await o.gh.findComment(stack.repo, stack.issue, stackClosedMarker(stack.parent, a.k));
+        const posted = await o.gh.findComment(stack.repo, stack.issue, stackClosedMarker(stack.parent, closed.number!));
         ask = posted !== undefined ? { commentUrl: posted.url, at: posted.createdAt } : { commentUrl: url, at: o.now.toISOString() };
       }
       await updateStack(dir, (s) => ({ ...s, closedAsk: { k: a.k, number: closed.number!, ...ask } }));
