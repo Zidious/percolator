@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import type { NodeOutcome, RunContext } from '../../src/engine/runtime.ts';
 import type { Step } from '../../src/graph/build.ts';
 import type { StepHandler } from '../../src/runtime/herdr-runtime.ts';
+import { updateStackPr } from '../../src/stack/file.ts';
 import { stackPromote } from '../../src/stack/promote.ts';
 import { githubGate } from '../../src/tracker/gate.ts';
 import { readWaiting, writeDecision } from '../../src/tracker/gate-store.ts';
@@ -259,6 +260,26 @@ test('a PR left as it is drops a leftover stack-promote.json and the ask it reco
     assert.equal(await exists(promoteFile(fx)), false);
     const pr = (await fx.stack()).prs[1]!;
     assert.deepEqual({ promote: pr.promote, promoteRun: pr.promoteRun }, { promote: undefined, promoteRun: undefined });
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a PR the owner declined on an earlier ask is not asked again', async () => {
+  const fx = await stackFixture();
+  try {
+    bottom2(fx);
+    await withIssue(fx);
+    await updateStackPr(fx.parentDir, 2, { promote: 'declined' });
+    for (const mode of ['ask', 'auto'] as const) {
+      const r = await run(fx, promoteOf(fx, 2, mode));
+      assert.equal(r.outcome.status, 'pass');
+      assert.equal(await r.read('promoted'), 'PR #12 stays as it is: the owner declined it on an earlier ask; mark it ready on GitHub to open it for review\n');
+    }
+    assert.deepEqual(ghCalls(fx, 'readyPr'), []);
+    assert.equal(ghCalls(fx, 'comment').length, 0);
+    assert.equal((await fx.stack()).prs[1]!.promote, 'declined');
+    assert.equal(await exists(promoteFile(fx)), false);
   } finally {
     await fx.cleanup();
   }

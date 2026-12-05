@@ -30,7 +30,7 @@ const textOf = async (file: string): Promise<string> => (await fs.readFile(file,
  * `stack.promote`: readies the draft PR of the run's `pr` input once it is the bottom of its stack (it targets the
  * stack base). With promote `ask` it asks first through the run's gate on the ticket; a reject keeps the draft and
  * still passes (the stack records `declined`, so the watcher does not ask again). A PR that is merged, closed,
- * already ready or not at the bottom is left as it is.
+ * already ready, not at the bottom, or declined on an earlier ask is left as it is.
  */
 export function stackPromote(o: StackPromoteOptions): StepHandler {
   return async (step, ctx, io) => {
@@ -56,6 +56,8 @@ export function stackPromote(o: StackPromoteOptions): StepHandler {
       }
       if (!view.isDraft) return stays('it is already ready');
       if (view.baseRefName !== stack.base) return stays('it is not at the bottom of the stack');
+      // owner answer 7: a reject is final; only the owner readies it, on GitHub
+      if (pr.promote === 'declined') return stays('the owner declined it on an earlier ask; mark it ready on GitHub to open it for review');
 
       if (o.promote(stack.pipeline) === 'auto') {
         await o.gh.readyPr(stack.repo, n);
