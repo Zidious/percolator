@@ -8,6 +8,7 @@ import { githubPrReview } from '../tracker/exits/review.ts';
 import type { BuiltinName } from '../tracker/index.ts';
 import { githubIntake } from '../tracker/intake.ts';
 import { githubOpenPr } from '../tracker/pr.ts';
+import { githubPrReply } from '../tracker/pr-reply.ts';
 import { parseTicket } from '../tracker/ticket.ts';
 import type { ValidateResult } from '../validate.ts';
 import { startLinkedRun } from './child.ts';
@@ -81,6 +82,14 @@ export function builtinHandlers({
       inputs: meta.inputs,
     }),
     'github.pr_review': githubPrReview({ gh: deps.gh, runDir: dir, runId, inputs: meta.inputs, repo: meta.repo }),
+    'github.pr_reply': githubPrReply({
+      gh: deps.gh,
+      runDir: dir,
+      runId,
+      repo: meta.repo,
+      worktree: meta.worktree,
+      inputs: meta.inputs,
+    }),
     'percolator.route_rules': routeRules({
       gh: deps.gh,
       runDir: dir,

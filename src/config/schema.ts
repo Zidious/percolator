@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { BUILTIN_NAMES, EXIT_KINDS } from '../tracker/index.ts';
+import type { BuiltinName } from '../tracker/index.ts';
+
+/** The one builtin a node's `resolve` key applies to. */
+const PR_REPLY: BuiltinName = 'github.pr_reply';
 
 /** The stages of the built-in feature pipeline, in order. */
 export const STAGES = ['intake', 'groom', 'plan', 'implement', 'review', 'deliver'] as const;
@@ -222,7 +226,7 @@ export const NodeDefSchema = z
     resolve: z
       .boolean()
       .optional()
-      .describe('github.pr_reply builtin only: resolve the review threads of the items that were applied.'),
+      .describe(`${PR_REPLY} builtin only: resolve the review threads of the items that were applied.`),
     when: GuardSchema.optional().describe(
       'Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.',
     ),
@@ -283,11 +287,11 @@ export const NodeDefSchema = z
         });
       }
     }
-    if (n.resolve !== undefined && n.builtin !== 'github.pr_reply') {
+    if (n.resolve !== undefined && n.builtin !== PR_REPLY) {
       ctx.addIssue({
         code: 'custom',
         path: ['resolve'],
-        message: '"resolve" only applies to the github.pr_reply builtin',
+        message: `"resolve" only applies to the ${PR_REPLY} builtin`,
       });
     }
     if (n.when !== undefined && n.when_output !== undefined) {

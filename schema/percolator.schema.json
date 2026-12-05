@@ -148,7 +148,7 @@
                       ]
                     },
                     "builtin": {
-                      "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
+                      "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
                       "type": "string"
                     },
                     "command": {
@@ -338,7 +338,7 @@
                         ]
                       },
                       "builtin": {
-                        "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
+                        "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
                         "type": "string"
                       },
                       "command": {
@@ -537,7 +537,7 @@
                   ]
                 },
                 "builtin": {
-                  "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
+                  "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
                   "type": "string"
                 },
                 "command": {
@@ -1206,7 +1206,7 @@
                             ]
                           },
                           "builtin": {
-                            "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
+                            "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
                             "type": "string"
                           },
                           "command": {
@@ -1396,7 +1396,7 @@
                               ]
                             },
                             "builtin": {
-                              "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
+                              "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
                               "type": "string"
                             },
                             "command": {
@@ -1595,7 +1595,7 @@
                         ]
                       },
                       "builtin": {
-                        "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
+                        "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed (builtin nodes).",
                         "type": "string"
                       },
                       "command": {
