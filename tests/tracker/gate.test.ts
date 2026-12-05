@@ -1540,6 +1540,36 @@ test('a fix that goes on is recorded on the gate comment as an approval', async 
   }
 });
 
+for (const [verb, status] of [['approve', 'pass'], ['reject', 'fail']] as const) {
+  test(`a resume after a comment ${verb} decides once: the same outcome and files, nothing posted twice`, async () => {
+    const e = await setup();
+    try {
+      e.onSleep.fn = (n) => {
+        if (n === 1) e.gh.addComment(REPO, 7, OWNER, verb === 'reject' ? '/percolator reject needs another look' : '/percolator approve');
+      };
+      const first = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(e.step, e.ctx, e.io);
+      assert.equal(first.status, status);
+      const snapshot = async () =>
+        Object.fromEntries(
+          await Promise.all(
+            [...(await fsp.readdir(e.io.outputsDir)), '../decision.json'].sort().map(async (f) => [f, await fsp.readFile(path.join(e.io.outputsDir, f), 'utf8')]),
+          ),
+        );
+      const before = await snapshot();
+      const writes = () => e.gh.calls.filter((c) => c.method === 'comment' || c.method === 'editComment').length;
+      const written = writes();
+      // the driver died after decision.json, before the engine saved the step: the same attempt runs again
+      e.onSleep.fn = () => assert.fail('the resume asked again');
+      const second = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(e.step, e.ctx, e.io);
+      assert.deepEqual(second, first);
+      assert.deepEqual(await snapshot(), before);
+      assert.equal(writes(), written);
+    } finally {
+      await rm(e.runDir);
+    }
+  });
+}
+
 test('a resume after a fix answer gives the same outcome and files and writes nothing to GitHub', async () => {
   const e = await setup();
   try {
