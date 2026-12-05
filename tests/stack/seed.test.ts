@@ -338,6 +338,18 @@ describe('stack seed', { concurrency: true }, () => {
     }
   });
 
+  test('an unexpected git failure escalates with the run to resume', async () => {
+    const fx = await parentWithConflict();
+    try {
+      const child = await fx.child(1);
+      fx.spy.inProgress = async () => { throw new Error('git rev-parse failed: not a repository'); };
+      const { outcome } = await seed(fx, child, fx.spy);
+      assert.equal(outcome.reason, `percolator.stack_seed: git rev-parse failed: not a repository; fix the cause, then perc resume ${child.runId}`);
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
+
   test('a run that is not a PR of a stack escalates', async () => {
     const fx = await setup();
     try {

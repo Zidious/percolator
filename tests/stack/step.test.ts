@@ -322,7 +322,7 @@ describe('percolator.stack', { concurrency: true }, () => {
         for (const t of fx.e.deps.hc.terminals.values()) t.state = 'finished';
         throw new Error('driver killed');
       });
-      assert.equal((await run(fx)).reason, 'percolator.stack: driver killed');
+      assert.equal((await run(fx)).reason, `percolator.stack: driver killed; fix the cause, then perc resume ${fx.parent.runId}`);
       assert.deepEqual(fx.drivers(), [pid(fx, 1), pid(fx, 2)]);
       const before = await fs.readFile(path.join(fx.dir, 'stack.json'), 'utf8');
       // never re-cut: stack.md now has one section
@@ -338,6 +338,21 @@ describe('percolator.stack', { concurrency: true }, () => {
       const after = JSON.parse(await fs.readFile(path.join(fx.dir, 'stack.json'), 'utf8')) as { prs: { end: string }[]; cutAt?: string };
       assert.deepEqual(after.prs.map((p) => p.end), (JSON.parse(before) as { prs: { end: string }[] }).prs.map((p) => p.end));
       assert.equal(after.cutAt, '2026-03-04T05:06:07.000Z');
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
+
+  test('two output files that produce the same key escalate with the run to resume', async () => {
+    const fx = await setup();
+    try {
+      fx.sleeps.push(async () => deliver(fx, 1), async () => deliver(fx, 2), async () => deliver(fx, 3));
+      await fs.mkdir(fx.io.outputsDir, { recursive: true });
+      await fs.writeFile(path.join(fx.io.outputsDir, 'stack_prs.txt'), 'stray' + String.fromCharCode(10));
+      assert.equal(
+        (await run(fx)).reason,
+        `percolator.stack: outputs/stack_prs.md and outputs/stack_prs.txt both produce "stack_prs"; remove one of them, then perc resume ${fx.parent.runId}`,
+      );
     } finally {
       await fx.e.cleanup();
     }

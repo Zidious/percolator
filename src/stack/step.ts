@@ -8,12 +8,12 @@ import type { RunMeta } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { collectOutputs } from '../runtime/outcome.ts';
-import { errText, escalate, latestOutput } from '../tracker/exits/latest.ts';
+import { escalate, latestOutput } from '../tracker/exits/latest.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
 import { stackPrBody } from './body.ts';
 import { checkCuts, parseStackMd } from './cut.ts';
-import { readPrDescription, readStack, writeStack } from './file.ts';
+import { readPrDescription, readStack, stackFailure, writeStack } from './file.ts';
 import type { StackFile, StackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
 import type { StackGit } from './git.ts';
@@ -141,10 +141,10 @@ export function percolatorStack(o: {
       const lines = done.prs.map((p) => `${p.k}. ${p.title} → ${p.url ?? p.state}`);
       await writeFileAtomic(path.join(io.outputsDir, 'stack_prs.md'), `${lines.join('\n')}\n`);
       const collected = await collectOutputs(io.outputsDir, runDir);
-      if ('error' in collected) return escalate(`percolator.stack: ${collected.error}`);
+      if ('error' in collected) return escalate(`percolator.stack: ${collected.error}; remove one of them, then perc resume ${runId}`);
       return { status: 'pass', outputs: collected.outputs, skipRest: SKIP_REST };
     } catch (err) {
-      return escalate(`percolator.stack: ${errText(err)}`);
+      return escalate(`percolator.stack: ${stackFailure(err, runId)}`);
     }
   };
 }

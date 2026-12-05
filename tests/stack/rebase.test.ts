@@ -112,6 +112,17 @@ test('new_base is the commit the PR was rebased onto', async () => {
   }
 });
 
+test('an unexpected git failure escalates with the run to resume', async () => {
+  const fx = await stackFixture();
+  try {
+    fx.git.resetHard = async () => { throw new Error('git reset --hard head2 failed: locked'); };
+    const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
+    assert.equal(r.outcome.reason, `stack.rebase: git reset --hard head2 failed: locked; fix the cause, then perc resume ${EVENT}`);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
 test('someone pushed to a draft: escalate, and a resume accepts their commits', async () => {
   const fx = await stackFixture();
   try {

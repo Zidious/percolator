@@ -6,11 +6,11 @@ import { readRunMeta } from '../run/meta.ts';
 import type { RunMeta } from '../run/meta.ts';
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { collectOutputs } from '../runtime/outcome.ts';
-import { errText, escalate } from '../tracker/exits/latest.ts';
+import { escalate } from '../tracker/exits/latest.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
 import { splitSections } from '../util/sections.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
-import { readStack } from './file.ts';
+import { readStack, stackFailure } from './file.ts';
 import { cliStackGit, unmerged } from './git.ts';
 import type { StackGit } from './git.ts';
 
@@ -75,10 +75,10 @@ export function stackSeed(o: { runDir: string; meta: RunMeta; home: string; git?
       if (conflicts === undefined) await fs.rm(findings, { force: true });
       else await writeFileAtomic(findings, conflictFindings(part.k, o.meta.base, conflicts));
       const collected = await collectOutputs(io.outputsDir, o.runDir);
-      if ('error' in collected) return escalate(`percolator.stack_seed: ${collected.error}`);
+      if ('error' in collected) return escalate(`percolator.stack_seed: ${collected.error}; remove one of them, then perc resume ${o.meta.runId}`);
       return { status: 'pass', outputs: collected.outputs };
     } catch (err) {
-      return escalate(`percolator.stack_seed: ${errText(err)}`);
+      return escalate(`percolator.stack_seed: ${stackFailure(err, o.meta.runId)}`);
     }
   };
 }

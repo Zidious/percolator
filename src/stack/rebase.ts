@@ -3,10 +3,10 @@ import path from 'node:path';
 import type { NodeOutcome } from '../engine/runtime.ts';
 import type { StepHandler, StepIo } from '../runtime/herdr-runtime.ts';
 import { collectOutputs } from '../runtime/outcome.ts';
-import { errText, escalate } from '../tracker/exits/latest.ts';
+import { escalate } from '../tracker/exits/latest.ts';
 import type { Gh } from '../tracker/gh.ts';
 import { writeFileAtomic } from '../util/fs.ts';
-import { findStackByPr } from './file.ts';
+import { findStackByPr, stackFailure } from './file.ts';
 import type { StackFile, StackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
 import type { StackGit } from './git.ts';
@@ -90,11 +90,11 @@ export async function openPrBelow(gh: Gh, stack: StackFile, pr: StackPr): Promis
 }
 
 /** Writes each output as `<key>.md` and passes with them. */
-export async function passWith(io: StepIo, runDir: string, values: Record<string, string>): Promise<NodeOutcome> {
+export async function passWith(io: StepIo, runDir: string, runId: string, values: Record<string, string>): Promise<NodeOutcome> {
   await fs.mkdir(io.outputsDir, { recursive: true });
   for (const [key, value] of Object.entries(values)) await writeFileAtomic(path.join(io.outputsDir, `${key}.md`), `${value}\n`);
   const collected = await collectOutputs(io.outputsDir, runDir);
-  if ('error' in collected) return escalate(collected.error);
+  if ('error' in collected) return escalate(`${collected.error}; remove one of them, then perc resume ${runId}`);
   return { status: 'pass', outputs: collected.outputs };
 }
 
@@ -126,11 +126,11 @@ export function stackRebase(o: StackEventOptions): StepHandler {
         const files = await git.unmerged(wt);
         // a crash during `rebase --onto` left the file at planned: the rebase did start, so push must lease on `from`
         if (file?.state === 'planned') await writeRebaseFile(o.runDir, { ...file, state: 'conflicts' });
-        return passWith(io, o.runDir, conflictOutputs(files, `a rebase is in progress; conflicts in ${files.length} files`, file?.newBase ?? 'none'));
+        return passWith(io, o.runDir, o.runId, conflictOutputs(files, `a rebase is in progress; conflicts in ${files.length} files`, file?.newBase ?? 'none'));
       }
       const rangeOutputs = async (from: string, onto: string, newBase: string): Promise<NodeOutcome> => {
         const diff = await git.rangeDiff(wt, `${onto}..${from}`, `${newBase}..HEAD`);
-        return passWith(io, o.runDir, {
+        return passWith(io, o.runDir, o.runId, {
           conflicts: 'none',
           patch_changed: diff.changed ? 'true' : 'false',
           range_diff: diff.changed ? diff.text : "No change to the PR's own patch.",
@@ -147,7 +147,7 @@ export function stackRebase(o: StackEventOptions): StepHandler {
       const view = await o.gh.prView(stack.repo, n);
       if (view.state !== 'OPEN') {
         await writeRebaseFile(o.runDir, { number: n, k: pr.k, skip: true });
-        return passWith(io, o.runDir, {
+        return passWith(io, o.runDir, o.runId, {
           conflicts: 'none',
           patch_changed: 'false',
           range_diff: `PR #${n} is ${view.state.toLowerCase()}; nothing to restack`,
@@ -179,10 +179,10 @@ export function stackRebase(o: StackEventOptions): StepHandler {
       await git.resetHard(wt, from);
       const { conflicts } = await git.rebaseOnto(wt, newBase, onto);
       await writeRebaseFile(o.runDir, { ...planned, state: conflicts.length > 0 ? 'conflicts' : 'rebased' });
-      if (conflicts.length > 0) return passWith(io, o.runDir, conflictOutputs(conflicts, `conflicts in ${conflicts.length} files`, newBase));
+      if (conflicts.length > 0) return passWith(io, o.runDir, o.runId, conflictOutputs(conflicts, `conflicts in ${conflicts.length} files`, newBase));
       return rangeOutputs(from, onto, newBase);
     } catch (err) {
-      return escalate(`stack.rebase: ${errText(err)}`);
+      return escalate(`stack.rebase: ${stackFailure(err, o.runId)}`);
     }
   };
 }

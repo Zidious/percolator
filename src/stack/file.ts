@@ -7,6 +7,15 @@ import type { PrView } from '../tracker/gh.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { runDir } from '../workspace/run-dir.ts';
 
+/** An error about a stack file or its lock; its text already says what to do next. */
+export class StackFileError extends Error {}
+
+/** What a stack builtin escalates with for an error it did not expect: the error, and the next step unless its own text has one. */
+export const stackFailure = (err: unknown, runId: string): string => {
+  const text = err instanceof Error ? err.message : String(err);
+  return err instanceof StackFileError ? text : `${text}; fix the cause, then perc resume ${runId}`;
+};
+
 export type StackPrState = 'pending' | 'draft' | 'ready' | 'merged' | 'closed';
 export type StackPr = {
   k: number;
@@ -44,6 +53,8 @@ export type StackFile = {
   reason?: 'merged' | 'ticket closed' | 'dropped' | 'replanned' | 'closed';
   /** `consumed`: id of the last answer comment refused as impossible, so only answers after it are read */
   closedAsk?: { k: number; number: number; commentUrl?: string; at: string; consumed?: number };
+  /** by PR number: how many times a PR's question was dropped because the PR was reopened; each round's question has its own marker */
+  closedRounds?: Record<string, number>;
   /** when the stack step cut the stack (ISO); written once, kept by every later write; absent in older files */
   cutAt?: string;
   /** GitHub work the watcher owes after changing this file (a fold, a PR marked closed), done on its next poll if it failed */
@@ -53,8 +64,6 @@ export type StackRepair = { retarget?: { number: number; base: string }[]; rende
 export type PendingEvent = {
   event: 'merged' | 'promote' | 'base_moved' | 'updated' | 'checks_failed' | 'closed';
   number: number;
-  /** by PR number: how many times a PR's question was dropped because the PR was reopened; each round's question has its own marker */
-  closedRounds?: Record<string, number>;
   pipeline?: string;
   command: string;
 };
@@ -98,6 +107,7 @@ function badField(s: unknown): string | undefined {
     const c = s.closedAsk;
     if (!isObj(c) || !isNum(c.k) || !isNum(c.number) || !isStr(c.at) || !optStr(c.commentUrl) || !(c.consumed === undefined || isNum(c.consumed))) return 'closedAsk';
   }
+  if (s.closedRounds !== undefined && (!isObj(s.closedRounds) || Object.values(s.closedRounds).some((n) => !isNum(n)))) return 'closedRounds';
   if (s.repair !== undefined) {
     const r = s.repair;
     const badRetarget = (x: unknown): boolean => !isObj(x) || !isNum(x.number) || !isStr(x.base);
@@ -107,7 +117,6 @@ function badField(s: unknown): string | undefined {
   }
   return undefined;
 }
-  if (s.closedRounds !== undefined && (!isObj(s.closedRounds) || Object.values(s.closedRounds).some((n) => !isNum(n)))) return 'closedRounds';
 
 export async function readStack(runDirPath: string): Promise<StackFile | undefined> {
   const file = path.join(runDirPath, STACK_FILE);
@@ -123,10 +132,10 @@ export async function readStack(runDirPath: string): Promise<StackFile | undefin
     parsed = JSON.parse(text);
   } catch {
     // a truncated file: the PR list is what a reader misses first
-    throw new Error(`${file} is not a valid stack file: prs; restore it or delete the run`);
+    throw new StackFileError(`${file} is not a valid stack file: prs; restore it or delete the run`);
   }
   const bad = badField(parsed);
-  if (bad !== undefined) throw new Error(`${file} is not a valid stack file: ${bad}; restore it or delete the run`);
+  if (bad !== undefined) throw new StackFileError(`${file} is not a valid stack file: ${bad}; restore it or delete the run`);
   return parsed as StackFile;
 }
 
@@ -230,7 +239,7 @@ export async function withStackLock<T>(runDirPath: string, fn: () => Promise<T>,
       continue;
     }
     if (Date.now() - started >= waitMs) {
-      throw new Error(
+      throw new StackFileError(
         `${lock} is held by process ${String(held.pid ?? 'unknown')} since ${typeof held.at === 'string' ? held.at : new Date(since).toISOString()}; if no perc process is using the stack, delete the file and try again`,
       );
     }
@@ -247,7 +256,7 @@ export async function withStackLock<T>(runDirPath: string, fn: () => Promise<T>,
 export async function updateStack(runDirPath: string, change: (s: StackFile) => StackFile): Promise<StackFile> {
   return withStackLock(runDirPath, async () => {
     const s = await readStack(runDirPath);
-    if (s === undefined) throw new Error(`${path.join(runDirPath, STACK_FILE)} does not exist; resume the run so its stack step cuts the stack`);
+    if (s === undefined) throw new StackFileError(`${path.join(runDirPath, STACK_FILE)} does not exist; restore it or delete run ${path.basename(runDirPath)}`);
     const next = change(s);
     await writeStack(runDirPath, next);
     return next;
@@ -256,7 +265,7 @@ export async function updateStack(runDirPath: string, change: (s: StackFile) => 
 
 export async function updateStackPr(runDirPath: string, k: number, patch: Partial<StackPr>): Promise<StackFile> {
   return updateStack(runDirPath, (s) => {
-    if (!s.prs.some((p) => p.k === k)) throw new Error(`${path.join(runDirPath, STACK_FILE)} lists no PR ${k}; restore the file or delete the run`);
+    if (!s.prs.some((p) => p.k === k)) throw new StackFileError(`${path.join(runDirPath, STACK_FILE)} lists no PR ${k}; restore the file or delete the run`);
     return { ...s, prs: s.prs.map((p) => (p.k === k ? { ...p, ...patch } : p)) };
   });
 }

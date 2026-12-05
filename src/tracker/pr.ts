@@ -53,12 +53,13 @@ export function githubOpenPr(o: {
 }): StepHandler {
   return defineExit('github.open_pr', o.runDir, async (_step, ctx, io): Promise<ExitResult> => {
     const sg = o.stack;
+    const resumeRun = o.runId === undefined ? 'resume the run' : `perc resume ${o.runId}`;
     const git = sg?.git ?? cliStackGit;
     if (sg !== undefined) {
       const busy = await git.inProgress(o.worktree);
       if (busy !== undefined) {
         return {
-          escalate: `a ${busy} is still in progress in ${o.worktree}; finish it (git ${busy} --continue), then perc resume ${o.runId ?? ''}`,
+          escalate: `a ${busy} is still in progress in ${o.worktree}; finish it (git ${busy} --continue), then ${resumeRun}`,
         };
       }
     }
@@ -69,7 +70,7 @@ export function githubOpenPr(o: {
     const notes = await noticedNotes(ctx, o.runDir);
     const rest = [description?.trim(), notes].filter((x): x is string => !!x).join('\n\n');
     const stackFile = sg === undefined ? undefined : await readStack(sg.parentDir);
-    if (sg !== undefined && stackFile === undefined) return { escalate: `${path.join(sg.parentDir, 'stack.json')} does not exist; perc resume ${sg.parent} so its stack step cuts the stack, then perc resume ${o.runId ?? ''}` };
+    if (sg !== undefined && stackFile === undefined) return { escalate: `${path.join(sg.parentDir, 'stack.json')} does not exist; restore it or delete run ${sg.parent}` };
     const body =
       sg !== undefined && stackFile !== undefined
         ? stackPrBody({
@@ -116,7 +117,7 @@ export function githubOpenPr(o: {
         const made = await o.gh.findPr(repo, o.branch);
         if (!made) {
           return {
-            escalate: `gh pr create printed "${url.trim().slice(0, 200)}", not a PR URL, and no open PR has the branch ${o.branch}; check the repository's PRs, then perc resume ${o.runId ?? ''}`,
+            escalate: `gh pr create printed "${url.trim().slice(0, 200)}", not a PR URL, and no open PR has the branch ${o.branch}; check the repository's PRs, then ${resumeRun}`,
           };
         }
         url = made.url;

@@ -80,10 +80,10 @@ test('updateStackPr patches one entry', async () => {
   await assert.rejects(updateStackPr(d, 9, {}), { message: `${path.join(d, 'stack.json')} lists no PR 9; restore the file or delete the run` });
 });
 
-test('updateStack on a run that cut no stack says to resume it', async () => {
+test('updateStack on a run without stack.json names the run and says to restore the file or delete it', async () => {
   const d = await tmp();
   await assert.rejects(updateStack(d, (s) => s), {
-    message: `${path.join(d, 'stack.json')} does not exist; resume the run so its stack step cuts the stack`,
+    message: `${path.join(d, 'stack.json')} does not exist; restore it or delete run ${path.basename(d)}`,
   });
 });
 

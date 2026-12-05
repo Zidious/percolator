@@ -79,6 +79,18 @@ test('a failed lease escalates, saying a resume would fail again and a new run b
   }
 });
 
+test('an unexpected git failure escalates with the run to resume', async () => {
+  const fx = await stackFixture();
+  try {
+    await rebasedPr2(fx);
+    fx.git.pushLease = async () => { throw new Error('git push failed: connection reset'); };
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.reason, `stack.push: git push failed: connection reset; fix the cause, then perc resume ${EVENT}`);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
 test('a rebase still in progress escalates and pushes nothing', async () => {
   const fx = await stackFixture();
   try {

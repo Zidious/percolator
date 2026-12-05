@@ -1,6 +1,6 @@
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
-import { errText, escalate } from '../tracker/exits/latest.ts';
-import { updateStackPr } from './file.ts';
+import { escalate } from '../tracker/exits/latest.ts';
+import { stackFailure, updateStackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
 import { openPrBelow, passWith, readRebaseFile, sha7, stackOfPr, writeRebaseFile } from './rebase.ts';
 import type { StackEventOptions } from './rebase.ts';
@@ -24,7 +24,7 @@ export function stackPush(o: StackEventOptions): StepHandler {
         return escalate(`stack.push: a ${busy} is still in progress in ${wt} (PR #${n}); finish it (git ${busy} --continue) or abort it, then perc resume ${o.runId}`);
       }
       const file = await readRebaseFile(o.runDir);
-      if (file?.skip === true) return passWith(io, o.runDir, { pushed: 'nothing to push' });
+      if (file?.skip === true) return passWith(io, o.runDir, o.runId, { pushed: 'nothing to push' });
 
       const view = await o.gh.prView(stack.repo, n);
       const restacked = (file?.state === 'rebased' || file?.state === 'conflicts') && file.from !== undefined && file.newBase !== undefined;
@@ -64,9 +64,9 @@ export function stackPush(o: StackEventOptions): StepHandler {
       const base = (await openPrBelow(o.gh, stack, pr))?.branch ?? stack.base;
       if (view.baseRefName !== base) await o.gh.retargetPr(stack.repo, n, base);
       await updateStackPr(found.runDir, pr.k, { head, base, ...(onto !== undefined ? { onto } : {}) });
-      return passWith(io, o.runDir, { pushed: `${pr.branch} at ${sha7(head)}` });
+      return passWith(io, o.runDir, o.runId, { pushed: `${pr.branch} at ${sha7(head)}` });
     } catch (err) {
-      return escalate(`stack.push: ${errText(err)}`);
+      return escalate(`stack.push: ${stackFailure(err, o.runId)}`);
     }
   };
 }

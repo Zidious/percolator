@@ -479,7 +479,7 @@ test('a cherry-pick still in progress escalates and opens nothing', async () => 
   }
 });
 
-test('a stack PR whose parent cut no stack escalates and says to resume the parent', async () => {
+test('a stack PR whose parent has no stack.json escalates, naming the parent run', async () => {
   const t = await stackSetup(1);
   try {
     await fs.rm(path.join(t.parentDir, 'stack.json'));
@@ -487,10 +487,26 @@ test('a stack PR whose parent cut no stack escalates and says to resume the pare
     assert.equal(out.status, 'escalate');
     assert.equal(
       out.reason,
-      `github.open_pr: ${path.join(t.parentDir, 'stack.json')} does not exist; perc resume ${PARENT} so its stack step cuts the stack, then perc resume ${PARENT}-p1`,
+      `github.open_pr: ${path.join(t.parentDir, 'stack.json')} does not exist; restore it or delete run ${PARENT}`,
     );
   } finally {
     await t.cleanup();
+  }
+});
+
+test('a cherry-pick in progress in a run with no id still tells what to resume', async () => {
+  const s = await setup({ prBody: [{ step: 'pr-description', text: 'Adds X.\n' }] });
+  try {
+    const git = new FakeStackGit();
+    git.inProgressState = 'cherry-pick';
+    const h = githubOpenPr({
+      gh: new FakeGh({ readFile: readBody }), runDir: s.runDir, worktree: '/wt', branch: 'percolator/x', base: 'origin/main',
+      push: async () => {}, stack: { parentDir: s.runDir, parent: PARENT, k: 1, n: 3, firstPr: 'ready', git },
+    });
+    const out = await h(step, s.ctx, s.io);
+    assert.equal(out.reason, 'github.open_pr: a cherry-pick is still in progress in /wt; finish it (git cherry-pick --continue), then resume the run');
+  } finally {
+    await rm(s.runDir);
   }
 });
 
