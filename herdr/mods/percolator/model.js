@@ -49,6 +49,7 @@ const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
  */
 export const ATTENTION = {
   gate: { tag: 'GATE', row: (step) => `Your turn · ${step}` },
+  'gate-findings': { tag: 'FINDINGS', asks: true, row: (step, a) => `Your turn · ${a.asked?.step ?? step} findings at gate` },
   cap: { tag: 'PAUSED', row: (step) => `Paused · ${step} at cap` },
   paused: { tag: 'PAUSED', row: (step) => `Paused · ${step}` },
   questions: { tag: 'QUESTIONS', asks: true, row: (step, a) => `Your turn · ${a.asked?.step ?? step} has questions` },
@@ -212,34 +213,174 @@ export function itemLabel(text, n, kind) {
   return label !== '' ? label : `${kind === 'findings' ? 'Finding' : 'Question'} ${n}`;
 }
 
-/** What a run paused on questions or findings asks, its items numbered from 1 as `perc answer` takes them; `key` changes
- *  with every new ask, so a form's state is not carried over. Null when it asks nothing. */
+// ── what a run asks, and the card that answers it ──
+
+/** A finding's tag at the end of its heading: the label drops it. */
+const TAG_END = /\s*\[(?:agree|disagree|owner)\]\s*$/i;
+const FINDING_KINDS = ['findings', 'gate-findings'];
+
+/** What a run paused on questions or findings (at a gate or the cap) asks, its items numbered from 1 as `perc answer`
+ *  takes them, each with what perc sends of it (tag, tick, note, recommendation, PR fields, reply); at a gate, what
+ *  ticked items mean (`ticked`) and where they go back to (`backTo`). `key` changes with every new ask, so a form's state
+ *  is not carried over. Null when it asks nothing (a plain gate's card has only tabs and buttons). */
 export function askOf(run) {
   const a = run?.attention;
   if (!a || !attentionOf(a.kind)?.asks || !a.asked) return null;
-  const { step, attempt, items } = a.asked;
+  const { step, attempt, items, ticked, backTo } = a.asked;
+  const kind = FINDING_KINDS.includes(a.kind) ? 'findings' : 'questions';
   return {
     kind: a.kind,
     step,
     attempt,
     key: `${run.id}/${step}/${attempt}`,
-    items: items.map(({ text }, i) => ({ n: i + 1, label: itemLabel(text, i + 1, a.kind), text })),
+    ...(ticked !== undefined ? { ticked } : {}),
+    ...(backTo !== undefined ? { backTo } : {}),
+    items: items.map(({ text, label: _label, ...rest }, i) => ({
+      ...rest,
+      n: i + 1,
+      label: itemLabel(text, i + 1, kind).replace(TAG_END, '') || itemLabel('', i + 1, kind),
+      text,
+    })),
   };
 }
 
-/** The `perc answer` argv for a form's values: per question its text or null (N/A); per finding whether it is ticked. */
-export function answerArgv(run, values) {
-  if (run.attention?.kind === 'findings') {
-    const ticked = values.flatMap((v, i) => (v ? [i + 1] : []));
-    return ['answer', run.id, ...(ticked.length > 0 ? ['--agree', ticked.join(',')] : [])];
-  }
+/** An item's drafted reply for a tick state: fixed when ticked, else declined; undefined when it has none. */
+const draftOf = (item, ticked) => (ticked ? item.reply?.fixed : item.reply?.declined);
+
+/** Whether perc posts an item's reply unless told not to: not when a bot wrote the comment, or with no comment to reply on. */
+const replyPosts = (item) => item.link !== undefined && !/\[bot\]$/i.test(item.author ?? '');
+
+/** Whether answering the form sends item `i`: ticked, or noted (a note ticks its item). */
+const sends = (form, i) => Boolean(form.ticks[i]) || (form.notes?.[i] ?? '').trim() !== '';
+
+/** A new ask's form: findings ticked as perc pre-sets them (an earlier answer, else an `[agree]` tag), their pre-set
+ *  notes, each reply as perc drafts it (edited when it differs from the draft for its tick), nothing expanded; questions
+ *  also get an empty answer each, none N/A. */
+export function initialForm(ask) {
+  const ticks = ask.items.map((it) => it.ticked ?? it.tag === 'agree');
+  return {
+    ticks,
+    notes: ask.items.map((it) => it.note ?? ''),
+    replies: ask.items.map((it, i) => {
+      if (!it.reply) return null;
+      const draft = draftOf(it, ticks[i]);
+      const text = it.reply.text ?? draft ?? '';
+      return { text, post: it.reply.post, edited: draft === undefined ? text !== '' : text !== draft };
+    }),
+    expanded: ask.items.map(() => false),
+    ...(ask.kind === 'questions' ? { inputs: ask.items.map(() => ''), na: ask.items.map(() => false) } : {}),
+  };
+}
+
+/** The reply of `item` once it is `ticked` or not: an unedited reply becomes the draft for that state (empty when there
+ *  is none), an edited one stays; its post tick stays. Null for an item with no reply. */
+export function replyFor(item, ticked, form) {
+  const r = form.replies[item.n - 1];
+  if (!r) return null;
+  if (r.edited) return r;
+  return { text: draftOf(item, ticked) ?? '', post: r.post, edited: false };
+}
+
+/** `form` with item `i` (0-based) ticked or unticked, its reply following. */
+export function tickItem(ask, form, i) {
+  const ticks = form.ticks.map((t, j) => (j === i ? !t : t));
+  return { ...form, ticks, replies: form.replies.map((r, j) => (j === i ? replyFor(ask.items[j], ticks[j], form) : r)) };
+}
+
+/** `form` as the none button sends it (Approve as is, Apply none, Deliver as is): nothing ticked, no notes, replies
+ *  following. */
+export function noneForm(ask, form) {
+  return {
+    ...form,
+    ticks: form.ticks.map(() => false),
+    notes: form.notes.map(() => ''),
+    replies: ask.items.map((it) => replyFor(it, false, form)),
+  };
+}
+
+/** `form` with every question that has a recommendation answered with exactly it (and not N/A); the rest unchanged. */
+export function agreeAll(ask, form) {
+  const rec = (i) => ask.items[i].recommendation;
+  return {
+    ...form,
+    inputs: form.inputs.map((v, i) => rec(i) ?? v),
+    na: form.na.map((v, i) => (rec(i) !== undefined ? false : v)),
+  };
+}
+
+/** The `perc answer` argv for a form: per question its answer or N/A; per finding (gate or cap) the ticked and noted
+ *  ones and the notes; at a gate also the replies edited away from their draft and the ones not to post. A gate with
+ *  items is always answered this way, nothing ticked included. */
+export function answerArgv(run, form) {
+  const ask = askOf(run);
   const argv = ['answer', run.id];
-  values.forEach((v, i) => {
-    if (v === null) argv.push('--na', String(i + 1));
-    else if (typeof v !== 'string' || v.trim() === '') throw new Error(`Answer question ${i + 1} or mark it N/A`);
-    else argv.push('--answer', `${i + 1}=${v}`);
+  if (ask.kind === 'questions') {
+    form.inputs.forEach((v, i) => {
+      if (form.na[i]) argv.push('--na', String(i + 1));
+      else if (typeof v !== 'string' || v.trim() === '') throw new Error(`Answer question ${i + 1} or mark it N/A`);
+      else argv.push('--answer', `${i + 1}=${v}`);
+    });
+    return argv;
+  }
+  const agree = ask.items.flatMap((it, i) => (sends(form, i) ? [it.n] : []));
+  if (agree.length > 0) argv.push('--agree', agree.join(','));
+  ask.items.forEach((it, i) => {
+    const note = form.notes?.[i] ?? '';
+    if (note.trim() !== '') argv.push('--answer', `${it.n}=${note}`);
   });
-  return argv;
+  if (ask.kind !== 'gate-findings') return argv;
+  const noReply = [];
+  ask.items.forEach((it, i) => {
+    const r = form.replies?.[i];
+    if (!r) return;
+    const draft = draftOf(it, sends(form, i));
+    const blank = r.text.trim() === '';
+    if (r.edited && r.text !== draft) {
+      if (!blank) argv.push('--reply', `${it.n}=${r.text}`);
+      else if (r.post) throw new Error(`Write the reply to item ${it.n} or untick Post reply`);
+    }
+    if (!r.post && replyPosts(it) && (draft !== undefined || (r.edited && !blank))) noReply.push('--no-reply', String(it.n));
+  });
+  return [...argv, ...noReply];
+}
+
+/** The name of a card's first tab, the one that asks. */
+const askTab = (ask) =>
+  ask.kind === 'gate-findings' ? (ask.ticked === 'forward' ? 'Feedback' : 'Concerns') : ask.kind === 'findings' ? 'Findings' : 'Questions';
+
+/** The card's tabs: the one that asks (with how many items), then each output to read beside it, keyed by its path: its
+ *  `file`, or `missing` when no step wrote it. A plain gate has only the outputs; [] when the run has no card. */
+export function cardTabs(run) {
+  const asked = run?.attention?.asked;
+  if (!asked) return [];
+  const raw = (asked.tabs ?? []).map((t) => (t.missing ? { key: t.path, label: t.label, missing: true } : { key: t.path, label: t.label, file: t.file }));
+  const ask = askOf(run);
+  return ask ? [{ key: 'ask', label: `${askTab(ask)} · ${ask.items.length}` }, ...raw] : raw;
+}
+
+/** The card's buttons for a form (decision 15): findings send the ticked (and noted) ones, or `none` (noneForm), then
+ *  Reject… where the run offers it; questions Agree to all recommended (off when none has one) and Submit; a plain gate
+ *  its approve and reject. Sending nothing is off. */
+export function cardButtons(run, form) {
+  const a = run?.attention;
+  const ask = askOf(run);
+  if (!ask) return (a?.asked ? a.actions : []).filter((x) => x === 'approve' || x === 'reject').map((x) => ({ action: x, label: ACTIONS[x].label }));
+  if (ask.kind === 'questions') {
+    const none = ask.items.every((it) => it.recommendation === undefined);
+    return [{ action: 'agree-all', label: 'Agree to all recommended', ...(none ? { disabled: true } : {}) }, { action: 'answer', label: 'Submit' }];
+  }
+  const n = ask.items.filter((_, i) => sends(form, i)).length;
+  const [some, none] =
+    ask.kind === 'findings'
+      ? [`One more round for ${n}`, 'Deliver as is']
+      : ask.ticked === 'forward'
+        ? [`Apply ${n}`, 'Apply none']
+        : [`Send ${n} back${ask.backTo ? ` to ${ask.backTo}` : ''}`, 'Approve as is'];
+  return [
+    { action: 'answer', label: some, ...(n === 0 ? { disabled: true } : {}) },
+    { action: 'answer', label: none, none: true },
+    ...(a.actions.includes('reject') ? [{ action: 'reject', label: ACTIONS.reject.label }] : []),
+  ];
 }
 
 /** Seconds as "12s", "4m", "3h" or "2d". */
@@ -537,6 +678,10 @@ export function clock(iso) {
 
 const decisionNote = (d) => {
   if (!d) return '';
+  if (d.decision === 'fix') {
+    const n = d.ticked > 0 ? `${d.ticked} ticked` : 'none ticked';
+    return d.by ? `${n} by @${d.by}` : n;
+  }
   const word = d.decision === 'approve' ? 'approved' : 'rejected';
   return d.by ? `${word} by @${d.by}` : word;
 };

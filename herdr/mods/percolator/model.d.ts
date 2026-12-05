@@ -41,12 +41,34 @@ export declare function actionForKey(key: string, offered: string[]): string | u
 export declare const ATTENTION: Record<string, { tag: string; row: (step: string | undefined, a: NonNullable<RunStatusJson['attention']>) => string; asks?: true; driver?: true }>;
 export declare function actionArgv(action: Action, run: RunStatusJson, feedback?: string): string[] | null;
 export declare function runAgainArgv(run: Readable): string[];
-export type AskItem = { n: number; label: string; text: string };
-export type Ask = { kind: 'questions' | 'findings'; step: string; attempt: number; key: string; items: AskItem[] };
+type AskedJson = NonNullable<NonNullable<Readable['attention']>['asked']>;
+export type AskItem = Omit<AskedJson['items'][number], 'label'> & { n: number; label: string };
+export type Ask = {
+  kind: 'questions' | 'findings' | 'gate-findings';
+  step: string;
+  attempt: number;
+  key: string;
+  ticked?: 'back' | 'forward';
+  backTo?: string;
+  items: AskItem[];
+};
 export declare function itemLabel(text: string, n: number, kind: 'questions' | 'findings'): string;
 export declare function askOf(run: RunStatusJson | null | undefined): Ask | null;
-/** questions: per question its text or null (N/A); findings: per finding whether it is ticked */
-export declare function answerArgv(run: RunStatusJson, values: (string | null)[] | boolean[]): string[];
+/** A reply's state in the form: `edited` once it differs from the draft for its tick, so a tick no longer switches it. */
+export type FormReply = { text: string; post: boolean; edited: boolean };
+/** A card's form, one entry per item; `inputs` and `na` for questions only. */
+export type AskForm = { ticks: boolean[]; notes: string[]; replies: (FormReply | null)[]; expanded: boolean[]; inputs?: string[]; na?: boolean[] };
+export declare function initialForm(ask: Ask): AskForm;
+export declare function replyFor(item: AskItem, ticked: boolean, form: AskForm): FormReply | null;
+export declare function tickItem(ask: Ask, form: AskForm, i: number): AskForm;
+export declare function noneForm(ask: Ask, form: AskForm): AskForm;
+export declare function agreeAll(ask: Ask, form: AskForm): AskForm;
+/** perc answer's argv for a form; throws the reason it cannot go yet */
+export declare function answerArgv(run: RunStatusJson, form: AskForm): string[];
+export type CardTab = { key: string; label: string; file?: string; missing?: true };
+export declare function cardTabs(run: RunStatusJson | null | undefined): CardTab[];
+export type CardButton = { action: 'answer' | 'agree-all' | 'approve' | 'reject'; label: string; none?: true; disabled?: true };
+export declare function cardButtons(run: RunStatusJson, form: AskForm | null): CardButton[];
 export declare function linkedLine(run: RunStatusJson, runs: RunStatusJson[]): { text: string; run: string | null } | null;
 export declare function parentLink(run: RunStatusJson, runs: RunStatusJson[]): { text: string; run: string } | null;
 export declare function keyHints(run: RunStatusJson | null, runs: RunStatusJson[]): string;

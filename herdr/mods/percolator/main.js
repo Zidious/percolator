@@ -28,6 +28,7 @@ import {
   actionForKey,
   answerArgv,
   askOf,
+  initialForm,
   spacesWhere,
   startRepos,
   startedRun,
@@ -544,7 +545,12 @@ export default class Percolator extends View {
     this.said = null;
     let argv;
     try {
-      argv = answerArgv(r, ask.kind === 'questions' ? form.inputs.map((s, i) => (form.na[i] ? null : s.value())) : form.ticks);
+      argv = answerArgv(
+        r,
+        ask.kind === 'questions'
+          ? { ...initialForm(ask), inputs: form.inputs.map((s) => s.value()), na: form.na }
+          : { ...initialForm(ask), ticks: form.ticks },
+      );
     } catch (err) {
       this.actError = err.message;
       cx.notify();

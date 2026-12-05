@@ -58,7 +58,7 @@ function askForm(p, t, r) {
     p.actError = null;
     cx.notify();
   };
-  if (ask.kind === 'findings') {
+  if (ask.kind !== 'questions') {
     return v_flex()
       .flex_none()
       .gap(6)

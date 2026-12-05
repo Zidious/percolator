@@ -24,6 +24,13 @@ import {
   actionArgv,
   answerArgv,
   askOf,
+  agreeAll,
+  cardButtons,
+  cardTabs,
+  initialForm,
+  replyFor,
+  tickItem,
+  noneForm,
   itemLabel,
   ago,
   attentionTag,
@@ -2063,11 +2070,13 @@ test('askOf gives what a run asks, keyed by run, step and attempt; null otherwis
         n: 1,
         label: 'Retry only transient errors',
         text: '## Retry only transient errors\n\nsrc/tracker/gh.ts retries `gh issue comment` on a 422, which is not transient. Retry only on 5xx and network errors.',
+        ticked: false,
       },
       {
         n: 2,
         label: 'Missing test for the retry ceiling',
         text: '## Missing test for the retry ceiling\n\ntests/tracker/gh.test.ts: add one that asserts the third failure surfaces the original error text.',
+        ticked: false,
       },
     ],
   });
@@ -2084,14 +2093,16 @@ test('askOf keeps the backslashes of a Windows path in label and text', () => {
   assert.equal(item.text, `Read ${WIN}?`);
 });
 
-test('answerArgv builds perc answer from the form values', () => {
+test('answerArgv builds perc answer from the form', () => {
   const q = byId('t25');
-  assert.deepEqual(answerArgv(q, ['Postgres', null]), ['answer', q.id, '--answer', '1=Postgres', '--na', '2']);
-  assert.throws(() => answerArgv(q, ['Postgres', '  ']), { message: 'Answer question 2 or mark it N/A' });
+  const qf = { ...initialForm(askOf(q)!), inputs: ['Postgres', ''], na: [false, true] };
+  assert.deepEqual(answerArgv(q, qf), ['answer', q.id, '--answer', '1=Postgres', '--na', '2']);
+  assert.throws(() => answerArgv(q, { ...qf, inputs: ['Postgres', '  '], na: [false, false] }), { message: 'Answer question 2 or mark it N/A' });
   const f = byId('t24');
-  assert.deepEqual(answerArgv(f, [true, false]), ['answer', f.id, '--agree', '1']);
-  assert.deepEqual(answerArgv(f, [true, true]), ['answer', f.id, '--agree', '1,2']);
-  assert.deepEqual(answerArgv(f, [false, false]), ['answer', f.id]);
+  const ff = initialForm(askOf(f)!);
+  assert.deepEqual(answerArgv(f, { ...ff, ticks: [true, false] }), ['answer', f.id, '--agree', '1']);
+  assert.deepEqual(answerArgv(f, { ...ff, ticks: [true, true] }), ['answer', f.id, '--agree', '1,2']);
+  assert.deepEqual(answerArgv(f, { ...ff, ticks: [false, false] }), ['answer', f.id]);
 });
 
 test('actionArgv leaves answer to the form', () => {
@@ -2293,6 +2304,7 @@ test('ATTENTION has one entry per attention kind a box shows: its tag, whether i
     Object.entries(ATTENTION).map(([k, v]) => [k, v.tag, v.asks === true, v.driver === true]),
     [
       ['gate', 'GATE', false, false],
+      ['gate-findings', 'FINDINGS', true, false],
       ['cap', 'PAUSED', false, false],
       ['paused', 'PAUSED', false, false],
       ['questions', 'QUESTIONS', true, false],
@@ -3170,4 +3182,292 @@ test('subagentBox draws an unfinished sub-agent with a muted ○ and does not co
     fold: null,
   });
   assert.equal(subagentBox(run, 0, true)?.fold, null, 'open, but nothing to fold back');
+});
+
+// ── the card: gate findings, findings at the cap, questions (#96) ──
+
+const F2_TEXT = [
+  '## F2 Rename the flag',
+  '',
+  'Author: @alice',
+  'Comment: https://github.com/o/r/pull/9#discussion_r11',
+  'Location: src/a.ts:3',
+  '',
+  '### Reply if fixed',
+  'Renamed in {commit}.',
+  '### Reply if declined',
+  'Keeping it: the flag is public.',
+].join('\n');
+const GATE_ITEMS = [
+  { text: '## F1 Plan skips the migration [agree]\n\nwhy', label: 'F1 Plan skips the migration', tag: 'agree' as const, ticked: true },
+  {
+    text: F2_TEXT,
+    label: 'F2 Rename the flag',
+    ticked: false,
+    author: 'alice',
+    link: 'https://github.com/o/r/pull/9#discussion_r11',
+    location: 'src/a.ts:3',
+    reply: { fixed: 'Renamed in {commit}.', declined: 'Keeping it: the flag is public.', text: 'Keeping it: the flag is public.', post: true },
+  },
+  { text: '## F3 Typo in the plan [disagree]', label: 'F3 Typo in the plan', tag: 'disagree' as const, ticked: false },
+  {
+    text: '## F4 Split the module\n\nAuthor: @bob\nComment: https://github.com/o/r/pull/9#discussion_r12\n\n### Reply if fixed\nSplit.\n### Reply if declined\nLater.',
+    label: 'F4 Split the module',
+    ticked: false,
+    author: 'bob',
+    link: 'https://github.com/o/r/pull/9#discussion_r12',
+    reply: { fixed: 'Split.', declined: 'Later.', text: 'Later.', post: true },
+  },
+];
+const TABS = [
+  { label: 'plan.md', path: 'steps/plan/1/outputs/plan.md', file: '/runs/x/steps/plan/1/outputs/plan.md' },
+  { label: 'pr_diff.md', path: 'pr_diff.md', missing: true as const },
+];
+
+/** t24 waiting at a findings gate `approve-plan` instead of its cap. */
+function gateRun(asked: Partial<NonNullable<NonNullable<Readable['attention']>['asked']>> = {}): Readable {
+  const run = JSON.parse(JSON.stringify(readable('t24'))) as Readable;
+  run.attention = {
+    kind: 'gate-findings',
+    since: '2026-11-21T00:00:00.000Z',
+    message: 'tick the findings of plan-advice to send back to plan',
+    actions: ['answer', 'reject'],
+    asked: { step: 'approve-plan', attempt: 2, items: GATE_ITEMS, tabs: TABS, ticked: 'back', backTo: 'plan', ...asked },
+  };
+  return run;
+}
+
+/** t25 with a recommendation on its first question. */
+function questionsRun(): Readable {
+  const run = JSON.parse(JSON.stringify(readable('t25'))) as Readable;
+  run.attention!.asked!.items[0]!.recommendation = 'Refuse it';
+  run.attention!.asked!.tabs = TABS;
+  return run;
+}
+
+test('a findings gate reads "Your turn · <gate> findings at gate" and is tagged FINDINGS', () => {
+  assert.deepEqual(rowState(gateRun()), { tone: 'blocked', text: 'Your turn · approve-plan findings at gate' });
+  assert.equal(attentionTag('gate-findings'), 'FINDINGS');
+});
+
+test("every action a findings gate offers has an ACTIONS entry", () => {
+  for (const a of gateRun().attention!.actions) assert.ok(Object.hasOwn(ACTIONS, a), a);
+});
+
+test('askOf gives a findings gate its items with tag, tick, PR fields and reply, and where ticked items go', () => {
+  const ask = askOf(gateRun())!;
+  assert.equal(ask.kind, 'gate-findings');
+  assert.equal(ask.key, `${gateRun().id}/approve-plan/2`);
+  assert.equal(ask.ticked, 'back');
+  assert.equal(ask.backTo, 'plan');
+  assert.deepEqual(
+    ask.items.map((i) => [i.n, i.label, i.tag ?? null, i.ticked ?? null]),
+    [
+      [1, 'F1 Plan skips the migration', 'agree', true],
+      [2, 'F2 Rename the flag', null, false],
+      [3, 'F3 Typo in the plan', 'disagree', false],
+      [4, 'F4 Split the module', null, false],
+    ],
+  );
+  const f2 = ask.items[1]!;
+  assert.deepEqual([f2.author, f2.link, f2.location], ['alice', 'https://github.com/o/r/pull/9#discussion_r11', 'src/a.ts:3']);
+  assert.deepEqual(f2.reply, GATE_ITEMS[1]!.reply);
+  assert.equal(askOf(questionsRun())!.items[0]!.recommendation, 'Refuse it');
+});
+
+test('a plain gate asks nothing in a form, even with tabs to read', () => {
+  const run = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  run.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.equal(askOf(run), null);
+});
+
+test('initialForm starts [agree] and pre-set items ticked, with pre-set notes and each reply as its draft', () => {
+  const form = initialForm(askOf(gateRun())!);
+  assert.deepEqual(form.ticks, [true, false, false, false]);
+  assert.deepEqual(form.notes, ['', '', '', '']);
+  assert.deepEqual(form.expanded, [false, false, false, false]);
+  assert.deepEqual(form.replies, [
+    null,
+    { text: 'Keeping it: the flag is public.', post: true, edited: false },
+    null,
+    { text: 'Later.', post: true, edited: false },
+  ]);
+  assert.equal(form.inputs, undefined);
+  assert.equal(form.na, undefined);
+});
+
+test('initialForm takes the pre-set over the tag: an [agree] item pre-set unticked, a note, an edited reply', () => {
+  const items = structuredClone(GATE_ITEMS);
+  items[0]!.ticked = false;
+  Object.assign(items[2]!, { ticked: true, note: 'only the heading' });
+  items[3]!.reply = { ...items[3]!.reply!, text: 'Next release.', post: false };
+  const form = initialForm(askOf(gateRun({ items }))!);
+  assert.deepEqual(form.ticks, [false, false, true, false]);
+  assert.deepEqual(form.notes, ['', '', 'only the heading', '']);
+  assert.deepEqual(form.replies[3], { text: 'Next release.', post: false, edited: true });
+});
+
+test('initialForm at the cap starts an [agree] finding ticked even when perc sends no tick', () => {
+  const run = JSON.parse(JSON.stringify(readable('t24'))) as Readable;
+  run.attention!.asked!.items = [{ text: '## A [agree]', label: 'A', tag: 'agree' }, { text: '## B', label: 'B' }];
+  assert.deepEqual(initialForm(askOf(run)!).ticks, [true, false]);
+});
+
+test('initialForm for questions: every answer empty, none N/A', () => {
+  const form = initialForm(askOf(questionsRun())!);
+  assert.deepEqual(form.inputs, ['', '']);
+  assert.deepEqual(form.na, [false, false]);
+  assert.deepEqual(form.ticks, [false, false]);
+});
+
+test('replyFor switches an unedited reply to the draft of its tick state, keeps an edited one, and its post tick', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  const f2 = ask.items[1]!;
+  assert.deepEqual(replyFor(f2, true, form), { text: 'Renamed in {commit}.', post: true, edited: false });
+  assert.deepEqual(replyFor(f2, false, form), { text: 'Keeping it: the flag is public.', post: true, edited: false });
+  const edited = { ...form, replies: form.replies.map((r, i) => (i === 1 ? { text: 'My words', post: false, edited: true } : r)) };
+  assert.deepEqual(replyFor(f2, true, edited), { text: 'My words', post: false, edited: true });
+  assert.equal(replyFor(ask.items[0]!, true, form), null, 'no drafted reply');
+});
+
+test('tickItem toggles a tick and switches its unedited reply', () => {
+  const ask = askOf(gateRun())!;
+  const form = initialForm(ask);
+  const next = tickItem(ask, form, 1);
+  assert.deepEqual(next.ticks, [true, true, false, false]);
+  assert.deepEqual(next.replies[1], { text: 'Renamed in {commit}.', post: true, edited: false });
+  assert.deepEqual(form.ticks, [true, false, false, false], 'the form it was given is unchanged');
+  assert.deepEqual(tickItem(ask, next, 1).replies[1], { text: 'Keeping it: the flag is public.', post: true, edited: false });
+});
+
+test('answerArgv at a findings gate: ticks and noted items, notes, edited replies, replies not to post', () => {
+  const run = gateRun();
+  const form = initialForm(askOf(run)!);
+  form.notes[2] = 'note';
+  form.replies[1] = { text: 'text', post: true, edited: true };
+  form.replies[3] = { ...form.replies[3]!, post: false };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1,3', '--answer', '3=note', '--reply', '2=text', '--no-reply', '4']);
+});
+
+test('answerArgv at a findings gate always answers, even with nothing ticked; an unedited reply is left to perc', () => {
+  const run = gateRun();
+  const form = initialForm(askOf(run)!);
+  form.ticks[0] = false;
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id]);
+  form.replies[1] = { text: 'Keeping it: the flag is public.', post: true, edited: true };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id], 'edited back to the draft: nothing to send');
+});
+
+test('answerArgv refuses an empty reply that is to be posted', () => {
+  const run = gateRun();
+  const form = initialForm(askOf(run)!);
+  form.replies[1] = { text: '  ', post: true, edited: true };
+  assert.throws(() => answerArgv(run, form), { message: 'Write the reply to item 2 or untick Post reply' });
+  form.replies[1] = { text: '  ', post: false, edited: true };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1', '--no-reply', '2']);
+});
+
+test('answerArgv at the cap sends notes too, never replies', () => {
+  const f = byId('t24');
+  const form = initialForm(askOf(f)!);
+  form.notes[1] = 'and the 4th';
+  assert.deepEqual(answerArgv(f, form), ['answer', f.id, '--agree', '2', '--answer', '2=and the 4th']);
+});
+
+test('cardTabs: the interactive tab named for what is asked, then the outputs to read', () => {
+  const raw = [
+    { key: 'steps/plan/1/outputs/plan.md', label: 'plan.md', file: '/runs/x/steps/plan/1/outputs/plan.md' },
+    { key: 'pr_diff.md', label: 'pr_diff.md', missing: true },
+  ];
+  assert.deepEqual(cardTabs(gateRun()), [{ key: 'ask', label: 'Concerns · 4' }, ...raw]);
+  assert.deepEqual(cardTabs(gateRun({ ticked: 'forward', backTo: undefined }))[0], { key: 'ask', label: 'Feedback · 4' });
+  assert.deepEqual(cardTabs(questionsRun()), [{ key: 'ask', label: 'Questions · 2' }, ...raw]);
+  assert.deepEqual(cardTabs(byId('t24')), [
+    { key: 'ask', label: 'Findings · 2' },
+    { key: 'samples/findings-sections.md', label: 'findings-sections.md', file: 'samples/findings-sections.md' },
+  ]);
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.deepEqual(cardTabs(plain), raw, 'a plain gate: only the outputs');
+  assert.deepEqual(cardTabs(byId('t2')), [], 'a gate without show has no card');
+  assert.deepEqual(cardTabs(byId('t12')), []);
+});
+
+test('cardButtons at a findings gate (ticked back): send the ticked (and noted) back, approve as is, reject', () => {
+  const run = gateRun();
+  const form = initialForm(askOf(run)!);
+  form.notes[2] = 'n';
+  assert.deepEqual(cardButtons(run, form), [
+    { action: 'answer', label: 'Send 2 back to plan' },
+    { action: 'answer', label: 'Approve as is', none: true },
+    { action: 'reject', label: 'Reject…' },
+  ]);
+  form.ticks[0] = false;
+  form.notes[2] = '';
+  assert.deepEqual(cardButtons(run, form)[0], { action: 'answer', label: 'Send 0 back to plan', disabled: true });
+  assert.equal(cardButtons(gateRun({ backTo: undefined }), initialForm(askOf(run)!))[0]!.label, 'Send 1 back');
+});
+
+test('cardButtons at a forward gate, at the cap, on questions and at a plain gate', () => {
+  const fwd = gateRun({ ticked: 'forward', backTo: undefined });
+  assert.deepEqual(cardButtons(fwd, initialForm(askOf(fwd)!)), [
+    { action: 'answer', label: 'Apply 1' },
+    { action: 'answer', label: 'Apply none', none: true },
+    { action: 'reject', label: 'Reject…' },
+  ]);
+  const cap = byId('t24');
+  const capForm = initialForm(askOf(cap)!);
+  capForm.ticks[0] = true;
+  assert.deepEqual(cardButtons(cap, capForm), [
+    { action: 'answer', label: 'One more round for 1' },
+    { action: 'answer', label: 'Deliver as is', none: true },
+  ]);
+  const q = questionsRun();
+  assert.deepEqual(cardButtons(q, initialForm(askOf(q)!)), [
+    { action: 'agree-all', label: 'Agree to all recommended' },
+    { action: 'answer', label: 'Submit' },
+  ]);
+  const t25 = byId('t25');
+  assert.deepEqual(cardButtons(t25, initialForm(askOf(t25)!))[0], { action: 'agree-all', label: 'Agree to all recommended', disabled: true });
+  const plain = JSON.parse(JSON.stringify(readable('t2'))) as Readable;
+  plain.attention!.asked = { step: 'approve-groom', attempt: 1, items: [], tabs: TABS };
+  assert.deepEqual(cardButtons(plain, null), [
+    { action: 'approve', label: 'Approve' },
+    { action: 'reject', label: 'Reject…' },
+  ]);
+});
+
+test('noneForm: nothing ticked, no notes, unedited replies switched to their declined draft', () => {
+  const run = gateRun();
+  const ask = askOf(run)!;
+  const form = initialForm(ask);
+  form.ticks[1] = true;
+  form.replies[1] = replyFor(ask.items[1]!, true, form);
+  form.notes[2] = 'n';
+  form.replies[3] = { text: 'Mine', post: true, edited: true };
+  const none = noneForm(ask, form);
+  assert.deepEqual(none.ticks, [false, false, false, false]);
+  assert.deepEqual(none.notes, ['', '', '', '']);
+  assert.deepEqual(none.replies[1], { text: 'Keeping it: the flag is public.', post: true, edited: false });
+  assert.deepEqual(answerArgv(run, none), ['answer', run.id, '--reply', '4=Mine']);
+});
+
+test('agreeAll fills each answer that has a recommendation with exactly it, and clears its N/A', () => {
+  const ask = askOf(questionsRun())!;
+  const form = { ...initialForm(ask), inputs: ['', 'Mine'], na: [true, false] };
+  const next = agreeAll(ask, form);
+  assert.deepEqual(next.inputs, ['Refuse it', 'Mine']);
+  assert.deepEqual(next.na, [false, false]);
+  assert.deepEqual(form.inputs, ['', 'Mine'], 'the form it was given is unchanged');
+});
+
+test('the history notes a fix with how many items were ticked', () => {
+  const run = JSON.parse(JSON.stringify(readable('t8'))) as Readable;
+  const at = run.timeline.find((e) => e.kind === 'attempt' && e.step === 'approve-groom')!;
+  if (at.kind !== 'attempt') throw new Error('unreachable');
+  at.decision = { decision: 'fix', ticked: 2, by: 'zidious' };
+  assert.equal(timelineRows(run, 0).find((r) => r.key === 'approve-groom#1')!.note, '2 ticked by @zidious');
+  at.decision = { decision: 'fix', ticked: 0 };
+  assert.equal(timelineRows(run, 0).find((r) => r.key === 'approve-groom#1')!.note, 'None ticked');
 });
