@@ -69,3 +69,26 @@ test('a gate without items refuses fix', () => {
     why: 'this gate has no items to tick; reply /percolator approve or /percolator reject <what to change>',
   });
 });
+
+test('a fix with notes and general feedback together', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 1 4="narrow it"\n\nPlease also rerun the tests.', 7), {
+    decision: 'fix',
+    agree: [1, 4],
+    notes: { '4': 'narrow it' },
+    feedback: 'Please also rerun the tests.',
+  });
+});
+
+test('approve and reject read CRLF bodies', () => {
+  assert.deepEqual(parseGateCommand('/percolator approve\r\nship it\r\n', 7), { decision: 'approve', feedback: 'ship it' });
+  assert.deepEqual(parseGateCommand('/percolator reject too wide\r\nsplit it', 7), { decision: 'reject', feedback: 'too wide\nsplit it' });
+});
+
+test('a note can hold a comma and a space', () => {
+  assert.deepEqual(parseGateCommand('/percolator fix 2="first, then second" 3', 7), {
+    decision: 'fix',
+    agree: [2, 3],
+    notes: { '2': 'first, then second' },
+    feedback: '',
+  });
+});

@@ -1,15 +1,13 @@
+import { commandText, parseGateCommand } from './gate-command.ts';
 import { parseGateComment } from './gate-comment.ts';
 import type { IssueComment } from './gh.ts';
 
-const COMMAND = /^\/percolator\s+(approve|reject|fix)\b[ \t]*(.*)$/;
-
-/** The decision a comment makes, if its first line is a command; a fix counts as a reject here. */
+/** The decision a comment makes, if its first line is a command; a fix (readable or not) counts as a reject here. */
 export function parseCommand(body: string): { decision: 'approve' | 'reject'; feedback: string } | undefined {
-  const lines = body.split(/\r?\n/);
-  const m = COMMAND.exec(lines[0] ?? '');
-  if (!m) return undefined;
-  const feedback = [m[2]!.trim(), ...lines.slice(1)].join('\n').trim();
-  return { decision: m[1] === 'approve' ? 'approve' : 'reject', feedback };
+  const cmd = parseGateCommand(body, Number.MAX_SAFE_INTEGER);
+  if (!cmd) return undefined;
+  if (cmd.decision === 'approve' || cmd.decision === 'reject') return cmd;
+  return { decision: 'reject', feedback: commandText(body) };
 }
 
 export type PriorDecision = { decision: 'approve' | 'reject'; by: string; url: string; feedback?: string };

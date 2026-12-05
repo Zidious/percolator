@@ -5,6 +5,12 @@ export type GateCommand =
 
 const COMMAND = /^\/percolator\s+(approve|reject|fix)\b[ \t]*(.*)$/;
 
+/** Everything after the command word: the rest of the first line and the following lines, trimmed. */
+export function commandText(body: string): string {
+  const lines = body.split(/\r?\n/);
+  return [COMMAND.exec(lines[0] ?? '')?.[2]?.trim() ?? '', ...lines.slice(1)].join('\n').trim();
+}
+
 /**
  * The gate command a comment makes, if its first line is one. `/percolator fix <n>[,<n>…] [<n>="<note>"]…`
  * ticks items (a note ticks its item too); what follows the first blank line is general feedback.
@@ -14,7 +20,7 @@ export function parseGateCommand(body: string, itemCount: number): GateCommand |
   const m = COMMAND.exec(lines[0] ?? '');
   if (!m) return undefined;
   const rest = lines.slice(1);
-  if (m[1] !== 'fix') return { decision: m[1] as 'approve' | 'reject', feedback: [m[2]!.trim(), ...rest].join('\n').trim() };
+  if (m[1] !== 'fix') return { decision: m[1] as 'approve' | 'reject', feedback: commandText(body) };
   if (itemCount < 1) {
     return { decision: 'invalid', why: 'this gate has no items to tick; reply /percolator approve or /percolator reject <what to change>' };
   }

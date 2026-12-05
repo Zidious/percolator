@@ -193,3 +193,9 @@ test('an edited comment takes its groomed ticket from its outputs, not its rejec
 test('parseCommand reads a fix as a reject with the whole text as feedback', () => {
   assert.deepEqual(parseCommand('/percolator fix 1, 3 7="x"\n\nmore'), { decision: 'reject', feedback: '1, 3 7="x"\n\nmore' });
 });
+
+test('parseCommand reads an unreadable fix as a reject with the whole text', () => {
+  assert.deepEqual(parseCommand('/percolator fix 3=oops\nwhy'), { decision: 'reject', feedback: '3=oops\nwhy' });
+  assert.deepEqual(parseCommand('/percolator fix'), { decision: 'reject', feedback: '' });
+  assert.equal(parseCommand('/percolator fixit 1'), undefined);
+});
