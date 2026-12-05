@@ -1,6 +1,6 @@
 {
   "name": "percolator-cli",
-  "version": "0.1.0-beta.0",
+  "version": "0.1.0-beta.1",
   "description": "Deterministic ticket-to-PR pipeline engine",
   "license": "MIT",
   "homepage": "https://github.com/Zidious/percolator#readme",

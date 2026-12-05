@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.0-beta.1] - 2026-12-05
+
+### Added
+
+- **Breaking:** **tracker:** gates tick findings, one tabbed card for every ask, github.pr_reply (#100)
+- **stack:** split a big ticket into a reviewed stack of draft PRs (#98)
+
 ## [0.1.0-beta.0] - 2026-11-30
 
 ### Added
