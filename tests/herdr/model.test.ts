@@ -3365,6 +3365,25 @@ test('answerArgv at a findings gate always answers, even with nothing ticked; an
   assert.deepEqual(answerArgv(run, form), ['answer', run.id], 'edited back to the draft: nothing to send');
 });
 
+test('answerArgv at a gate asked again sends what differs from the earlier answer perc fills in: post turned back on, a reply set back to its draft', () => {
+  // the earlier answer turned F4's reply off: perc fills it in off, so turning it on must be sent
+  const off = structuredClone(GATE_ITEMS);
+  off[3]!.reply = { ...off[3]!.reply!, post: false };
+  const run = gateRun({ items: off });
+  const form = initialForm(askOf(run)!);
+  form.replies[3] = { ...form.replies[3]!, post: true };
+  assert.deepEqual(answerArgv(run, form), ['answer', run.id, '--agree', '1', '--reply', '4=Later.']);
+  // the earlier answer edited F4's reply: perc fills the edit in, so setting it back to the draft must be sent
+  const edited = structuredClone(GATE_ITEMS);
+  edited[3]!.reply = { ...edited[3]!.reply!, text: 'Next release.' };
+  const run2 = gateRun({ items: edited });
+  const form2 = initialForm(askOf(run2)!);
+  form2.replies[3] = { text: 'Later.', post: true, edited: true };
+  assert.deepEqual(answerArgv(run2, form2), ['answer', run2.id, '--agree', '1', '--reply', '4=Later.']);
+  form2.replies[3] = { text: 'Next release.', post: false, edited: true };
+  assert.deepEqual(answerArgv(run2, form2), ['answer', run2.id, '--agree', '1', '--no-reply', '4']);
+});
+
 test('answerArgv refuses an empty reply that is to be posted', () => {
   const run = gateRun();
   const form = initialForm(askOf(run)!);

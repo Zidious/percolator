@@ -252,6 +252,18 @@ const draftOf = (item, ticked) => (ticked ? item.reply?.fixed : item.reply?.decl
 /** Whether perc posts an item's reply unless told not to: not when a bot wrote the comment, or with no comment to reply on. */
 const replyPosts = (item) => item.link !== undefined && !/\[bot\]$/i.test(item.author ?? '');
 
+/** The reply perc fills in for `item` once it is `ticked` or not when the answer gives none (null: none): the reply
+ *  perc pre-set (an earlier answer's, else the draft for the pre-set tick) when it was edited away from that draft,
+ *  else the draft for `ticked`, posting as the pre-set one did. */
+function filledReply(item, ticked) {
+  const then = draftOf(item, item.ticked ?? item.tag === 'agree');
+  const text = item.reply.text ?? then ?? '';
+  if (text !== (then ?? '')) return { text, post: item.reply.post };
+  const draft = draftOf(item, ticked);
+  if (draft === undefined) return null;
+  return { text: draft, post: then === undefined ? replyPosts(item) : item.reply.post };
+}
+
 /** Whether answering the form sends item `i`: ticked, or noted (a note ticks its item). */
 const sends = (form, i) => Boolean(form.ticks[i]) || (form.notes?.[i] ?? '').trim() !== '';
 
@@ -345,16 +357,24 @@ export function answerArgv(run, form) {
   if (ask.kind !== 'gate-findings') return argv;
   const noReply = [];
   ask.items.forEach((it, i) => {
-    const r = form.replies?.[i];
+    // the reply as the card shows it: an unedited one is the draft for whether the form sends the item
+    const r = form.replies?.[i] ? replyFor(it, sends(form, i), form) : null;
     if (!r) return;
-    const draft = draftOf(it, sends(form, i));
+    const base = filledReply(it, sends(form, i));
     const blank = r.text.trim() === '';
-    if (r.edited && r.text !== draft) {
-      if (!blank) argv.push('--reply', `${it.n}=${r.text}`);
-      else if (r.post) throw new Error(`Write the reply to item ${it.n} or untick Post reply`);
+    // a bot's or CI item's reply never posts, whatever `post` says (R19)
+    const posts = replyPosts(it);
+    let sent = false;
+    if (r.text !== (base?.text ?? '')) {
+      if (!blank) {
+        argv.push('--reply', `${it.n}=${r.text}`);
+        sent = true;
+      } else if (r.post) throw new Error(`Write the reply to item ${it.n} or untick Post reply`);
+    } else if (r.post && base !== null && !base.post && posts && !blank) {
+      // perc fills in the earlier answer's reply turned off: --reply posts it again
+      argv.push('--reply', `${it.n}=${r.text}`);
     }
-    // perc can only turn posting off: a bot's or CI item's reply never posts, whatever `post` says (R19)
-    if (!r.post && replyPosts(it) && (draft !== undefined || (r.edited && !blank))) noReply.push('--no-reply', String(it.n));
+    if (!r.post && posts && (sent || base?.post)) noReply.push('--no-reply', String(it.n));
   });
   return [...argv, ...noReply];
 }
