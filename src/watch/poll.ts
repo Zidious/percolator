@@ -76,6 +76,8 @@ export async function pollTriggers(o: {
   log: (s: string) => void;
   /** run dirs whose broken stack.json this watcher already logged */
   stacksLogged?: Set<string>;
+  /** when the watcher started: a stack cut after it never seeds its failed checks */
+  watchStarted?: Date;
 }): Promise<Firing[]> {
   const { repo, gh, ledger } = o;
   const out: Firing[] = [];
@@ -170,6 +172,7 @@ export async function pollTriggers(o: {
             deps: o.deps,
             log: o.log,
             ...(o.stacksLogged !== undefined ? { logged: o.stacksLogged } : {}),
+            ...(o.watchStarted !== undefined ? { watchStarted: o.watchStarted } : {}),
           });
           for (const f of firings) add(f);
           ledger.lastPoll[mark] = o.now.toISOString();

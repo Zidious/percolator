@@ -96,8 +96,9 @@ export async function watchLoop(o: WatchOptions, deps: DriverDeps & { signal?: A
   const stopped = async (): Promise<boolean> => deps.signal?.aborted === true || (byRequest = await asked());
   // repos not yet recovered after the restart, and not yet polled once since it: kept per repo, so a repo
   // whose first poll fails (validate, origin, gh) still gets both on its first poll that gets that far; and the
-  // run dirs whose broken stack.json this watcher already logged
-  const fresh = { recover: new Set(o.repos), seed: new Set(o.repos), stacksLogged: new Set<string>() };
+  // run dirs whose broken stack.json this watcher already logged, and when it started
+  // (wall-clock time, compared with stack.json mtimes)
+  const fresh = { recover: new Set(o.repos), seed: new Set(o.repos), stacksLogged: new Set<string>(), started: new Date() };
   // beat before the first pass and after each repo, so a long pass (recovery, slow grounds) never looks dead
   const polls: Record<string, PollResult> = {};
   const beat = (): Promise<void> => writeHeartbeat(deps, o, startedAt, now(), polls);
@@ -129,7 +130,7 @@ async function pollRepo(
   o: WatchOptions,
   deps: DriverDeps,
   ledger: Ledger,
-  fresh: { recover: Set<string>; seed: Set<string>; stacksLogged: Set<string> },
+  fresh: { recover: Set<string>; seed: Set<string>; stacksLogged: Set<string>; started: Date },
 ): Promise<{ error?: string }> {
   const now = (deps.now ?? (() => new Date()))();
   const ledgerHome = percDir(deps.home);
@@ -247,6 +248,7 @@ async function pollRepo(
       log,
       // a broken stack.json is logged once while this watcher runs
       stacksLogged: fresh.stacksLogged,
+      watchStarted: fresh.started,
     });
   } catch (err) {
     ledger.lastPoll = marks;

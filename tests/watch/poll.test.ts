@@ -54,7 +54,7 @@ function polled(specs: Record<string, PipelineSpec>, at = '2026-11-22T09:00:00.0
 
 type Opts = {
   h: string; gh: FakeGh; specs: Record<string, PipelineSpec>; ledger: Ledger; now: Date; live?: Set<string>; first?: boolean;
-  runsHome?: string; git?: FakeStackGit; logs?: string[]; logged?: Set<string>;
+  runsHome?: string; git?: FakeStackGit; logs?: string[]; logged?: Set<string>; watchStarted?: Date;
 };
 
 const depsOf = (o: Opts): DriverDeps => ({ hc: new FakeHc(), app: new FakeHerdrApp(), gh: o.gh, home: o.runsHome ?? o.h, out: () => {}, entry: 'cli.js' });
@@ -77,6 +77,7 @@ function poll(o: Opts): Promise<Firing[]> {
     deps: depsOf(o),
     log: (s) => o.logs?.push(s),
     ...(o.logged !== undefined ? { stacksLogged: o.logged } : {}),
+    ...(o.watchStarted !== undefined ? { watchStarted: o.watchStarted } : {}),
   });
 }
 
@@ -489,5 +490,24 @@ test("a stack trigger logs a broken stack.json once per watcher", async () => {
     await poll({ h: fx.home, runsHome: fx.home, gh: fx.gh, git: fx.git, specs, ledger, now: new Date('2026-11-22T10:00:00Z'), logs, logged });
   }
   assert.deepEqual(logs, [`${path.join(fx.parentDir, 'stack.json')} is not a valid stack file: prs; restore it or delete the run`]);
+  await fx.cleanup();
+});
+
+test('a stack trigger acts on every failed check of a stack cut after the watcher started', async () => {
+  const fx = await stackFixture();
+  await saveState(fx.parentDir, { ...newState({ runId: PARENT, ticket: `${STACK_REPO}#5`, profile: 'work', groundVersions: {} }), status: 'completed' });
+  fx.gh.addIssue(STACK_REPO, 5);
+  fx.gh.runs.push({ databaseId: 90, attempt: 1, url: 'https://github.com/o/r/actions/runs/90', workflowName: 'CI', repo: STACK_REPO, branch: `percolator/${PARENT}-p2` });
+  const specs: Record<string, PipelineSpec> = {
+    feature: {
+      name: 'feature', stages: ['intake', 'implement', 'deliver'], exit: 'pr', ticket: 'required', inputs: {}, default: true,
+      triggers: [{ stack: true }], stack: { on: { checks_failed: 'stack-checks' } },
+    },
+  };
+  const firings = await poll({
+    h: fx.home, runsHome: fx.home, gh: fx.gh, git: fx.git, specs, ledger: polled(specs), now: new Date('2026-11-22T10:00:00Z'),
+    watchStarted: new Date(Date.now() - 3_600_000),
+  });
+  assert.deepEqual(firings.map((f) => f.key), [`stack:${STACK_REPO}:feature:${PARENT}:checks_failed:#12:90`]);
   await fx.cleanup();
 });
