@@ -327,6 +327,6 @@ export class FakeGh implements Gh {
     return this.runs
       .filter((r) => r.repo === repo && r.branch === o.branch)
       .filter((r) => o.workflow === undefined || r.workflow === o.workflow || r.workflowName === o.workflow)
-      .map((r) => ({ databaseId: r.databaseId, attempt: r.attempt, url: r.url, workflowName: r.workflowName }));
+      .map((r) => ({ databaseId: r.databaseId, attempt: r.attempt, url: r.url, workflowName: r.workflowName, ...(r.headSha !== undefined ? { headSha: r.headSha } : {}) }));
   }
 }

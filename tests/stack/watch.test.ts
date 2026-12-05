@@ -613,3 +613,16 @@ test('a replan answer waits while a run waits at a promote gate on the ticket, t
   assert.equal((await readStack(fx.dir))!.reason, 'replanned');
   await fx.e.cleanup();
 });
+
+test('a failed check already in the ledger, seeded or fired, is left out of the pending list', async () => {
+  const fx = await setup();
+  failRun(fx, 2, 73);
+  failRun(fx, 3, 74);
+  failRun(fx, 3, 75);
+  fx.ledger.fired[`${fx.prefix}:checks_failed:#12:73`] = { runId: '', at: NOW.toISOString() };
+  fx.ledger.fired[`${fx.prefix}:checks_failed:#13:74`] = { runId: 'finished-run', at: NOW.toISOString(), prepared: true };
+  const firings = await poll(fx);
+  assert.deepEqual(firings.map((f) => f.key), [`${fx.prefix}:checks_failed:#13:75`]);
+  assert.deepEqual((await readStackSeen(fx.dir))!.pending.map((p) => `${p.event} #${p.number}`), ['checks_failed #13']);
+  await fx.e.cleanup();
+});

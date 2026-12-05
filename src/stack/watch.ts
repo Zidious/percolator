@@ -108,7 +108,9 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
 
   const pending: PendingEvent[] = [];
   for (const [a, r] of keys) {
-    if (r.run !== undefined && (await runLive(o.home, r.run))) continue;
+    // a failed check already in the ledger (seeded, or its run started) is handled: only a state event whose run is
+    // live is left out, since a state event still holding after its run ended fires again
+    if (r.run !== undefined && (a.event === 'checks_failed' || (await runLive(o.home, r.run)))) continue;
     const p = prOf(a.k);
     const pipeline = pipelineOf(a.event);
     pending.push({

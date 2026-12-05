@@ -3,7 +3,7 @@ import path from 'node:path';
 import { readRunMeta } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { StackJson, StackPrJson } from '../run/status-json.ts';
-import type { PrView } from '../tracker/gh.ts';
+import type { FailedRun, PrView } from '../tracker/gh.ts';
 import { validate } from '../validate.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { observeStack, stackActions } from './events.ts';
@@ -62,6 +62,19 @@ export const pendingCommand = (ticket: string, pipeline: string, p: StackPr): st
 
 const exists = (p: string): Promise<boolean> => fs.stat(p).then(() => true, () => false);
 
+/** The newest failed run of each workflow (gh lists newest first) on `head`; a run gh gave no head for counts as on it. */
+function latestOnHead(runs: FailedRun[], head: string | undefined): FailedRun[] {
+  const seen = new Set<string>();
+  const out: FailedRun[] = [];
+  for (const r of runs) {
+    if (r.headSha !== undefined && head !== undefined && head !== '' && r.headSha !== head) continue;
+    if (seen.has(r.workflowName)) continue;
+    seen.add(r.workflowName);
+    out.push(r);
+  }
+  return out;
+}
+
 /**
  * The lines `perc status <id>` adds for a stack: events waiting to start a run (from the watcher's last poll, or
  * observed through gh when no watcher is alive) and the answers the owner owes.
@@ -86,7 +99,9 @@ export async function pendingText(o: { deps: DriverDeps; runDir: string; stack: 
         runExists: (id) => exists(runDir(deps.home, id)),
       });
       const keyPrefix = `stack:${stack.repo}:${stack.pipeline}:${stack.parent}`;
-      for (const a of stackActions({ stack, obs, keyPrefix, ...(on.closed !== undefined ? { closed: on.closed } : {}) })) {
+      // without the watcher's ledger, only the latest failure per workflow on each PR's current head is worth a run
+      const current = new Map(Object.entries(obs.failures).map(([n, runs]) => [Number(n), latestOnHead(runs, obs.prs[Number(n)]?.headRefOid)]));
+      for (const a of stackActions({ stack, obs: { ...obs, failures: Object.fromEntries(current) }, keyPrefix, ...(on.closed !== undefined ? { closed: on.closed } : {}) })) {
         if (a.kind !== 'event') continue;
         const p = stack.prs.find((x) => x.k === a.k);
         const pipeline = pipelineOf[a.event];

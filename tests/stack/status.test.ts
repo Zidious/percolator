@@ -77,8 +77,8 @@ const CONFIG = [
   '        inputs: { pr: { required: true } }',
 ].join('\n');
 
-async function setup(prs: StackPr[], o: Partial<StackFile> = {}) {
-  const e = await setupRunEnv({ extra: CONFIG });
+async function setup(prs: StackPr[], o: Partial<StackFile> = {}, extra = CONFIG) {
+  const e = await setupRunEnv({ extra });
   const parent: RunMeta = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
   const dir = runDir(e.home, parent.runId);
   await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
@@ -148,4 +148,33 @@ test('pendingCommand is the perc run line that handles a PR event', () => {
     pendingCommand('github.com/o/r#5', 'stack-restack', pr(2)),
     'perc run github.com/o/r#5 --pipeline stack-restack --input pr=https://github.com/o/r/pull/12',
   );
+});
+
+test('without a watcher pendingText lists only the latest failed run per workflow on the PR head', async () => {
+  const config = CONFIG.replace('stack: { on: { merged: stack-restack } }', 'stack: { on: { merged: stack-restack, checks_failed: stack-checks } }') + [
+    '',
+    '      stack-checks:',
+    '        stages: [intake, deliver]',
+    '        exit: none',
+    '        inputs: { pr: { required: true } }',
+  ].join('\n');
+  const fx = await setup([pr(1), pr(2, { base: 'main' })], {}, config);
+  const branch = fx.s.prs[1]!.branch;
+  const run = (databaseId: number, workflowName: string, headSha?: string) => fx.e.deps.gh.runs.push({
+    databaseId, attempt: 1, url: `https://github.com/o/r/actions/runs/${databaseId}`, workflowName, repo: fx.s.repo, branch, ...(headSha !== undefined ? { headSha } : {}),
+  });
+  // gh lists newest first: 92 is CI's latest on h2, 91 an older CI failure on h2, 90 on a head the PR no longer has
+  run(92, 'CI', 'h2');
+  run(93, 'Lint', 'h2');
+  run(91, 'CI', 'h2');
+  run(90, 'Docs', 'h-old');
+  const git = new FakeStackGit();
+  git.refs.set('origin/main', 'base1');
+  const lines = await pendingText({ deps: fx.e.deps, runDir: fx.dir, stack: fx.s, watcherAlive: false, git });
+  const cmd = `perc run ${fx.s.ticket} --pipeline stack-checks --input pr=https://github.com/o/r/pull/12`;
+  assert.deepEqual(lines.filter((l) => l.startsWith('pending: checks_failed')), [
+    `pending: checks_failed #12 → ${cmd}`,
+    `pending: checks_failed #12 → ${cmd}`,
+  ]);
+  await fx.e.cleanup();
 });

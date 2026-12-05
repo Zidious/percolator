@@ -23,7 +23,8 @@ export type PrView = {
 };
 export type PrRef = { number: number; url: string; author: string };
 /** `attempt` counts re-runs of the same run (1 for the first). */
-export type FailedRun = { databaseId: number; attempt: number; url: string; workflowName: string };
+/** `headSha`: the commit the run checked, when gh says */
+export type FailedRun = { databaseId: number; attempt: number; url: string; workflowName: string; headSha?: string };
 
 export interface Gh {
   issue(repo: string, n: number): Promise<Issue>;
@@ -300,11 +301,12 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
       noDash('run list', 'branch', p.branch);
       if (p.workflow !== undefined) noDash('run list', 'workflow', p.workflow);
       const out = await call('run list', [
-        'run', 'list', '--repo', repo, '--branch', p.branch, '--status', 'failure', '--json', 'databaseId,attempt,url,workflowName', '--limit', '20',
+        'run', 'list', '--repo', repo, '--branch', p.branch, '--status', 'failure', '--json', 'databaseId,attempt,url,workflowName,headSha', '--limit', '20',
         ...(p.workflow === undefined ? [] : ['--workflow', p.workflow]),
       ]);
       return list(parseJson('run list', out)).map((r) => ({
         databaseId: Number(r['databaseId']), attempt: Number(r['attempt'] ?? 1), url: String(r['url'] ?? ''), workflowName: String(r['workflowName'] ?? ''),
+        ...(typeof r['headSha'] === 'string' ? { headSha: r['headSha'] } : {}),
       }));
     },
   };
