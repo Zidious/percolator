@@ -1315,12 +1315,76 @@ test('a note on a noted: forward gate goes on, the note in ticked.md', async () 
   }
 });
 
-test('a local fix naming an item the gate does not list escalates', async () => {
+test('a local fix naming an item the gate does not list escalates, naming the field it came from', async () => {
+  for (const [decision, why] of [
+    [{ agree: [1, 9] }, 'agree: there is no item 9 (the gate lists 1–3)'],
+    [{ agree: [1], notes: { '9': 'x' } }, 'notes: there is no item 9 (the gate lists 1–3)'],
+    [{ agree: [1], notes: { abc: 'x' } }, 'notes: "abc" is not an item number'],
+    [{ agree: [], notes: { '01': 'x' } }, 'notes: "01" is not an item number'],
+  ] as [{ agree: number[]; notes?: Record<string, string> }, string][]) {
+    const e = await setup();
+    try {
+      const out = await decideLocally(e, {}, { decision: 'fix', ...decision, by: OWNER });
+      const file = path.join(e.io.stepDir, 'decision.json');
+      assert.deepEqual(out, {
+        status: 'escalate', outputs: {},
+        reason: `${file} is invalid: ${why}; write numbers from 1–3 and resume the run`,
+      });
+    } finally {
+      await rm(e.runDir);
+    }
+  }
+});
+
+test('a fix ticking nothing on a ticked: back gate is an approve', async () => {
   const e = await setup();
   try {
-    const out = await decideLocally(e, {}, { decision: 'fix', agree: [1, 9], by: OWNER });
+    const out = await decideLocally(e, {}, { decision: 'fix', agree: [], by: OWNER });
+    assert.equal(out.status, 'pass');
+    assert.deepEqual(out.outputs, { approval: 'steps/approve-groom/1/outputs/approval.md' });
+    assert.equal(await readOut(e, 'approval.md'), `Approved by @${OWNER} via perc answer.\n`);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('a fix ticking nothing on a ticked: back gate is recorded on the comment as a plain approval', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e);
+    e.onSleep.fn = async (n) => {
+      if (n === 1) {
+        // as a GitHub fix leaves it, but empty: only a hand-written decision.json can say this
+        await fsp.writeFile(path.join(e.io.stepDir, 'decision.json'), JSON.stringify({ decision: 'fix', agree: [], by: OWNER, via: 'comment', url: 'https://x/c' }));
+      }
+    };
+    const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
+    assert.equal(out.status, 'pass');
+    assert.equal(await readOut(e, 'approval.md'), `Approved by @${OWNER} via comment https://x/c.\n`);
+    assert.equal(await hasOut(e, 'ticked.md'), false);
+    const recorded = parseGateComment(e.gh.bodies.at(-1)!)!;
+    assert.deepEqual(recorded.rejected, []);
+    assert.equal(recorded.approvedBy, OWNER);
+    assert.equal(recorded.approved, undefined);
+  } finally {
+    await rm(e.runDir);
+  }
+});
+
+test('an invalid fix on the GitHub path escalates and records nothing on the comment', async () => {
+  const e = await setup();
+  try {
+    const step = await findingsGate(e);
+    e.onSleep.fn = async (n) => {
+      if (n === 1) await fsp.writeFile(path.join(e.io.stepDir, 'decision.json'), JSON.stringify({ decision: 'fix', agree: [7], by: OWNER, via: 'local' }));
+    };
+    const out = await githubGate({ gh: e.gh, runDir: e.runDir, runId: 'r1', ...e.opts })(step, e.ctx, e.io);
     const file = path.join(e.io.stepDir, 'decision.json');
-    assert.deepEqual(out, { status: 'escalate', outputs: {}, reason: `${file} is invalid: agree: there is no item 9 (the gate lists 1–3)` });
+    assert.deepEqual(out, {
+      status: 'escalate', outputs: {},
+      reason: `${file} is invalid: agree: there is no item 7 (the gate lists 1–3); write numbers from 1–3 and resume the run`,
+    });
+    assert.equal(count(e, 'editComment'), 0);
   } finally {
     await rm(e.runDir);
   }
@@ -1357,6 +1421,8 @@ test('a fix that goes on is recorded on the gate comment as an approval', async 
     assert.deepEqual(recorded.rejected, []);
     assert.equal(recorded.approvedBy, OWNER);
     assert.equal(recorded.approved, '2 of 3 items go on.');
+    const reply = (await e.gh.issue(REPO, 7)).comments.find((c) => c.body.startsWith('/percolator fix'))!;
+    assert.equal(await readOut(e, 'approval.md'), `Approved by @${OWNER} via comment ${reply.url}: 2 of 3 items go on.\n`);
   } finally {
     await rm(e.runDir);
   }

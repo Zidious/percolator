@@ -164,28 +164,36 @@ function checklistFields(step: Step, ctx: RunContext, f: ItemsFile | undefined, 
   return { ...base, items: { count: f.items.length, see: f.source ?? step.def!.findings! } };
 }
 
+/** What a fix writes; `approve` marks one that ticked nothing on a ticked: back gate, which is a plain approve. */
+export type FixResult = { status: 'pass' | 'fail'; files: Record<string, string>; ticked: number; of: number; approve?: true };
+
 /** What a fix decision writes: its status and output files, or why the decision cannot apply to the gate's items. */
-export function fixResult(
-  step: Step,
-  f: ItemsFile | undefined,
-  d: Decision,
-): { status: 'pass' | 'fail'; files: Record<string, string>; ticked: number; of: number } | { invalid: string } {
+export function fixResult(step: Step, f: ItemsFile | undefined, d: Decision): FixResult | { invalid: string } {
   if (f === undefined || f.items.length === 0) return { invalid: 'decision: this gate has no items to tick; write approve or reject' };
   const all = f.items;
   const notes = d.notes ?? {};
+  const lists = all.length === 1 ? '1' : `1–${all.length}`;
+  const invalid = (why: string) => ({ invalid: `${why}; write numbers from ${lists} and resume the run` });
+  const outside = (n: number) => n < 1 || n > all.length;
+  const badAgree = (d.agree ?? []).find(outside);
+  if (badAgree !== undefined) return invalid(`agree: there is no item ${badAgree} (the gate lists ${lists})`);
+  for (const key of Object.keys(notes)) {
+    if (!/^[1-9]\d*$/.test(key)) return invalid(`notes: "${key}" is not an item number`);
+    if (outside(Number(key))) return invalid(`notes: there is no item ${key} (the gate lists ${lists})`);
+  }
   // a note ticks its item
   const nums = [...new Set([...(d.agree ?? []), ...Object.keys(notes).map(Number)])].sort((a, b) => a - b);
-  const bad = nums.find((n) => !Number.isInteger(n) || n < 1 || n > all.length);
-  if (bad !== undefined) {
-    const lists = all.length === 1 ? '1' : `1–${all.length}`;
-    return { invalid: `agree: there is no item ${bad} (the gate lists ${lists})` };
-  }
+  const via = d.via === 'comment' ? `comment ${d.url}` : 'perc answer';
   const text = (n: number) => all[n - 1]!.text.trim();
   const noted = (n: number) => (notes[String(n)] === undefined ? text(n) : `${text(n)}\n\n**Owner's note:** ${notes[String(n)]}`);
   const block = (parts: string[]) => `${parts.join('\n\n')}\n`;
   const unticked = all.map((_, i) => i + 1).filter((n) => !nums.includes(n));
   const by = d.by;
   if ((step.def?.ticked ?? 'back') === 'back') {
+    // nothing ticked: the owner lets the work go on as it is
+    if (nums.length === 0) {
+      return { status: 'pass', files: { 'approval.md': `Approved by @${by} via ${via}.\n` }, ticked: 0, of: all.length, approve: true };
+    }
     const head = `Fix requested by @${by}: address exactly these ${nums.length} ${nums.length === 1 ? 'item' : 'items'} the owner ticked at ${step.id}, nothing else.`;
     const general = d.feedback ? [`## General feedback\n\n${d.feedback}`] : [];
     return {
@@ -209,7 +217,6 @@ export function fixResult(
     ]);
     return { status: 'fail', files, ticked: nums.length, of: all.length };
   }
-  const via = d.via === 'comment' ? `comment ${d.url}` : 'perc answer';
   files['approval.md'] = `Approved by @${by} via ${via}: ${nums.length} of ${all.length} items go on.\n`;
   if (unticked.length > 0) files['declined.md'] = block([`Declined by @${by} at ${step.id}:`, ...unticked.map(text)]);
   const replies = all.flatMap((it, i) => {
@@ -224,6 +231,7 @@ export function fixResult(
 }
 
 const escalate = (reason: string): NodeOutcome => ({ status: 'escalate', outputs: {}, reason });
+const invalidFix = (io: { stepDir: string }, why: string) => escalate(`${path.join(io.stepDir, 'decision.json')} is invalid: ${why}`);
 
 /** A rejected `sleep` means the driver is being stopped: it propagates instead of escalating. */
 class Aborted {
@@ -277,12 +285,17 @@ export function githubGate(o: {
   };
 
   /** approval.md on approve (pass), findings.md with the feedback on reject (fail); a fix writes what fixResult says. */
-  const decided = async (step: Step, io: { stepDir: string; outputsDir: string }, decision: Decision): Promise<NodeOutcome> => {
+  const decided = async (
+    step: Step,
+    io: { stepDir: string; outputsDir: string },
+    decision: Decision,
+    fix?: FixResult,
+  ): Promise<NodeOutcome> => {
     await fs.mkdir(io.outputsDir, { recursive: true });
     let status: 'pass' | 'fail';
     if (decision.decision === 'fix') {
-      const r = fixResult(step, await readItems(io.stepDir), decision);
-      if ('invalid' in r) return escalate(`${path.join(io.stepDir, 'decision.json')} is invalid: ${r.invalid}`);
+      const r = fix ?? fixResult(step, await readItems(io.stepDir), decision);
+      if ('invalid' in r) return invalidFix(io, r.invalid);
       for (const [name, text] of Object.entries(r.files)) await writeFileAtomic(path.join(io.outputsDir, name), text);
       status = r.status;
     } else if (decision.decision === 'approve') {
@@ -438,13 +451,12 @@ export function githubGate(o: {
 
   /** Best-effort: the comment shows the outcome, and a later run reuses the round only by reading it. */
   const recordOnComment = async (
-    step: Step,
     io: { stepDir: string },
     meta: IssueMeta,
     commentId: number,
     round: number,
     decision: Decision,
-    items: ItemsFile | undefined,
+    fix: FixResult | undefined,
   ): Promise<void> => {
     try {
       // a legacy url without `#issuecomment-` has no id: id 0 could be any other comment
@@ -452,11 +464,10 @@ export function githubGate(o: {
         commentId > 0 ? (await o.gh.issue(meta.repo, meta.number)).comments.find((c) => c.id === commentId) : undefined;
       const parsed = current && parseGateComment(current.body);
       if (current && parsed) {
-        const fix = decision.decision === 'fix' ? fixResult(step, items, decision) : undefined;
         const next: GateComment =
-          decision.decision === 'approve'
+          decision.decision === 'approve' || fix?.approve
             ? { ...parsed, approvedBy: decision.by }
-            : fix !== undefined && 'status' in fix && fix.status === 'pass'
+            : fix?.status === 'pass'
               ? { ...parsed, approvedBy: decision.by, approved: `${fix.ticked} of ${fix.of} items go on.` }
               : decision.decision === 'fix'
                 ? withRejection(parsed, { round, by: decision.by, feedback: fixFeedback(decision) })
@@ -514,11 +525,14 @@ export function githubGate(o: {
       if ('escalated' in waited) return waited.escalated;
       const { decision } = waited;
 
-      await recordOnComment(step, io, meta, commentId, round, decision, items);
+      // decided once: the comment records what the outputs say
+      const fix = decision.decision === 'fix' ? fixResult(step, items, decision) : undefined;
+      if (fix !== undefined && 'invalid' in fix) return invalidFix(io, fix.invalid);
+      await recordOnComment(io, meta, commentId, round, decision, fix);
 
       await fs.rm(waitingPath, { force: true });
       wroteWaiting = false;
-      return await decided(step, io, decision);
+      return await decided(step, io, decision, fix);
     } catch (err) {
       if (err instanceof Aborted) throw err.cause;
       return escalate(`gate ${step.id}: ${msg(err)}`);
