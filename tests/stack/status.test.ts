@@ -3,15 +3,14 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { loadState, saveState } from '../../src/engine/state.ts';
-import { prepareRun } from '../../src/run/prepare.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr, StackSeen } from '../../src/stack/file.ts';
 import { pendingCommand, pendingText, stackJson } from '../../src/stack/status.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
 import { FakeStackGit } from '../helpers/fake-stack-git.ts';
-import { setupRunEnv } from '../helpers/run-env.ts';
+import { fakeRunDir } from '../helpers/fake-run.ts';
+import { fakeRunEnv } from '../helpers/run-env.ts';
 
 const PARENT = 'p';
 const pr = (k: number, o: Partial<StackPr> = {}): StackPr => ({
@@ -78,10 +77,9 @@ const CONFIG = [
 ].join('\n');
 
 async function setup(prs: StackPr[], o: Partial<StackFile> = {}, extra = CONFIG) {
-  const e = await setupRunEnv({ extra });
-  const parent: RunMeta = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+  const e = await fakeRunEnv({ extra });
+  const parent: RunMeta = await fakeRunDir(e.home, { repoRoot: e.root, configFile: e.configFile });
   const dir = runDir(e.home, parent.runId);
-  await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
   const s = stack({
     parent: parent.runId, ticket: parent.ticket!, repo: parent.repo,
     prs: prs.map((p) => ({ ...p, runId: p.runId.replace(PARENT, parent.runId), branch: p.branch.replace(PARENT, parent.runId), base: p.base.replace(PARENT, parent.runId) })),

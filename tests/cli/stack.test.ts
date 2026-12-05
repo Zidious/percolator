@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { main } from '../../src/cli.ts';
-import { loadState, saveState } from '../../src/engine/state.ts';
-import { prepareRun } from '../../src/run/prepare.ts';
 import { readStack, writeStack } from '../../src/stack/file.ts';
 import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
-import { setupRunEnv } from '../helpers/run-env.ts';
+import { fakeRunDir } from '../helpers/fake-run.ts';
+import { fakeRunEnv } from '../helpers/run-env.ts';
 
 const STACKING = [
   '    pipelines:',
@@ -19,10 +18,9 @@ const STACKING = [
 ].join('\n');
 
 async function setup(withStack = true) {
-  const e = await setupRunEnv({ extra: STACKING });
-  const parent = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+  const e = await fakeRunEnv({ extra: STACKING });
+  const parent = await fakeRunDir(e.home, { repoRoot: e.root, configFile: e.configFile });
   const dir = runDir(e.home, parent.runId);
-  await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
   const pr = (k: number, state: StackPr['state']): StackPr => ({
     k,
     title: `Part ${k}`,

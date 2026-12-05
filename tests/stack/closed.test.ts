@@ -3,12 +3,12 @@ import * as fs from 'node:fs/promises';
 import { test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
-import { prepareRun } from '../../src/run/prepare.ts';
 import { answerClosed } from '../../src/stack/closed.ts';
 import { readStack, writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
-import { setupRunEnv } from '../helpers/run-env.ts';
+import { fakeRunDir } from '../helpers/fake-run.ts';
+import { fakeRunEnv, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
 
 const STACKING = [
@@ -23,12 +23,14 @@ const STACKING = [
 
 type Fx = { e: RunEnv; parent: RunMeta; dir: string; stack: StackFile };
 
-/** A completed parent run whose stack of four PRs has PR 2 (#12) closed; #13 and #14 above it are open. */
-async function setup(): Promise<Fx> {
-  const e = await setupRunEnv({ extra: STACKING });
-  const parent = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+/**
+ * A completed parent run whose stack of four PRs has PR 2 (#12) closed; #13 and #14 above it are open. No git behind
+ * it, unless `repo`: a real repo, for replan, which starts a run.
+ */
+async function setup(o: { repo?: boolean } = {}): Promise<Fx> {
+  const e = o.repo === true ? await setupRunEnv({ extra: STACKING }) : await fakeRunEnv({ extra: STACKING });
+  const parent = await fakeRunDir(e.home, { repoRoot: e.root, configFile: e.configFile });
   const dir = runDir(e.home, parent.runId);
-  await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
   const pr = (k: number, state: StackPr['state']): StackPr => ({
     k,
     title: `Part ${k}`,
@@ -129,7 +131,7 @@ test('a PR above that is already closed is not closed again', async () => {
 });
 
 test('replan starts a run of the parent\'s pipeline on the ticket', async () => {
-  const fx = await setup();
+  const fx = await setup({ repo: true });
   const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'replan' });
   assert.match(msg, /^started run \S+$/);
   const id = msg.slice('started run '.length);
@@ -145,7 +147,7 @@ test('replan starts a run of the parent\'s pipeline on the ticket', async () => 
 });
 
 test('replan with a live run on the ticket throws the live-run text and closes nothing twice when answered again', async () => {
-  const fx = await setup();
+  const fx = await setup({ repo: true });
   await saveState(fx.dir, { ...(await loadState(fx.dir)), status: 'paused' });
   await assert.rejects(
     answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'replan' }),
@@ -219,7 +221,7 @@ test('drop with every PR above already closed closes no PR and still stops follo
 });
 
 test('replan whose driver fails to launch keeps the stack followed and the ask in place', async () => {
-  const fx = await setup();
+  const fx = await setup({ repo: true });
   const run = fx.e.deps.hc.run.bind(fx.e.deps.hc);
   fx.e.deps.hc.run = async () => {
     throw new Error('hc is not running');

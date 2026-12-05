@@ -4,9 +4,7 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { PipelineSpec } from '../../src/config/pipelines.ts';
-import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
-import { prepareRun } from '../../src/run/prepare.ts';
 import { readStack, readStackSeen, writePrDescription, writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { pollStacks } from '../../src/stack/watch.ts';
@@ -15,8 +13,9 @@ import type { Firing } from '../../src/watch/poll.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import type { FakePr } from '../helpers/fake-gh.ts';
+import { fakeRunDir } from '../helpers/fake-run.ts';
 import { FakeStackGit } from '../helpers/fake-stack-git.ts';
-import { setupRunEnv } from '../helpers/run-env.ts';
+import { fakeRunEnv, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
 
 const STACKING = [
@@ -49,13 +48,13 @@ type Fx = {
 /**
  * A completed parent run of feature on #5 whose stack has `n` PRs #11… (PR k is #10+k on branch …-p<k>), each
  * open on GitHub as recorded (PR 1 ready on main, the rest drafts on the PR below, each built on the head below).
+ * No git behind it (FakeStackGit answers), unless `repo`: a real repo, for an answer that starts a run.
  */
-async function setup(o: { n?: number; prs?: Record<number, Partial<StackPr>> } = {}): Promise<Fx> {
+async function setup(o: { n?: number; prs?: Record<number, Partial<StackPr>>; repo?: boolean } = {}): Promise<Fx> {
   const gh = new FakeGh({ readFile: (f) => readFileSync(f, 'utf8') });
-  const e = await setupRunEnv({ extra: STACKING, gh });
-  const parent = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+  const e = o.repo === true ? await setupRunEnv({ extra: STACKING, gh }) : await fakeRunEnv({ extra: STACKING, gh });
+  const parent = await fakeRunDir(e.home, { repoRoot: e.root, configFile: e.configFile });
   const dir = runDir(e.home, parent.runId);
-  await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
   const branch = (k: number): string => `percolator/${parent.runId}-p${k}`;
   const url = (n: number): string => `https://github.com/o/r/pull/${n}`;
   const pr = (k: number): StackPr => ({
@@ -236,9 +235,7 @@ test('a merged event whose run was deleted while it still holds fires again', as
 test('an event whose run is live is left out of the pending list', async () => {
   const fx = await setup();
   fx.ghPr(11).state = 'MERGED';
-  const run = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: fx.e.root, configFile: fx.e.configFile, profile: 'work' }, fx.e.deps);
-  const rd = runDir(fx.e.home, run.runId);
-  await saveState(rd, { ...(await loadState(rd)), status: 'running' });
+  const run = await fakeRunDir(fx.e.home, { runId: 't5-20260304-050607-ef01', repoRoot: fx.e.root, configFile: fx.e.configFile }, 'running');
   fx.ledger.fired[`${fx.prefix}:merged:#12:main`] = { runId: run.runId, at: NOW.toISOString(), prepared: true };
   failRun(fx, 3, 72);
   assert.deepEqual(await poll(fx, { live: true }), []);
@@ -372,8 +369,8 @@ test('closing PR 2 posts the question once', async () => {
 });
 
 /** PR 2 closed and its question asked before the comments FakeGh makes (its clock starts 2026-01-01). */
-async function asked(): Promise<Fx> {
-  const fx = await setup({ prs: { 2: { state: 'closed' } } });
+async function asked(o: { repo?: boolean } = {}): Promise<Fx> {
+  const fx = await setup({ prs: { 2: { state: 'closed' } }, ...o });
   fx.ghPr(12).state = 'CLOSED';
   await writeStack(fx.dir, { ...fx.stack, prs: (await readStack(fx.dir))!.prs, closedAsk: { k: 2, number: 12, at: '2025-12-31T00:00:00.000Z' } });
   return fx;
@@ -599,7 +596,8 @@ test('a stack whose cutAt is after the watcher started fires for earlier failure
 });
 
 test('a replan answer waits while a run waits at a promote gate on the ticket, then goes ahead', async () => {
-  const fx = await asked();
+  // replan starts a run of the pipeline: prepareRun needs the repo
+  const fx = await asked({ repo: true });
   fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack replan');
   // only a promote gate for another PR is live: events go on, but a new run of the pipeline would be refused
   await poll(fx, { live: true, blocking: (pr) => pr === 99 });
@@ -664,6 +662,7 @@ test('the watcher records a PR closed below open ones in stack.json', async () =
   assert.equal((await readStack(fx.dir))!.prs[1]!.state, 'closed');
   await fx.e.cleanup();
 });
+
 test('a top PR closed while the stack waits for an answer is left to mark-closed, not recorded directly', async () => {
   const fx = await asked();
   fx.ghPr(13).state = 'CLOSED';

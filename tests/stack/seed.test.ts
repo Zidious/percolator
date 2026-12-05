@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
@@ -135,199 +135,200 @@ async function seed(fx: Fx, child: RunMeta, git?: StackGit) {
 
 const subjects = async (cwd: string, range: string) => (await git(cwd, 'log', '--format=%s', '--reverse', range)).split('\n');
 
-test("seed copies the parent's outputs but not findings, and writes slice.md", async () => {
-  const fx = await setup();
-  try {
-    const child = await fx.child(1);
-    const { outcome, cdir, read } = await seed(fx, child, fx.spy);
-    assert.deepEqual(outcome, {
-      status: 'pass',
-      outputs: {
-        slice: 'steps/intake/1/outputs/slice.md',
-        stack: 'steps/intake/1/outputs/stack.md',
-        ticket: 'steps/intake/1/outputs/ticket.md',
-      },
-    });
-    assert.equal(await read('steps/intake/1/outputs/ticket.md'), 'The ticket.\n');
-    assert.equal(await read('steps/intake/1/outputs/slice.md'), '# Add the key\n\nThe key.\ncommit: aaaaaaa\n');
-    assert.equal(await read('issue.json'), '{"repo":"github.com/o/r","number":5}\n');
-    await assert.rejects(fs.access(path.join(cdir, 'steps/intake/1/outputs/findings.md')));
-  } finally {
-    await fx.e.cleanup();
+describe('stack seed', { concurrency: true }, () => {
+  test("seed copies the parent's outputs but not findings, and writes slice.md", async () => {
+    const fx = await setup();
+    try {
+      const child = await fx.child(1);
+      const { outcome, cdir, read } = await seed(fx, child, fx.spy);
+      assert.deepEqual(outcome, {
+        status: 'pass',
+        outputs: {
+          slice: 'steps/intake/1/outputs/slice.md',
+          stack: 'steps/intake/1/outputs/stack.md',
+          ticket: 'steps/intake/1/outputs/ticket.md',
+        },
+      });
+      assert.equal(await read('steps/intake/1/outputs/ticket.md'), 'The ticket.\n');
+      assert.equal(await read('steps/intake/1/outputs/slice.md'), '# Add the key\n\nThe key.\ncommit: aaaaaaa\n');
+      assert.equal(await read('issue.json'), '{"repo":"github.com/o/r","number":5}\n');
+      await assert.rejects(fs.access(path.join(cdir, 'steps/intake/1/outputs/findings.md')));
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
+
+  test("seed cherry-picks only PR k's commits", async () => {
+    const fx = await setup();
+    try {
+      const c1 = await fx.child(1);
+      await seed(fx, c1, fx.spy);
+      assert.deepEqual(await subjects(c1.worktree, `${c1.base}..HEAD`), ['c1', 'c2']);
+      const c2 = await fx.child(2);
+      const r = await seed(fx, c2, fx.spy);
+      // PR 2's branch has PR 1's final commits (its base) plus PR 2's own, not PR 3's
+      assert.deepEqual(await subjects(c2.worktree, 'main..HEAD'), ['c1', 'c2', 'c3']);
+      assert.deepEqual(await subjects(c2.worktree, `${c2.base}..HEAD`), ['c3']);
+      assert.equal(await r.read('steps/intake/1/outputs/slice.md'), '# Cut the stack\n\nThe cut.\nline two\ncommit: bbbbbbb\n');
+      const c3 = await fx.child(3);
+      await seed(fx, c3, fx.spy);
+      assert.deepEqual(await subjects(c3.worktree, `${c3.base}..HEAD`), ['c4', 'c5']);
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
+
+  test('a seeded branch is not picked again on resume', async () => {
+    const fx = await setup();
+    try {
+      const child = await fx.child(1);
+      await seed(fx, child, fx.spy);
+      assert.deepEqual(fx.calls, ['cherryPick']);
+      const head = await git(child.worktree, 'rev-parse', 'HEAD');
+      const again = await seed(fx, child, fx.spy);
+      assert.deepEqual(fx.calls, ['cherryPick']);
+      assert.equal(await git(child.worktree, 'rev-parse', 'HEAD'), head);
+      assert.equal(again.outcome.status, 'pass');
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
+
+  test('a clean seed writes no findings', async () => {
+    const fx = await setup();
+    try {
+      const child = await fx.child(1);
+      const { outcome, cdir } = await seed(fx, child, fx.spy);
+      assert.equal(outcome.status, 'pass');
+      assert.ok(!('findings' in (outcome as { outputs: object }).outputs));
+      await assert.rejects(fs.access(path.join(cdir, 'steps/intake/1/outputs/findings.md')));
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
+
+  const BLOCK = (files: string) =>
+    `## Cherry-pick conflict\n\nCherry-picking PR 1's commits onto origin/main stopped on a conflict in ${files}. Resolve the conflicts in the worktree and run git cherry-pick --continue until every commit is applied (each later commit may conflict again), then go on with the PR. If you cannot resolve them, escalate.\n`;
+
+  /** main moves a.txt after the parent started; the parent's c1 is replayed to change it too, so PR 1 conflicts on a.txt. */
+  async function parentWithConflict(): Promise<Fx> {
+    const fx = await setup();
+    await fs.writeFile(path.join(fx.e.root, 'a.txt'), 'main\n');
+    await git(fx.e.root, 'commit', '--quiet', '-am', 'main moves a');
+    await git(fx.e.root, 'push', '--quiet', 'origin', 'main');
+    const wt = fx.parent.worktree;
+    await git(wt, 'reset', '--quiet', '--hard', await git(wt, 'merge-base', 'main', 'HEAD'));
+    await fs.writeFile(path.join(wt, 'a.txt'), 'parent\n');
+    for (const n of [1, 2, 3, 4, 5]) {
+      await fs.writeFile(path.join(wt, `c${n}.txt`), `c${n}\n`);
+      await git(wt, 'add', '.');
+      await git(wt, 'commit', '--quiet', '-m', `c${n}`);
+      const sha = await git(wt, 'rev-parse', 'HEAD');
+      if (n === 2) fx.ends[0] = sha;
+      if (n === 3) fx.ends[1] = sha;
+      if (n === 5) fx.ends[2] = sha;
+    }
+    const s = (await readStack(fx.dir))!;
+    await writeStack(fx.dir, { ...s, prs: s.prs.map((p, i) => ({ ...p, end: fx.ends[i]! })) });
+    return fx;
   }
-});
 
-test("seed cherry-picks only PR k's commits", async () => {
-  const fx = await setup();
-  try {
-    const c1 = await fx.child(1);
-    await seed(fx, c1, fx.spy);
-    assert.deepEqual(await subjects(c1.worktree, `${c1.base}..HEAD`), ['c1', 'c2']);
-    const c2 = await fx.child(2);
-    const r = await seed(fx, c2, fx.spy);
-    // PR 2's branch has PR 1's final commits (its base) plus PR 2's own, not PR 3's
-    assert.deepEqual(await subjects(c2.worktree, 'main..HEAD'), ['c1', 'c2', 'c3']);
-    assert.deepEqual(await subjects(c2.worktree, `${c2.base}..HEAD`), ['c3']);
-    assert.equal(await r.read('steps/intake/1/outputs/slice.md'), '# Cut the stack\n\nThe cut.\nline two\ncommit: bbbbbbb\n');
-    const c3 = await fx.child(3);
-    await seed(fx, c3, fx.spy);
-    assert.deepEqual(await subjects(c3.worktree, `${c3.base}..HEAD`), ['c4', 'c5']);
-  } finally {
-    await fx.e.cleanup();
-  }
-});
+  test('a conflict passes with findings naming the files and leaves the cherry-pick in progress', async () => {
+    const fx = await parentWithConflict();
+    try {
+      const child = await fx.child(1);
+      const { outcome, read } = await seed(fx, child, fx.spy);
+      assert.deepEqual(outcome, {
+        status: 'pass',
+        outputs: {
+          findings: 'steps/intake/1/outputs/findings.md',
+          slice: 'steps/intake/1/outputs/slice.md',
+          stack: 'steps/intake/1/outputs/stack.md',
+          ticket: 'steps/intake/1/outputs/ticket.md',
+        },
+      });
+      assert.equal(await read('steps/intake/1/outputs/findings.md'), BLOCK('a.txt'));
+      assert.equal(await cliStackGit.inProgress(child.worktree), 'cherry-pick');
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
 
-test('a seeded branch is not picked again on resume', async () => {
-  const fx = await setup();
-  try {
-    const child = await fx.child(1);
-    await seed(fx, child, fx.spy);
-    assert.deepEqual(fx.calls, ['cherryPick']);
-    const head = await git(child.worktree, 'rev-parse', 'HEAD');
-    const again = await seed(fx, child, fx.spy);
-    assert.deepEqual(fx.calls, ['cherryPick']);
-    assert.equal(await git(child.worktree, 'rev-parse', 'HEAD'), head);
-    assert.equal(again.outcome.status, 'pass');
-  } finally {
-    await fx.e.cleanup();
-  }
-});
+  test('a re-run with a cherry-pick in progress writes the findings again and changes nothing', async () => {
+    const fx = await parentWithConflict();
+    try {
+      const child = await fx.child(1);
+      await seed(fx, child, fx.spy);
+      assert.deepEqual(fx.calls, ['cherryPick']);
+      const before = await git(child.worktree, 'status', '--porcelain');
+      const head = await git(child.worktree, 'rev-parse', 'HEAD');
+      const again = await seed(fx, child, fx.spy);
+      assert.deepEqual(fx.calls, ['cherryPick']);
+      assert.equal(await git(child.worktree, 'status', '--porcelain'), before);
+      assert.equal(await git(child.worktree, 'rev-parse', 'HEAD'), head);
+      assert.equal(await cliStackGit.inProgress(child.worktree), 'cherry-pick');
+      assert.equal(await again.read('steps/intake/1/outputs/findings.md'), BLOCK('a.txt'));
+      assert.equal(again.outcome.status, 'pass');
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
 
-test('a clean seed writes no findings', async () => {
-  const fx = await setup();
-  try {
-    const child = await fx.child(1);
-    const { outcome, cdir } = await seed(fx, child, fx.spy);
-    assert.equal(outcome.status, 'pass');
-    assert.ok(!('findings' in (outcome as { outputs: object }).outputs));
-    await assert.rejects(fs.access(path.join(cdir, 'steps/intake/1/outputs/findings.md')));
-  } finally {
-    await fx.e.cleanup();
-  }
-});
-
-const BLOCK = (files: string) =>
-  `## Cherry-pick conflict\n\nCherry-picking PR 1's commits onto origin/main stopped on a conflict in ${files}. Resolve the conflicts in the worktree and run git cherry-pick --continue until every commit is applied (each later commit may conflict again), then go on with the PR. If you cannot resolve them, escalate.\n`;
-
-/** main moves a.txt after the parent started; the parent's c1 is replayed to change it too, so PR 1 conflicts on a.txt. */
-async function parentWithConflict(): Promise<Fx> {
-  const fx = await setup();
-  await fs.writeFile(path.join(fx.e.root, 'a.txt'), 'main\n');
-  await git(fx.e.root, 'commit', '--quiet', '-am', 'main moves a');
-  await git(fx.e.root, 'push', '--quiet', 'origin', 'main');
-  const wt = fx.parent.worktree;
-  await git(wt, 'reset', '--quiet', '--hard', await git(wt, 'merge-base', 'main', 'HEAD'));
-  await fs.writeFile(path.join(wt, 'a.txt'), 'parent\n');
-  for (const n of [1, 2, 3, 4, 5]) {
-    await fs.writeFile(path.join(wt, `c${n}.txt`), `c${n}
-`);
-    await git(wt, 'add', '.');
-    await git(wt, 'commit', '--quiet', '-m', `c${n}`);
-    const sha = await git(wt, 'rev-parse', 'HEAD');
-    if (n === 2) fx.ends[0] = sha;
-    if (n === 3) fx.ends[1] = sha;
-    if (n === 5) fx.ends[2] = sha;
-  }
-  const s = (await readStack(fx.dir))!;
-  await writeStack(fx.dir, { ...s, prs: s.prs.map((p, i) => ({ ...p, end: fx.ends[i]! })) });
-  return fx;
-}
-
-test('a conflict passes with findings naming the files and leaves the cherry-pick in progress', async () => {
-  const fx = await parentWithConflict();
-  try {
-    const child = await fx.child(1);
-    const { outcome, read } = await seed(fx, child, fx.spy);
-    assert.deepEqual(outcome, {
-      status: 'pass',
-      outputs: {
-        findings: 'steps/intake/1/outputs/findings.md',
-        slice: 'steps/intake/1/outputs/slice.md',
-        stack: 'steps/intake/1/outputs/stack.md',
-        ticket: 'steps/intake/1/outputs/ticket.md',
-      },
-    });
-    assert.equal(await read('steps/intake/1/outputs/findings.md'), BLOCK('a.txt'));
+  /** PR 1's first commit resolved and committed by hand, its second not applied yet: the sequencer is all that is left of the cherry-pick. */
+  async function halfApplied(fx: Fx, child: RunMeta): Promise<void> {
+    await fs.writeFile(path.join(child.worktree, 'a.txt'), 'resolved\n');
+    await git(child.worktree, 'add', '.');
+    await git(child.worktree, 'commit', '--quiet', '--no-edit');
     assert.equal(await cliStackGit.inProgress(child.worktree), 'cherry-pick');
-  } finally {
-    await fx.e.cleanup();
   }
-});
 
-test('a re-run with a cherry-pick in progress writes the findings again and changes nothing', async () => {
-  const fx = await parentWithConflict();
-  try {
-    const child = await fx.child(1);
-    await seed(fx, child, fx.spy);
-    assert.deepEqual(fx.calls, ['cherryPick']);
-    const before = await git(child.worktree, 'status', '--porcelain');
-    const head = await git(child.worktree, 'rev-parse', 'HEAD');
-    const again = await seed(fx, child, fx.spy);
-    assert.deepEqual(fx.calls, ['cherryPick']);
-    assert.equal(await git(child.worktree, 'status', '--porcelain'), before);
-    assert.equal(await git(child.worktree, 'rev-parse', 'HEAD'), head);
-    assert.equal(await cliStackGit.inProgress(child.worktree), 'cherry-pick');
-    assert.equal(await again.read('steps/intake/1/outputs/findings.md'), BLOCK('a.txt'));
-    assert.equal(again.outcome.status, 'pass');
-  } finally {
-    await fx.e.cleanup();
-  }
-});
+  test('a partially applied cherry-pick is not taken for a seeded branch', async () => {
+    const fx = await parentWithConflict();
+    try {
+      const child = await fx.child(1);
+      await seed(fx, child, fx.spy);
+      await halfApplied(fx, child);
+      const head = await git(child.worktree, 'rev-parse', 'HEAD');
+      const again = await seed(fx, child, fx.spy);
+      assert.deepEqual(fx.calls, ['cherryPick']);
+      assert.equal(await git(child.worktree, 'rev-parse', 'HEAD'), head);
+      assert.equal(
+        await again.read('steps/intake/1/outputs/findings.md'),
+        "## Cherry-pick conflict\n\nCherry-picking PR 1's commits onto origin/main stopped before all commits were applied. Run git cherry-pick --continue until every commit is applied (each later commit may conflict again), then go on with the PR. If you cannot, escalate.\n",
+      );
+      assert.equal(again.outcome.status, 'pass');
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
 
-/** PR 1's first commit resolved and committed by hand, its second not applied yet: the sequencer is all that is left of the cherry-pick. */
-async function halfApplied(fx: Fx, child: RunMeta): Promise<void> {
-  await fs.writeFile(path.join(child.worktree, 'a.txt'), 'resolved\n');
-  await git(child.worktree, 'add', '.');
-  await git(child.worktree, 'commit', '--quiet', '--no-edit');
-  assert.equal(await cliStackGit.inProgress(child.worktree), 'cherry-pick');
-}
+  test('a finished cherry-pick drops the findings an earlier run left', async () => {
+    const fx = await parentWithConflict();
+    try {
+      const child = await fx.child(1);
+      await seed(fx, child, fx.spy);
+      await halfApplied(fx, child);
+      await git(child.worktree, 'cherry-pick', '--continue');
+      assert.equal(await cliStackGit.inProgress(child.worktree), undefined);
+      const again = await seed(fx, child, fx.spy);
+      assert.ok(!('findings' in (again.outcome as { outputs: object }).outputs));
+      await assert.rejects(fs.access(path.join(again.cdir, 'steps/intake/1/outputs/findings.md')));
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
 
-test('a partially applied cherry-pick is not taken for a seeded branch', async () => {
-  const fx = await parentWithConflict();
-  try {
-    const child = await fx.child(1);
-    await seed(fx, child, fx.spy);
-    await halfApplied(fx, child);
-    const head = await git(child.worktree, 'rev-parse', 'HEAD');
-    const again = await seed(fx, child, fx.spy);
-    assert.deepEqual(fx.calls, ['cherryPick']);
-    assert.equal(await git(child.worktree, 'rev-parse', 'HEAD'), head);
-    assert.equal(
-      await again.read('steps/intake/1/outputs/findings.md'),
-      "## Cherry-pick conflict\n\nCherry-picking PR 1's commits onto origin/main stopped before all commits were applied. Run git cherry-pick --continue until every commit is applied (each later commit may conflict again), then go on with the PR. If you cannot, escalate.\n",
-    );
-    assert.equal(again.outcome.status, 'pass');
-  } finally {
-    await fx.e.cleanup();
-  }
-});
-
-test('a finished cherry-pick drops the findings an earlier run left', async () => {
-  const fx = await parentWithConflict();
-  try {
-    const child = await fx.child(1);
-    await seed(fx, child, fx.spy);
-    await halfApplied(fx, child);
-    await git(child.worktree, 'cherry-pick', '--continue');
-    assert.equal(await cliStackGit.inProgress(child.worktree), undefined);
-    const again = await seed(fx, child, fx.spy);
-    assert.ok(!('findings' in (again.outcome as { outputs: object }).outputs));
-    await assert.rejects(fs.access(path.join(again.cdir, 'steps/intake/1/outputs/findings.md')));
-  } finally {
-    await fx.e.cleanup();
-  }
-});
-
-test('a run that is not a PR of a stack escalates', async () => {
-  const fx = await setup();
-  try {
-    const { outcome } = await seed(fx, fx.parent, fx.spy);
-    assert.deepEqual(outcome, {
-      status: 'escalate',
-      outputs: {},
-      reason: `percolator.stack_seed: run ${fx.parent.runId} is not a PR of a stack; start it from its parent's stack step`,
-    });
-  } finally {
-    await fx.e.cleanup();
-  }
+  test('a run that is not a PR of a stack escalates', async () => {
+    const fx = await setup();
+    try {
+      const { outcome } = await seed(fx, fx.parent, fx.spy);
+      assert.deepEqual(outcome, {
+        status: 'escalate',
+        outputs: {},
+        reason: `percolator.stack_seed: run ${fx.parent.runId} is not a PR of a stack; start it from its parent's stack step`,
+      });
+    } finally {
+      await fx.e.cleanup();
+    }
+  });
 });
