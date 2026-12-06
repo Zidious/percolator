@@ -1,23 +1,44 @@
-# The engine
+# How it works
 
-Nothing in Percolator is improvised at run time. The config is merged into a graph before the first step starts, the graph is fixed for the whole run, and each step's result is written to disk before the next step begins.
+Nothing in Percolator is improvised at run time. Before the first step starts, the config is merged into a graph of steps. The graph stays fixed for the whole run, and each step's result is saved to disk before the next step begins.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/diagram-engine-dark.svg">
-  <img alt="Engine: four config layers merge into the run graph of one pipeline (feature shown), which the engine walks through a runtime that starts agent terminals with hc; state goes to the run directory, code to a worktree, and GitHub is reached through gh. Runs start from perc run, a router's route step, a fan-out step or a stack step (new linked runs, one per slice for a fan-out, one per PR for a stack) or a perc watch trigger, and a run's graph never changes once it starts." src="../assets/diagram-engine-light.svg" width="100%">
-</picture>
+```mermaid
+flowchart LR
+  subgraph config[Config layers]
+    core --> grounds --> profile --> repo
+  end
+  repo --> rungraph[Run graph<br/>one pipeline]
+  rungraph --> engine[Engine]
+  engine -->|starts terminals with hc| agents[Agents and scripts]
+  engine -->|run state| rundir["~/.percolator/runs"]
+  agents -->|code| worktree[Worktree and branch]
+  engine -->|gh| github[GitHub]
+```
 
-The layers merge into one graph per pipeline: its stages, your hooks and bounded back-edges (loops back to an earlier stage, with a round cap). `runGraph` hands each step to the runtime and saves state after it. A step counts as done only when it has written `done.json` and its outputs. The terminal's status is used only to notice an agent that needs you.
+## The run graph
 
-Each run works in its own git worktree at `<repo>/.worktrees/<run-id>`, on a branch named `percolator/<run-id>`. The worktree is inside the repo, so the repo's agent trust covers it, and Percolator lists `.worktrees/` in `.git/info/exclude` so it never shows up in `git status`.
+A pipeline is a list of stages. The graph adds what you configured around them: hooks (extra steps before or after a stage), gates (where the run waits for you) and loops (a stage sending work back to an earlier one, with a cap on rounds). This is the `feature` pipeline from the example config:
 
-**Deterministic**
+```mermaid
+flowchart LR
+  intake --> groom --> gate{{approve-groom}} --> plan --> implement --> review --> deliver
+  gate -. reject .-> groom
+  review -. findings, up to 3 rounds .-> implement
+```
 
-- The graph is built and validated before the first step. A router does not change its own graph: it hands the ticket to a new, linked run (see [Triage](pipelines.md#triage)). A fan-out does not either: each slice is a linked run of its own (see [Fan-out](pipelines.md#fan-out)). Nor does a stack: after implement, a stacking run cuts its commits into one linked run per pull request, run bottom first, and then ends; once it has, `perc watch` follows the stack and starts the pipelines its events name (see [Stacked PRs](pipelines.md#stacked-prs)).
-- Grounds are pinned to a commit in `percolator.lock`.
-- Run ids, terminal names, posted comments and what an exit creates are stable or marked, so a resume finds them instead of duplicating them.
+A step is done only when it has written `done.json` and its outputs. Each step's outputs become inputs of the steps after it, so a stage reads what earlier stages wrote.
 
-**Bounded**
+## Where the work happens
 
-- Every loop has a round cap. Review and a stage that loops through `max_rounds` pause at their cap and ask you about the findings left (`perc answer`); in a round you grant there only the findings you ticked count (the template's review prompt checks only those), and anything new it notices goes to its notes, which the PR or comment body carries instead of asking you again; an `on_fail` back-edge pauses the run and escalates to you. A gate without `on_fail` loops back to the stage it follows the same way, 3 rounds at most.
-- `perc resume` on a run paused at an `on_fail` cap grants exactly one more round.
+Each run works in its own git worktree at `<repo>/.worktrees/<run-id>`, on a branch named `percolator/<run-id>`. The worktree is inside the repo, so the repo's agent trust covers it, and it never shows up in `git status`. The run's record (each step's task, outputs and logs) lives in `~/.percolator/runs/<run-id>`.
+
+## Deterministic
+
+- The graph is built and checked before the first step, and never changes. A router, a fan-out or a stack does not change its own run: it starts new, linked runs.
+- Shared policy from git is pinned to a commit in `percolator.lock`.
+- Run ids, terminal names and everything a run posts on GitHub are stable or marked, so a resumed run finds them instead of creating them twice.
+
+## Bounded
+
+- Every loop has a round cap. At the cap, the run pauses and asks you what to do.
+- Every stop is visible in `perc status`, with the command that answers it (see [Steering a run](steering.md)).

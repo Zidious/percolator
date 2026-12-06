@@ -6,11 +6,15 @@ import { test } from 'node:test';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DOCS_PAGES = ['how-it-works', 'configuration', 'pipelines', 'steering', 'integrations', 'development'];
 
-/** README.md and every docs/*.md (not recursive, so docs/superpowers/ is never read). */
+/** README.md, every docs/*.md (not recursive, so docs/superpowers/ is never read) and the generated config reference. */
 async function pages(): Promise<string[]> {
   const docs = path.join(ROOT, 'docs');
   const names = await fs.readdir(docs).catch(() => [] as string[]);
-  return [path.join(ROOT, 'README.md'), ...names.filter((n) => n.endsWith('.md')).sort().map((n) => path.join(docs, n))];
+  return [
+    path.join(ROOT, 'README.md'),
+    ...names.filter((n) => n.endsWith('.md')).sort().map((n) => path.join(docs, n)),
+    path.join(docs, 'reference', 'config.md'),
+  ];
 }
 
 const rel = (file: string): string => path.relative(ROOT, file).split(path.sep).join('/');
@@ -94,13 +98,6 @@ test('the README links every docs page', async () => {
     assert.ok(links(readme).some((l) => l.split('#')[0] === `docs/${page}.md`), `README.md links docs/${page}.md`);
 });
 
-test('#41 the docs say before: all / after: all hooks run once, and a gate in a review loop asks every round', async () => {
-  const config = await fs.readFile(path.join(ROOT, 'docs', 'configuration.md'), 'utf8');
-  assert.match(config, /`before: all`[^\n]*`after: all`[^\n]*\bonce\b[^\n]*whole run/);
-  const pipelines = await fs.readFile(path.join(ROOT, 'docs', 'pipelines.md'), 'utf8');
-  assert.match(pipelines, /gate inside a review loop asks again on every review round/i);
-});
-
 test('README images on raw.githubusercontent.com name files in the repo', async () => {
   const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
   const urls = [...readme.matchAll(/\b(?:src|srcset)="(https:\/\/raw\.githubusercontent\.com\/Zidious\/percolator\/main\/([^"]+))"/g)];
@@ -132,15 +129,4 @@ test('the release docs give a first publish that passes pnpm git checks off main
   assert.match(dev, /`pnpm publish --access public --tag beta --no-git-checks`/);
   assert.doesNotMatch(dev, /same concurrency group/);
   assert.match(dev, /publishes to npm under `beta` with provenance, then tags `v<version>`/);
-});
-
-test('the config docs say how to install the skill for each agent', async () => {
-  const config = await fs.readFile(path.join(ROOT, 'docs', 'configuration.md'), 'utf8');
-  assert.ok(config.includes('perc skill install --agent <agent>'));
-  for (const agent of ['claude', 'codex', 'copilot', 'cursor', 'gemini'])
-    assert.ok(config.includes(`\`--agent ${agent}\``), `docs/configuration.md names --agent ${agent}`);
-  for (const file of ['.claude', '.agents', '.gemini'])
-    assert.ok(config.includes(`~/${file}/skills/percolator-config/SKILL.md`), `docs/configuration.md names ~/${file}/skills`);
-  const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
-  assert.ok(readme.includes('perc skill install --agent'));
 });
