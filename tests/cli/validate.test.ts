@@ -10,6 +10,7 @@ import { groundVersion, inspectConfig, profileFragment, repoLayerFile, validate,
 import { GraphFragmentSchema } from '../../src/config/schema.ts';
 import type { Profile } from '../../src/config/schema.ts';
 import type { ResolvedGround } from '../../src/grounds/resolve.ts';
+import { mappingsFor } from '../../src/grounds/mappings.ts';
 import { FakeGit } from '../helpers/fake-git.ts';
 
 const fx = (p: string) => path.resolve(import.meta.dirname, '..', 'fixtures', p);
@@ -768,6 +769,36 @@ test('a top-level require_skills naming a stage no pipeline has is a violation',
         name: 'RuleViolationError',
         message: `${cfg}:23: profiles.default.rules.require_skills.0.stage: names stage "tirage", which no pipeline in profile "default" has; use one of their stages or *`,
       });
+    },
+  );
+});
+
+const profileUse = (applies: string) => `    use:\n      - { from: team, file: policies/sdlc.md, as: policy, applies_to: ${applies} }\n`;
+
+test('a profile mapping may name stages from different pipelines; each run gets the named steps of its own pipeline', async () => {
+  // groom is only in feature, implement in both; hotfix has no groom
+  await withConfig(
+    (abs) => pipelinesConfig(abs, profileUse('[groom, implement]')),
+    async (cfg) => {
+      const all = await validateAll({ ...opts(), configFile: cfg, profile: 'default' });
+      const reached = Object.fromEntries(
+        all.map((r) => [r.pipeline.name, r.graph.steps.filter((s) => mappingsFor(s, r.mappings).length > 0).map((s) => s.id)]),
+      );
+      assert.deepEqual(reached, { feature: ['groom', 'implement'], hotfix: ['implement'] });
+    },
+  );
+});
+
+test('a profile mapping naming a stage no pipeline in the profile has is refused, saying so', async () => {
+  await withConfig(
+    (abs) => pipelinesConfig(abs, profileUse('[groom, implement, nope]')),
+    async (cfg) => {
+      for (const pipeline of ['feature', 'hotfix']) {
+        await assert.rejects(validate({ ...opts(), configFile: cfg, profile: 'default', pipeline }), {
+          name: 'ConfigError',
+          message: `${cfg}:23: profiles.default.use.0.applies_to.2: "nope" names no stage or node that any pipeline in profile "default" has; use "*", a stage or a node name`,
+        });
+      }
     },
   );
 });
