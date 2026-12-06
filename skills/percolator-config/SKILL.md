@@ -117,7 +117,7 @@ Gate-only keys (`perc validate` refuses them on any other kind):
 - `show: [<key>, …]`: outputs to post and show as tabs, in order. A gate without `findings` may have `show` too.
 - `ticked: back` (default) or `forward`. `back`: the ticked items, with the owner's notes and general feedback, go back to the gate's `on_fail.back_to` (else the stage it follows), whose task says to address exactly these; ticking nothing approves. `forward`: the run goes on with only the ticked items (outputs `ticked`, `declined`, and `replies` when items carry drafted replies); an approve goes on with none.
 - `noted: back` (default) or `forward`, only with `ticked: forward`: `back` sends the whole answer back when any ticked item has a note, and the gate asks again with the earlier ticks and replies pre-set (not the notes: the redo answered them); `forward` lets each item go on with its note.
-- `verify_only: true`, only with `findings` and `ticked: back`: the round after a fix verifies only the ticked items, and anything else it notices goes to `notes.md`.
+- `verify_only: true`, only with `findings` and `ticked: back`: in the round after a fix only the ticked items count, and anything else it notices goes to `notes.md`; how much that round checks is up to its step's prompt.
 
 The owner answers with `/percolator fix <run-id> 1,3 3="<note>"` on the issue (general feedback on the lines below), `perc answer <run-id> --agree 1,3 --answer 3="<note>"`, or the panel's card; `/percolator approve <run-id>` and `/percolator reject <run-id> <what to change>` still work. A fix that goes back counts as a round of the gate's loop, like a reject.
 

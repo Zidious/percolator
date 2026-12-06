@@ -24,23 +24,32 @@ profiles:
             skill: superpowers:brainstorming  # loaded as a plugin for claude; SKILL.md in the task otherwise
             prompt: |
               Let's brainstorm this ticket to make sure it matches expectations before we move on to planning or implementing it.
-              Write the agreed ticket (goal, acceptance criteria, out of scope) as the groomed ticket, then stop: no plan and no code. If questions only the owner can answer are still open, don't leave them in the ticket: escalate with them (questions in done.json), and you will run again with the answers.
+              Write the agreed ticket (goal, acceptance criteria, out of scope) as the groomed ticket, then stop: no plan and no code. If questions only the owner can answer are still open, don't leave them in the ticket: escalate with them (questions in done.json), each ending with "Recommended: <your recommendation>", and you will run again with the answers.
+              If the inputs include a previous groomed ticket (previous_groom), start from it: keep what still holds, change what the ticket, its comments or the feedback changed; don't start over.
+              Record in the groomed ticket every decision or clarification the owner gave you in the terminal.
           plan:
             agent: claude
             model: opus
             skill: superpowers:writing-plans
+            prompt: |
+              Record in plan.md every decision or clarification the owner gave you in the terminal.
+              If questions only the owner can answer are open, escalate with them, each ending with "Recommended: <your recommendation>".
           implement:
             agent: claude
             model: opus
             skills: [superpowers:subagent-driven-development, superpowers:test-driven-development]
             prompt: |                       # how to cut a big change into stacked PRs (see stack below)
-              Aim for about 500 net changed lines per pull request. A PR a little over that is fine when cutting it would split a behaviour change; otherwise cut at a behaviour change. Every PR must merge cleanly on the one below it. Small work stays one PR.
+              If the change is big, split it into a stack of pull requests (stack.md). Aim for about 500 net changed lines per pull request. A PR a little over that is fine when cutting it would split a behaviour change; otherwise cut at a behaviour change. Every PR must merge cleanly on the one below it. Small work stays one PR.
+              In a PR of a stack, fix only what belongs to that PR; if you cannot finish a cherry-pick, escalate.
           review:
             agent: claude
             model: opus
             effort: medium                  # low … max, claude only
             skill: deep-dive-review
             max_rounds: 3                   # caps the review loop
+            prompt: |                       # {{reviewed_head}}: the HEAD the previous round reviewed (empty in round 1)
+              Review the branch diff (git diff {{base}}...HEAD) against the plan.
+              In a round the owner granted at the cap, check only that each ticked finding is fixed and that its fix broke nothing nearby, not the whole change; what you verified goes in your final message, not in notes.md.
           deliver: { builtin: github.open_pr }
         nodes:
           pr-description:                   # writes outputs/pr_body.md; deliver puts it under "Closes #N"
@@ -66,6 +75,7 @@ profiles:
           #     (tag it [agree] when the evidence shows it is real, [disagree] when it does not, [owner] when only the owner can decide),
           #     each with what is wrong, the evidence, and what to change. With no concerns, write "No findings.".
           #     Do not change the plan or any code, and finish with status pass: the owner decides at approve-plan.
+          #     After a fix at approve-plan, check only that each ticked concern is addressed and that addressing it broke nothing nearby.
           # approve-plan:
           #   kind: gate
           #   after: plan                  # after plan-advice: nodes on one hook point run in this order
@@ -108,6 +118,7 @@ profiles:
             max_rounds: 3
             prompt: |
               Review only what changed in this PR's own patch: the rebase's range_diff in the inputs, and git diff <new_base>...HEAD, where <new_base> is the commit in the rebase's new_base input. Commits that came from the base are not this PR's; do not review them.
+              In a round the owner granted at the cap, check only that each ticked finding is fixed and that its fix broke nothing nearby; what you verified goes in your final message, not in notes.md.
           verify:
             command: [pnpm, test]           # your repo's tests
             on_fail: { back_to: resolve, max_rounds: 3 }
@@ -299,7 +310,7 @@ Percolator ships a `percolator-config` skill. `perc skill` prints it from the pe
 |---|---|---|
 | `kind` | all | `agent`, `builtin`, `script` or `gate`. Inferred from `agent`, `builtin` or `command` when left out. |
 | `agent` `model` `effort` `skill` `skills` | agent | Which agent runs the step, and with what. Rejected on any other kind. |
-| `prompt` | agent | Inline text, or `{ from: <ground>, file: … }`. |
+| `prompt` | agent | Inline text, or `{ from: <ground>, file: … }`. It goes under `## Task` in the agent's task file, after Percolator's stage contract, which says only where the outputs go, their format and what Percolator does itself: how to do the work (what to review and against what, when to split, how to ask) comes from the prompt, its skills and the repo's `AGENTS.md` / `CLAUDE.md`. Template variables: `{{run_id}}`, `{{ticket}}`, `{{step}}`, `{{stage}}`, `{{round}}`, `{{max_rounds}}`, `{{worktree}}`, `{{branch}}`, `{{base}}`, `{{run_dir}}`, `{{outputs_dir}}`, `{{pipeline}}`, `{{input_<name>}}`, and `{{reviewed_head}}`: the HEAD the step's previous round started from (what an earlier review round reviewed), empty in its first round, so a later round can look at `git diff {{reviewed_head}}...HEAD` alone. An unknown name escalates the step. |
 | `builtin` | builtin | `github.intake`; `github.pr_reply` (see [Replying on the PR](#replying-on-the-pr-githubpr_reply)); `stack.rebase` or `stack.push`, which act on the stacked PR in input `pr` (see [Stacked PRs](pipelines.md#stacked-prs)); or on an exit stage the builtin of an exit, such as `github.open_pr` (see [Exits](pipelines.md#exits)). |
 | `command` | script | An argv array, never a shell string. `{run_dir}`, `{outputs_dir}`, `{worktree}` and `{input_<name>}` (a run input the pipeline declares, else `perc validate` refuses it; a declared one the run was not given is empty) are filled in; an argument that starts with `-` only because of an input fails the step (see [Script steps](pipelines.md#script-steps-stdout-and-inputs)). |
 | `stdout` | script | Saves what the command prints to standard output as this output key (`outputs/<key>.md`). |
@@ -314,7 +325,7 @@ Percolator ships a `percolator-config` skill. `perc skill` prints it from the pe
 | `show` | gate | Outputs to post in the gate comment and show as tabs, in order (at least one, output keys): the first in full, later ones folded; one too long for the comment is replaced by its path, and one never written says so. Rejected on any other kind. |
 | `ticked` | gate | With `findings`: `back` (default) sends the ticked items back to the gate's `on_fail.back_to`, else the stage the gate follows (outputs `findings`: the ticked items with their notes and your general feedback, and `ticked`); `forward` goes on with only the ticked ones (outputs `approval`, `ticked` with their notes, `declined` with the rest, and `replies` when items carry reply drafts); an approve there goes on with none, every item declined. Ticking nothing at a `back` gate approves. |
 | `noted` | gate | With `ticked: forward`: `back` (default): a note on an item sends the whole answer back to the gate's `on_fail.back_to`, else the stage the gate follows (`findings` lists the noted items under `# Redo`, the other ticked items under `# Approved`, the rest under `# Declined`; the stage redoes the noted items and writes the findings output again in full, the others unchanged); `forward` lets it go on with its note. |
-| `verify_only` | gate | With `findings` and `ticked: back`: the round after a fix verifies only the ticked items instead of reviewing everything again. |
+| `verify_only` | gate | With `findings` and `ticked: back`: in the round after a fix only the ticked items count: it fails only on one not addressed or a regression its fix caused, and anything else it notices goes to `notes.md`. How much that round checks is up to its step's prompt (the template's commented `plan-advice` checks only the ticked concerns). |
 | `resolve` | builtin | `github.pr_reply` only: `true` also resolves the review thread of each applied item. |
 | `required` | all | Locks the node: later layers may only restate it unchanged. |
 

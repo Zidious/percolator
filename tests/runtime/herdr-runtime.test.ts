@@ -86,6 +86,8 @@ function runtime(e: Env, over: Partial<HerdrRuntimeOptions> = {}): HerdrRuntime 
     },
     now: () => 0,
     onAttention: (a) => e.attention.push(a),
+    // the test worktree is not a git repo
+    head: async () => '0000000',
     ...over,
   });
 }
@@ -563,6 +565,52 @@ test('template error escalates before any terminal starts', async () => {
   const e = await env();
   const out = await runtime(e).executeStep(step({ def: { agent: 'claude', prompt: 'do {{ nope }}' } as Step['def'] }), ctx());
   assert.deepEqual(out, { status: 'escalate', outputs: {}, reason: 'unknown template variable(s): nope' });
+  assert.equal(e.hc.calls.length, 0);
+});
+
+test('#103: each agent attempt records the HEAD it starts from; {{reviewed_head}} is the last finished attempt\'s', async () => {
+  const done = [{ status: 'fail' }, { status: 'escalate', reason: 'stuck' }, { status: 'pass' }];
+  const e = await env(async (t) => {
+    const attempt = Number(path.basename(dirOf(e.hc, t)));
+    await finishWith(e.hc, t, done[attempt - 1], { plan: 'p' });
+  });
+  const heads = ['aaa1111', 'bbb2222', 'ccc3333'];
+  const rt = runtime(e, { head: async (wt) => (assert.equal(wt, e.worktree), heads.shift()!) });
+  const s = step({ def: { agent: 'claude', prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  const dir = (a: number) => path.join(e.runDir, 'steps', 'plan', String(a));
+
+  assert.equal((await rt.executeStep(s, ctx())).status, 'fail');
+  assert.match(await fs.readFile(path.join(dir(1), 'task.md'), 'utf8'), /## Task\n\nsince \[\]\n/);
+  assert.equal(await fs.readFile(path.join(dir(1), 'head.txt'), 'utf8'), 'aaa1111\n');
+
+  // attempt 2 escalates: it never finished a round, so attempt 3 still reads attempt 1's HEAD
+  assert.equal((await rt.executeStep(s, ctx({ plan: 1 }))).status, 'escalate');
+  assert.match(await fs.readFile(path.join(dir(2), 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
+  assert.equal((await rt.executeStep(s, ctx({ plan: 2 }))).status, 'pass');
+  assert.match(await fs.readFile(path.join(dir(3), 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
+  assert.equal(await fs.readFile(path.join(dir(3), 'head.txt'), 'utf8'), 'ccc3333\n');
+});
+
+test('#103: an escalated first attempt leaves {{reviewed_head}} empty', async () => {
+  const e = await env(async (t) => {
+    const first = path.basename(dirOf(e.hc, t)) === '1';
+    await finishWith(e.hc, t, first ? { status: 'escalate', reason: 'stuck' } : { status: 'pass' }, { plan: 'p' });
+  });
+  const rt = runtime(e, { head: async () => 'aaa1111' });
+  const s = step({ def: { agent: 'claude', prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  await rt.executeStep(s, ctx());
+  assert.equal((await rt.executeStep(s, ctx({ plan: 1 }))).status, 'pass');
+  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '2', 'task.md'), 'utf8'), /## Task\n\nsince \[\]\n/);
+});
+
+test('#103: a HEAD that is not a commit escalates before any terminal starts', async () => {
+  const e = await env();
+  const out = await runtime(e, { head: async () => 'fatal: nope' }).executeStep(step(), ctx());
+  assert.deepEqual(out, {
+    status: 'escalate',
+    outputs: {},
+    reason: `git rev-parse HEAD in ${e.worktree} printed "fatal: nope", not a commit; check the worktree and resume the run`,
+  });
   assert.equal(e.hc.calls.length, 0);
 });
 

@@ -15,23 +15,32 @@ profiles:
             skill: superpowers:brainstorming  # loaded as a plugin for claude; SKILL.md in the task otherwise
             prompt: |
               Let's brainstorm this ticket to make sure it matches expectations before we move on to planning or implementing it.
-              Write the agreed ticket (goal, acceptance criteria, out of scope) as the groomed ticket, then stop: no plan and no code. If questions only the owner can answer are still open, don't leave them in the ticket: escalate with them (questions in done.json), and you will run again with the answers.
+              Write the agreed ticket (goal, acceptance criteria, out of scope) as the groomed ticket, then stop: no plan and no code. If questions only the owner can answer are still open, don't leave them in the ticket: escalate with them (questions in done.json), each ending with "Recommended: <your recommendation>", and you will run again with the answers.
+              If the inputs include a previous groomed ticket (previous_groom), start from it: keep what still holds, change what the ticket, its comments or the feedback changed; don't start over.
+              Record in the groomed ticket every decision or clarification the owner gave you in the terminal.
           plan:
             agent: claude
             model: opus
             skill: superpowers:writing-plans
+            prompt: |
+              Record in plan.md every decision or clarification the owner gave you in the terminal.
+              If questions only the owner can answer are open, escalate with them, each ending with "Recommended: <your recommendation>".
           implement:
             agent: claude
             model: opus
             skills: [superpowers:subagent-driven-development, superpowers:test-driven-development]
             prompt: |                       # how to cut a big change into stacked PRs (see stack below)
-              Aim for about 500 net changed lines per pull request. A PR a little over that is fine when cutting it would split a behaviour change; otherwise cut at a behaviour change. Every PR must merge cleanly on the one below it. Small work stays one PR.
+              If the change is big, split it into a stack of pull requests (stack.md). Aim for about 500 net changed lines per pull request. A PR a little over that is fine when cutting it would split a behaviour change; otherwise cut at a behaviour change. Every PR must merge cleanly on the one below it. Small work stays one PR.
+              In a PR of a stack, fix only what belongs to that PR; if you cannot finish a cherry-pick, escalate.
           review:
             agent: claude
             model: opus
             effort: medium                  # low … max, claude only
             skill: deep-dive-review
             max_rounds: 3                   # caps the review loop
+            prompt: |                       # {{reviewed_head}}: the HEAD the previous round reviewed (empty in round 1)
+              Review the branch diff (git diff {{base}}...HEAD) against the plan.
+              In a round the owner granted at the cap, check only that each ticked finding is fixed and that its fix broke nothing nearby, not the whole change; what you verified goes in your final message, not in notes.md.
           deliver: { builtin: github.open_pr }
         nodes:
           pr-description:                   # writes outputs/pr_body.md; deliver puts it under "Closes #N"
@@ -57,6 +66,7 @@ profiles:
           #     (tag it [agree] when the evidence shows it is real, [disagree] when it does not, [owner] when only the owner can decide),
           #     each with what is wrong, the evidence, and what to change. With no concerns, write "No findings.".
           #     Do not change the plan or any code, and finish with status pass: the owner decides at approve-plan.
+          #     After a fix at approve-plan, check only that each ticked concern is addressed and that addressing it broke nothing nearby.
           # approve-plan:
           #   kind: gate
           #   after: plan                  # after plan-advice: nodes on one hook point run in this order
@@ -99,6 +109,7 @@ profiles:
             max_rounds: 3
             prompt: |
               Review only what changed in this PR's own patch: the rebase's range_diff in the inputs, and git diff <new_base>...HEAD, where <new_base> is the commit in the rebase's new_base input. Commits that came from the base are not this PR's; do not review them.
+              In a round the owner granted at the cap, check only that each ticked finding is fixed and that its fix broke nothing nearby; what you verified goes in your final message, not in notes.md.
           verify:
             command: [pnpm, test]           # your repo's tests
             on_fail: { back_to: resolve, max_rounds: 3 }

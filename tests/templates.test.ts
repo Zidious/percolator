@@ -116,6 +116,31 @@ test('the pr-description prompt uses only known template variables', async () =>
   });
 });
 
+test("#103: the template's feature prompts carry the method perc's task text no longer gives", async () => {
+  await withTemplate(async (_tmp, configFile) => {
+    const config = await loadUserConfig(configFile);
+    const pipelines = config.profiles['default']!.pipelines!;
+    const prompt = (pipeline: string, stage: string) =>
+      ((pipelines[pipeline]!.bindings as Record<string, { prompt?: unknown }>)[stage]!.prompt ?? '') as string;
+    const granted =
+      'In a round the owner granted at the cap, check only that each ticked finding is fixed and that its fix broke nothing nearby';
+    const review = prompt('feature', 'review');
+    assert.ok(review.includes('Review the branch diff (git diff {{base}}...HEAD) against the plan.'), review);
+    assert.ok(review.includes(granted), review);
+    assert.ok(prompt('stack-restack', 'review').includes(granted));
+    const groom = prompt('feature', 'groom');
+    assert.ok(groom.includes("If the inputs include a previous groomed ticket (previous_groom), start from it: keep what still holds, change what the ticket, its comments or the feedback changed; don't start over."), groom);
+    assert.ok(groom.includes('Record in the groomed ticket every decision or clarification the owner gave you in the terminal.'), groom);
+    assert.ok(groom.includes('each ending with "Recommended: <your recommendation>"'), groom);
+    const plan = prompt('feature', 'plan');
+    assert.ok(plan.includes('Record in plan.md every decision or clarification the owner gave you in the terminal.'), plan);
+    assert.ok(plan.includes('each ending with "Recommended: <your recommendation>"'), plan);
+    const implement = prompt('feature', 'implement');
+    assert.ok(implement.includes('If the change is big, split it into a stack of pull requests (stack.md).'), implement);
+    assert.ok(implement.includes('In a PR of a stack, fix only what belongs to that PR; if you cannot finish a cherry-pick, escalate.'), implement);
+  });
+});
+
 test('the pr-description prompt does not point at review rounds and always finishes with pass', async () => {
   await withTemplate(async (_tmp, configFile) => {
     const config = await loadUserConfig(configFile);

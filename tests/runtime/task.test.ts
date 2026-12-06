@@ -90,13 +90,13 @@ test('renderTemplate substitutes vars and rejects unknown ones', () => {
 test('buildTask for review lists policies with the compliance instruction, inputs with absolute paths, and the done protocol', () => {
   const t = buildTask(input());
   assert.match(t, /^# Percolator task: review \(review, attempt 1, round 2\/3\)\n/);
-  assert.match(t, /Do not push, open pull requests or comment on the tracker; Percolator does that\./);
-  assert.match(t, /## Stage contract\n\nReview the branch diff \(git diff main\.\.\.HEAD\)/);
+  assert.match(t, /Percolator pushes the branch, opens the pull requests and posts its own comments on the tracker\./);
+  assert.match(t, /## Stage contract\n\nWrite your findings to findings\.md/);
   assert.match(t, /## Task\n\nCarry out the stage contract above\./);
   assert.match(t, /Use these skills: a, b\./);
   assert.match(
     t,
-    /## Policies \(binding\)\n\nFollow every policy below\. Check the change against each one: each breach is a finding, its own "## " section naming the policy; write nothing about the policies the change keeps\.\n\n- \/run\/grounds\/g\/policy\.md/,
+    /## Policies \(binding\)\n\nFollow every policy below\. Each breach is a finding, its own "## " section naming the policy; write nothing about the policies the change keeps\.\n\n- \/run\/grounds\/g\/policy\.md/,
   );
   assert.match(t, /## Context \(reference\)\n\n- \/run\/grounds\/g\/ctx\.md/);
   const planLine = `- plan (from plan): ${path.join(runDir, 'steps/plan/1/outputs/plan.md')}`;
@@ -108,7 +108,7 @@ test('buildTask for review lists policies with the compliance instruction, input
   assert.match(t, /Required: findings\.md/);
   assert.ok(
     t.includes(
-      `Write ${runDir}\\steps\\review\\2\\done.json last, as one JSON object: {"status":"pass"}, {"status":"fail"} (review findings, or the step failed) or {"status":"escalate","reason":"…"} when a person is needed. If you have questions only the owner can answer, don't guess: escalate with them, {"status":"escalate","questions":["…","…"]}, and this step runs again with their answers as input answers. End each question with "Recommended: <your recommendation>". Write done.json and every output with your file-writing tool, never through a shell command (echo, Set-Content, a heredoc): a shell can turn backslashes in Windows paths into other characters. Give paths in them relative to the run dir, with /, where you can.`,
+      `Write ${runDir}\\steps\\review\\2\\done.json last, as one JSON object: {"status":"pass"}, {"status":"fail"} (review findings, or the step failed) or {"status":"escalate","reason":"…"} when a person is needed. Questions only the owner can answer go in an escalation, {"status":"escalate","questions":["…","…"]}, and this step runs again with their answers as input answers; the panel's Agree answers a question with the text after its last "Recommended:". Write done.json and every output with your file-writing tool, never through a shell command (echo, Set-Content, a heredoc): a shell can turn backslashes in Windows paths into other characters. Give paths in them relative to the run dir, with /, where you can.`,
     ),
   );
   assert.ok(t.includes('Then run: hc send herdr-1 "review done"'));
@@ -138,50 +138,45 @@ test('buildTask renders a prompt with template vars', () => {
   assert.match(t, /## Task\n\nLook at o\/r#7 on perc\/7/);
 });
 
+test('#103: {{reviewed_head}} renders the HEAD the previous round started from', () => {
+  const t = buildTask(input({ prompt: 'git diff {{reviewed_head}}...HEAD', reviewedHead: 'abc1234' }));
+  assert.ok(t.includes('## Task\n\ngit diff abc1234...HEAD\n'), t);
+});
+
 test('buildTask omits the hc send line without a parent terminal', () => {
   const t = buildTask(input({ parentTerminal: undefined }));
   assert.doesNotMatch(t, /hc send/);
 });
 
-test('the groom brief tells the agent to address approval-gate findings', () => {
-  const t = buildTask(input({ step: step({ id: 'groom', name: 'groom', stage: 'groom' }) }));
-  assert.match(t, /If the inputs include findings from an approval gate, revise the groomed ticket to address them\./);
-});
-
-test('the groom brief tells the agent to refine a previous groomed ticket, not start over', () => {
-  const t = buildTask(input({ step: step({ id: 'groom', name: 'groom', stage: 'groom' }) }));
-  assert.match(
-    t,
-    /If the inputs include a previous groomed ticket \(previous_groom\), start from it: keep what still holds, change what the ticket, its comments or the feedback changed; don't start over\./,
-  );
-});
-
-test('the groom brief tells the agent to record the owner\'s terminal decisions', () => {
+// #103: the briefs hold facts and formats only; how to groom, plan or review comes from the config's prompt
+test('the groom brief: its output, that Percolator posts it, what its inputs are; no method', () => {
   const t = buildTask(input({ step: step({ id: 'groom', name: 'groom', stage: 'groom' }) }));
   assert.ok(
     t.includes(
-      'Record in groomed_ticket.md every decision or clarification the owner gave you in the terminal: the next step sees only your outputs, not this conversation.',
+      '## Stage contract\n\nGroom the ticket in the inputs into a ready-to-plan ticket and write it to groomed_ticket.md. Percolator posts it on the issue for approval. If the inputs include findings from an approval gate, revise the groomed ticket to address them. A previous groomed ticket (previous_groom) in the inputs is one an earlier run wrote that was not approved. The next step sees only your outputs, not this conversation.\n\n## Task',
     ),
+    t,
   );
 });
 
-test('the plan brief tells the agent to record the owner\'s terminal decisions', () => {
+test('the plan brief: its output and that the next step sees only outputs; no method', () => {
   const t = buildTask(input({ step: step({ id: 'plan', name: 'plan', stage: 'plan' }) }));
   assert.ok(
     t.includes(
-      'Record in plan.md every decision or clarification the owner gave you in the terminal: the next step sees only your outputs, not this conversation.',
+      '## Stage contract\n\nWrite an implementation plan for the approved groomed ticket to plan.md. The next step sees only your outputs, not this conversation.\n\n## Task',
     ),
+    t,
   );
 });
 
-test('the review brief asks for one ## section per finding, even when a skill suggests another format', () => {
+test('the review brief is only the findings format: not what to review or against what', () => {
   const t = buildTask(input());
   assert.ok(
     t.includes(
-      'Write your findings to findings.md, one "## <title>" section per finding, with its detail under it; keep this format even when a skill suggests another, so Percolator can number the findings.',
+      '## Stage contract\n\nWrite your findings to findings.md, one "## <title>" section per finding, with its detail under it; keep this format even when a skill suggests another, so Percolator can number the findings. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail.\n\n## Task',
     ),
+    t,
   );
-  assert.ok(t.includes('If there are none, write "No findings." and finish with status pass; otherwise finish with status fail.'));
 });
 
 /** A run of pipeline hotfix whose reproduce stage must write failing_test and fix writes nothing. */
@@ -319,14 +314,14 @@ const verify = { edgeId: 'review', round: 4, maxRounds: 3 };
 test('verifyBrief text', () => {
   assert.equal(
     verifyBrief('review', verify),
-    'This round was granted by the owner at the cap of review (round 4, after cap 3): verify the ticked findings, do not review the whole change again. The findings the owner ticked are the findings inputs from the review stage (an empty findings file means none of that step\'s findings were ticked). Check that each ticked finding is fixed and that its fix broke nothing nearby. Write to findings.md only a ticked finding that is not fixed or a regression its fix caused, one "## <title>" section per finding, with its detail under it. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail. Write any other problem you notice to notes.md, never to findings.md: notes are not ticked and do not start another round. notes.md holds only problems you noticed and neither fixed nor reported as findings. Leave it out if there are none. Do not report what you verified. Your verification belongs in your final message. Where the task below asks for a full review, this contract wins.',
+    'This round was granted by the owner at the cap of review (round 4, after cap 3). The findings the owner ticked are the findings inputs from the review stage (an empty findings file means none of that step\'s findings were ticked). Only they count in this round: write to findings.md only a ticked finding that is not fixed or a regression its fix caused, one "## <title>" section per finding, with its detail under it. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail. Any other problem you notice goes to notes.md, never to findings.md: notes are not ticked and do not start another round. notes.md holds only problems you noticed and neither fixed nor reported as findings, never what you verified. Leave it out if there are none.',
   );
 });
 
 test('the verify brief keeps notes.md to problems neither fixed nor reported, not what was verified (#57)', () => {
   assert.ok(
     verifyBrief('review', verify).includes(
-      'notes.md holds only problems you noticed and neither fixed nor reported as findings. Leave it out if there are none. Do not report what you verified.',
+      'notes.md holds only problems you noticed and neither fixed nor reported as findings, never what you verified. Leave it out if there are none.',
     ),
   );
 });
@@ -334,13 +329,13 @@ test('the verify brief keeps notes.md to problems neither fixed nor reported, no
 test('a verify round replaces the review brief with the verify brief', () => {
   const out = buildTask(input({ ctx: ctx({ verify }) }));
   assert.ok(out.includes(`## Stage contract\n\n${verifyBrief('review', verify)}`));
-  assert.ok(!out.includes('Review the branch diff'));
+  assert.ok(!out.includes(STAGE_BRIEFS.review));
 });
 
 test('a round before the cap keeps the review brief', () => {
   const out = buildTask(input());
-  assert.ok(out.includes('## Stage contract\n\nReview the branch diff (git diff main...HEAD)'));
-  assert.ok(!out.includes('verify the ticked findings'));
+  assert.ok(out.includes(`## Stage contract\n\n${STAGE_BRIEFS.review}`));
+  assert.ok(!out.includes('granted by the owner'));
 });
 
 test('a custom max_rounds stage gets the same verify brief', () => {
@@ -383,12 +378,12 @@ test('#58: the task tells the agent to save supplementary files in the step arti
   assert.ok(out.includes(`${runDir}\\steps\\review\\2\\artifacts`), out);
 });
 
-test('the task file allows sub-agents inside the session and forbids what perc owns', () => {
+test('the task header says what perc owns as facts, with no advice on tools', () => {
   const t = buildTask(input());
   const body = t.split('\n\n')[1];
   assert.equal(
     body,
-    'You are one node in a Percolator run. Work only on this task. Use sub-agents inside your own session when they help; do not start Percolator runs, open terminals or start agents outside your session. Do not push, open pull requests or comment on the tracker; Percolator does that.',
+    'You are one node in a Percolator run. Work only on this task; do not start Percolator runs, open terminals or start agents outside your session. Percolator pushes the branch, opens the pull requests and posts its own comments on the tracker.',
   );
   assert.ok(!t.includes('Do not start other agents.'));
 });
@@ -426,7 +421,7 @@ test('a stage a noted-back gate sends its answer back to redoes the noted items 
 test('gateVerifyBrief text', () => {
   assert.equal(
     gateVerifyBrief('approve-plan', 'plan_review'),
-    'This round follows the owner\'s fix at gate approve-plan: verify the items the owner ticked, do not review everything again. They are findings (from approve-plan) in the inputs. Check that each ticked item is addressed and that addressing it broke nothing nearby. Write to plan_review.md only a ticked item that is not addressed or a regression its fix caused, one "## <title>" section per item. If there are none, write "No findings.". Write any other problem you notice to notes.md, never to plan_review.md: notes are not ticked and do not start another round. Leave notes.md out if there are none. Where the task below asks for a full review, this contract wins.',
+    'This round follows the owner\'s fix at gate approve-plan. The items the owner ticked are findings (from approve-plan) in the inputs. Only they count in this round: write to plan_review.md only a ticked item that is not addressed or a regression its fix caused, one "## <title>" section per item. If there are none, write "No findings.". Any other problem you notice goes to notes.md, never to plan_review.md: notes are not ticked and do not start another round. Leave notes.md out if there are none.',
   );
 });
 
@@ -496,7 +491,7 @@ test('a slot that writes the findings of a verify_only gate gets the verify brie
   };
   const task = buildTask(input({ step: g.steps.find((s) => s.id === 'review')!, ctx: ctx({ graph: g, previousOutputs: outs }) }));
   assert.ok(task.includes(`## Stage contract\n\n${gateVerifyBrief('approve-review', 'findings')}`), task);
-  assert.ok(!task.includes('Review the branch diff'));
+  assert.ok(!task.includes(STAGE_BRIEFS.review));
   assert.ok(!task.includes('## Skills'));
   assert.ok(task.includes('Required: findings.md\n\nOptional: notes.md'));
 });
@@ -510,9 +505,9 @@ test("a gate's verify round makes only policy breaches the fix caused findings",
 });
 
 const CUT_TEXT =
-  'If the change is big, split it into a stack of pull requests: write stack.md with one "## <title>" section per PR, in order, each listing the plan tasks it covers and ending with a line "commit: <sha>", the last commit of that PR on the current branch. Each PR must build on the one before it, and the last PR\'s commit must be HEAD. For a single PR, write no stack.md.';
+  'Right after this stage, Percolator reads stack.md, if you write one, and opens one pull request per "## <title>" section, in order, each on the one before it. Each section lists the plan tasks it covers and ends with a line "commit: <sha>", the last commit of that PR on the current branch; the last PR\'s commit must be HEAD. Without stack.md, or with one section, the change opens as one PR.';
 const PART_TEXT =
-  'This run is PR 2 of 3 of a stack; its scope is in slice.md. Fix only what belongs to this PR, on the current branch. If the findings report a cherry-pick conflict, resolve it and run git cherry-pick --continue until the cherry-pick is done; escalate only if you cannot.';
+  'This run is PR 2 of 3 of a stack; its scope is in slice.md, and its commits are on the current branch. If the findings report a cherry-pick conflict, the cherry-pick is still in progress: Percolator goes on once the conflict is resolved and git cherry-pick --continue has finished it.';
 
 const implementStep = () => step({ id: 'implement', stage: 'implement' });
 

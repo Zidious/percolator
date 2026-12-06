@@ -28,22 +28,23 @@ export function renderTemplate(text: string, vars: Record<string, string>): stri
 export const STAGE_BRIEFS: Readonly<Record<Exclude<FeatureStage, 'deliver'>, string>> = Object.freeze({
   intake: 'Read ticket {{ticket}} and write its title, body and existing comments to ticket.md.',
   groom:
-    'Groom the ticket in the inputs into a ready-to-plan ticket and write it to groomed_ticket.md. Percolator posts it on the issue for approval. If the inputs include findings from an approval gate, revise the groomed ticket to address them. If the inputs include a previous groomed ticket (previous_groom), start from it: keep what still holds, change what the ticket, its comments or the feedback changed; don\'t start over. Record in groomed_ticket.md every decision or clarification the owner gave you in the terminal: the next step sees only your outputs, not this conversation.',
-  plan: 'Write an implementation plan for the approved groomed ticket to plan.md. Record in plan.md every decision or clarification the owner gave you in the terminal: the next step sees only your outputs, not this conversation.',
+    'Groom the ticket in the inputs into a ready-to-plan ticket and write it to groomed_ticket.md. Percolator posts it on the issue for approval. If the inputs include findings from an approval gate, revise the groomed ticket to address them. A previous groomed ticket (previous_groom) in the inputs is one an earlier run wrote that was not approved. The next step sees only your outputs, not this conversation.',
+  plan: 'Write an implementation plan for the approved groomed ticket to plan.md. The next step sees only your outputs, not this conversation.',
   implement:
     'Implement the plan in the worktree and commit on the current branch. If the inputs include review findings, address them. Write a short summary of your changes to summary.md.',
   review:
-    'Review the branch diff (git diff {{base}}...HEAD) against the plan. Write your findings to findings.md, one "## <title>" section per finding, with its detail under it; keep this format even when a skill suggests another, so Percolator can number the findings. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail.',
+    'Write your findings to findings.md, one "## <title>" section per finding, with its detail under it; keep this format even when a skill suggests another, so Percolator can number the findings. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail.',
 });
 
 /** What a stacking run tells implement: the parent may cut its change into PRs, a child is one PR of the cut. */
 export type StackTask = { cut: true } | { part: { k: number; n: number } };
 
+/** The stack.md format and when Percolator reads it; when to split is the config's. */
 export function stackBrief(stack: StackTask): string {
   if ('cut' in stack) {
-    return `If the change is big, split it into a stack of pull requests: write stack.md with one "## <title>" section per PR, in order, each listing the plan tasks it covers and ending with a line "commit: <sha>", the last commit of that PR on the current branch. Each PR must build on the one before it, and the last PR's commit must be HEAD. For a single PR, write no stack.md.`;
+    return `Right after this stage, Percolator reads stack.md, if you write one, and opens one pull request per "## <title>" section, in order, each on the one before it. Each section lists the plan tasks it covers and ends with a line "commit: <sha>", the last commit of that PR on the current branch; the last PR's commit must be HEAD. Without stack.md, or with one section, the change opens as one PR.`;
   }
-  return `This run is PR ${stack.part.k} of ${stack.part.n} of a stack; its scope is in slice.md. Fix only what belongs to this PR, on the current branch. If the findings report a cherry-pick conflict, resolve it and run git cherry-pick --continue until the cherry-pick is done; escalate only if you cannot.`;
+  return `This run is PR ${stack.part.k} of ${stack.part.n} of a stack; its scope is in slice.md, and its commits are on the current branch. If the findings report a cherry-pick conflict, the cherry-pick is still in progress: Percolator goes on once the conflict is resolved and git cherry-pick --continue has finished it.`;
 }
 
 export type TaskInput = {
@@ -71,6 +72,8 @@ export type TaskInput = {
   declaredInputs?: readonly string[];
   /** a stacking pipeline's run: implement's brief says how to cut, or which PR of the cut this is */
   stack?: StackTask;
+  /** {{reviewed_head}}: the HEAD the step's previous finished round started from; '' in round 1 */
+  reviewedHead?: string;
 };
 
 const bullets = (items: string[]): string => items.map((i) => `- ${i}`).join('\n');
@@ -84,14 +87,14 @@ function customBrief(stage: string, pipeline: string, required: string[]): strin
   return `${brief} Write ${required.map((k) => `${k}.md`).join(', ')} to the outputs directory.`;
 }
 
-/** The stage contract of a round the owner granted at a findings loop's cap: verify the ticked findings only. */
+/** The stage contract of a round the owner granted at a findings loop's cap: only the ticked findings count. */
 export function verifyBrief(stage: string, v: VerifyRound): string {
-  return `This round was granted by the owner at the cap of ${stage} (round ${v.round}, after cap ${v.maxRounds}): verify the ticked findings, do not review the whole change again. The findings the owner ticked are the findings inputs from the ${stage} stage (an empty findings file means none of that step's findings were ticked). Check that each ticked finding is fixed and that its fix broke nothing nearby. Write to findings.md only a ticked finding that is not fixed or a regression its fix caused, one "## <title>" section per finding, with its detail under it. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail. Write any other problem you notice to notes.md, never to findings.md: notes are not ticked and do not start another round. notes.md holds only problems you noticed and neither fixed nor reported as findings. Leave it out if there are none. Do not report what you verified. Your verification belongs in your final message. Where the task below asks for a full review, this contract wins.`;
+  return `This round was granted by the owner at the cap of ${stage} (round ${v.round}, after cap ${v.maxRounds}). The findings the owner ticked are the findings inputs from the ${stage} stage (an empty findings file means none of that step's findings were ticked). Only they count in this round: write to findings.md only a ticked finding that is not fixed or a regression its fix caused, one "## <title>" section per finding, with its detail under it. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail. Any other problem you notice goes to notes.md, never to findings.md: notes are not ticked and do not start another round. notes.md holds only problems you noticed and neither fixed nor reported as findings, never what you verified. Leave it out if there are none.`;
 }
 
-/** The stage contract of the round after an owner's fix at a verify_only gate: verify the ticked items only. */
+/** The stage contract of the round after an owner's fix at a verify_only gate: only the ticked items count. */
 export function gateVerifyBrief(gate: string, key: string): string {
-  return `This round follows the owner's fix at gate ${gate}: verify the items the owner ticked, do not review everything again. They are findings (from ${gate}) in the inputs. Check that each ticked item is addressed and that addressing it broke nothing nearby. Write to ${key}.md only a ticked item that is not addressed or a regression its fix caused, one "## <title>" section per item. If there are none, write "No findings.". Write any other problem you notice to notes.md, never to ${key}.md: notes are not ticked and do not start another round. Leave notes.md out if there are none. Where the task below asks for a full review, this contract wins.`;
+  return `This round follows the owner's fix at gate ${gate}. The items the owner ticked are findings (from ${gate}) in the inputs. Only they count in this round: write to ${key}.md only a ticked item that is not addressed or a regression its fix caused, one "## <title>" section per item. If there are none, write "No findings.". Any other problem you notice goes to notes.md, never to ${key}.md: notes are not ticked and do not start another round. Leave notes.md out if there are none.`;
 }
 
 /**
@@ -123,6 +126,7 @@ export function buildTask(t: TaskInput): string {
     run_dir: t.runDir,
     outputs_dir: t.outputsDir,
     pipeline: t.pipeline,
+    reviewed_head: t.reviewedHead ?? '',
     ...Object.fromEntries((t.declaredInputs ?? []).map((k) => [`input_${k}`, ''])),
     ...Object.fromEntries(Object.entries(t.inputs).map(([k, v]) => [`input_${k}`, v])),
   };
@@ -132,7 +136,7 @@ export function buildTask(t: TaskInput): string {
 
   const sections: string[] = [
     `# Percolator task: ${step.id} (${step.stage}, attempt ${attempt}, ${roundLabel(ctx)})\n\n` +
-      'You are one node in a Percolator run. Work only on this task. Use sub-agents inside your own session when they help; do not start Percolator runs, open terminals or start agents outside your session. Do not push, open pull requests or comment on the tracker; Percolator does that.',
+      'You are one node in a Percolator run. Work only on this task; do not start Percolator runs, open terminals or start agents outside your session. Percolator pushes the branch, opens the pull requests and posts its own comments on the tracker.',
   ];
 
   // a granted round at a findings cap, or the round after an owner's fix at a verify_only gate
@@ -168,7 +172,7 @@ export function buildTask(t: TaskInput): string {
       isSlot && contract
         ? ' A breach the fix caused is a finding, its own "## " section naming the policy; write any other breach to notes.md.'
         : step.stage === 'review' && isSlot
-        ? ' Check the change against each one: each breach is a finding, its own "## " section naming the policy; write nothing about the policies the change keeps.'
+        ? ' Each breach is a finding, its own "## " section naming the policy; write nothing about the policies the change keeps.'
         : '';
     sections.push(`## Policies (binding)\n\nFollow every policy below.${check}\n\n${bullets(policies)}`);
   }
@@ -220,7 +224,7 @@ export function buildTask(t: TaskInput): string {
   sections.push(outputs);
 
   let finish =
-    `## When you finish\n\nWrite ${t.doneFile} last, as one JSON object: {"status":"pass"}, {"status":"fail"} (review findings, or the step failed) or {"status":"escalate","reason":"…"} when a person is needed. If you have questions only the owner can answer, don't guess: escalate with them, {"status":"escalate","questions":["…","…"]}, and this step runs again with their answers as input answers. End each question with "Recommended: <your recommendation>". Write done.json and every output with your file-writing tool, never through a shell command (echo, Set-Content, a heredoc): a shell can turn backslashes in Windows paths into other characters. Give paths in them relative to the run dir, with /, where you can.`;
+    `## When you finish\n\nWrite ${t.doneFile} last, as one JSON object: {"status":"pass"}, {"status":"fail"} (review findings, or the step failed) or {"status":"escalate","reason":"…"} when a person is needed. Questions only the owner can answer go in an escalation, {"status":"escalate","questions":["…","…"]}, and this step runs again with their answers as input answers; the panel's Agree answers a question with the text after its last "Recommended:". Write done.json and every output with your file-writing tool, never through a shell command (echo, Set-Content, a heredoc): a shell can turn backslashes in Windows paths into other characters. Give paths in them relative to the run dir, with /, where you can.`;
   if (t.parentTerminal !== undefined) finish += ` Then run: hc send ${t.parentTerminal} "${step.id} done"`;
   sections.push(finish);
 

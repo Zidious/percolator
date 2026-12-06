@@ -8,6 +8,7 @@ import type { NodeOutcome, RunContext, Runtime } from '../engine/runtime.ts';
 import type { Step } from '../graph/build.ts';
 import { INPUT_PLACEHOLDER } from '../graph/guards.ts';
 import { mappingsFor, resolveInGround } from '../grounds/mappings.ts';
+import { runGit } from '../grounds/git.ts';
 import type { ResolvedGround } from '../grounds/resolve.ts';
 import { HcError } from '../herdr/hc.ts';
 import type { Hc, Terminal } from '../herdr/hc.ts';
@@ -65,6 +66,8 @@ export type HerdrRuntimeOptions = {
   now?: () => number;
   /** the Claude session id of each agent launch (adapters with `sessions`); default crypto.randomUUID */
   newSessionId?: () => string;
+  /** the worktree's HEAD, recorded when an agent attempt starts ({{reviewed_head}}); default `git rev-parse HEAD` */
+  head?: (worktree: string) => Promise<string>;
 };
 
 const NAME_MAX = 32;
@@ -97,6 +100,29 @@ function ioFor(runDir: string, stepId: string, attempt: number): StepIo {
 }
 
 const escalate = (reason: string): NodeOutcome => ({ status: 'escalate', outputs: {}, reason });
+
+/** The worktree HEAD an agent attempt started from, in its step dir. */
+const HEAD_FILE = 'head.txt';
+
+const gitHead = (worktree: string): Promise<string> => runGit(['rev-parse', 'HEAD'], worktree);
+
+/**
+ * {{reviewed_head}}: the HEAD the step's latest earlier attempt that finished a round (pass or fail) started from;
+ * '' when there is none (round 1, or only escalated attempts) or it recorded none.
+ */
+async function reviewedHead(runDir: string, stepId: string, attempt: number): Promise<string> {
+  for (let prev = attempt - 1; prev >= 1; prev--) {
+    const dir = stepDir(runDir, stepId, prev);
+    const done = await readDone(path.join(dir, 'done.json'));
+    if (done.kind !== 'ok' || done.status === 'escalate') continue;
+    try {
+      return (await fs.readFile(path.join(dir, HEAD_FILE), 'utf8')).trim();
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
 
 /** Why terminal `n`, labelled `percolator.run=<owner>`, is left alone; undefined when it belongs to `runId`. */
 export function foreignTerminal(t: Terminal, n: string, runId: string): string | undefined {
@@ -194,6 +220,16 @@ export class HerdrRuntime implements Runtime {
     const artifactsDir = path.join(io.stepDir, 'artifacts');
     await fs.mkdir(artifactsDir, { recursive: true });
 
+    // the HEAD this attempt starts from, for the next round's {{reviewed_head}}; a resume keeps the first one
+    const headFile = path.join(io.stepDir, HEAD_FILE);
+    if (!(await exists(headFile))) {
+      const head = (await (o.head ?? gitHead)(o.worktree)).trim();
+      if (!/^[0-9a-f]{7,64}$/i.test(head)) {
+        throw new Error(`git rev-parse HEAD in ${o.worktree} printed "${head}", not a commit; check the worktree and resume the run`);
+      }
+      await writeFileAtomic(headFile, `${head}\n`);
+    }
+
     if (!(await exists(taskFile))) {
       const refs = [...(def.skill !== undefined ? [def.skill] : []), ...(def.skills ?? [])];
       let skills: { native: string[] } | { files: string[] };
@@ -228,6 +264,7 @@ export class HerdrRuntime implements Runtime {
         inputs: o.inputs ?? {},
         ...(o.declaredInputs !== undefined ? { declaredInputs: o.declaredInputs } : {}),
         ...(o.stack !== undefined ? { stack: o.stack } : {}),
+        reviewedHead: await reviewedHead(o.runDir, step.id, (ctx.state.executed[step.id] ?? 0) + 1),
       });
       await writeFileAtomic(taskFile, text);
     }
