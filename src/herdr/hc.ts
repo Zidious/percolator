@@ -29,6 +29,8 @@ export interface Hc {
   list(o?: { labels?: Record<string, string>; all?: boolean }): Promise<Terminal[]>;
   wait(t: string, o?: { timeoutS?: number }): Promise<WaitResult>;
   read(t: string, lines: number): Promise<string>;
+  /** Paste `text` into the terminal and press Enter. */
+  send(t: string, text: string): Promise<void>;
   kill(t: string): Promise<void>;
   rm(t: string): Promise<void>;
 }
@@ -159,6 +161,9 @@ export function cliHc(o: { exec?: Exec; bin?: string } = {}): Hc {
     async read(t, lines) {
       const j = await call('read', ['read', '--json', '--lines', String(lines), '--', t]);
       return String(j['text'] ?? '');
+    },
+    async send(t, text) {
+      await call('send', ['send', '--json', '--', t, text]);
     },
     kill: (t) => ignoring('kill', ['kill', '--json', '--', t], ['not_found', 'finished']),
     rm: (t) => ignoring('rm', ['rm', '--json', '--', t], ['not_found', 'finished']),

@@ -106,6 +106,21 @@ const escalate = (reason: string): NodeOutcome => ({ status: 'escalate', outputs
 /** The worktree HEAD an agent attempt started from, in its step dir. */
 const HEAD_FILE = 'head.txt';
 
+/** In an escalated agent's step dir: its escalated done.json, moved aside until the resume message is sent, then sent. */
+const ESCALATED_FILE = 'escalated.json';
+const ESCALATED_SENT_FILE = 'escalated.sent.json';
+/** In an escalated agent's step dir: the attempt the engine recorded for its latest escalation (it may be a later one). */
+const ESCALATED_ATTEMPT_FILE = 'escalated-attempt.txt';
+
+const markEscalated = (io: StepIo, attempt: number): Promise<void> =>
+  writeFileAtomic(path.join(io.stepDir, ESCALATED_ATTEMPT_FILE), `${attempt}\n`);
+
+/** The attempt recorded for the latest escalation of the agent in `io`, or undefined when it never escalated. */
+async function escalatedIn(io: StepIo): Promise<number | undefined> {
+  const text = await fs.readFile(path.join(io.stepDir, ESCALATED_ATTEMPT_FILE), 'utf8').catch(() => '');
+  return /^\d+$/.test(text.trim()) ? Number(text.trim()) : undefined;
+}
+
 const gitHead = (worktree: string): Promise<string> => runGit(['rev-parse', 'HEAD'], worktree);
 
 /**
@@ -175,20 +190,32 @@ export class HerdrRuntime implements Runtime {
     const kind = effectiveKind(step.def);
     const isTerminal = kind === 'agent' || kind === 'script';
 
-    // an escalation (timeout_s, invalid done.json) left an earlier attempt's terminal running: resume adopts
-    // the newest one (each escalation bumps the attempt, so the newest live one may be several attempts back).
-    // One that already wrote a valid done.json is adopted too (collected, then cleaned up, so no second agent
-    // starts), unless terminals are kept: a kept terminal is expected to stay live after its step.
+    // an escalation (timeout_s, invalid done.json, an agent's own) left an earlier attempt's terminal running: resume
+    // adopts the newest one (each escalation bumps the attempt, so the newest live one may be several attempts back).
+    // The agent whose escalation paused the run gets the owner's answers (#resumeEscalated), or has already finished
+    // in its terminal. One that already wrote a valid done.json is adopted too (collected, then cleaned up, so no
+    // second agent starts), unless terminals are kept: a kept terminal is expected to stay live after its step.
     if (isTerminal) {
+      const last = ctx.state.history.findLast((r) => r.stepId === step.id);
+      const escalation = kind === 'agent' && last?.status === 'escalate' ? last.attempt : undefined;
       for (let prev = attempt - 1; prev >= 1; prev--) {
         const prevIo = ioFor(o.runDir, step.id, prev);
         const prevName = terminalName(o.runId, o.ticket, step.id, prev);
         const t = await o.hc.get(prevName);
         if (t?.state !== 'live') continue;
-        if (o.keepTerminals && (await readDone(path.join(prevIo.stepDir, 'done.json'))).kind === 'ok') continue;
+        // attempt `escalation` ran in this terminal: launched by it, or adopted by it (the marker says so)
+        if (escalation !== undefined && (prev === escalation || (await escalatedIn(prevIo)) === escalation)) {
+          const foreign = notOurs(t, prevName, o.runId);
+          if (foreign) return foreign;
+          return this.#resumeEscalated(step, ctx, prevIo, prevName, attempt);
+        }
+        const done = await readDone(path.join(prevIo.stepDir, 'done.json'));
+        // an agent left live by an escalation this resume does not answer: its done.json is no outcome
+        if (done.kind === 'ok' && done.status === 'escalate') continue;
+        if (o.keepTerminals && done.kind === 'ok') continue;
         const foreign = notOurs(t, prevName, o.runId);
         if (foreign) return foreign;
-        return this.#await(step, kind === 'agent', prevIo, prevName);
+        return this.#await(step, kind === 'agent', prevIo, prevName, attempt);
       }
     }
 
@@ -208,7 +235,38 @@ export class HerdrRuntime implements Runtime {
     } catch (err) {
       return escalate((err as Error).message);
     }
-    return this.#runTerminal(step, kind === 'agent', launch, io, terminalName(o.runId, o.ticket, step.id, attempt));
+    return this.#runTerminal(step, kind === 'agent', launch, io, terminalName(o.runId, o.ticket, step.id, attempt), attempt);
+  }
+
+  /**
+   * Resume the live agent whose escalation paused the run (recorded as `attempt` - 1 or earlier) in its own terminal:
+   * its escalated done.json goes aside first, so it is never read as the outcome again, then the owner's answers (or
+   * word that the owner resumed it) go to the agent. An agent that already wrote a pass or fail is collected as is.
+   */
+  async #resumeEscalated(step: Step, ctx: RunContext, io: StepIo, n: string, attempt: number): Promise<NodeOutcome> {
+    const doneFile = path.join(io.stepDir, 'done.json');
+    const pending = path.join(io.stepDir, ESCALATED_FILE);
+    const done = await readDone(doneFile);
+    if (done.kind === 'ok' && done.status === 'escalate') await fs.rename(doneFile, pending);
+    // still pending: not sent yet (a resume that stopped after moving it aside sends it now)
+    if (await exists(pending)) {
+      const answers = ctx.state.answered?.[step.id]?.answers;
+      const task = path.join(io.stepDir, 'task.md');
+      const text =
+        answers === undefined
+          ? `The owner resumed this step after your escalation. Carry on with your task in ${task}, and write ${doneFile} again when you finish.`
+          : `The owner answered your questions in ${path.join(this.#o.runDir, answers)}. Read the answers, carry on with your task in ${task}, and write ${doneFile} again when you finish.`;
+      try {
+        await this.#o.hc.send(n, text);
+      } catch (err) {
+        if (!(err instanceof HcError)) throw err;
+        await markEscalated(io, attempt);
+        const what = answers === undefined ? 'word that the owner resumed it' : "the owner's answers";
+        return escalate(`could not send ${what} to ${n} (${err.message}); check that terminal, then resume`);
+      }
+      await fs.rename(pending, path.join(io.stepDir, ESCALATED_SENT_FILE));
+    }
+    return this.#await(step, true, io, n, attempt);
   }
 
   async #prepareAgent(step: Step, ctx: RunContext, io: StepIo): Promise<Launch> {
@@ -331,7 +389,7 @@ export class HerdrRuntime implements Runtime {
     return [process.execPath, o.entry, 'capture', path.join(io.outputsDir, `${key}.md`), '--', ...argv];
   }
 
-  async #runTerminal(step: Step, isAgent: boolean, { argv, sessionId }: Launch, io: StepIo, n: string): Promise<NodeOutcome> {
+  async #runTerminal(step: Step, isAgent: boolean, { argv, sessionId }: Launch, io: StepIo, n: string, attempt: number): Promise<NodeOutcome> {
     const o = this.#o;
     const hc = o.hc;
     const doneFile = path.join(io.stepDir, 'done.json');
@@ -372,11 +430,14 @@ export class HerdrRuntime implements Runtime {
       }
     }
 
-    return this.#await(step, isAgent, io, n);
+    return this.#await(step, isAgent, io, n, attempt);
   }
 
-  /** Wait for terminal `n` to complete the step, then collect its outcome and clean up. */
-  async #await(step: Step, isAgent: boolean, io: StepIo, n: string): Promise<NodeOutcome> {
+  /**
+   * Wait for terminal `n` to complete the step, then collect its outcome and clean up. An agent that escalates keeps
+   * its terminal for the owner's answer, marked with `attempt`, the attempt the engine records for this escalation.
+   */
+  async #await(step: Step, isAgent: boolean, io: StepIo, n: string, attempt: number): Promise<NodeOutcome> {
     const o = this.#o;
     const hc = o.hc;
     const doneFile = path.join(io.stepDir, 'done.json');
@@ -441,6 +502,10 @@ export class HerdrRuntime implements Runtime {
     const transcript = await this.#saveTranscript(n, io);
     if (!isAgent && result.status === 'fail') await failureFindings(step.id, result.reason, transcript, io.outputsDir);
     const outcome = await this.#collect(result, io);
+    if (isAgent && result.status === 'escalate') {
+      await markEscalated(io, attempt);
+      return outcome;
+    }
     if (!o.keepTerminals) {
       await hc.kill(n);
       await hc.rm(n);

@@ -14,6 +14,7 @@ import { FEATURE } from '../../src/graph/core.ts';
 import type { Step } from '../../src/graph/build.ts';
 import { mergeLayers } from '../../src/graph/merge.ts';
 import type { ResolvedGround } from '../../src/grounds/resolve.ts';
+import { HcError } from '../../src/herdr/hc.ts';
 import type { Terminal } from '../../src/herdr/hc.ts';
 import { HerdrRuntime, sweepTerminals, terminalName } from '../../src/runtime/herdr-runtime.ts';
 import type { Attention, HerdrRuntimeOptions } from '../../src/runtime/herdr-runtime.ts';
@@ -575,6 +576,8 @@ test('#103: each agent attempt records the HEAD it starts from; {{reviewed_head}
   const e = await env(async (t) => {
     const attempt = Number(path.basename(dirOf(e.hc, t)));
     await finishWith(e.hc, t, done[attempt - 1], { plan: 'p' });
+    // the escalated agent exits, so the resume starts attempt 3
+    if (done[attempt - 1]!.status === 'escalate') t.state = 'finished';
   });
   const heads = ['aaa1111', 'bbb2222', 'ccc3333'];
   const rt = runtime(e, { head: async (wt) => (assert.equal(wt, e.worktree), heads.shift()!) });
@@ -1032,6 +1035,117 @@ test('#51: a kept escalated terminal whose agent rewrote done.json to pass is co
   const out = await runtime(e, { keepTerminals: true }).executeStep(step(), ctx({ plan: 1 }, [escalated]));
   assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
   assert.ok(!subs(e.hc).includes('run'));
+});
+
+/** Attempt 1 escalated with questions and its terminal is still live; the owner's answers are in its step dir. */
+async function escalatedWithAnswers(behave: (t: FakeTerminal, n: number, e: Env) => void | Promise<void>) {
+  const e: Env = await env(async (t, n) => behave(t, n, e));
+  const dir1 = path.join(e.runDir, 'steps', 'plan', '1');
+  const first = terminalName(RUN_ID, '#123', 'plan', 1);
+  const prev = e.hc.add({ name: first, labels: ours, argv: taskArgv(dir1), status: 'working' });
+  await finishWith(e.hc, prev, { status: 'escalate', questions: ['q1'] });
+  await fs.writeFile(path.join(dir1, 'answers.md'), '# Answers\n');
+  const c = ctx({ plan: 1 }, [{ stepId: 'plan', attempt: 1, startedAt: '', endedAt: '', status: 'escalate', outputs: {} }]);
+  c.state.answered = { plan: { answers: 'steps/plan/1/answers.md' } };
+  return { e, c, dir1, first };
+}
+
+const sendsOf = (hc: FakeHc) => hc.calls.filter((c) => c[0] === 'send');
+
+test('#51: resume sends the answers to the live escalated agent, which then completes the step in its own terminal', async () => {
+  const { e, c, dir1, first } = await escalatedWithAnswers(async (t, _n, e) => {
+    if (sendsOf(e.hc).length > 0) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p1' });
+  });
+  const out = await runtime(e).executeStep(step(), c);
+  assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
+  assert.ok(!subs(e.hc).includes('run'));
+  assert.deepEqual(sendsOf(e.hc), [[
+    'send',
+    first,
+    `The owner answered your questions in ${path.join(e.runDir, 'steps', 'plan', '1', 'answers.md')}. Read the answers, carry on with your task in ${path.join(dir1, 'task.md')}, and write ${path.join(dir1, 'done.json')} again when you finish.`,
+  ]]);
+  // the escalated done.json was moved aside before the answers went out, so it is never read as the outcome again
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir1, 'escalated.sent.json'), 'utf8')), { status: 'escalate', questions: ['q1'] });
+  // the step passed: its terminal is closed as usual
+  assert.deepEqual(e.hc.calls.filter((x) => x[0] === 'kill' || x[0] === 'rm'), [['kill', first], ['rm', first]]);
+});
+
+test('#51: resume after a reason-only escalation tells the live agent the owner resumed it', async () => {
+  const { e, c, dir1, first } = await escalatedWithAnswers(async (t, _n, e) => {
+    if (sendsOf(e.hc).length > 0) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p1' });
+  });
+  delete c.state.answered;
+  const out = await runtime(e).executeStep(step(), c);
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(sendsOf(e.hc), [[
+    'send',
+    first,
+    `The owner resumed this step after your escalation. Carry on with your task in ${path.join(dir1, 'task.md')}, and write ${path.join(dir1, 'done.json')} again when you finish.`,
+  ]]);
+});
+
+test('#51: a resume that stopped after moving the escalated done.json aside still sends the answers, once', async () => {
+  const { e, c, dir1 } = await escalatedWithAnswers(async (t, _n, e) => {
+    if (sendsOf(e.hc).length > 0) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p1' });
+  });
+  await fs.rename(path.join(dir1, 'done.json'), path.join(dir1, 'escalated.json'));
+  assert.equal((await runtime(e).executeStep(step(), c)).status, 'pass');
+  assert.equal(sendsOf(e.hc).length, 1);
+});
+
+test('#51: an agent that escalates again after the answer keeps its terminal, and the next answer reaches it too', async () => {
+  let round = 1;
+  const { e, c, first } = await escalatedWithAnswers(async (t, _n, e) => {
+    const sent = sendsOf(e.hc).length;
+    if (sent === 1 && round === 1) await finishWith(e.hc, t, { status: 'escalate', questions: ['q2'] });
+    if (sent === 2) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p1' });
+  });
+  const rt = runtime(e);
+  const again = await rt.executeStep(step(), c);
+  assert.deepEqual(again, { status: 'escalate', outputs: {}, questions: ['q2'] });
+  assert.equal(e.hc.terminals.get(first)?.state, 'live');
+  // the engine recorded that escalation as attempt 2, though attempt 1's terminal raised it
+  round = 2;
+  c.state.executed = { plan: 2 };
+  c.state.history.push({ stepId: 'plan', attempt: 2, startedAt: '', endedAt: '', status: 'escalate', outputs: {} });
+  const out = await rt.executeStep(step(), c);
+  assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
+  assert.ok(!subs(e.hc).includes('run'));
+  assert.equal(sendsOf(e.hc).length, 2);
+});
+
+test('#51: with the escalated terminal gone, resume starts a fresh agent and sends nothing', async () => {
+  const { e, c, first } = await escalatedWithAnswers(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p2' });
+  });
+  e.hc.terminals.delete(first);
+  const out = await runtime(e).executeStep(step(), c);
+  assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/2/outputs/plan.md' } });
+  assert.equal(sendsOf(e.hc).length, 0);
+});
+
+test('#51: a send that hc refuses escalates naming the terminal, and keeps the answers for the next resume', async () => {
+  const { e, c, dir1, first } = await escalatedWithAnswers(async (t, _n, e) => {
+    if (e.hc.sendError === undefined && sendsOf(e.hc).length > 0) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p1' });
+  });
+  e.hc.sendError = new HcError('send', 'blocked', `terminal ${first} is blocked`, 9);
+  const out = await runtime(e).executeStep(step(), c);
+  assert.deepEqual(out, {
+    status: 'escalate',
+    outputs: {},
+    reason: `could not send the owner's answers to ${first} (hc send failed: terminal ${first} is blocked (blocked)); check that terminal, then resume`,
+  });
+  assert.ok(await fs.stat(path.join(dir1, 'escalated.json')));
+  assert.equal(e.hc.terminals.get(first)?.state, 'live');
+
+  // the next resume (the engine recorded the refused send as attempt 2) adopts the same terminal and sends again
+  e.hc.sendError = undefined;
+  c.state.executed = { plan: 2 };
+  c.state.history.push({ stepId: 'plan', attempt: 2, startedAt: '', endedAt: '', status: 'escalate', outputs: {} });
+  e.hc.calls = [];
+  assert.deepEqual(await runtime(e).executeStep(step(), c), { status: 'pass', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
+  assert.ok(!subs(e.hc).includes('run'));
+  assert.equal(sendsOf(e.hc).length, 1);
 });
 
 test('a finished script terminal is collected from its exit code on resume', async () => {

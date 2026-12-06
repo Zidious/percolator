@@ -172,12 +172,13 @@ test('#88 a foreground drive (perc answer --foreground) records no Claude home',
   try {
     await claudeGroom(e);
     const meta = await e.prepare();
-    // groom's first attempt asks a question; the answer re-runs it as attempt 2
+    // groom's first attempt asks a question and its agent exits; the answer re-runs it as attempt 2
     e.onWait.fn = async (t) => {
       if (t.labels['percolator.step'] !== 'groom') return false;
       const dir = path.dirname(e.deps.hc.taskFileOf(t));
       if (path.basename(dir) !== '1') return false;
       await fs.writeFile(path.join(dir, 'done.json'), JSON.stringify({ status: 'escalate', questions: ['Which parser?'] }));
+      t.state = 'finished';
       return true;
     };
     await drive(meta.runId, e.deps);

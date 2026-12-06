@@ -25,6 +25,8 @@ export class FakeHc implements Hc {
   terminals = new Map<string, FakeTerminal>();
   /** `firstMessageSent` returned by `run`; undefined leaves it out */
   firstMessageSent: boolean | undefined;
+  /** thrown by `send` (and the call still recorded) when set */
+  sendError: Error | undefined;
   readonly #behave: Behave | undefined;
   readonly #waits = new Map<string, number>();
   #next = 1;
@@ -98,6 +100,13 @@ export class FakeHc implements Hc {
   async read(name: string, lines: number): Promise<string> {
     this.calls.push(['read', name, lines]);
     return this.#must('read', name).screen;
+  }
+
+  /** Records the text; throws `sendError` when set, or not_found like the real client. */
+  async send(name: string, text: string): Promise<void> {
+    this.calls.push(['send', name, text]);
+    if (this.sendError !== undefined) throw this.sendError;
+    this.#must('send', name);
   }
 
   async kill(name: string): Promise<void> {
