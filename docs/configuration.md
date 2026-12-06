@@ -21,7 +21,7 @@ profiles:
 
 ## Let an agent edit it
 
-`perc skill install --agent <agent>` gives your agent the `percolator-config` skill (`claude`, `codex`, `copilot`, `cursor` or `gemini`). Ask it for the change you want: it edits the YAML and runs `perc validate` until the config is clean. For any other agent, tell it to run `perc skill` and follow what it prints. Rerun the install after you upgrade perc.
+`perc skill install --agent <agent>` gives your agent the `percolator-config` skill (`claude`, `codex`, `copilot`, `cursor` or `gemini`). Ask it for the change you want: it edits the YAML and runs `perc validate` until the config is clean. For any other agent, tell it to run `perc skill` and follow what it prints. After you upgrade perc, `perc skill` names any installed stub that is out of date and the install command that refreshes it.
 
 ## Profiles
 
@@ -97,7 +97,7 @@ rules:
     - { name: audit, after: implement }
 ```
 
-Rules check the merged graph, so a team ground can set what every profile must do. Layers merge in order: core, then grounds, then your profile, then the repo. A later layer replaces a binding or node by name, and rules from every layer apply. Anything marked `required: true` is locked: later layers may only restate it unchanged.
+Rules check the merged graph, so a team ground can set what every profile must do. Layers merge in order: core, then grounds, then your profile, then the repo. A later layer replaces a binding or node by name, and rules from every layer apply. Anything marked `required: true` is locked: later layers may only restate it unchanged. A later layer's `stages` must also keep the stage of a locked binding, and the stage a locked node runs before or after.
 
 ```mermaid
 flowchart LR

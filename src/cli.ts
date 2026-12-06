@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { installStub, isSkillAgent, SKILL_AGENTS, sharedBy } from './skill/install.ts';
+import { installStub, isSkillAgent, SKILL_AGENTS, sharedBy, staleStubs } from './skill/install.ts';
+import type { StaleStub } from './skill/install.ts';
 import { readSkill, schemaPath } from './skill/skill.ts';
 import { initConfig } from './config/init.ts';
 import { configShow, configShowText } from './config/show.ts';
@@ -95,7 +96,7 @@ export const COMMANDS: readonly Command[] = [
     name: 'skill',
     usage: [
       'skill | skill install --agent <claude|codex|copilot|cursor|gemini>',
-      'print the percolator-config skill, for an agent to follow',
+      'print the percolator-config skill, for an agent to follow, after naming any installed stub that is out of date',
       "install: write a stub skill into the agent's personal skills folder that tells it to run perc skill",
     ],
     run: (args, c) => runSkill(args, c.io, c.home, c.env),
@@ -267,10 +268,18 @@ async function runValidate(args: string[], io: Io): Promise<number> {
 /** `a, b and c`. */
 const andList = (xs: readonly string[]) => `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;
 
+const staleStubNotice = (s: StaleStub) =>
+  `${s.file} is out of date for this perc: tell the user to run \`perc skill install --agent ${s.agents[0]}\` to refresh it${
+    s.agents.length > 1 ? ` (${andList(s.agents)} read it)` : ''
+  }; do not run it yourself.`;
+
 async function runSkill(args: string[], io: Io, home: string, env: NodeJS.ProcessEnv): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === undefined) {
-    io.stdout(`${await readSkill()}\nThe config schema, with a description of every key: ${schemaPath()}\n`);
+    const notes = (await staleStubs(home, env)).map((s) => `${staleStubNotice(s)}\n`).join('');
+    io.stdout(
+      `${notes ? `${notes}\n` : ''}${await readSkill()}\nThe config schema, with a description of every key: ${schemaPath()}\n`,
+    );
     return 0;
   }
   if (sub !== 'install') {

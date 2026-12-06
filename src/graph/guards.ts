@@ -6,13 +6,50 @@ import { describeGuard, guardOf } from '../engine/guard.ts';
 import { EXITS } from '../tracker/index.ts';
 import { GraphError, stepKey } from './build.ts';
 import type { Graph, Step } from './build.ts';
+import { FEATURE } from './core.ts';
 import type { PipelineHeader } from './core.ts';
-import type { StagesSetting } from './merge.ts';
+import type { Merged, Sourced, StagesSetting } from './merge.ts';
 
 /** The inputs a guard reads. */
 function inputsOf(g: Guard): string[] {
   if ('not' in g) return inputsOf(g.not);
   return 'input' in g ? [g.input] : [];
+}
+
+/**
+ * Refuses the final stages when they come from a layer after a lock and leave out the stage of a locked binding,
+ * or the stage a locked node runs before or after, which the lock's layer, or a layer after it, listed. If no layer
+ * up to the lock set stages, core's count for feature; for any other pipeline, every locked stage counts.
+ * Reported at that layer's stages key.
+ */
+export function checkLockedStages(merged: Readonly<Merged>, name: string, stagesHistory: readonly StagesSetting[]): void {
+  const effective = stagesHistory.at(-1);
+  if (effective === undefined) return;
+  const refuseDrop = (stage: string, what: string, lock: Sourced<unknown>, key: string): never => {
+    const fix = lock.source.startsWith('ground:') ? "ask the ground's owner to change it" : 'remove required: true there';
+    throw new GraphError(
+      `leaves out stage "${stage}", ${what} ${place(locate(lock.locator, lock.source, key))} locked (required: true); keep ${stage} in stages, or ${fix}`,
+      locate(effective.locator, 'config', `pipelines.${name}.stages`),
+    );
+  };
+  // the stages as the lock's layer left them; core's for feature if no layer had set them, unknown otherwise
+  const asOf = (lock: Sourced<unknown>) => stagesHistory.findLast((h) => h.layer <= lock.layer)?.value ?? (name === 'feature' ? FEATURE.stages : undefined);
+  const dropped = (lock: Sourced<unknown>, stage: string) => {
+    if (!lock.locked || effective.layer <= lock.layer || effective.value.includes(stage)) return false;
+    const known = asOf(lock);
+    return known === undefined || known.includes(stage) || stagesHistory.some((h) => h.layer > lock.layer && h.value.includes(stage));
+  };
+  for (const [stage, binding] of Object.entries(merged.bindings)) {
+    if (dropped(binding, stage)) refuseDrop(stage, 'whose binding', binding, `bindings.${stage}`);
+  }
+  for (const [node, sourced] of Object.entries(merged.nodes)) {
+    for (const point of ['before', 'after'] as const) {
+      const target = sourced.value[point];
+      if (target !== undefined && target !== 'all' && dropped(sourced, target)) {
+        refuseDrop(target, `which node "${node}" runs ${point} and`, sourced, `nodes.${node}`);
+      }
+    }
+  }
 }
 
 /** `{input_<name>}` in a script's argv */
