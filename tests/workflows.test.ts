@@ -87,6 +87,25 @@ test('release: only the jobs that release join the release concurrency group, so
   }
 });
 
+test('ci: the suite is split into shards, one job each, so no runner runs every test file (#102)', async () => {
+  const { wf } = await load('ci.yml');
+  const jobs = Object.values(wf.jobs) as (Job & { strategy?: { matrix?: Record<string, unknown> } })[];
+  const testRuns = jobs.flatMap((job) => (job.steps ?? []).map((s) => s.run ?? '')).filter((r) => /pnpm test\b|node --test\b/.test(r));
+  assert.ok(testRuns.length > 0, 'ci runs the tests');
+  for (const run of testRuns) {
+    const flag = /--test-shard=\$\{\{ matrix\.shard \}\}\/(\d+)/.exec(run);
+    assert.ok(flag, `every test step shards: ${run}`);
+    const glob = run.indexOf('tests/**');
+    // node --test ignores --test-shard after the file glob (it runs every file), so `pnpm test -- --test-shard=…` does not shard.
+    assert.ok(glob === -1 || flag.index < glob, `--test-shard comes before the file glob: ${run}`);
+    if (glob === -1) assert.doesNotMatch(run, /pnpm test/, `pnpm test appends --test-shard after its glob, where node ignores it: ${run}`);
+    const total = Number(flag[1]);
+    assert.ok(total >= 2, `at least two shards: ${run}`);
+    const job = jobs.find((j) => (j.steps ?? []).some((s) => s.run === run))!;
+    assert.deepEqual(job.strategy?.matrix?.shard, Array.from({ length: total }, (_, i) => i + 1), `matrix.shard lists 1..${total}`);
+  }
+});
+
 for (const name of ['release-pr.yml', 'release.yml']) {
   test(`${name}: least privilege, no npm tokens or npm/npx, no expressions in run scripts, pinned toolchain`, async () => {
     const { text, wf } = await load(name);
