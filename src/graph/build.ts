@@ -7,7 +7,7 @@ import { EXITS, EXIT_KINDS, exitTail } from '../tracker/index.ts';
 import type { ExitKind } from '../tracker/index.ts';
 import { CORE_GROOM_GATE, DEFAULT_MAX_ROUNDS, FEATURE, PICK_GATE, ROUTE_CHOOSE, STACK_STEP, STAGE_CONTRACTS } from './core.ts';
 import type { PipelineHeader } from './core.ts';
-import { checkGuards } from './guards.ts';
+import { checkGuards, checkLockedStages } from './guards.ts';
 import type { Merged, MergedPipeline, Sourced } from './merge.ts';
 
 export type Step = {
@@ -207,6 +207,7 @@ function buildWhole(
   o: BuildOptions,
 ): { graph: Graph; fanStage?: string; stack: boolean } {
   const head = checkHeader({ merged, home, o });
+  if ('stagesHistory' in merged) checkLockedStages(merged, head.name, merged.stagesHistory);
   const bound = { ...head, ...resolveBindings(head) };
   const checked: CheckedCtx = { ...bound, ...checkExit(bound) };
   const ctx: BuildCtx = { ...checked, ...layoutSteps(checked) };
