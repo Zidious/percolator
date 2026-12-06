@@ -458,6 +458,57 @@ test('the layer that locks a binding may leave its stage out of its own stages',
   assert.deepEqual(buildGraph(merged).stages, ['intake', 'implement', 'deliver']);
 });
 
+/** Pipeline x: a ground lists stages without review and locks `ground`, then the repo sets `repoStages`. */
+function unlisted(ground: Pipeline, repoStages: string[], repo: Pipeline['bindings'] = {}) {
+  return mergePipelines([
+    {
+      source: 'ground:co',
+      fragment: { pipelines: { x: { stages: ['intake', 'implement', 'deliver'], ...ground, bindings: { implement: { agent: 'claude' }, deliver: { builtin: 'github.open_pr' }, ...ground.bindings } } } },
+      locator: { file: 'g.yaml', lines: { 'pipelines.x.nodes.audit': 5 } },
+    },
+    { source: 'repo', fragment: { pipelines: { x: { stages: repoStages, bindings: repo } } }, locator: { file: 'r.yaml', lines: { 'pipelines.x.stages': 2 } } },
+  ]).x!;
+}
+
+test("a later layer may restate the stages of a layer that locked a binding for a stage they don't list", () => {
+  const g = buildGraph(unlisted({ bindings: { review: { agent: 'claude', required: true } } }, ['intake', 'implement', 'deliver']));
+  assert.deepEqual(g.stages, ['intake', 'implement', 'deliver']);
+});
+
+test("a later layer may add a stage to the stages of a layer that locked a binding for a stage they don't list", () => {
+  const g = buildGraph(unlisted({ bindings: { review: { agent: 'claude', required: true } } }, ['intake', 'implement', 'lint', 'deliver'], { lint: { command: ['lint'] } }));
+  assert.deepEqual(g.stages, ['intake', 'implement', 'lint', 'deliver']);
+});
+
+test("a locked node on a stage its layer's stages don't list gets the node's error, not a later layer's", () => {
+  assert.throws(
+    () => buildGraph(unlisted({ nodes: { audit: { agent: 'claude', after: 'review', required: true } } }, ['intake', 'implement', 'deliver'])),
+    (e: unknown) => {
+      assert.ok(e instanceof GraphError);
+      assert.equal(e.message, 'g.yaml:5: pipelines.x.nodes.audit.after: "after: review" names no stage of pipeline "x" (stages: intake, implement, deliver); attach it to one of those or all');
+      return true;
+    },
+  );
+});
+
+test("a later layer's feature stages cannot leave out a stage core lists and a ground locked without setting stages", () => {
+  const merged = mergePipelines([
+    { source: 'ground:co', fragment: { pipelines: { feature: { bindings: { review: { agent: 'claude', required: true } } } } }, locator: { file: 'g.yaml', lines: { 'pipelines.feature.bindings.review': 3 } } },
+    { source: 'repo', fragment: { pipelines: { feature: { stages: ['intake', 'implement', 'deliver'] } } }, locator: { file: 'r.yaml', lines: { 'pipelines.feature.stages': 2 } } },
+  ]).feature!;
+  assert.throws(
+    () => buildGraph(merged),
+    (e: unknown) => {
+      assert.ok(e instanceof GraphError);
+      assert.equal(
+        e.message,
+        'r.yaml:2: pipelines.feature.stages: leaves out stage "review", whose binding g.yaml:3 locked (required: true); keep review in stages, or ask the ground\'s owner to change it',
+      );
+      return true;
+    },
+  );
+});
+
 test('a later layer may add stages that keep every locked binding\'s stage', () => {
   const g = buildGraph(dropped({ deliver: LOCKED_DELIVER }, ['intake', 'implement', 'lint', 'review', 'deliver'], { lint: { command: ['lint'] } }));
   assert.deepEqual(g.exitSteps, ['deliver']);

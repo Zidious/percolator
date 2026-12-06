@@ -6,6 +6,7 @@ import { describeGuard, guardOf } from '../engine/guard.ts';
 import { EXITS } from '../tracker/index.ts';
 import { GraphError, stepKey } from './build.ts';
 import type { Graph, Step } from './build.ts';
+import { FEATURE } from './core.ts';
 import type { PipelineHeader } from './core.ts';
 import type { Merged, Sourced, StagesSetting } from './merge.ts';
 
@@ -17,7 +18,8 @@ function inputsOf(g: Guard): string[] {
 
 /**
  * Refuses stages that a later layer than a lock's set without the stage a locked binding binds, or a locked
- * node runs before or after: leaving it out would skip what the lock requires. Located at that layer's stages key.
+ * node runs before or after, when the stages as the lock's layer left them listed it: leaving it out would skip
+ * what the lock requires. Located at that layer's stages key.
  */
 export function checkLockedStages(merged: Readonly<Merged>, name: string, stagesHistory: readonly StagesSetting[]): void {
   const effective = stagesHistory.at(-1);
@@ -29,15 +31,19 @@ export function checkLockedStages(merged: Readonly<Merged>, name: string, stages
       locate(effective.locator, 'config', `pipelines.${name}.stages`),
     );
   };
-  const later = (lock: Sourced<unknown>) => lock.locked && effective.layer > lock.layer;
+  // a later layer left a stage out only if it was in the stages as the lock's layer left them (core's, if no layer had set them)
+  const dropped = (lock: Sourced<unknown>, stage: string) =>
+    lock.locked &&
+    effective.layer > lock.layer &&
+    !effective.value.includes(stage) &&
+    (stagesHistory.findLast((h) => h.layer <= lock.layer)?.value ?? (name === 'feature' ? (FEATURE.stages ?? []) : [])).includes(stage);
   for (const [stage, binding] of Object.entries(merged.bindings)) {
-    if (later(binding) && !effective.value.includes(stage)) refuseDrop(stage, 'whose binding', binding, `bindings.${stage}`);
+    if (dropped(binding, stage)) refuseDrop(stage, 'whose binding', binding, `bindings.${stage}`);
   }
   for (const [node, sourced] of Object.entries(merged.nodes)) {
-    if (!later(sourced)) continue;
     for (const point of ['before', 'after'] as const) {
       const target = sourced.value[point];
-      if (target !== undefined && target !== 'all' && !effective.value.includes(target)) {
+      if (target !== undefined && target !== 'all' && dropped(sourced, target)) {
         refuseDrop(target, `which node "${node}" runs ${point} and`, sourced, `nodes.${node}`);
       }
     }
