@@ -8,12 +8,13 @@ import type { NodeOutcome, RunContext, Runtime } from '../engine/runtime.ts';
 import type { Step } from '../graph/build.ts';
 import { INPUT_PLACEHOLDER } from '../graph/guards.ts';
 import { mappingsFor, resolveInGround } from '../grounds/mappings.ts';
+import { runGit } from '../grounds/git.ts';
 import type { ResolvedGround } from '../grounds/resolve.ts';
 import { HcError } from '../herdr/hc.ts';
 import type { Hc, Terminal } from '../herdr/hc.ts';
 import { appendSession } from '../run/session.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
-import { buildSkillPlugins, findSkill, stepDir } from '../workspace/run-dir.ts';
+import { buildSkillPlugins, findSkill, roundDir, stepDir } from '../workspace/run-dir.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
 import { collectOutputs, readDone } from './outcome.ts';
 import { buildTask } from './task.ts';
@@ -65,6 +66,8 @@ export type HerdrRuntimeOptions = {
   now?: () => number;
   /** the Claude session id of each agent launch (adapters with `sessions`); default crypto.randomUUID */
   newSessionId?: () => string;
+  /** the worktree's HEAD, recorded when an agent attempt starts ({{reviewed_head}}); default `git rev-parse HEAD` */
+  head?: (worktree: string) => Promise<string>;
 };
 
 const NAME_MAX = 32;
@@ -97,6 +100,29 @@ function ioFor(runDir: string, stepId: string, attempt: number): StepIo {
 }
 
 const escalate = (reason: string): NodeOutcome => ({ status: 'escalate', outputs: {}, reason });
+
+/** The worktree HEAD an agent attempt started from, in its step dir. */
+const HEAD_FILE = 'head.txt';
+
+const gitHead = (worktree: string): Promise<string> => runGit(['rev-parse', 'HEAD'], worktree);
+
+/**
+ * {{reviewed_head}}: the HEAD the step's latest attempt that finished a round started from, by the run's history
+ * (pass or fail; an escalation or a contract error re-runs the same round); '' when there is none (round 1, or
+ * only unfinished attempts) or it recorded none. A round finished by an adopted terminal ran in an earlier attempt's
+ * dir: its outputs point there; without outputs, the nearest earlier attempt dir that recorded a HEAD is it.
+ */
+async function reviewedHead(runDir: string, ctx: RunContext, stepId: string): Promise<string> {
+  const finished = ctx.state.history.findLast((r) => r.stepId === stepId && (r.status === 'pass' || r.status === 'fail'));
+  if (finished === undefined) return '';
+  const dir = await roundDir(runDir, stepId, finished.attempt, finished.outputs, (d) => exists(path.join(d, HEAD_FILE)));
+  if (dir === undefined) return '';
+  try {
+    return (await fs.readFile(path.join(dir, HEAD_FILE), 'utf8')).trim();
+  } catch {
+    return '';
+  }
+}
 
 /** Why terminal `n`, labelled `percolator.run=<owner>`, is left alone; undefined when it belongs to `runId`. */
 export function foreignTerminal(t: Terminal, n: string, runId: string): string | undefined {
@@ -194,6 +220,22 @@ export class HerdrRuntime implements Runtime {
     const artifactsDir = path.join(io.stepDir, 'artifacts');
     await fs.mkdir(artifactsDir, { recursive: true });
 
+    // the HEAD this attempt starts from, for the next round's {{reviewed_head}}; a resume keeps the first one
+    const headFile = path.join(io.stepDir, HEAD_FILE);
+    if (!(await exists(headFile))) {
+      let head: string;
+      try {
+        head = (await (o.head ?? gitHead)(o.worktree)).trim();
+      } catch (err) {
+        const why = (err as Error).message.replace(/^git rev-parse HEAD failed: /, '').replace(/\s*\n\s*/g, ' ');
+        throw new Error(`git rev-parse HEAD in ${o.worktree} failed: ${why}; check the worktree and resume the run`);
+      }
+      if (!/^[0-9a-f]{7,64}$/i.test(head)) {
+        throw new Error(`git rev-parse HEAD in ${o.worktree} printed "${head}", not a commit; check the worktree and resume the run`);
+      }
+      await writeFileAtomic(headFile, `${head}\n`);
+    }
+
     if (!(await exists(taskFile))) {
       const refs = [...(def.skill !== undefined ? [def.skill] : []), ...(def.skills ?? [])];
       let skills: { native: string[] } | { files: string[] };
@@ -228,6 +270,7 @@ export class HerdrRuntime implements Runtime {
         inputs: o.inputs ?? {},
         ...(o.declaredInputs !== undefined ? { declaredInputs: o.declaredInputs } : {}),
         ...(o.stack !== undefined ? { stack: o.stack } : {}),
+        reviewedHead: await reviewedHead(o.runDir, ctx, step.id),
       });
       await writeFileAtomic(taskFile, text);
     }

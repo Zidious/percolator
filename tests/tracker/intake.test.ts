@@ -151,7 +151,7 @@ test('github.intake: an unapproved earlier groomed ticket becomes the previous_g
     assert.deepEqual(out.outputs, { previous_groom: rel('previous_groom.md'), ticket: rel('ticket.md') });
     assert.equal(
       await fs.readFile(path.join(io.outputsDir, 'previous_groom.md'), 'utf8'),
-      `An earlier run groomed this ticket (${g.url}); it was not approved. Refine it, don't start over.\n\n# Groomed\n\nold\n`,
+      `An earlier run groomed this ticket (${g.url}); it was not approved.\n\n# Groomed\n\nold\n`,
     );
     assert.equal(await fs.stat(path.join(runDir, 'prior-groom.json')).catch(() => undefined), undefined);
   } finally {
@@ -169,7 +169,7 @@ test('github.intake: a rejected earlier groomed ticket carries the rejection fee
     await githubIntake({ gh, runDir, pipeline: 'feature', runId: 'r1', inputs: {}, ticket: { repo: REPO, number: 2 }, approvers: ['alice'] })(step, ctx, io);
     assert.equal(
       await fs.readFile(path.join(io.outputsDir, 'previous_groom.md'), 'utf8'),
-      `An earlier run groomed this ticket (${g.url}); @alice rejected it (${no.url}): split it in two\n\nRefine it, don't start over.\n\nold\n`,
+      `An earlier run groomed this ticket (${g.url}); @alice rejected it (${no.url}): split it in two\n\nold\n`,
     );
   } finally {
     await rm(runDir);

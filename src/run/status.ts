@@ -11,6 +11,7 @@ import { readWaiting } from '../tracker/gate-store.ts';
 import { defaultReply, followStage, gateItem, outputBefore, questionRecommendation, readItems, withoutTag } from '../tracker/gate-items.ts';
 import type { GateItem, Preset } from '../tracker/gate-items.ts';
 import { itemLine } from '../util/sections.ts';
+import { roundDir, stepDir } from '../workspace/run-dir.ts';
 import type { Waiting } from '../tracker/gate-store.ts';
 import { latest, prUrl, readLatest } from './outputs.ts';
 import { readRunGraph } from './graph-file.ts';
@@ -582,12 +583,13 @@ type SessionLogFinder = ReturnType<typeof sessionLogFinder>;
 const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(path.join(deps.home, '.claude'));
 
 /**
- * The Claude session of attempt `attempt` of `step`: the latest in its `sessions.json`, else `live` (the label of the
- * step's live terminal: an attempt that adopted an earlier attempt's terminal never launches in its own dir); none
- * when neither names one. Its sub-agents are as Claude recorded them: `timelineOf` says which attempts have ended.
+ * The Claude session of the attempt that ran in step dir `ran` (none: it has no dir): the latest in its
+ * `sessions.json`, else `live` (the label of the step's live terminal: an attempt that adopted an earlier attempt's
+ * terminal never launches in its own dir); none when neither names one. Its sub-agents are as Claude recorded them:
+ * `timelineOf` says which attempts have ended.
  */
-async function sessionOf(dir: string, findLog: SessionLogFinder, step: string, attempt: number, live?: string): Promise<SessionJson | undefined> {
-  const ids = (await readSessions(path.join(dir, 'steps', step, String(attempt)))).map((r) => r.id);
+async function sessionOf(findLog: SessionLogFinder, ran: string | undefined, live?: string): Promise<SessionJson | undefined> {
+  const ids = ran !== undefined ? (await readSessions(ran)).map((r) => r.id) : [];
   const id = ids.at(-1) ?? live;
   if (id === undefined) return undefined;
   const log = await findLog(id);
@@ -630,7 +632,8 @@ async function timelineOf(o: {
       const made: DecisionJson = d?.decision === 'fix' ? { decision: 'fix', ticked: tickedCount(d) } : { decision };
       entry.decision = { ...made, ...(by !== undefined ? { by } : {}) };
     }
-    const session = agents.has(h.stepId) ? await sessionOf(dir, o.findLog, h.stepId, h.attempt) : undefined;
+    // a round finished by an adopted terminal ran in an earlier attempt's dir
+    const session = agents.has(h.stepId) && h.status !== 'skipped' ? await sessionOf(o.findLog, await roundDir(dir, h.stepId, h.attempt, h.outputs, exists)) : undefined;
     if (session !== undefined) entry.session = session;
     out.push(entry);
   }
@@ -650,7 +653,7 @@ async function timelineOf(o: {
   const cur = live ?? running;
   if (cur !== undefined) {
     const attempt = (state.executed[cur.step] ?? 0) + 1;
-    const session = agents.has(cur.step) ? await sessionOf(dir, o.findLog, cur.step, attempt, o.liveSessions[cur.step]) : undefined;
+    const session = agents.has(cur.step) ? await sessionOf(o.findLog, stepDir(dir, cur.step, attempt), o.liveSessions[cur.step]) : undefined;
     out.push({ kind: 'attempt', ...cur, attempt, outputs: {}, ...(session !== undefined ? { session } : {}) });
   }
   // a recorded attempt has ended, unless the live attempt adopted its terminal and so runs on in its session

@@ -19,6 +19,30 @@ export function stepDir(dir: string, stepId: string, attempt: number): string {
   return path.join(dir, 'steps', stepId, String(attempt));
 }
 
+/**
+ * The step dir a history record's round ran in. A round finished by an adopted terminal ran in an earlier attempt's
+ * dir (an adopted attempt never creates its own): its outputs (paths relative to `dir`) point there; without outputs,
+ * it is the nearest dir from `attempt` down for which `holds` is true. Undefined when none is.
+ */
+export async function roundDir(
+  dir: string,
+  stepId: string,
+  attempt: number,
+  outputs: Record<string, string>,
+  holds: (stepDir: string) => Promise<boolean>,
+): Promise<string | undefined> {
+  const stepsOf = path.join(dir, 'steps', stepId);
+  for (const p of Object.values(outputs)) {
+    const [first] = path.relative(stepsOf, path.resolve(dir, p)).split(path.sep);
+    if (first !== undefined && /^[1-9]\d*$/.test(first)) return stepDir(dir, stepId, Number(first));
+  }
+  for (let a = attempt; a >= 1; a--) {
+    const d = stepDir(dir, stepId, a);
+    if (await holds(d)) return d;
+  }
+  return undefined;
+}
+
 async function isFile(p: string): Promise<boolean> {
   try {
     return (await fs.stat(p)).isFile();

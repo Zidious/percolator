@@ -8,6 +8,7 @@ import type { GraphFragment } from '../../src/config/schema.ts';
 import { runGraph } from '../../src/engine/engine.ts';
 import type { RunContext } from '../../src/engine/runtime.ts';
 import { newState } from '../../src/engine/state.ts';
+import type { StepRecord } from '../../src/engine/state.ts';
 import { buildGraph, contractsFor } from '../../src/graph/build.ts';
 import { FEATURE } from '../../src/graph/core.ts';
 import type { Step } from '../../src/graph/build.ts';
@@ -52,9 +53,10 @@ function step(over: Partial<Step> = {}): Step {
   };
 }
 
-function ctx(executed: Record<string, number> = {}): RunContext {
+function ctx(executed: Record<string, number> = {}, history: StepRecord[] = []): RunContext {
   const state = newState({ runId: RUN_ID, ticket: '#123', profile: 'default', groundVersions: {} });
   state.executed = executed;
+  state.history = history;
   const graph = { pipeline: 'feature', contracts: contractsFor(FEATURE, 'feature'), steps: [step()] } as unknown as RunContext['graph'];
   return { state, graph, round: 1, maxRounds: 1, previousOutputs: {} };
 }
@@ -86,6 +88,8 @@ function runtime(e: Env, over: Partial<HerdrRuntimeOptions> = {}): HerdrRuntime 
     },
     now: () => 0,
     onAttention: (a) => e.attention.push(a),
+    // the test worktree is not a git repo
+    head: async () => '0000000',
     ...over,
   });
 }
@@ -563,6 +567,137 @@ test('template error escalates before any terminal starts', async () => {
   const e = await env();
   const out = await runtime(e).executeStep(step({ def: { agent: 'claude', prompt: 'do {{ nope }}' } as Step['def'] }), ctx());
   assert.deepEqual(out, { status: 'escalate', outputs: {}, reason: 'unknown template variable(s): nope' });
+  assert.equal(e.hc.calls.length, 0);
+});
+
+test('#103: each agent attempt records the HEAD it starts from; {{reviewed_head}} is the last finished attempt\'s', async () => {
+  const done = [{ status: 'fail' }, { status: 'escalate', reason: 'stuck' }, { status: 'pass' }];
+  const e = await env(async (t) => {
+    const attempt = Number(path.basename(dirOf(e.hc, t)));
+    await finishWith(e.hc, t, done[attempt - 1], { plan: 'p' });
+  });
+  const heads = ['aaa1111', 'bbb2222', 'ccc3333'];
+  const rt = runtime(e, { head: async (wt) => (assert.equal(wt, e.worktree), heads.shift()!) });
+  const s = step({ def: { agent: 'claude', prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  const dir = (a: number) => path.join(e.runDir, 'steps', 'plan', String(a));
+
+  assert.equal((await rt.executeStep(s, ctx())).status, 'fail');
+  assert.match(await fs.readFile(path.join(dir(1), 'task.md'), 'utf8'), /## Task\n\nsince \[\]\n/);
+  assert.equal(await fs.readFile(path.join(dir(1), 'head.txt'), 'utf8'), 'aaa1111\n');
+
+  // attempt 2 escalates: it never finished a round, so attempt 3 still reads attempt 1's HEAD
+  const record = (attempt: number, status: StepRecord['status']): StepRecord => ({ stepId: 'plan', attempt, startedAt: '', endedAt: '', status, outputs: {} });
+  assert.equal((await rt.executeStep(s, ctx({ plan: 1 }, [record(1, 'fail')]))).status, 'escalate');
+  assert.match(await fs.readFile(path.join(dir(2), 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
+  assert.equal((await rt.executeStep(s, ctx({ plan: 2 }, [record(1, 'fail'), record(2, 'escalate')]))).status, 'pass');
+  assert.match(await fs.readFile(path.join(dir(3), 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
+  assert.equal(await fs.readFile(path.join(dir(3), 'head.txt'), 'utf8'), 'ccc3333\n');
+});
+
+test('#103: a contract retry keeps the earlier round\'s {{reviewed_head}}', async () => {
+  // attempt 2 wrote a fail done.json without its outputs: the engine records a contract_error and retries the round
+  const e = await env(async (t) => {
+    const attempt = Number(path.basename(dirOf(e.hc, t)));
+    await finishWith(e.hc, t, { status: attempt === 3 ? 'pass' : 'fail' }, attempt === 2 ? {} : { plan: 'p' });
+  });
+  const heads = ['aaa1111', 'bbb2222', 'ccc3333'];
+  const rt = runtime(e, { head: async () => heads.shift()! });
+  const s = step({ def: { agent: 'claude', prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  const record = (attempt: number, status: StepRecord['status']): StepRecord => ({ stepId: 'plan', attempt, startedAt: '', endedAt: '', status, outputs: {} });
+
+  await rt.executeStep(s, ctx());
+  await rt.executeStep(s, ctx({ plan: 1 }, [record(1, 'fail')]));
+  assert.equal((await rt.executeStep(s, ctx({ plan: 2 }, [record(1, 'fail'), record(2, 'contract_error')]))).status, 'pass');
+  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '3', 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
+});
+
+test('#103: a round finished by an adopted terminal keeps the HEAD of the attempt that started it', async () => {
+  // attempt 1 times out with its terminal live; the resume (attempt 2) adopts it, and it fails in steps/plan/1
+  let phase = 1;
+  let clock = 0;
+  const e = await env(async (t) => {
+    if (phase === 1) {
+      t.status = 'working';
+      clock += 20_000;
+    } else {
+      await finishWith(e.hc, t, { status: phase === 2 ? 'fail' : 'pass' }, { plan: 'p' });
+    }
+  });
+  const heads = ['aaa1111', 'ccc3333'];
+  const rt = runtime(e, { now: () => clock, head: async () => heads.shift()! });
+  const s = step({ def: { agent: 'claude', timeout_s: 10, prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  const record = (attempt: number, status: StepRecord['status'], outputs: Record<string, string> = {}): StepRecord => ({ stepId: 'plan', attempt, startedAt: '', endedAt: '', status, outputs });
+
+  assert.equal((await rt.executeStep(s, ctx())).status, 'escalate');
+  phase = 2;
+  const adopted = await rt.executeStep(s, ctx({ plan: 1 }, [record(1, 'escalate')]));
+  assert.deepEqual(adopted, { status: 'fail', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
+  await assert.rejects(fs.stat(path.join(e.runDir, 'steps', 'plan', '2')));
+
+  phase = 3;
+  const history = [record(1, 'escalate'), record(2, 'fail', adopted.outputs)];
+  assert.equal((await rt.executeStep(s, ctx({ plan: 2 }, history))).status, 'pass');
+  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '3', 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
+});
+
+test('#103: a round finished by an adopted terminal without outputs falls back to the nearest earlier HEAD', async () => {
+  let phase = 1;
+  let clock = 0;
+  const e = await env(async (t) => {
+    if (phase === 1) {
+      t.status = 'working';
+      clock += 20_000;
+    } else {
+      await finishWith(e.hc, t, { status: phase === 2 ? 'fail' : 'pass' });
+    }
+  });
+  const heads = ['aaa1111', 'ccc3333'];
+  const rt = runtime(e, { now: () => clock, head: async () => heads.shift()! });
+  const s = step({ def: { agent: 'claude', timeout_s: 10, prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  const record = (attempt: number, status: StepRecord['status']): StepRecord => ({ stepId: 'plan', attempt, startedAt: '', endedAt: '', status, outputs: {} });
+
+  await rt.executeStep(s, ctx());
+  phase = 2;
+  assert.equal((await rt.executeStep(s, ctx({ plan: 1 }, [record(1, 'escalate')]))).status, 'fail');
+  phase = 3;
+  await rt.executeStep(s, ctx({ plan: 2 }, [record(1, 'escalate'), record(2, 'fail')]));
+  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '3', 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
+});
+
+test('#103: an escalated first attempt leaves {{reviewed_head}} empty', async () => {
+  const e = await env(async (t) => {
+    const first = path.basename(dirOf(e.hc, t)) === '1';
+    await finishWith(e.hc, t, first ? { status: 'escalate', reason: 'stuck' } : { status: 'pass' }, { plan: 'p' });
+  });
+  const rt = runtime(e, { head: async () => 'aaa1111' });
+  const s = step({ def: { agent: 'claude', prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  await rt.executeStep(s, ctx());
+  assert.equal((await rt.executeStep(s, ctx({ plan: 1 }))).status, 'pass');
+  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '2', 'task.md'), 'utf8'), /## Task\n\nsince \[\]\n/);
+});
+
+test('#103: a HEAD that is not a commit escalates before any terminal starts', async () => {
+  const e = await env();
+  const out = await runtime(e, { head: async () => 'fatal: nope' }).executeStep(step(), ctx());
+  assert.deepEqual(out, {
+    status: 'escalate',
+    outputs: {},
+    reason: `git rev-parse HEAD in ${e.worktree} printed "fatal: nope", not a commit; check the worktree and resume the run`,
+  });
+  assert.equal(e.hc.calls.length, 0);
+});
+
+test('#103: a failing git rev-parse HEAD escalates naming the worktree and what to do', async () => {
+  const e = await env();
+  const head = async (): Promise<string> => {
+    throw new Error('git rev-parse HEAD failed: fatal: not a git repository');
+  };
+  const out = await runtime(e, { head }).executeStep(step(), ctx());
+  assert.deepEqual(out, {
+    status: 'escalate',
+    outputs: {},
+    reason: `git rev-parse HEAD in ${e.worktree} failed: fatal: not a git repository; check the worktree and resume the run`,
+  });
   assert.equal(e.hc.calls.length, 0);
 });
 

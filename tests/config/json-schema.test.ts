@@ -121,6 +121,7 @@ test('descriptions state the defaults the code uses', () => {
     ['$.profiles.*.pipelines.*.fallback', /default the profile's default pipeline, or feature/],
     ['$.profiles.*.pipelines.*.next', /^Issue exit only/],
     ['$.profiles.*.pipelines.*.fan_out.max_parallel', /default 3/],
+    ['$.profiles.*.nodes.*.verify_only', /in the round after a fix only the ticked items count; how much that round checks is up to its step's prompt/],
   ];
   for (const [p, re] of expected) assert.match(desc(p), re, p);
   assert.ok(

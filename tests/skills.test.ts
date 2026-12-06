@@ -189,3 +189,27 @@ test('the config skill covers gates that tick findings and github.pr_reply', asy
     assert.ok(text.includes(key), `the skill must cover ${key}`);
   }
 });
+
+test('#103: the config skill says a prompt carries the method the stage contract no longer gives', async () => {
+  const text = await fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
+  for (const rule of [
+    'The stage contract Percolator writes carries only facts and formats',
+    'a review prompt must say what to review, against what, and how a granted or verify round checks',
+    'End each question you escalate with "Recommended: <your recommendation>".',
+    '{{reviewed_head}}',
+    // perc init's review prompt reviews the whole branch diff in every round: it does not scope later rounds
+    "`perc init`'s config does all of this except scoping later rounds with `{{reviewed_head}}`, which is optional; copy its wording.",
+  ]) {
+    assert.ok(text.includes(rule), `the skill must say: ${rule}`);
+  }
+  assert.ok(!text.includes("`perc init`'s config does all of this;"), "the skill must not say perc init's config scopes later rounds");
+});
+
+test('#103: the {{reviewed_head}} advice gives the round-1 fallback, in the skill and the docs', async () => {
+  // the prompt renders the same in every round: alone, `git diff {{reviewed_head}}...HEAD` is an empty diff in round 1
+  const fallback = 'if no commit is given there (round 1), review git diff {{base}}...HEAD';
+  for (const file of [path.join('skills', 'percolator-config', 'SKILL.md'), path.join('docs', 'configuration.md')]) {
+    const text = await fs.readFile(path.join(ROOT, file), 'utf8');
+    assert.ok(text.includes(fallback), `${file} must say: ${fallback}`);
+  }
+});

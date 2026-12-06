@@ -38,6 +38,8 @@ Ask one question at a time and wait for the answer; skip what the request alread
 
 Stop asking when the user has nothing more to change.
 
+Write a prompt for every agent step. The stage contract Percolator writes carries only facts and formats: the inputs, the outputs and their format, `done.json`, what Percolator does itself. How to work comes only from the prompt (and the repo's AGENTS.md). So a review prompt must say what to review, against what, and how a granted or verify round checks: for example "Review the branch diff (git diff {{base}}...HEAD) against the plan.", and that a round granted at the cap checks only the ticked findings. `{{reviewed_head}}`, the HEAD the step's previous round started from (empty in round 1), scopes later rounds to the fix. A prompt renders the same in every round, so give the fallback too: "Review git diff {{reviewed_head}}...HEAD; if no commit is given there (round 1), review git diff {{base}}...HEAD." Without it, round 1 reads `git diff ...HEAD`, an empty diff. End each prompt with `End each question you escalate with "Recommended: <your recommendation>".`, so the panel's Agree has an answer to fill in. `perc init`'s config does all of this except scoping later rounds with `{{reviewed_head}}`, which is optional; copy its wording.
+
 If the request asks for something the config cannot do (see "What the config cannot do"), say so in your first reply, before editing anything, and offer the nearest thing it can do.
 
 ## Where keys go
@@ -117,7 +119,7 @@ Gate-only keys (`perc validate` refuses them on any other kind):
 - `show: [<key>, …]`: outputs to post and show as tabs, in order. A gate without `findings` may have `show` too.
 - `ticked: back` (default) or `forward`. `back`: the ticked items, with the owner's notes and general feedback, go back to the gate's `on_fail.back_to` (else the stage it follows), whose task says to address exactly these; ticking nothing approves. `forward`: the run goes on with only the ticked items (outputs `ticked`, `declined`, and `replies` when items carry drafted replies); an approve goes on with none.
 - `noted: back` (default) or `forward`, only with `ticked: forward`: `back` sends the whole answer back when any ticked item has a note, and the gate asks again with the earlier ticks and replies pre-set (not the notes: the redo answered them); `forward` lets each item go on with its note.
-- `verify_only: true`, only with `findings` and `ticked: back`: the round after a fix verifies only the ticked items, and anything else it notices goes to `notes.md`.
+- `verify_only: true`, only with `findings` and `ticked: back`: in the round after a fix only the ticked items count, and anything else it notices goes to `notes.md`; how much that round checks is up to its step's prompt.
 
 The owner answers with `/percolator fix <run-id> 1,3 3="<note>"` on the issue (general feedback on the lines below), `perc answer <run-id> --agree 1,3 --answer 3="<note>"`, or the panel's card; `/percolator approve <run-id>` and `/percolator reject <run-id> <what to change>` still work. A fix that goes back counts as a round of the gate's loop, like a reject.
 

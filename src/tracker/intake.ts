@@ -66,10 +66,8 @@ function previousGroom(p: PriorGroom): string {
   const d = p.decision;
   const head =
     d === undefined
-      ? `An earlier run groomed this ticket (${p.gateUrl}); it was not approved. Refine it, don't start over.`
-      : `An earlier run groomed this ticket (${p.gateUrl}); @${d.by} rejected it (${d.url})${d.feedback ? `: ${d.feedback}` : '.'}
-
-Refine it, don't start over.`;
+      ? `An earlier run groomed this ticket (${p.gateUrl}); it was not approved.`
+      : `An earlier run groomed this ticket (${p.gateUrl}); @${d.by} rejected it (${d.url})${d.feedback ? `: ${d.feedback}` : '.'}`;
   return `${head}
 
 ${p.text}

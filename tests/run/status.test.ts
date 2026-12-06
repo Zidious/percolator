@@ -384,6 +384,43 @@ test("the live attempt's session comes from its terminal's label", async () => {
   }
 });
 
+/** A paused run whose groom attempt 1 timed out and whose attempt 2 adopted its terminal and failed in steps/groom/1. */
+async function adoptedGroom(e: Env, outputs: Record<string, string>): Promise<RunMeta> {
+  const m = await e.prepare();
+  await asAgents(e, m, 'groom');
+  await e.edit(m, (s) => {
+    s.status = 'paused';
+    s.currentStep = 'groom';
+    s.executed = { intake: 1, groom: 2 };
+    s.history.push(rec('intake', 1, 'pass'), rec('groom', 1, 'escalate'), rec('groom', 2, 'fail', outputs));
+  });
+  // the adopted terminal ran on in attempt 1's dir; attempt 2's dir was never created
+  await sessionsAt(e, m, 'groom', 1, [U1]);
+  return m;
+}
+
+test('#103: a round finished by an adopted terminal shows the session of the dir its outputs point into', async () => {
+  const e = await setup();
+  try {
+    const m = await adoptedGroom(e, { findings: 'steps/groom/1/outputs/findings.md' });
+    const log = await claudeLog(e, U1);
+    assert.deepEqual(attemptOf(await timelineOf(e, m), 'groom', 2)?.session, { id: U1, log, earlier: [], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('#103: a round finished by an adopted terminal without outputs shows the nearest earlier attempt dir\'s session', async () => {
+  const e = await setup();
+  try {
+    const m = await adoptedGroom(e, {});
+    const log = await claudeLog(e, U1);
+    assert.deepEqual(attemptOf(await timelineOf(e, m), 'groom', 2)?.session, { id: U1, log, earlier: [], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("the live attempt without a labelled terminal takes its dir's latest session", async () => {
   const e = await setup();
   try {
