@@ -338,6 +338,59 @@ test('a later layer may restate the stages of the locked exit\'s layer', () => {
   assert.deepEqual(g.exitSteps, ['skip-it', 'deliver']);
 });
 
+// ---- a later layer cannot leave a locked binding's stage out of stages (#71) ----
+
+/** Pipeline x: a ground lists its stages and binds `ground`; a profile at c.yaml lists `profileStages` and binds `profile`. */
+function dropped(ground: Pipeline['bindings'], profileStages: string[], profile: Pipeline['bindings']) {
+  return mergePipelines([
+    {
+      source: 'ground:co',
+      fragment: { pipelines: { x: { stages: ['intake', 'implement', 'review', 'deliver'], bindings: { implement: { agent: 'claude' }, review: { agent: 'claude' }, ...ground } } } },
+      locator: { file: 'g.yaml', lines: { 'pipelines.x.bindings.deliver': 3, 'pipelines.x.bindings.review': 4 } },
+    },
+    {
+      source: 'profile:default',
+      fragment: { pipelines: { x: { stages: profileStages, bindings: profile } } },
+      locator: { file: 'c.yaml', lines: { 'profiles.default.pipelines.x.stages': 8 }, prefix: 'profiles.default' },
+    },
+  ]).x!;
+}
+
+test("a later layer's stages cannot leave out a locked exit's stage and end the pipeline another way", () => {
+  assert.throws(
+    () => buildGraph(dropped({ deliver: LOCKED_DELIVER }, ['intake', 'implement', 'review', 'done'], { done: { builtin: 'percolator.report' } })),
+    (e: unknown) => {
+      assert.ok(e instanceof GraphError);
+      assert.equal(
+        e.message,
+        'c.yaml:8: profiles.default.pipelines.x.stages: leaves out stage "deliver", whose binding g.yaml:3 locked (required: true); keep deliver in stages, or ask the ground\'s owner to change it',
+      );
+      assert.equal(e.path, 'profiles.default.pipelines.x.stages');
+      return true;
+    },
+  );
+});
+
+test("a later layer's stages cannot leave out a locked stage binding's stage", () => {
+  assert.throws(
+    () => buildGraph(dropped({ review: { agent: 'claude', required: true }, deliver: { builtin: 'github.open_pr' } }, ['intake', 'implement', 'deliver'], {})),
+    (e: unknown) => {
+      assert.ok(e instanceof GraphError);
+      assert.equal(
+        e.message,
+        'c.yaml:8: profiles.default.pipelines.x.stages: leaves out stage "review", whose binding g.yaml:4 locked (required: true); keep review in stages, or ask the ground\'s owner to change it',
+      );
+      assert.equal(e.path, 'profiles.default.pipelines.x.stages');
+      return true;
+    },
+  );
+});
+
+test('a later layer may add stages that keep every locked binding\'s stage', () => {
+  const g = buildGraph(dropped({ deliver: LOCKED_DELIVER }, ['intake', 'implement', 'lint', 'review', 'deliver'], { lint: { command: ['lint'] } }));
+  assert.deepEqual(g.exitSteps, ['deliver']);
+});
+
 test('a later layer may add a stage before the exits without changing their order', () => {
   const g = buildGraph(reordered(GROUND_STAGES, ['intake', 'implement', 'lint', 'skip-it', 'deliver'], { lint: { command: ['lint'] } }));
   assert.deepEqual(g.exitSteps, ['skip-it', 'deliver']);
