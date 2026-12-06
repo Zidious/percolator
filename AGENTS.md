@@ -11,6 +11,7 @@ pnpm install --frozen-lockfile        # lockfile is committed; CI does the same
 pnpm typecheck                        # src + tests, no emit
 pnpm test                             # all tests; pnpm test:watch to watch
 node --test tests/util/paths.test.ts  # focused run
+node --test --test-shard=1/4 "tests/**/*.test.ts"  # one CI shard; the flag must come before the glob (pnpm test -- --test-shard=… runs every file)
 pnpm build                            # tsc → dist/ (gitignored)
 pnpm schema                           # regenerate schema/percolator.schema.json after changing the zod schema
 node src/cli.ts <command> …           # run perc from a checkout; `perc --help` lists commands

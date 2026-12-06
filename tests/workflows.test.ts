@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -87,22 +88,59 @@ test('release: only the jobs that release join the release concurrency group, so
   }
 });
 
-test('ci: the suite is split into shards, one job each, so no runner runs every test file (#102)', async () => {
+type MatrixJob = Job & { strategy?: { matrix?: Record<string, unknown> }; env?: Record<string, string> };
+
+// release.yml's verify job stays unsharded on purpose: it runs on ubuntu only, where the whole suite takes about a minute.
+test('ci: the suite is split into shards, one job each, so no ci runner runs every test file (#102)', async () => {
   const { wf } = await load('ci.yml');
-  const jobs = Object.values(wf.jobs) as (Job & { strategy?: { matrix?: Record<string, unknown> } })[];
-  const testRuns = jobs.flatMap((job) => (job.steps ?? []).map((s) => s.run ?? '')).filter((r) => /pnpm test\b|node --test\b/.test(r));
-  assert.ok(testRuns.length > 0, 'ci runs the tests');
-  for (const run of testRuns) {
-    const flag = /--test-shard=\$\{\{ matrix\.shard \}\}\/(\d+)/.exec(run);
-    assert.ok(flag, `every test step shards: ${run}`);
-    const glob = run.indexOf('tests/**');
-    // node --test ignores --test-shard after the file glob (it runs every file), so `pnpm test -- --test-shard=…` does not shard.
-    assert.ok(glob === -1 || flag.index < glob, `--test-shard comes before the file glob: ${run}`);
-    if (glob === -1) assert.doesNotMatch(run, /pnpm test/, `pnpm test appends --test-shard after its glob, where node ignores it: ${run}`);
-    const total = Number(flag[1]);
-    assert.ok(total >= 2, `at least two shards: ${run}`);
-    const job = jobs.find((j) => (j.steps ?? []).some((s) => s.run === run))!;
-    assert.deepEqual(job.strategy?.matrix?.shard, Array.from({ length: total }, (_, i) => i + 1), `matrix.shard lists 1..${total}`);
+  const jobs = wf.jobs as Record<string, MatrixJob>;
+  const runsSuite = (r: string): boolean => /\bpnpm\b.*\btest\b|\bnode\b.*--test\b/.test(r);
+  const suiteJobs = Object.entries(jobs).filter(([, job]) => (job.steps ?? []).some((s) => runsSuite(s.run ?? '')));
+  assert.deepEqual(
+    suiteJobs.map(([id]) => id),
+    ['shard'],
+    'only the shard job runs the suite',
+  );
+  const shard = jobs.shard!;
+  const [run, ...more] = shard.steps!.map((s) => s.run ?? '').filter(runsSuite);
+  assert.equal(more.length, 0, 'the shard job runs the suite once');
+  const total = shard.strategy?.matrix?.shard as number[];
+  assert.ok(Array.isArray(total) && total.length >= 2, 'at least two shards');
+  assert.deepEqual(total, Array.from({ length: total.length }, (_, i) => i + 1), `matrix.shard lists 1..${total.length}`);
+  // The shard step is `pnpm test`'s script with --test-shard right after `node --test`: node ignores the flag after the file glob
+  // (it runs every file), so `pnpm test -- --test-shard=…` does not shard, and a copy of the glob must not drift from the script.
+  const pkg = JSON.parse(await fs.readFile(path.resolve(import.meta.dirname, '..', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+  const script = pkg.scripts.test!;
+  assert.ok(script.startsWith('node --test '), `package.json's test script starts with node --test: ${script}`);
+  assert.equal(run, script.replace(/^node --test /, `node --test --test-shard=\${{ matrix.shard }}/${total.length} `));
+});
+
+test('ci: the required checks test (<os>, <node>) still report, failing unless every shard and check passed (#102)', async () => {
+  // The main ruleset requires `test (ubuntu-latest, 24)`, `test (windows-latest, 24)` and `test (macos-latest, 24)`; GitHub names a
+  // matrix job's check after its id and matrix values, so the gate keeps the id `test` and a matrix of os × node, no shard.
+  const { wf } = await load('ci.yml');
+  const jobs = wf.jobs as Record<string, MatrixJob>;
+  const gate = jobs.test!;
+  assert.ok(gate, 'a job with id test');
+  assert.deepEqual(gate.strategy?.matrix, { os: ['ubuntu-latest', 'windows-latest', 'macos-latest'], node: [24] });
+  assert.deepEqual([gate.needs].flat().sort(), ['check', 'shard']);
+  // Without always(), a failed shard skips the gate, and GitHub counts a skipped required check as passing.
+  assert.match(gate.if ?? '', /\balways\(\)/);
+  const [step, ...more] = gate.steps ?? [];
+  assert.equal(more.length, 0, 'the gate has one step');
+  const { run = '', shell, env = {} } = step as Step & { shell?: string; env?: Record<string, string> };
+  assert.equal(shell, 'bash', 'the gate runs in bash on every os (windows defaults to pwsh)');
+  assert.ok(!run.includes('${{'), `no \${{ in the gate's run: ${run}`);
+  const vars = Object.fromEntries(['check', 'shard'].map((need) => {
+    const name = Object.keys(env).find((k) => env[k] === `\${{ needs.${need}.result }}`);
+    assert.ok(name, `the gate reads needs.${need}.result through env`);
+    return [need, name];
+  }));
+  const gateExit = (check: string, shard: string): number | null =>
+    spawnSync('bash', ['-c', run], { env: { ...process.env, [vars.check!]: check, [vars.shard!]: shard }, encoding: 'utf8' }).status;
+  assert.equal(gateExit('success', 'success'), 0, 'passes when both passed');
+  for (const [check, shard] of [['success', 'failure'], ['failure', 'success'], ['success', 'cancelled'], ['skipped', 'success']]) {
+    assert.notEqual(gateExit(check!, shard!), 0, `fails when check is ${check} and shard is ${shard}`);
   }
 });
 
