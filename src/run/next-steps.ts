@@ -146,7 +146,7 @@ export function yourTurn(a: YourTurnInput): { message: string; detail?: string; 
     case 'questions':
       return {
         message: `${a.step} has questions for you`,
-        detail: `Answer each one or mark it N/A; ${a.step} then runs again with your answers.`,
+        detail: `Answer each one or mark it N/A; your answers go back to ${a.step}'s agent, or ${a.step} runs again with them if its terminal has closed.`,
         next: [`perc answer ${a.runId} --answer <n>="<text>" --na <n> …`],
       };
     case 'findings':

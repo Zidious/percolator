@@ -162,8 +162,10 @@ export function cliHc(o: { exec?: Exec; bin?: string } = {}): Hc {
       const j = await call('read', ['read', '--json', '--lines', String(lines), '--', t]);
       return String(j['text'] ?? '');
     },
+    // exit 0 is the delivery: what hc prints on success is not relied on
     async send(t, text) {
-      await call('send', ['send', '--json', '--', t, text]);
+      const r = await exec(bin, ['send', '--json', '--', t, text]);
+      if (r.code !== 0) throw toError('send', r.code, r.stderr);
     },
     kill: (t) => ignoring('kill', ['kill', '--json', '--', t], ['not_found', 'finished']),
     rm: (t) => ignoring('rm', ['rm', '--json', '--', t], ['not_found', 'finished']),

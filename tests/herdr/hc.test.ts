@@ -105,6 +105,14 @@ test('cliHc.send puts -- before the terminal and its text, and surfaces hc error
   await assert.rejects(hc.send('t2', 'x'), { message: 'hc send failed: it is blocked (blocked)' });
 });
 
+test('cliHc.send takes exit 0 as sent, whatever hc prints', async () => {
+  for (const stdout of ['', 'sent\n', '{"sent":true}']) {
+    const rec = new ExecRecorder();
+    rec.respond(() => true, { stdout });
+    await cliHc({ exec: rec.exec }).send('t1', 'x');
+  }
+});
+
 test('cliHc.kill still throws other errors', async () => {
   const rec = new ExecRecorder();
   rec.respond(() => true, { code: 9, stderr: JSON.stringify({ error: { kind: 'blocked', message: 'no' } }) });

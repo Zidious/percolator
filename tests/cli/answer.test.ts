@@ -438,7 +438,7 @@ test('perc status lists what the run asks and how to answer', async () => {
     const i = out.indexOf('your turn: plan has questions for you');
     assert.deepEqual(out.slice(i, i + 8), [
       'your turn: plan has questions for you',
-      '  Answer each one or mark it N/A; plan then runs again with your answers.',
+      "  Answer each one or mark it N/A; your answers go back to plan's agent, or plan runs again with them if its terminal has closed.",
       '  1. Which DB?',
       '',
       '     - Postgres',
