@@ -3,7 +3,7 @@ on:
   push:
   pull_request:
 jobs:
-  test:
+  check:
     strategy:
       fail-fast: false
       matrix:
@@ -21,8 +21,27 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm test
       - run: pnpm build
       - run: pnpm pack:check
       - run: pnpm schema
       - run: git diff --exit-code -- schema/
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [24]
+        shard: [1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # node --test ignores --test-shard after the file glob, so this cannot be `pnpm test -- --test-shard=…`.
+      - run: node --test --test-shard=${{ matrix.shard }}/4 "tests/**/*.test.ts"
