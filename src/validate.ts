@@ -206,15 +206,17 @@ async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceF
   const graph = buildGraph(selected, home, { descriptions, ...(part !== undefined ? { part } : {}) });
   const ownNames = await namesOf(l, pipelineName);
   const own: AppliesToScope | undefined = ownNames && { names: ownNames, of: `pipeline "${pipelineName}"` };
-  // the profile's mappings reach every pipeline: a name any of them has is fine, and reaches only its steps
+  // the profile's mappings reach every pipeline of the profile: a name any of them has is fine, and reaches only its
+  // steps; a pipeline only another pipeline's own fragment declares is not one of the profile's
+  const profilePipelines = Object.keys(l.specs);
   const all: Set<string>[] = [];
-  for (const name of Object.keys(pipelines)) {
+  for (const name of profilePipelines) {
     const names = await namesOf(l, name);
     if (names !== undefined) all.push(names);
   }
   // while a pipeline does not build, its names are unknown: nothing is refused for lack of them (its own error says why)
   const profileWide: AppliesToScope | undefined =
-    all.length === Object.keys(pipelines).length ? { names: new Set(all.flatMap((s) => [...s])), of: `any pipeline in profile "${l.name}"` } : undefined;
+    all.length === profilePipelines.length ? { names: new Set(all.flatMap((s) => [...s])), of: `any pipeline in profile "${l.name}"` } : undefined;
   const shared = new Set(l.base.mappings.map(declaredAt));
   await checkGraphReferences(graph, mappings, l.grounds, l.configFile, (m) => (shared.has(declaredAt(m)) ? profileWide : own));
   await checkAgents(graph, mappings, l.configFile);

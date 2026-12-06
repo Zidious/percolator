@@ -857,6 +857,25 @@ test("a profile mapping may name a node another pipeline gets from its own graph
   );
 });
 
+test("a pipeline whose own graph use declares another pipeline still has the profile's mappings checked across the profile's pipelines", async () => {
+  // hotfix's own fragment declares extra, a pipeline the profile does not have: it is not one of the profile's pipelines
+  await withConfig(
+    (abs) =>
+      pipelinesConfig(abs, profileUse('[groom, implement, nope]'))
+        .replace('grounds:\n', 'grounds:\n  frag: { path: . }\n')
+        .replace('      hotfix:\n', '      hotfix:\n        use:\n          - { from: frag, file: frag.yaml, as: graph }\n'),
+    async (cfg) => {
+      await fs.writeFile(path.join(path.dirname(cfg), 'frag.yaml'), 'pipelines:\n  extra:\n    stages: [intake, implement, deliver]\n    exit: pr\n    ticket: optional\n');
+      for (const pipeline of ['feature', 'hotfix']) {
+        await assert.rejects(validate({ ...opts(), configFile: cfg, profile: 'default', pipeline }), {
+          name: 'ConfigError',
+          message: `${cfg}:26: profiles.default.use.0.applies_to.2: "nope" names no stage or node that any pipeline in profile "default" has; use "*", a stage or a node name`,
+        });
+      }
+    },
+  );
+});
+
 test('a profile mapping is not refused for a step only a pipeline that does not build has; that pipeline reports its own error', async () => {
   // feature stacks (its graph has the built-in stack step) but leaves groom unbound, so its graph does not build
   await withConfig(
@@ -865,7 +884,7 @@ test('a profile mapping is not refused for a step only a pipeline that does not 
     async (cfg) => {
       const { results } = await validateEach({ ...opts(), configFile: cfg, profile: 'default' });
       assert.ok(results.feature instanceof ConfigError);
-      assert.match(results.feature.message, /leaves stages unbound: groom; bind each under bindings:$/);
+      assert.equal(results.feature.message, `${cfg}:6: profile "default" leaves stages unbound: groom; bind each under bindings:`);
       assert.ok(!(results.hotfix instanceof Error), String(results.hotfix));
     },
   );
