@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { ConfigError } from '../../src/config/load.ts';
 import { RuleViolationError } from '../../src/graph/rules.ts';
 import { EXIT_KINDS, EXITS } from '../../src/tracker/index.ts';
-import { groundVersion, inspectConfig, profileFragment, repoLayerFile, validate, validateAll, validateText } from '../../src/validate.ts';
+import { groundVersion, inspectConfig, profileFragment, repoLayerFile, validate, validateAll, validateEach, validateText } from '../../src/validate.ts';
 import { GraphFragmentSchema } from '../../src/config/schema.ts';
 import type { Profile } from '../../src/config/schema.ts';
 import type { ResolvedGround } from '../../src/grounds/resolve.ts';
@@ -835,6 +835,38 @@ test("a stack child run keeps its pipeline's mappings that name stages before im
     async (cfg) => {
       const child = await validate({ ...opts(), configFile: cfg, profile: 'default', pipeline: 'feature', stackChild: true });
       assert.deepEqual(child.graph.steps.filter((s) => mappingsFor(s, child.mappings).length > 0).map((s) => s.id), ['implement']);
+    },
+  );
+});
+
+test("a profile mapping may name a node another pipeline gets from its own graph use", async () => {
+  // hotfix adds audit through its own `as: graph` use; feature has no audit
+  await withConfig(
+    (abs) =>
+      pipelinesConfig(abs, profileUse('[groom, audit]'))
+        .replace('grounds:\n', 'grounds:\n  frag: { path: . }\n')
+        .replace('      hotfix:\n', '      hotfix:\n        use:\n          - { from: frag, file: frag.yaml, as: graph }\n'),
+    async (cfg) => {
+      await fs.writeFile(path.join(path.dirname(cfg), 'frag.yaml'), 'pipelines:\n  hotfix:\n    nodes:\n      audit: { after: implement, agent: claude }\n');
+      const all = await validateAll({ ...opts(), configFile: cfg, profile: 'default' });
+      const reached = Object.fromEntries(
+        all.map((r) => [r.pipeline.name, r.graph.steps.filter((s) => mappingsFor(s, r.mappings).some((m) => m.as === 'policy')).map((s) => s.id)]),
+      );
+      assert.deepEqual(reached, { feature: ['groom'], hotfix: ['audit'] });
+    },
+  );
+});
+
+test('a profile mapping is not refused for a step only a pipeline that does not build has; that pipeline reports its own error', async () => {
+  // feature stacks (its graph has the built-in stack step) but leaves groom unbound, so its graph does not build
+  await withConfig(
+    (abs) =>
+      pipelinesConfig(abs, `      feature:\n        stack: {}\n${profileUse('[implement, stack]')}`).replace('      groom: { agent: claude }\n', ''),
+    async (cfg) => {
+      const { results } = await validateEach({ ...opts(), configFile: cfg, profile: 'default' });
+      assert.ok(results.feature instanceof ConfigError);
+      assert.match(results.feature.message, /leaves stages unbound: groom; bind each under bindings:$/);
+      assert.ok(!(results.hotfix instanceof Error), String(results.hotfix));
     },
   );
 });

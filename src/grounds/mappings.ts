@@ -152,7 +152,7 @@ export type AppliesToScope = { names: ReadonlySet<string>; of?: string };
 /**
  * Checks what only the built graph can tell: every node `prompt: { from, file }` resolves to a file
  * inside its ground (same rules as a mapping), and every mapping `applies_to` names "*", a stage or
- * a step in its scope (`scopeOf`; default the graph's names). Throws one ConfigError listing all
+ * a step in its scope (`scopeOf`; default the graph's names; undefined: its names are unknown, so not checked). Throws one ConfigError listing all
  * problems, each at the step's or mapping's own file and line (`configFile` when it has no locator).
  */
 export async function checkGraphReferences(
@@ -160,7 +160,7 @@ export async function checkGraphReferences(
   mappings: ResolvedMapping[],
   grounds: Record<string, ResolvedGround>,
   configFile: string,
-  scopeOf?: (m: ResolvedMapping) => AppliesToScope,
+  scopeOf?: (m: ResolvedMapping) => AppliesToScope | undefined,
 ): Promise<void> {
   const problems: Problem[] = [];
   for (const step of graph.steps) {
@@ -178,7 +178,8 @@ export async function checkGraphReferences(
   }
   const own: AppliesToScope = { names: appliesToNames(graph) };
   for (const m of mappings) {
-    const scope = scopeOf?.(m) ?? own;
+    const scope = scopeOf !== undefined ? scopeOf(m) : own;
+    if (scope === undefined) continue;
     m.applies_to.forEach((entry, i) => {
       if (scope.names.has(entry)) return;
       problems.push({

@@ -162,20 +162,39 @@ type Loaded = {
   /** The layers and mappings without any pipeline's own `use`. */
   base: { layers: Layer[]; mappings: ResolvedMapping[] };
   specs: Record<string, PipelineSpec>;
+  /** mergeOf, per pipeline. */
+  merges: Map<string, Promise<PipelineMerge>>;
+  /** namesOf, per pipeline. */
+  names: Map<string, Promise<Set<string> | undefined>>;
 };
 
+/** A pipeline's layers and mappings (its own use included) and their merge. */
+type PipelineMerge = { layers: Layer[]; mappings: ResolvedMapping[]; merged: Record<string, MergedPipeline>; pipelines: Record<string, PipelineSpec> };
+
+/** `pipelineName`'s merge, built once per load: validating it and checking another pipeline's mappings share it. */
+function mergeOf(l: Loaded, pipelineName: string): Promise<PipelineMerge> {
+  let merge = l.merges.get(pipelineName);
+  if (merge === undefined) {
+    merge = (async () => {
+      // a pipeline's own use maps like its layer's use, located under pipelines.<p>, just before that layer
+      const roots = l.roots.flatMap((r): LayerRoot[] => {
+        const use = r.fragment.pipelines?.[pipelineName]?.use ?? [];
+        if (use.length === 0) return [r];
+        const prefix = [r.locator?.prefix, 'pipelines', pipelineName].filter((x) => x !== undefined && x !== '').join('.');
+        return [{ source: r.source, use, fragment: {}, ...(r.locator ? { locator: { ...r.locator, prefix } } : {}) }, r];
+      });
+      const { layers, mappings } =
+        roots.length === l.roots.length ? l.base : await collectLayers({ roots, grounds: l.grounds, configFile: l.configFile });
+      const merged = mergePipelines(layers);
+      return { layers, mappings, merged, pipelines: pipelineSpecs(merged, l.name, l.pipelinesWhere) };
+    })();
+    l.merges.set(pipelineName, merge);
+  }
+  return merge;
+}
+
 async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceFrom: string } | { stackChild: true }): Promise<ValidateResult> {
-  // a pipeline's own use maps like its layer's use, located under pipelines.<p>, just before that layer
-  const roots = l.roots.flatMap((r): LayerRoot[] => {
-    const use = r.fragment.pipelines?.[pipelineName]?.use ?? [];
-    if (use.length === 0) return [r];
-    const prefix = [r.locator?.prefix, 'pipelines', pipelineName].filter((x) => x !== undefined && x !== '').join('.');
-    return [{ source: r.source, use, fragment: {}, ...(r.locator ? { locator: { ...r.locator, prefix } } : {}) }, r];
-  });
-  const { layers, mappings } =
-    roots.length === l.roots.length ? l.base : await collectLayers({ roots, grounds: l.grounds, configFile: l.configFile });
-  const merged = mergePipelines(layers);
-  const pipelines = pipelineSpecs(merged, l.name, l.pipelinesWhere);
+  const { layers, mappings, merged, pipelines } = await mergeOf(l, pipelineName);
   const pipeline = pickPipeline(pipelines, pipelineName, l.name, l.pipelinesWhere);
   const selected = merged[pipelineName]!;
   // the header's stages are the graph's; rules are checked first, as before pipelines
@@ -185,12 +204,17 @@ async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceF
   const descriptions = Object.fromEntries(Object.values(pipelines).map((s) => [s.name, s.description]));
   const home = { profile: l.name, locator: l.profileLocator };
   const graph = buildGraph(selected, home, { descriptions, ...(part !== undefined ? { part } : {}) });
-  const own: AppliesToScope = { names: pipelineNames(selected, pipeline, home, descriptions), of: `pipeline "${pipelineName}"` };
+  const ownNames = await namesOf(l, pipelineName);
+  const own: AppliesToScope | undefined = ownNames && { names: ownNames, of: `pipeline "${pipelineName}"` };
   // the profile's mappings reach every pipeline: a name any of them has is fine, and reaches only its steps
-  const profileWide: AppliesToScope = {
-    names: new Set(Object.values(pipelines).flatMap((s) => [...(s.name === pipelineName ? own.names : namesOf(merged[s.name]!, s, home, descriptions))])),
-    of: `any pipeline in profile "${l.name}"`,
-  };
+  const all: Set<string>[] = [];
+  for (const name of Object.keys(pipelines)) {
+    const names = await namesOf(l, name);
+    if (names !== undefined) all.push(names);
+  }
+  // while a pipeline does not build, its names are unknown: nothing is refused for lack of them (its own error says why)
+  const profileWide: AppliesToScope | undefined =
+    all.length === Object.keys(pipelines).length ? { names: new Set(all.flatMap((s) => [...s])), of: `any pipeline in profile "${l.name}"` } : undefined;
   const shared = new Set(l.base.mappings.map(declaredAt));
   await checkGraphReferences(graph, mappings, l.grounds, l.configFile, (m) => (shared.has(declaredAt(m)) ? profileWide : own));
   await checkAgents(graph, mappings, l.configFile);
@@ -229,14 +253,27 @@ function pipelineNames(p: MergedPipeline, spec: PipelineSpec, home: { profile: s
   return new Set(parts.flatMap((part) => [...appliesToNames(buildGraph(p, home, { descriptions, ...(part !== undefined ? { part } : {}) }))]));
 }
 
-/** pipelineNames of another pipeline; one whose graph does not build (its own validation says why) gives its stages and nodes. */
-function namesOf(p: MergedPipeline, spec: PipelineSpec, home: { profile: string; locator: Locator }, descriptions: Record<string, string | undefined>): Set<string> {
-  try {
-    return pipelineNames(p, spec, home, descriptions);
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    return new Set(['*', ...(spec.stages ?? []), ...Object.keys(p.nodes)]);
+/**
+ * pipelineNames of `pipelineName`, from its own merge, built once per load; undefined when its config or one of its
+ * graphs does not build (validating that pipeline reports why).
+ */
+function namesOf(l: Loaded, pipelineName: string): Promise<Set<string> | undefined> {
+  let names = l.names.get(pipelineName);
+  if (names === undefined) {
+    names = (async () => {
+      try {
+        const { merged, pipelines } = await mergeOf(l, pipelineName);
+        const spec = pickPipeline(pipelines, pipelineName, l.name, l.pipelinesWhere);
+        const descriptions = Object.fromEntries(Object.values(pipelines).map((s) => [s.name, s.description]));
+        return pipelineNames(merged[pipelineName]!, spec, { profile: l.name, locator: l.profileLocator }, descriptions);
+      } catch (err) {
+        if (!(err instanceof ConfigError)) throw err;
+        return undefined;
+      }
+    })();
+    l.names.set(pipelineName, names);
   }
+  return names;
 }
 
 /** The graph fragment keys a profile sets, `use` aside (it is the layer's own mappings); derived from the schema so a new key is not dropped. */
@@ -342,6 +379,8 @@ async function load(opts: ValidateOptions): Promise<Loaded> {
     pipelinesWhere,
     base,
     specs: pipelineSpecs(mergePipelines(base.layers), name, pipelinesWhere),
+    merges: new Map(),
+    names: new Map(),
   };
 }
 
