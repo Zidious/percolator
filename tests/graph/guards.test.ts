@@ -509,6 +509,76 @@ test("a later layer's feature stages cannot leave out a stage core lists and a g
   );
 });
 
+/** Pipeline x: a ground sets no stages and binds `ground`; a profile at c.yaml lists `profileStages` and binds `profile`. */
+function unstaged(ground: Pipeline, profileStages: string[], profile: Pipeline['bindings'] = {}) {
+  return mergePipelines([
+    { source: 'ground:co', fragment: { pipelines: { x: ground } }, locator: { file: 'g.yaml', lines: { 'pipelines.x.bindings.deliver': 3, 'pipelines.x.nodes.audit': 5 } } },
+    {
+      source: 'profile:default',
+      fragment: { pipelines: { x: { stages: profileStages, bindings: { implement: { agent: 'claude' }, ...profile } } } },
+      locator: { file: 'c.yaml', lines: { 'profiles.default.pipelines.x.stages': 8 }, prefix: 'profiles.default' },
+    },
+  ]).x!;
+}
+
+test("a later layer's stages cannot leave out a locked binding's stage when no layer up to the lock set stages", () => {
+  assert.throws(
+    () => buildGraph(unstaged({ bindings: { deliver: LOCKED_DELIVER } }, ['intake', 'implement', 'done'], { done: { builtin: 'percolator.report' } })),
+    (e: unknown) => {
+      assert.ok(e instanceof GraphError);
+      assert.equal(
+        e.message,
+        'c.yaml:8: profiles.default.pipelines.x.stages: leaves out stage "deliver", whose binding g.yaml:3 locked (required: true); keep deliver in stages, or ask the ground\'s owner to change it',
+      );
+      assert.equal(e.path, 'profiles.default.pipelines.x.stages');
+      return true;
+    },
+  );
+});
+
+test("a later layer's stages cannot leave out a locked node's stage when no layer up to the lock set stages", () => {
+  assert.throws(
+    () => buildGraph(unstaged({ nodes: { audit: { agent: 'claude', after: 'review', required: true } } }, ['intake', 'implement', 'deliver'], { deliver: { builtin: 'github.open_pr' } })),
+    (e: unknown) => {
+      assert.ok(e instanceof GraphError);
+      assert.equal(
+        e.message,
+        'c.yaml:8: profiles.default.pipelines.x.stages: leaves out stage "review", which node "audit" runs after and g.yaml:5 locked (required: true); keep review in stages, or ask the ground\'s owner to change it',
+      );
+      return true;
+    },
+  );
+});
+
+test('a later layer may set stages that keep a locked binding\'s stage when no layer up to the lock set stages', () => {
+  const g = buildGraph(unstaged({ bindings: { deliver: LOCKED_DELIVER } }, ['intake', 'implement', 'deliver']));
+  assert.deepEqual(g.exitSteps, ['deliver']);
+});
+
+test("a layer's stages cannot leave out a locked binding's stage that a layer between it and the lock added", () => {
+  const merged = mergePipelines([
+    {
+      source: 'ground:co',
+      fragment: { pipelines: { x: { stages: ['intake', 'implement', 'deliver'], bindings: { implement: { agent: 'claude' }, review: { agent: 'claude', required: true }, deliver: { builtin: 'github.open_pr' } } } } },
+      locator: { file: 'g.yaml', lines: { 'pipelines.x.bindings.review': 4 } },
+    },
+    { source: 'profile:default', fragment: { pipelines: { x: { stages: ['intake', 'implement', 'review', 'deliver'] } } }, locator: { file: 'c.yaml', lines: {}, prefix: 'profiles.default' } },
+    { source: 'repo', fragment: { pipelines: { x: { stages: ['intake', 'implement', 'deliver'] } } }, locator: { file: 'r.yaml', lines: { 'pipelines.x.stages': 2 } } },
+  ]).x!;
+  assert.throws(
+    () => buildGraph(merged),
+    (e: unknown) => {
+      assert.ok(e instanceof GraphError);
+      assert.equal(
+        e.message,
+        'r.yaml:2: pipelines.x.stages: leaves out stage "review", whose binding g.yaml:4 locked (required: true); keep review in stages, or ask the ground\'s owner to change it',
+      );
+      assert.equal(e.path, 'pipelines.x.stages');
+      return true;
+    },
+  );
+});
+
 test('a later layer may add stages that keep every locked binding\'s stage', () => {
   const g = buildGraph(dropped({ deliver: LOCKED_DELIVER }, ['intake', 'implement', 'lint', 'review', 'deliver'], { lint: { command: ['lint'] } }));
   assert.deepEqual(g.exitSteps, ['deliver']);
