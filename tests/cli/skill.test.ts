@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { main, USAGE } from '../../src/cli.ts';
-import { STUB_MARKER } from '../../src/skill/install.ts';
+import { STUB_MARKER, stubText } from '../../src/skill/install.ts';
 import { skillPath } from '../../src/skill/skill.ts';
 
 const ALL = 'claude, codex, copilot, cursor or gemini';
@@ -114,4 +114,113 @@ for (const [name, argv, text] of usageErrors) {
 
 test('the help lists skill and skill install', () => {
   assert.ok(USAGE.includes('  skill | skill install --agent <claude|codex|copilot|cursor|gemini>\n'));
+});
+
+const schemaLine = `The config schema, with a description of every key: ${path.resolve(import.meta.dirname, '..', '..', 'schema', 'percolator.schema.json')}\n`;
+const today = async () => `${await fs.readFile(skillPath(), 'utf8')}\n${schemaLine}`;
+const old = stubText({ name: 'percolator-config', description: 'old' });
+const notice = (file: string, agent: string, readers = '') =>
+  `${file} is out of date for this perc: tell the user to run \`perc skill install --agent ${agent}\` to refresh it${readers}; do not run it yourself.\n`;
+async function put(file: string, text: string) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, text);
+}
+async function snapshot(file: string) {
+  return { text: await fs.readFile(file, 'utf8'), mtime: (await fs.stat(file)).mtimeMs, dir: await fs.readdir(path.dirname(file)) };
+}
+
+test('perc skill names a stale claude stub before the skill', async () => {
+  const home = await tmpHome();
+  const file = stubFile(home, '.claude');
+  await put(file, old);
+  const before = await snapshot(file);
+  const { code, out, err } = await run(['skill'], home);
+  assert.equal(code, 0);
+  assert.equal(err, '');
+  assert.equal(out, `${notice(file, 'claude')}\n${await today()}`);
+  assert.ok(out.endsWith(schemaLine));
+  assert.deepEqual(await snapshot(file), before);
+});
+
+test('perc skill names the shared folder once', async () => {
+  const home = await tmpHome();
+  const file = stubFile(home, '.agents');
+  await put(file, old);
+  const before = await snapshot(file);
+  const { code, out } = await run(['skill'], home);
+  assert.equal(code, 0);
+  assert.equal(out, `${notice(file, 'codex', ' (codex, copilot and cursor read it)')}\n${await today()}`);
+  assert.deepEqual(await snapshot(file), before);
+});
+
+test('perc skill names stale stubs in several folders', async () => {
+  const home = await tmpHome();
+  const claude = stubFile(home, '.claude');
+  const gemini = stubFile(home, '.gemini');
+  await put(claude, old);
+  await put(gemini, old);
+  const before = [await snapshot(claude), await snapshot(gemini)];
+  const { code, out } = await run(['skill'], home);
+  assert.equal(code, 0);
+  assert.equal(out, `${notice(claude, 'claude')}${notice(gemini, 'gemini')}\n${await today()}`);
+  assert.ok(out.endsWith(schemaLine));
+  assert.deepEqual([await snapshot(claude), await snapshot(gemini)], before);
+});
+
+test('perc skill is unchanged when every stub is current', async () => {
+  const home = await tmpHome();
+  for (const a of ['claude', 'codex', 'gemini']) assert.equal((await run(['skill', 'install', '--agent', a], home)).code, 0);
+  const { code, out } = await run(['skill'], home);
+  assert.equal(code, 0);
+  assert.equal(out, await today());
+});
+
+test('perc skill ignores a foreign skill', async () => {
+  const home = await tmpHome();
+  const file = stubFile(home, '.claude');
+  await put(file, '---\nname: percolator-config\ndescription: mine\n---\n');
+  const before = await snapshot(file);
+  const { code, out } = await run(['skill'], home);
+  assert.equal(code, 0);
+  assert.equal(out, await today());
+  assert.deepEqual(await snapshot(file), before);
+});
+
+test('perc skill ignores a dangling percolator-config link', async () => {
+  const home = await tmpHome();
+  const gone = path.join(home, 'gone', 'percolator-config');
+  await fs.mkdir(gone, { recursive: true });
+  const link = path.join(home, '.claude', 'skills', 'percolator-config');
+  await fs.mkdir(path.dirname(link), { recursive: true });
+  await fs.symlink(gone, link, 'junction');
+  await fs.rm(path.join(home, 'gone'), { recursive: true });
+  const { code, out, err } = await run(['skill'], home);
+  assert.equal(code, 0);
+  assert.equal(err, '');
+  assert.equal(out, await today());
+  assert.equal((await fs.lstat(link)).isSymbolicLink(), true);
+});
+
+test('perc skill ignores a SKILL.md it cannot read', async () => {
+  const home = await tmpHome();
+  await fs.mkdir(stubFile(home, '.claude'), { recursive: true });
+  const { code, out, err } = await run(['skill'], home);
+  assert.equal(code, 0);
+  assert.equal(err, '');
+  assert.equal(out, await today());
+});
+
+test('perc skill reports nothing after the named install', async () => {
+  const home = await tmpHome();
+  const file = stubFile(home, '.claude');
+  await put(file, old);
+  assert.equal((await run(['skill'], home)).out, `${notice(file, 'claude')}\n${await today()}`);
+  assert.equal((await run(['skill', 'install', '--agent', 'claude'], home)).code, 0);
+  assert.equal((await run(['skill'], home)).out, await today());
+});
+
+test('the help says perc skill names stale stubs', () => {
+  assert.ok(
+    USAGE.includes('print the percolator-config skill, for an agent to follow, after naming any installed stub that is out of date'),
+  );
 });
