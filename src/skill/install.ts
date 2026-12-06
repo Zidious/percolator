@@ -55,7 +55,10 @@ const stubFile = (agent: SkillAgent, home: string) => path.join(skillDir(agent, 
 
 export type StubState = 'missing' | 'dangling' | 'foreign' | 'current' | 'stale';
 
-/** How the installed stub at `file` compares with `stub`; reads only, and lets read errors through. */
+/**
+ * How the installed stub at `file` compares with `stub`. Reads only: a path that cannot be lstat-ed
+ * counts as missing, and an error reading a file that exists is thrown.
+ */
 export async function stubState(file: string, stub: string): Promise<StubState> {
   if (await isDanglingLink(path.dirname(file))) return 'dangling';
   if (!(await exists(file))) return 'missing';
