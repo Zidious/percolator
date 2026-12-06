@@ -58,17 +58,35 @@ test('codex, copilot and cursor share one folder', async () => {
 
 test('#88 a relative CLAUDE_CONFIG_DIR names no fixed folder: claude refuses it, the other agents ignore it', async () => {
   const h = await tmp();
-  for (const value of ['cfg', '~/cfg']) {
+  for (const value of ['cfg', '~/cfg', '']) {
     const env = { CLAUDE_CONFIG_DIR: value };
     const refused = (e: unknown) => {
       assert.ok(e instanceof UsageError);
-      assert.equal(e.message, `CLAUDE_CONFIG_DIR is "${value}", a relative path; set it to an absolute path to install Claude's skill`);
+      assert.equal(e.message, relativeRefusal(value));
       return true;
     };
     assert.throws(() => skillDir('claude', h, env), refused);
     await assert.rejects(installStub('claude', h, env), refused);
     assert.deepEqual(sharedBy('codex', h, env), ['codex', 'copilot', 'cursor']);
   }
+  assert.deepEqual(await fs.readdir(h), []);
+});
+
+const relativeRefusal = (value: string) =>
+  `CLAUDE_CONFIG_DIR is "${value}", which Claude reads relative to the folder it runs in; set it to an absolute path to install Claude's skill`;
+
+test('#88 on Windows a CLAUDE_CONFIG_DIR without a drive is refused: Claude reads it on the drive it runs from', () => {
+  const h = path.join(os.tmpdir(), 'h');
+  for (const value of ['\\cfg', '/cfg']) {
+    assert.throws(
+      () => skillDir('claude', h, { CLAUDE_CONFIG_DIR: value }, 'win32'),
+      (e: unknown) => e instanceof UsageError && e.message === relativeRefusal(value),
+    );
+  }
+  assert.equal(skillDir('claude', h, { CLAUDE_CONFIG_DIR: 'D:\\cfg' }, 'win32'), path.join('D:\\cfg', 'skills'));
+  assert.equal(skillDir('claude', h, { CLAUDE_CONFIG_DIR: '\\\\srv\\share\\cfg' }, 'win32'), path.join('\\\\srv\\share\\cfg', 'skills'));
+  // a lone slash is a whole path elsewhere
+  assert.equal(skillDir('claude', h, { CLAUDE_CONFIG_DIR: '/cfg' }, 'linux'), path.join('/cfg', 'skills'));
 });
 
 test('#88 sharedBy ignores case on macOS, where Claude and the .agents agents then read one folder', () => {

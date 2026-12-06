@@ -135,16 +135,48 @@ test('drive runs a ticket to a PR', async () => {
   }
 });
 
-test("#88 a claude step's session records Claude's home from the driver's env, a relative CLAUDE_CONFIG_DIR under the worktree", async () => {
+const claudeGroom = (e: Env) => e.writeConfig(TRACKER, BINDINGS.map((b) => (b.includes('groom:') ? '      groom: { agent: claude }' : b)));
+const groomHomes = async (e: Env, meta: RunMeta) =>
+  (JSON.parse(await fs.readFile(path.join(e.runDir(meta), 'steps', 'groom', '1', 'sessions.json'), 'utf8')) as { claudeHome?: string }[]).map((s) => s.claudeHome);
+const percMain = async (argv: string[], deps: Env['deps']) => main(argv, { stdout: () => {}, stderr: () => {} }, deps);
+
+test("#88 perc drive, in the driver terminal Herdr starts the agents from, records Claude's home from its env, a relative CLAUDE_CONFIG_DIR under the worktree", async () => {
   const e = await setup();
   try {
-    await e.writeConfig(TRACKER, BINDINGS.map((b) => (b.includes('groom:') ? '      groom: { agent: claude }' : b)));
+    await claudeGroom(e);
     const meta = await e.prepare();
     e.decisions.push('/percolator approve');
-    const state = await drive(meta.runId, { ...e.deps, env: { CLAUDE_CONFIG_DIR: 'cfg' } });
-    assert.equal(state.status, 'completed', JSON.stringify(state));
-    const sessions = JSON.parse(await fs.readFile(path.join(e.runDir(meta), 'steps', 'groom', '1', 'sessions.json'), 'utf8')) as { claudeHome?: string }[];
-    assert.deepEqual(sessions.map((s) => s.claudeHome), [path.resolve(meta.worktree, 'cfg')]);
+    assert.equal(await percMain(['drive', meta.runId], { ...e.deps, env: { CLAUDE_CONFIG_DIR: 'cfg' } }), 0);
+    assert.deepEqual(await groomHomes(e, meta), [path.resolve(meta.worktree, 'cfg')]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+// a foreground drive runs in the user's shell, whose env need not be the one Herdr gives the agents
+test('#88 a foreground drive (perc resume --foreground) records no Claude home', async () => {
+  const e = await setup();
+  try {
+    await claudeGroom(e);
+    const meta = await e.prepare();
+    e.decisions.push('/percolator approve');
+    assert.equal(await percMain(['resume', meta.runId, '--foreground'], { ...e.deps, env: { CLAUDE_CONFIG_DIR: 'cfg' } }), 0);
+    assert.deepEqual(await groomHomes(e, meta), [undefined]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('#88 a foreground drive (perc run --foreground) records no Claude home', async () => {
+  const e = await setup();
+  try {
+    await claudeGroom(e);
+    e.decisions.push('/percolator approve');
+    const argv = ['run', '#5', '--repo', e.root, '--config', e.configFile, '--profile', 'work', '--foreground'];
+    assert.equal(await percMain(argv, { ...e.deps, env: { CLAUDE_CONFIG_DIR: 'cfg' } }), 0);
+    const [runId] = await fs.readdir(path.join(e.home, '.percolator', 'runs'));
+    const sessions = JSON.parse(await fs.readFile(path.join(e.home, '.percolator', 'runs', runId!, 'steps', 'groom', '1', 'sessions.json'), 'utf8')) as { claudeHome?: string }[];
+    assert.deepEqual(sessions.map((s) => s.claudeHome), [undefined]);
   } finally {
     await e.cleanup();
   }

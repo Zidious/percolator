@@ -1,10 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from '../util/fs.ts';
+import { claudeHome, samePath } from '../util/paths.ts';
 
 /**
  * One agent launch's Claude session: the id perc chose, when it launched (ISO) and the Claude home it writes its log
- * under, resolved from the driver's env (Claude's) when it launched; none in a record from before perc recorded it.
+ * under, resolved from the driver terminal's env (Claude's) when it launched; none in a record from before perc
+ * recorded it, or from a foreground drive (the user's shell's env need not be Claude's).
  */
 export type SessionRecord = { id: string; at: string; claudeHome?: string };
 
@@ -76,16 +78,40 @@ export function sessionLogFinder(
   };
 }
 
-/** Finds the Claude log of session `id` under `claudeHome` (none: the finder's default home); never throws. */
-export type ClaudeLogs = (id: string, claudeHome?: string) => Promise<string | null>;
+/**
+ * Finds the Claude log of session `id`, launched in a run whose worktree is `worktree` (none: unknown), under the
+ * Claude home its record names (`recorded`); never throws.
+ */
+export type ClaudeLogs = (id: string, where: { recorded: string | undefined; worktree: string | undefined }) => Promise<string | null>;
 
-/** A `ClaudeLogs` with one `sessionLogFinder` per Claude home, so each home's projects dir is listed once. */
-export function claudeLogFinder(fallback: string): ClaudeLogs {
+/**
+ * A `ClaudeLogs` with one `sessionLogFinder` per Claude home, so each home's projects dir is listed once. A session
+ * recorded without its home (from before perc recorded it, a foreground drive's, or one known only by its terminal's
+ * label) is looked for under the home `env` gives a Claude started in its run's worktree, then under
+ * `<home>/.claude`, where perc looked before it honoured `CLAUDE_CONFIG_DIR`. With no worktree, a relative
+ * `CLAUDE_CONFIG_DIR` names no folder and is skipped.
+ */
+export function claudeLogFinder(env: NodeJS.ProcessEnv, home: string): ClaudeLogs {
   const finders = new Map<string, (id: string) => Promise<string | null>>();
-  return (id, claudeHome = fallback) => {
-    let find = finders.get(claudeHome);
-    if (find === undefined) finders.set(claudeHome, (find = sessionLogFinder(claudeHome)));
+  const findUnder = (claude: string, id: string): Promise<string | null> => {
+    let find = finders.get(claude);
+    if (find === undefined) finders.set(claude, (find = sessionLogFinder(claude)));
     return find(id);
+  };
+  const set = env['CLAUDE_CONFIG_DIR'];
+  return async (id, { recorded, worktree }) => {
+    const homes: string[] = [];
+    if (recorded !== undefined) homes.push(recorded);
+    else {
+      if (worktree !== undefined || (set !== undefined && path.isAbsolute(set))) homes.push(claudeHome(env, home, worktree ?? home));
+      const before = path.join(home, '.claude');
+      if (!homes.some((h) => samePath(h, before))) homes.push(before);
+    }
+    for (const claude of homes) {
+      const log = await findUnder(claude, id);
+      if (log !== null) return log;
+    }
+    return null;
   };
 }
 

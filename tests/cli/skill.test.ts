@@ -125,10 +125,20 @@ test('#88 perc skill install --agent claude refuses a relative CLAUDE_CONFIG_DIR
   const { code, out, err } = await run(['skill', 'install', '--agent', 'claude'], home, { CLAUDE_CONFIG_DIR: 'cfg' });
   assert.equal(code, 2);
   assert.equal(out, '');
-  assert.ok(err.startsWith(`CLAUDE_CONFIG_DIR is "cfg", a relative path; set it to an absolute path to install Claude's skill\n\nusage: perc`), err);
+  assert.ok(
+    err.startsWith(
+      `CLAUDE_CONFIG_DIR is "cfg", which Claude reads relative to the folder it runs in; set it to an absolute path to install Claude's skill\n\nusage: perc`,
+    ),
+    err,
+  );
   assert.deepEqual(await fs.readdir(home), []);
 });
 
 test('the help lists skill and skill install', () => {
   assert.ok(USAGE.includes('  skill | skill install --agent <claude|codex|copilot|cursor|gemini>\n'));
+});
+
+test("#88 the help of skill install names the agent's personal skills folder, which CLAUDE_CONFIG_DIR can put anywhere", () => {
+  assert.ok(USAGE.includes("install: write a stub skill into the agent's personal skills folder that tells it to run perc skill"), USAGE);
+  assert.ok(!USAGE.includes('skills folder in your home'), USAGE);
 });

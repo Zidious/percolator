@@ -49,7 +49,7 @@ import { readStack } from '../stack/file.ts';
 import type { StackFile } from '../stack/file.ts';
 import { stackJson } from '../stack/status.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
-import { claudeHome, samePath, toPosix } from '../util/paths.ts';
+import { samePath, toPosix } from '../util/paths.ts';
 
 /** How the driver was judged: its hc terminal, its `driver.json` lock, or neither (`hcError` when hc failed). */
 export type DriverLiveness = { alive: boolean | null; lock?: DriverLock; hcError?: string };
@@ -580,24 +580,34 @@ async function deciderOf(dir: string, h: StepRecord, decision: 'approve' | 'reje
 
 type SessionLogFinder = ClaudeLogs;
 
-/**
- * A session log finder over the Claude home each session recorded; a session recorded without one is looked for
- * under the home this process's env gives (`CLAUDE_CONFIG_DIR`, else `~/.claude`).
- */
-const claudeLogs = (deps: DriverDeps): SessionLogFinder => claudeLogFinder(claudeHome(deps.env, deps.home, process.cwd()));
+/** A session log finder over the Claude home each session recorded, else the ones `claudeLogFinder` falls back to. */
+const claudeLogs = (deps: DriverDeps): SessionLogFinder => claudeLogFinder(deps.env, deps.home);
+
+/** The Claude home recorded by the latest launch of session `id` in any attempt dir under `stepRoot`; none if none did. */
+async function launchedHome(stepRoot: string, id: string): Promise<string | undefined> {
+  const attempts = await fs.readdir(stepRoot).catch(() => [] as string[]);
+  let found: string | undefined;
+  for (const a of attempts.filter((n) => /^\d+$/.test(n)).sort((x, y) => Number(x) - Number(y))) {
+    for (const r of await readSessions(path.join(stepRoot, a))) if (r.id === id && r.claudeHome !== undefined) found = r.claudeHome;
+  }
+  return found;
+}
 
 /**
  * The Claude session of the attempt that ran in step dir `ran` (none: it has no dir): the latest in its
  * `sessions.json`, else `live` (the label of the step's live terminal: an attempt that adopted an earlier attempt's
- * terminal never launches in its own dir); none when neither names one. Its sub-agents are as Claude recorded them:
+ * terminal never launches in its own dir, so its Claude home is in the record of the launch that started the
+ * terminal, in a sibling attempt dir); none when neither names one. Its sub-agents are as Claude recorded them:
  * `timelineOf` says which attempts have ended.
  */
-async function sessionOf(findLog: SessionLogFinder, ran: string | undefined, live?: string): Promise<SessionJson | undefined> {
+async function sessionOf(findLog: SessionLogFinder, worktree: string, ran: string | undefined, live?: string): Promise<SessionJson | undefined> {
   const records = ran !== undefined ? await readSessions(ran) : [];
   const ids = records.map((r) => r.id);
-  const id = ids.at(-1) ?? live;
+  const own = records.at(-1);
+  const id = own?.id ?? live;
   if (id === undefined) return undefined;
-  const log = await findLog(id, records.at(-1)?.claudeHome);
+  const recorded = own !== undefined ? own.claudeHome : ran !== undefined ? await launchedHome(path.dirname(ran), id) : undefined;
+  const log = await findLog(id, { recorded, worktree });
   return { id, log, earlier: ids.slice(0, -1), subagents: log !== null ? await listSubagents(log) : [] };
 }
 
@@ -638,7 +648,7 @@ async function timelineOf(o: {
       entry.decision = { ...made, ...(by !== undefined ? { by } : {}) };
     }
     // a round finished by an adopted terminal ran in an earlier attempt's dir
-    const session = agents.has(h.stepId) && h.status !== 'skipped' ? await sessionOf(o.findLog, await roundDir(dir, h.stepId, h.attempt, h.outputs, exists)) : undefined;
+    const session = agents.has(h.stepId) && h.status !== 'skipped' ? await sessionOf(o.findLog, meta.worktree, await roundDir(dir, h.stepId, h.attempt, h.outputs, exists)) : undefined;
     if (session !== undefined) entry.session = session;
     out.push(entry);
   }
@@ -658,7 +668,7 @@ async function timelineOf(o: {
   const cur = live ?? running;
   if (cur !== undefined) {
     const attempt = (state.executed[cur.step] ?? 0) + 1;
-    const session = agents.has(cur.step) ? await sessionOf(o.findLog, stepDir(dir, cur.step, attempt), o.liveSessions[cur.step]) : undefined;
+    const session = agents.has(cur.step) ? await sessionOf(o.findLog, meta.worktree, stepDir(dir, cur.step, attempt), o.liveSessions[cur.step]) : undefined;
     out.push({ kind: 'attempt', ...cur, attempt, outputs: {}, ...(session !== undefined ? { session } : {}) });
   }
   // a recorded attempt has ended, unless the live attempt adopted its terminal and so runs on in its session

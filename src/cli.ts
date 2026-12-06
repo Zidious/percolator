@@ -96,7 +96,7 @@ export const COMMANDS: readonly Command[] = [
     usage: [
       'skill | skill install --agent <claude|codex|copilot|cursor|gemini>',
       'print the percolator-config skill, for an agent to follow',
-      "install: write a stub skill into the agent's skills folder in your home that tells it to run perc skill",
+      "install: write a stub skill into the agent's personal skills folder that tells it to run perc skill",
     ],
     run: (args, c) => runSkill(args, c.io, c.home, c.env),
   },
@@ -602,7 +602,8 @@ async function runHerdr(args: string[], c: CommandContext): Promise<number> {
 
 async function runDrive(args: string[], deps: DriverDeps): Promise<number> {
   const { positionals } = parseWith(args, {});
-  return exitOf(await drive(onlyRunId('drive', positionals), deps));
+  // launchDriver starts perc drive only in the driver terminal
+  return exitOf(await drive(onlyRunId('drive', positionals), deps, { inDriverTerminal: true }));
 }
 
 /** The `--interval` of perc watch, in whole seconds, at least 15. */

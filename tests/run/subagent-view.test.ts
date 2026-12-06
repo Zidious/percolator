@@ -6,6 +6,7 @@ import path from 'node:path';
 import { main } from '../../src/cli.ts';
 import type { DriverDeps } from '../../src/run/prepare.ts';
 import { runSubagent } from '../../src/run/subagent-view.ts';
+import { fakeRunDir } from '../helpers/fake-run.ts';
 
 const FIXTURE = path.join(import.meta.dirname, '..', 'fixtures', 'claude', 'projects', 'p');
 const U1 = '00000000-0000-4000-8000-000000000001';
@@ -128,6 +129,22 @@ test('#88 perc subagent: a session recorded without its Claude home is looked fo
   } finally {
     await fs.rm(claudeHome, { recursive: true, force: true });
   }
+});
+
+test('#88 perc subagent: a session recorded without its Claude home and a relative CLAUDE_CONFIG_DIR is looked for under the run worktree', async () => {
+  const e = await setup();
+  const m = await fakeRunDir(e.home, { runId: RUN });
+  await fs.mkdir(path.join(m.worktree, 'cfg'), { recursive: true });
+  await fs.rename(path.join(e.home, '.claude', 'projects'), path.join(m.worktree, 'cfg', 'projects'));
+  const r = await cli(e.home, ['subagent', RUN, 'a1'], { CLAUDE_CONFIG_DIR: 'cfg' });
+  assert.deepEqual(r, { code: 0, out: `${path.join(e.attempt('groom', 2), 'subagents', 'a1.md')}\n`, err: '' });
+});
+
+test('#88 perc subagent: a session from before perc recorded Claude homes is still found under ~/.claude once CLAUDE_CONFIG_DIR is set', async () => {
+  const e = await setup();
+  await fakeRunDir(e.home, { runId: RUN });
+  const r = await cli(e.home, ['subagent', RUN, 'a1'], { CLAUDE_CONFIG_DIR: path.join(e.home, 'elsewhere') });
+  assert.deepEqual(r, { code: 0, out: `${path.join(e.attempt('groom', 2), 'subagents', 'a1.md')}\n`, err: '' });
 });
 
 test('#88 perc subagent: finds the sub-agent under the Claude home its session recorded, whatever perc is run with', async () => {
