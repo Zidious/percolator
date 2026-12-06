@@ -267,8 +267,8 @@ test('mapping applies_to entries must name a stage, a node or "*"', async () => 
       const err = await validate({ ...opts(), configFile: cfg }).catch((e) => e);
       assert.ok(err instanceof ConfigError);
       assert.deepEqual(err.message.split('\n'), [
-        `${cfg}:9: profiles.work.use.1.applies_to.4: "reveiw" names no stage or node; use "*", a stage or a node name`,
-        `${cfg}:9: profiles.work.use.1.applies_to.5: "nope" names no stage or node; use "*", a stage or a node name`,
+        `${cfg}:9: profiles.work.use.1.applies_to.4: "reveiw" names no stage or node that any pipeline in profile "work" has; use "*", a stage or a node name`,
+        `${cfg}:9: profiles.work.use.1.applies_to.5: "nope" names no stage or node that any pipeline in profile "work" has; use "*", a stage or a node name`,
       ]);
     },
   );
@@ -799,6 +799,42 @@ test('a profile mapping naming a stage no pipeline in the profile has is refused
           message: `${cfg}:23: profiles.default.use.0.applies_to.2: "nope" names no stage or node that any pipeline in profile "default" has; use "*", a stage or a node name`,
         });
       }
+    },
+  );
+});
+
+const pipelineUse = (pipeline: string, applies: string, extra = '') =>
+  `      ${pipeline}:\n${extra}        use:\n          - { from: team, file: policies/sdlc.md, as: policy, applies_to: ${applies} }\n`;
+
+test("a pipeline's own mapping is checked against that pipeline only, saying so", async () => {
+  // groom is feature's, not hotfix's: hotfix's own mapping cannot name it
+  await withConfig(
+    (abs) => pipelinesConfig(abs).replace('      hotfix:\n', `${pipelineUse('hotfix', '[implement, groom]')}`),
+    async (cfg) => {
+      await assert.rejects(validate({ ...opts(), configFile: cfg, profile: 'default', pipeline: 'hotfix' }), {
+        name: 'ConfigError',
+        message: `${cfg}:16: profiles.default.pipelines.hotfix.use.0.applies_to.1: "groom" names no stage or node that pipeline "hotfix" has; use "*", a stage or a node name`,
+      });
+    },
+  );
+});
+
+test("a slice run keeps its pipeline's mappings that name stages before the slice", async () => {
+  await withConfig(
+    (abs) => pipelinesConfig(abs, epicLines.replace('      epic:\n', pipelineUse('epic', '[plan, implement]'))),
+    async (cfg) => {
+      const child = await validate({ ...opts(), configFile: cfg, profile: 'default', pipeline: 'epic', sliceFrom: 'implement' });
+      assert.deepEqual(child.graph.steps.filter((s) => mappingsFor(s, child.mappings).length > 0).map((s) => s.id), ['implement']);
+    },
+  );
+});
+
+test("a stack child run keeps its pipeline's mappings that name stages before implement", async () => {
+  await withConfig(
+    (abs) => pipelinesConfig(abs, pipelineUse('feature', '[plan, implement]', '        stack: {}\n')),
+    async (cfg) => {
+      const child = await validate({ ...opts(), configFile: cfg, profile: 'default', pipeline: 'feature', stackChild: true });
+      assert.deepEqual(child.graph.steps.filter((s) => mappingsFor(s, child.mappings).length > 0).map((s) => s.id), ['implement']);
     },
   );
 });

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { ConfigError, loadLocated } from './config/load.ts';
 import type { Located } from './config/load.ts';
 import { locate } from './config/locate.ts';
-import type { Where } from './config/locate.ts';
+import type { Locator, Where } from './config/locate.ts';
 import { checkGlobalStages, checkPipelines, pickPipeline, pipelineSpecs } from './config/pipelines.ts';
 import type { PipelineSpec } from './config/pipelines.ts';
 import { effectiveKind, GraphFragmentSchema, UserConfigSchema } from './config/schema.ts';
@@ -22,8 +22,8 @@ import type { Git } from './grounds/git.ts';
 import { checkAgents } from './adapters/check.ts';
 import { collectLayers } from './grounds/layers.ts';
 import type { LayerRoot } from './grounds/layers.ts';
-import { checkGraphReferences } from './grounds/mappings.ts';
-import type { Layer, ResolvedMapping } from './grounds/mappings.ts';
+import { appliesToNames, checkGraphReferences } from './grounds/mappings.ts';
+import type { AppliesToScope, Layer, ResolvedMapping } from './grounds/mappings.ts';
 import type { ResolvedGround } from './grounds/resolve.ts';
 import { resolveGrounds } from './grounds/resolve.ts';
 
@@ -185,7 +185,14 @@ async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceF
   const descriptions = Object.fromEntries(Object.values(pipelines).map((s) => [s.name, s.description]));
   const home = { profile: l.name, locator: l.profileLocator };
   const graph = buildGraph(selected, home, { descriptions, ...(part !== undefined ? { part } : {}) });
-  await checkGraphReferences(graph, mappings, l.grounds, l.configFile);
+  const own: AppliesToScope = { names: pipelineNames(selected, pipeline, home, descriptions), of: `pipeline "${pipelineName}"` };
+  // the profile's mappings reach every pipeline: a name any of them has is fine, and reaches only its steps
+  const profileWide: AppliesToScope = {
+    names: new Set(Object.values(pipelines).flatMap((s) => [...(s.name === pipelineName ? own.names : namesOf(merged[s.name]!, s, home, descriptions))])),
+    of: `any pipeline in profile "${l.name}"`,
+  };
+  const shared = new Set(l.base.mappings.map(declaredAt));
+  await checkGraphReferences(graph, mappings, l.grounds, l.configFile, (m) => (shared.has(declaredAt(m)) ? profileWide : own));
   await checkAgents(graph, mappings, l.configFile);
   const fan = pipeline.fan_out;
   const slice = fan !== undefined && part === undefined ? buildGraph(selected, home, { descriptions, part: { sliceFrom: fan.stage } }) : undefined;
@@ -205,6 +212,31 @@ async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceF
     merged: selected,
     layers,
   };
+}
+
+/** Where a mapping was declared: a pipeline's own `use` is told from the profile's by it. */
+function declaredAt(m: ResolvedMapping): string {
+  return JSON.stringify([m.source, m.locator?.file, m.locator?.prefix, m.path]);
+}
+
+/** What an applies_to entry may name across every run of a pipeline: its whole graph, and its slice or stack child runs. */
+function pipelineNames(p: MergedPipeline, spec: PipelineSpec, home: { profile: string; locator: Locator }, descriptions: Record<string, string | undefined>): Set<string> {
+  const parts: ({ sliceFrom: string } | { stackChild: true } | undefined)[] = [
+    undefined,
+    ...(spec.fan_out !== undefined ? [{ sliceFrom: spec.fan_out.stage }] : []),
+    ...(spec.stack !== undefined ? [{ stackChild: true as const }] : []),
+  ];
+  return new Set(parts.flatMap((part) => [...appliesToNames(buildGraph(p, home, { descriptions, ...(part !== undefined ? { part } : {}) }))]));
+}
+
+/** pipelineNames of another pipeline; one whose graph does not build (its own validation says why) gives its stages and nodes. */
+function namesOf(p: MergedPipeline, spec: PipelineSpec, home: { profile: string; locator: Locator }, descriptions: Record<string, string | undefined>): Set<string> {
+  try {
+    return pipelineNames(p, spec, home, descriptions);
+  } catch (err) {
+    if (!(err instanceof ConfigError)) throw err;
+    return new Set(['*', ...(spec.stages ?? []), ...Object.keys(p.nodes)]);
+  }
 }
 
 /** The graph fragment keys a profile sets, `use` aside (it is the layer's own mappings); derived from the schema so a new key is not dropped. */

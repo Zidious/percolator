@@ -141,17 +141,26 @@ export async function resolveMappings(
   return mappings;
 }
 
+/** What an `applies_to` entry may name in `graph`: "*", its stages, and its steps' names and ids. */
+export function appliesToNames(graph: Graph): Set<string> {
+  return new Set<string>(['*', ...graph.stages, ...graph.steps.flatMap((s) => [s.name, s.id])]);
+}
+
+/** The names a mapping's `applies_to` is checked against, and whose they are (`pipeline "x"`), for the message. */
+export type AppliesToScope = { names: ReadonlySet<string>; of?: string };
+
 /**
  * Checks what only the built graph can tell: every node `prompt: { from, file }` resolves to a file
- * inside its ground (same rules as a mapping), and every mapping `applies_to` names "*", a core
- * stage or a step in the graph. Throws one ConfigError listing all problems, each at the step's or
- * mapping's own file and line (`configFile` when it has no locator).
+ * inside its ground (same rules as a mapping), and every mapping `applies_to` names "*", a stage or
+ * a step in its scope (`scopeOf`; default the graph's names). Throws one ConfigError listing all
+ * problems, each at the step's or mapping's own file and line (`configFile` when it has no locator).
  */
 export async function checkGraphReferences(
   graph: Graph,
   mappings: ResolvedMapping[],
   grounds: Record<string, ResolvedGround>,
   configFile: string,
+  scopeOf?: (m: ResolvedMapping) => AppliesToScope,
 ): Promise<void> {
   const problems: Problem[] = [];
   for (const step of graph.steps) {
@@ -167,13 +176,14 @@ export async function checkGraphReferences(
     const r = await resolveInGround(ground, prompt.file, 'file');
     if ('problem' in r) problems.push({ ...at('file'), message: `${r.problem}; ${r.fix}` });
   }
-  const known = new Set<string>(['*', ...graph.stages, ...graph.steps.flatMap((s) => [s.name, s.id])]);
+  const own: AppliesToScope = { names: appliesToNames(graph) };
   for (const m of mappings) {
+    const scope = scopeOf?.(m) ?? own;
     m.applies_to.forEach((entry, i) => {
-      if (known.has(entry)) return;
+      if (scope.names.has(entry)) return;
       problems.push({
         ...locate(m.locator, configFile, `${m.path ?? 'use'}.applies_to.${i}`),
-        message: `"${entry}" names no stage or node; use "*", a stage or a node name`,
+        message: `"${entry}" names no stage or node${scope.of !== undefined ? ` that ${scope.of} has` : ''}; use "*", a stage or a node name`,
       });
     });
   }
