@@ -217,7 +217,15 @@ async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceF
   // while a pipeline does not build, its names are unknown: nothing is refused for lack of them (its own error says why)
   const profileWide: AppliesToScope | undefined =
     all.length === profilePipelines.length ? { names: new Set(all.flatMap((s) => [...s])), of: `any pipeline in profile "${l.name}"` } : undefined;
-  const shared = new Set(l.base.mappings.map(declaredAt));
+  const shared = new Set(
+    mappings
+      .filter((m) =>
+        l.base.layers.some(
+          (layer) => layer.source === m.source && layer.locator?.file === m.locator?.file && layer.locator?.prefix === m.locator?.prefix,
+        ),
+      )
+      .map(declaredAt),
+  );
   await checkGraphReferences(graph, mappings, l.grounds, l.configFile, (m) => (shared.has(declaredAt(m)) ? profileWide : own));
   await checkAgents(graph, mappings, l.configFile);
   const fan = pipeline.fan_out;
