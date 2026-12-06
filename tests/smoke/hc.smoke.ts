@@ -82,6 +82,14 @@ try {
     console.log(`hc send: exit ${sent.code} stdout=${JSON.stringify(sent.stdout.trim())}`);
     await hc.send(sendName, 'hello again from smoke');
     console.log('cliHc.send ok');
+    // a reply to an agent that has exited, or whose terminal is gone: perc re-reads the terminal rather than trust
+    // the kind, but print the kinds so a change in hc shows here
+    await hc.kill(sendName);
+    const toFinished = await nodeExec('hc', ['send', '--json', '--', sendName, 'to a finished terminal']);
+    console.log(`hc send to a finished terminal: exit ${toFinished.code} stdout=${JSON.stringify(toFinished.stdout.trim())} stderr=${JSON.stringify(toFinished.stderr.trim())}`);
+    await hc.rm(sendName);
+    const toGone = await nodeExec('hc', ['send', '--json', '--', sendName, 'to a removed terminal']);
+    console.log(`hc send to a removed terminal: exit ${toGone.code} stdout=${JSON.stringify(toGone.stdout.trim())} stderr=${JSON.stringify(toGone.stderr.trim())}`);
 
     // 3. only with --space: one labelled terminal in an existing space, and what herdr-app shows for it
     if (values.space !== undefined) {

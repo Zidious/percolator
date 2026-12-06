@@ -213,7 +213,9 @@ export class HerdrRuntime implements Runtime {
           if (foreign) return foreign;
           const resumed = await this.#resumeEscalated(step, ctx, prevIo, prevName, attempt);
           if (resumed !== undefined) return resumed;
-          // its terminal closed before the reply reached it: a fresh attempt starts with the answers
+          // its terminal closed before the reply reached it: remove it; a fresh attempt starts with the answers
+          await o.hc.kill(prevName);
+          await o.hc.rm(prevName);
           break;
         }
         const done = await readDone(path.join(prevIo.stepDir, 'done.json'));
@@ -230,6 +232,8 @@ export class HerdrRuntime implements Runtime {
         if (o.keepTerminals && done.kind === 'ok' && done.status !== 'escalate') continue;
         const foreign = notOurs(t, prevName, o.runId);
         if (foreign) return foreign;
+        // from here the terminal runs `attempt`: should it escalate, the next resume finds it by this
+        if (kind === 'agent') await writeAttempt(prevIo, RAN_ATTEMPT_FILE, attempt);
         return this.#await(step, kind === 'agent', prevIo, prevName, attempt);
       }
     }
@@ -268,11 +272,15 @@ export class HerdrRuntime implements Runtime {
     // collected by an earlier attempt, so the engine recorded it; one collected as `attempt` itself was not recorded
     const seen = await readAttempt(io, ESCALATED_ATTEMPT_FILE);
     if (done.kind === 'ok' && done.status === 'escalate' && seen !== undefined && seen < attempt) {
-      await fs.rename(doneFile, pending);
+      // marker first: a stop in between leaves an escalation nobody has seen, asked again rather than answered;
+      // a marker left beside the pending reply would mark the agent's next escalation as seen
       await fs.rm(path.join(io.stepDir, ESCALATED_ATTEMPT_FILE), { force: true });
+      await fs.rename(doneFile, pending);
     }
     // pending and nothing newer: not sent yet (a resume that stopped after moving it aside sends it now)
     if (!(await exists(doneFile)) && (await exists(pending))) {
+      // no marker may outlive the reply: the agent's next escalation is one nobody has seen
+      await fs.rm(path.join(io.stepDir, ESCALATED_ATTEMPT_FILE), { force: true });
       const asked = await readDone(pending);
       // the answers on record may be an earlier round's: they are this escalation's only when it asked questions
       const answers = asked.kind === 'ok' && asked.questions !== undefined ? ctx.state.answered?.[step.id]?.answers : undefined;
@@ -285,7 +293,8 @@ export class HerdrRuntime implements Runtime {
         await this.#o.hc.send(n, text);
       } catch (err) {
         if (!(err instanceof HcError)) throw err;
-        if (err.kind === 'not_found' || err.kind === 'finished') return undefined;
+        // gone or exited, whatever kind hc reports for that: the caller removes it and starts a fresh agent
+        if ((await this.#o.hc.get(n))?.state !== 'live') return undefined;
         const what = answers === undefined ? 'word that the owner resumed it' : "the owner's answers";
         return escalate(`could not send ${what} to ${n} (${err.message}); check that terminal, then resume`);
       }
@@ -459,9 +468,9 @@ export class HerdrRuntime implements Runtime {
   }
 
   /**
-   * Wait for terminal `n` to complete the step, then collect its outcome and clean up. An agent that escalates and is
-   * still live keeps its terminal for the owner's reply, its escalation marked as collected for `attempt`, the attempt
-   * the engine records for it.
+   * Wait for terminal `n` to complete the step, then collect its outcome and clean up. An agent that escalates, whose
+   * outputs collect and whose terminal is still live keeps that terminal for the owner's reply, its escalation marked
+   * as collected for `attempt`, the attempt the engine records for it.
    */
   async #await(step: Step, isAgent: boolean, io: StepIo, n: string, attempt: number): Promise<NodeOutcome> {
     const o = this.#o;
@@ -528,9 +537,11 @@ export class HerdrRuntime implements Runtime {
 
     const transcript = await this.#saveTranscript(n, io);
     if (!isAgent && result.status === 'fail') await failureFindings(step.id, result.reason, transcript, io.outputsDir);
-    const outcome = await this.#collect(result, io);
-    // a finished terminal can never take the reply: it is cleaned up like any other
-    if (isAgent && result.status === 'escalate' && t?.state === 'live') {
+    const collected = await collectOutputs(io.outputsDir, o.runDir);
+    const outcome = this.#outcomeOf(result, collected);
+    // the agent's own escalation keeps its terminal for the reply; an escalation for outputs perc could not collect
+    // is not the agent's to answer, and a terminal that has finished (by now, not only at the last poll) cannot take it
+    if (isAgent && result.status === 'escalate' && !('error' in collected) && (await hc.get(n))?.state === 'live') {
       await writeAttempt(io, ESCALATED_ATTEMPT_FILE, attempt);
       return outcome;
     }
@@ -545,7 +556,13 @@ export class HerdrRuntime implements Runtime {
     result: { status: NodeOutcome['status']; reason?: string; questions?: string[] },
     io: StepIo,
   ): Promise<NodeOutcome> {
-    const collected = await collectOutputs(io.outputsDir, this.#o.runDir);
+    return this.#outcomeOf(result, await collectOutputs(io.outputsDir, this.#o.runDir));
+  }
+
+  #outcomeOf(
+    result: { status: NodeOutcome['status']; reason?: string; questions?: string[] },
+    collected: Awaited<ReturnType<typeof collectOutputs>>,
+  ): NodeOutcome {
     if ('error' in collected) return escalate(collected.error);
     const outcome: NodeOutcome = { status: result.status, outputs: collected.outputs };
     if (result.status !== 'pass' && result.reason !== undefined) outcome.reason = result.reason;
