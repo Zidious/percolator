@@ -109,16 +109,31 @@ const gitHead = (worktree: string): Promise<string> => runGit(['rev-parse', 'HEA
 /**
  * {{reviewed_head}}: the HEAD the step's latest attempt that finished a round started from, by the run's history
  * (pass or fail; an escalation or a contract error re-runs the same round); '' when there is none (round 1, or
- * only unfinished attempts) or it recorded none.
+ * only unfinished attempts) or it recorded none. A round finished by an adopted terminal ran in an earlier attempt's
+ * dir: its outputs point there; without outputs, the nearest earlier attempt dir that recorded a HEAD is it.
  */
 async function reviewedHead(runDir: string, ctx: RunContext, stepId: string): Promise<string> {
   const finished = ctx.state.history.findLast((r) => r.stepId === stepId && (r.status === 'pass' || r.status === 'fail'));
   if (finished === undefined) return '';
-  try {
-    return (await fs.readFile(path.join(stepDir(runDir, stepId, finished.attempt), HEAD_FILE), 'utf8')).trim();
-  } catch {
-    return '';
+  const used = attemptOfOutputs(runDir, stepId, finished.outputs);
+  for (let a = used ?? finished.attempt; a >= 1; a--) {
+    try {
+      return (await fs.readFile(path.join(stepDir(runDir, stepId, a), HEAD_FILE), 'utf8')).trim();
+    } catch {
+      if (used !== undefined) return '';
+    }
   }
+  return '';
+}
+
+/** The attempt whose dir holds `outputs` (paths relative to the run dir), or undefined when none points into one. */
+function attemptOfOutputs(runDir: string, stepId: string, outputs: Record<string, string>): number | undefined {
+  const stepsOf = path.join(runDir, 'steps', stepId);
+  for (const p of Object.values(outputs)) {
+    const [first] = path.relative(stepsOf, path.resolve(runDir, p)).split(path.sep);
+    if (first !== undefined && /^[1-9]\d*$/.test(first)) return Number(first);
+  }
+  return undefined;
 }
 
 /** Why terminal `n`, labelled `percolator.run=<owner>`, is left alone; undefined when it belongs to `runId`. */

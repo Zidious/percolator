@@ -201,3 +201,12 @@ test('#103: the config skill says a prompt carries the method the stage contract
     assert.ok(text.includes(rule), `the skill must say: ${rule}`);
   }
 });
+
+test('#103: the {{reviewed_head}} advice gives the round-1 fallback, in the skill and the docs', async () => {
+  // the prompt renders the same in every round: alone, `git diff {{reviewed_head}}...HEAD` is an empty diff in round 1
+  const fallback = 'if no commit is given there (round 1), review git diff {{base}}...HEAD';
+  for (const file of [path.join('skills', 'percolator-config', 'SKILL.md'), path.join('docs', 'configuration.md')]) {
+    const text = await fs.readFile(path.join(ROOT, file), 'utf8');
+    assert.ok(text.includes(fallback), `${file} must say: ${fallback}`);
+  }
+});

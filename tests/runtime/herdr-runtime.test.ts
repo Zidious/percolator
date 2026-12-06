@@ -611,6 +611,59 @@ test('#103: a contract retry keeps the earlier round\'s {{reviewed_head}}', asyn
   assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '3', 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
 });
 
+test('#103: a round finished by an adopted terminal keeps the HEAD of the attempt that started it', async () => {
+  // attempt 1 times out with its terminal live; the resume (attempt 2) adopts it, and it fails in steps/plan/1
+  let phase = 1;
+  let clock = 0;
+  const e = await env(async (t) => {
+    if (phase === 1) {
+      t.status = 'working';
+      clock += 20_000;
+    } else {
+      await finishWith(e.hc, t, { status: phase === 2 ? 'fail' : 'pass' }, { plan: 'p' });
+    }
+  });
+  const heads = ['aaa1111', 'ccc3333'];
+  const rt = runtime(e, { now: () => clock, head: async () => heads.shift()! });
+  const s = step({ def: { agent: 'claude', timeout_s: 10, prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  const record = (attempt: number, status: StepRecord['status'], outputs: Record<string, string> = {}): StepRecord => ({ stepId: 'plan', attempt, startedAt: '', endedAt: '', status, outputs });
+
+  assert.equal((await rt.executeStep(s, ctx())).status, 'escalate');
+  phase = 2;
+  const adopted = await rt.executeStep(s, ctx({ plan: 1 }, [record(1, 'escalate')]));
+  assert.deepEqual(adopted, { status: 'fail', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
+  await assert.rejects(fs.stat(path.join(e.runDir, 'steps', 'plan', '2')));
+
+  phase = 3;
+  const history = [record(1, 'escalate'), record(2, 'fail', adopted.outputs)];
+  assert.equal((await rt.executeStep(s, ctx({ plan: 2 }, history))).status, 'pass');
+  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '3', 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
+});
+
+test('#103: a round finished by an adopted terminal without outputs falls back to the nearest earlier HEAD', async () => {
+  let phase = 1;
+  let clock = 0;
+  const e = await env(async (t) => {
+    if (phase === 1) {
+      t.status = 'working';
+      clock += 20_000;
+    } else {
+      await finishWith(e.hc, t, { status: phase === 2 ? 'fail' : 'pass' });
+    }
+  });
+  const heads = ['aaa1111', 'ccc3333'];
+  const rt = runtime(e, { now: () => clock, head: async () => heads.shift()! });
+  const s = step({ def: { agent: 'claude', timeout_s: 10, prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  const record = (attempt: number, status: StepRecord['status']): StepRecord => ({ stepId: 'plan', attempt, startedAt: '', endedAt: '', status, outputs: {} });
+
+  await rt.executeStep(s, ctx());
+  phase = 2;
+  assert.equal((await rt.executeStep(s, ctx({ plan: 1 }, [record(1, 'escalate')]))).status, 'fail');
+  phase = 3;
+  await rt.executeStep(s, ctx({ plan: 2 }, [record(1, 'escalate'), record(2, 'fail')]));
+  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '3', 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
+});
+
 test('#103: an escalated first attempt leaves {{reviewed_head}} empty', async () => {
   const e = await env(async (t) => {
     const first = path.basename(dirOf(e.hc, t)) === '1';
