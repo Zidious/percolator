@@ -97,7 +97,7 @@ rules:
     - { name: audit, after: implement }
 ```
 
-Rules check the merged graph, so a team ground can set what every profile must do. Layers merge in order: core, then grounds, then your profile, then the repo. A later layer replaces a binding or node by name, and rules from every layer apply. Anything marked `required: true` is locked: later layers may only restate it unchanged.
+Rules check the merged graph, so a team ground can set what every profile must do. Layers merge in order: core, then grounds, then your profile, then the repo. A later layer replaces a binding or node by name, and rules from every layer apply. Anything marked `required: true` is locked: later layers may only restate it unchanged. A later layer's `stages` must also keep the stage of a locked binding, and the stage a locked node runs before or after.
 
 ```mermaid
 flowchart LR
