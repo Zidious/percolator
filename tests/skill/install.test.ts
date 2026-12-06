@@ -42,6 +42,20 @@ test("skillDir puts each agent's stub in its home skills folder", () => {
   for (const a of SKILL_AGENTS) assert.equal(skillDir(a, h), want[a]);
 });
 
+test('#88 install puts the claude stub under CLAUDE_CONFIG_DIR when it is set', async () => {
+  const home = await tmp();
+  const claudeHome = await tmp();
+  const saved = process.env['CLAUDE_CONFIG_DIR'];
+  process.env['CLAUDE_CONFIG_DIR'] = claudeHome;
+  try {
+    const { file } = await installStub('claude', home);
+    assert.equal(file, path.join(claudeHome, 'skills', 'percolator-config', 'SKILL.md'));
+  } finally {
+    if (saved === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+    else process.env['CLAUDE_CONFIG_DIR'] = saved;
+  }
+});
+
 test('codex, copilot and cursor share one folder', () => {
   assert.deepEqual(sharedBy('cursor'), ['codex', 'copilot', 'cursor']);
   assert.deepEqual(sharedBy('claude'), ['claude']);

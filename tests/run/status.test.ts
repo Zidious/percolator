@@ -1,3 +1,4 @@
+import { test as serialTest } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -2969,3 +2970,25 @@ test('children of a stack carry part k of n, pending until started', async () =>
 });
 
 end();
+
+// Sets process.env, so it stays a plain node:test test, serial after the concurrent suite (AGENTS.md).
+serialTest('#88 a finished claude attempt finds its session log and sub-agents under CLAUDE_CONFIG_DIR when it is set', async () => {
+  const e = await setup();
+  const claudeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-claude-config-'));
+  const saved = process.env['CLAUDE_CONFIG_DIR'];
+  process.env['CLAUDE_CONFIG_DIR'] = claudeHome;
+  try {
+    const m = await pausedAfterGroom(e);
+    await sessionsAt(e, m, 'groom', 1, [U1]);
+    await claudeFixture(e, U1);
+    await fs.rename(path.join(e.home, '.claude', 'projects'), path.join(claudeHome, 'projects'));
+    const session = attemptOf(await timelineOf(e, m), 'groom', 1)?.session as { log: string | null } | undefined;
+    assert.equal(session?.log, path.join(claudeHome, 'projects', 'p', `${U1}.jsonl`));
+    assert.equal(subagentsOf(attemptOf(await timelineOf(e, m), 'groom', 1))?.length, 6);
+  } finally {
+    if (saved === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+    else process.env['CLAUDE_CONFIG_DIR'] = saved;
+    await fs.rm(claudeHome, { recursive: true, force: true });
+    await e.cleanup();
+  }
+});

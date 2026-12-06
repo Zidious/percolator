@@ -118,6 +118,22 @@ test('perc subagent: a view saved before Claude pruned its logs is still printed
   assert.equal(await fs.readFile(file, 'utf8'), 'saved');
 });
 
+test('#88 perc subagent: finds the sub-agent under CLAUDE_CONFIG_DIR when it is set', async () => {
+  const e = await setup();
+  const claudeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-claude-config-'));
+  await fs.rename(path.join(e.home, '.claude', 'projects'), path.join(claudeHome, 'projects'));
+  const saved = process.env['CLAUDE_CONFIG_DIR'];
+  process.env['CLAUDE_CONFIG_DIR'] = claudeHome;
+  try {
+    const r = await cli(e.home, ['subagent', RUN, 'a1']);
+    assert.deepEqual(r, { code: 0, out: `${path.join(e.attempt('groom', 2), 'subagents', 'a1.md')}\n`, err: '' });
+  } finally {
+    if (saved === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+    else process.env['CLAUDE_CONFIG_DIR'] = saved;
+    await fs.rm(claudeHome, { recursive: true, force: true });
+  }
+});
+
 test('perc subagent: an agent id that is not letters, digits, - and _ (not first) is a usage error, exit 2', async () => {
   const e = await setup();
   for (const bad of ['../a1', '_a1', 'a/1', '']) {
