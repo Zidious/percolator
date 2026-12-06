@@ -1,7 +1,11 @@
 name: ci
+# push alone: a PR's head is a pushed branch, so pull_request would run the same commit a second time.
 on:
   push:
-  pull_request:
+# A newer push to the same branch (a PR's or main) cancels the run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   shard:
     strategy:

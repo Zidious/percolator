@@ -173,6 +173,13 @@ test('ci: shard 1 runs the checks (typecheck, build, pack, schema), so no job se
   for (const s of steps.slice(0, suiteAt + 1)) assert.equal(s.if, undefined, `${s.uses ?? s.run} runs in every shard`);
 });
 
+test('ci: runs once per push (a PR branch or main), and a newer push to the same ref cancels the run in progress', async () => {
+  const { wf } = await load('ci.yml');
+  // push alone: a PR's head is a pushed branch, so pull_request would run the same commit a second time.
+  assert.deepEqual(Object.keys(wf.on), ['push']);
+  assert.deepEqual(wf.concurrency, { group: 'ci-${{ github.ref }}', 'cancel-in-progress': true });
+});
+
 for (const name of ['release-pr.yml', 'release.yml']) {
   test(`${name}: least privilege, no npm tokens or npm/npx, no expressions in run scripts, pinned toolchain`, async () => {
     const { text, wf } = await load(name);
