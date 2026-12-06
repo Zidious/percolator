@@ -22,10 +22,10 @@ async function tmpHome(): Promise<string> {
   return d;
 }
 
-async function run(argv: string[], home: string) {
+async function run(argv: string[], home: string, env: NodeJS.ProcessEnv = {}) {
   let out = '';
   let err = '';
-  const code = await main(argv, { stdout: (s) => (out += s), stderr: (s) => (err += s) }, { home });
+  const code = await main(argv, { stdout: (s) => (out += s), stderr: (s) => (err += s) }, { home, env });
   return { code, out, err };
 }
 
@@ -112,8 +112,35 @@ for (const [name, argv, text] of usageErrors) {
   });
 }
 
+test('#88 perc skill install --agent claude writes under an absolute CLAUDE_CONFIG_DIR', async () => {
+  const home = await tmpHome();
+  const cfg = await tmpHome();
+  const file = path.join(cfg, 'skills', 'percolator-config', 'SKILL.md');
+  const { code, out, err } = await run(['skill', 'install', '--agent', 'claude'], home, { CLAUDE_CONFIG_DIR: cfg });
+  assert.deepEqual({ code, out, err }, { code: 0, out: `wrote ${file}\n`, err: '' });
+});
+
+test('#88 perc skill install --agent claude refuses a relative CLAUDE_CONFIG_DIR, exit 2, writing nothing', async () => {
+  const home = await tmpHome();
+  const { code, out, err } = await run(['skill', 'install', '--agent', 'claude'], home, { CLAUDE_CONFIG_DIR: 'cfg' });
+  assert.equal(code, 2);
+  assert.equal(out, '');
+  assert.ok(
+    err.startsWith(
+      `CLAUDE_CONFIG_DIR is "cfg", which Claude reads relative to the folder it runs in; set it to an absolute path to install Claude's skill\n\nusage: perc`,
+    ),
+    err,
+  );
+  assert.deepEqual(await fs.readdir(home), []);
+});
+
 test('the help lists skill and skill install', () => {
   assert.ok(USAGE.includes('  skill | skill install --agent <claude|codex|copilot|cursor|gemini>\n'));
+});
+
+test("#88 the help of skill install names the agent's personal skills folder, which CLAUDE_CONFIG_DIR can put anywhere", () => {
+  assert.ok(USAGE.includes("install: write a stub skill into the agent's personal skills folder that tells it to run perc skill"), USAGE);
+  assert.ok(!USAGE.includes('skills folder in your home'), USAGE);
 });
 
 const schemaLine = `The config schema, with a description of every key: ${path.resolve(import.meta.dirname, '..', '..', 'schema', 'percolator.schema.json')}\n`;
@@ -223,4 +250,25 @@ test('the help says perc skill names stale stubs', () => {
   assert.ok(
     USAGE.includes('print the percolator-config skill, for an agent to follow, after naming any installed stub that is out of date'),
   );
+});
+
+test('#88 perc skill names a stale claude stub under an absolute CLAUDE_CONFIG_DIR, not the one in the home', async () => {
+  const home = await tmpHome();
+  const cfg = await tmpHome();
+  const file = path.join(cfg, 'skills', 'percolator-config', 'SKILL.md');
+  await put(file, old);
+  await put(stubFile(home, '.claude'), old);
+  const { code, out, err } = await run(['skill'], home, { CLAUDE_CONFIG_DIR: cfg });
+  assert.deepEqual({ code, err }, { code: 0, err: '' });
+  assert.equal(out, `${notice(file, 'claude')}\n${await today()}`);
+});
+
+test('#88 perc skill checks no claude stub under a relative CLAUDE_CONFIG_DIR, and still the other agents', async () => {
+  const home = await tmpHome();
+  const gemini = stubFile(home, '.gemini');
+  await put(stubFile(home, '.claude'), old);
+  await put(gemini, old);
+  const { code, out, err } = await run(['skill'], home, { CLAUDE_CONFIG_DIR: 'cfg' });
+  assert.deepEqual({ code, err }, { code: 0, err: '' });
+  assert.equal(out, `${notice(gemini, 'gemini')}\n${await today()}`);
 });

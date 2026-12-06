@@ -14,6 +14,17 @@ export function expandHome(p: string, home?: string): string {
   return path.resolve(p);
 }
 
+/**
+ * Claude Code's config and data folder (`projects/`, `skills/`) for a Claude started with `env` in `cwd`:
+ * `CLAUDE_CONFIG_DIR` when it is set, else `<home>/.claude`. Like Claude Code, it takes the value as it is: a
+ * relative value (empty, or `~`, never expanded) is under `cwd`. Never throws.
+ */
+export function claudeHome(env: NodeJS.ProcessEnv, home: string, cwd: string): string {
+  const set = env['CLAUDE_CONFIG_DIR'];
+  if (set === undefined) return path.join(home, '.claude');
+  return path.resolve(cwd, set);
+}
+
 export function toPosix(p: string): string {
   return p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `${d.toLowerCase()}:`);
 }

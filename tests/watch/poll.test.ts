@@ -57,7 +57,7 @@ type Opts = {
   runsHome?: string; git?: FakeStackGit; logs?: string[]; logged?: Set<string>; watchStarted?: Date;
 };
 
-const depsOf = (o: Opts): DriverDeps => ({ hc: new FakeHc(), app: new FakeHerdrApp(), gh: o.gh, home: o.runsHome ?? o.h, out: () => {}, entry: 'cli.js' });
+const depsOf = (o: Opts): DriverDeps => ({ hc: new FakeHc(), app: new FakeHerdrApp(), gh: o.gh, home: o.runsHome ?? o.h, env: {}, out: () => {}, entry: 'cli.js' });
 
 function poll(o: Opts): Promise<Firing[]> {
   return pollTriggers({

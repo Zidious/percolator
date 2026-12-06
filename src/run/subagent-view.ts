@@ -7,9 +7,9 @@ import { readWaiting } from '../tracker/gate-store.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { runDir } from '../workspace/run-dir.ts';
-import { runIdArg } from './meta.ts';
+import { readRunMeta, runIdArg } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
-import { readSessions, sessionLogFinder } from './session.ts';
+import { claudeLogFinder, readSessions } from './session.ts';
 import type { SubagentJson } from './status-json.ts';
 import { endedSubagents, listSubagents, renderSubagent } from './subagents.ts';
 
@@ -50,15 +50,17 @@ async function hasEnded(dir: string, state: RunState | undefined, step: string, 
  * attempt that has ended); `undefined` when none did.
  */
 async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Promise<{ attemptDir: string; sub: SubagentJson } | undefined> {
-  const findLog = sessionLogFinder(path.join(deps.home, '.claude'));
+  // each session under the Claude home it recorded, else the ones claudeLogFinder falls back to for the run's worktree
+  const findLog = claudeLogFinder(deps.env, deps.home);
+  const worktree = await readRunMeta(dir).then((m) => m.worktree, () => undefined);
   const state = await loadState(dir).catch(() => undefined);
   const steps = path.join(dir, 'steps');
   for (const step of await dirsIn(steps)) {
     const attempts = await dirsIn(path.join(steps, step));
     for (const attempt of attempts) {
       const attemptDir = path.join(steps, step, attempt);
-      for (const { id } of await readSessions(attemptDir)) {
-        const log = await findLog(id);
+      for (const { id, claudeHome: recorded } of await readSessions(attemptDir)) {
+        const log = await findLog(id, { recorded, worktree });
         if (log === null) continue;
         const ended = await hasEnded(dir, state, step, attempt, attempts);
         const sub = endedSubagents(await listSubagents(log), ended).find((s) => s.id === agentId);

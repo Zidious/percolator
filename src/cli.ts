@@ -53,7 +53,7 @@ import { samePath } from './util/paths.ts';
 export type Io = { stdout(s: string): void; stderr(s: string): void };
 
 /** What a command gets: the output streams, the deps given to main, and the driver deps built from them on first use. */
-type CommandContext = { io: Io; home: string; driver: () => DriverDeps };
+type CommandContext = { io: Io; home: string; env: NodeJS.ProcessEnv; driver: () => DriverDeps };
 
 /**
  * One perc command: its name, its help (the usage line, then description lines; none when another command's
@@ -97,9 +97,9 @@ export const COMMANDS: readonly Command[] = [
     usage: [
       'skill | skill install --agent <claude|codex|copilot|cursor|gemini>',
       'print the percolator-config skill, for an agent to follow, after naming any installed stub that is out of date',
-      "install: write a stub skill into the agent's skills folder in your home that tells it to run perc skill",
+      "install: write a stub skill into the agent's personal skills folder that tells it to run perc skill",
     ],
-    run: (args, c) => runSkill(args, c.io, c.home),
+    run: (args, c) => runSkill(args, c.io, c.home, c.env),
   },
   {
     name: 'pipelines',
@@ -273,10 +273,10 @@ const staleStubNotice = (s: StaleStub) =>
     s.agents.length > 1 ? ` (${andList(s.agents)} read it)` : ''
   }; do not run it yourself.`;
 
-async function runSkill(args: string[], io: Io, home: string): Promise<number> {
+async function runSkill(args: string[], io: Io, home: string, env: NodeJS.ProcessEnv): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === undefined) {
-    const notes = (await staleStubs(home)).map((s) => `${staleStubNotice(s)}\n`).join('');
+    const notes = (await staleStubs(home, env)).map((s) => `${staleStubNotice(s)}\n`).join('');
     io.stdout(
       `${notes ? `${notes}\n` : ''}${await readSkill()}\nThe config schema, with a description of every key: ${schemaPath()}\n`,
     );
@@ -290,9 +290,9 @@ async function runSkill(args: string[], io: Io, home: string): Promise<number> {
   const agents = `${SKILL_AGENTS.slice(0, -1).join(', ')} or ${SKILL_AGENTS.at(-1)}`;
   if (values.agent === undefined) throw new UsageError(`skill install needs --agent <agent>: ${agents}`);
   if (!isSkillAgent(values.agent)) throw new UsageError(`unknown agent "${values.agent}"; use ${agents}`);
-  const { file, changed } = await installStub(values.agent, home);
+  const { file, changed } = await installStub(values.agent, home, env);
   io.stdout(changed ? `wrote ${file}\n` : `${file} is up to date\n`);
-  const shared = sharedBy(values.agent);
+  const shared = sharedBy(values.agent, home, env);
   if (shared.length > 1) io.stdout(`${andList(shared)} read it\n`);
   return 0;
 }
@@ -611,7 +611,8 @@ async function runHerdr(args: string[], c: CommandContext): Promise<number> {
 
 async function runDrive(args: string[], deps: DriverDeps): Promise<number> {
   const { positionals } = parseWith(args, {});
-  return exitOf(await drive(onlyRunId('drive', positionals), deps));
+  // launchDriver starts perc drive only in the driver terminal
+  return exitOf(await drive(onlyRunId('drive', positionals), deps, { inDriverTerminal: true }));
 }
 
 /** The `--interval` of perc watch, in whole seconds, at least 15. */
@@ -689,6 +690,7 @@ function driverDeps(io: Io, d: Partial<DriverDeps>): DriverDeps {
     app: d.app ?? cliHerdrApp(),
     gh: d.gh ?? cliGh(),
     home: d.home ?? os.homedir(),
+    env: d.env ?? process.env,
     ...(d.now !== undefined ? { now: d.now } : {}),
     ...(d.sleep !== undefined ? { sleep: d.sleep } : {}),
     out: (s) => io.stdout(`${s}\n`),
@@ -713,7 +715,9 @@ export async function main(argv: string[], io: Io, deps: Partial<DriverDeps> = {
   }
   try {
     const found = COMMANDS.find((c) => c.name === command);
-    if (found !== undefined) return await found.run(rest, { io, home: deps.home ?? os.homedir(), driver: () => driverDeps(io, deps) });
+    if (found !== undefined) {
+      return await found.run(rest, { io, home: deps.home ?? os.homedir(), env: deps.env ?? process.env, driver: () => driverDeps(io, deps) });
+    }
     io.stderr(`unknown command: ${command}\n\n${USAGE}`);
     return 2;
   } catch (err) {

@@ -23,6 +23,7 @@ import { reusePriorGroom } from './reuse-groom.ts';
 import { prUrl } from './outputs.ts';
 import { checkResumable } from './resumable.ts';
 import { skipDecidedRoute } from './route.ts';
+import { claudeHome } from '../util/paths.ts';
 
 /** What implement's brief says about a stack: a stack child's part, else the cut of a stacking pipeline. */
 export function stackTask(meta: Pick<RunMeta, 'stack'>, pipeline: { stack?: unknown }): { stack?: StackTask } {
@@ -32,8 +33,10 @@ export function stackTask(meta: Pick<RunMeta, 'stack'>, pipeline: { stack?: unkn
 
 /**
  * Drive run `runId` from its saved state until it completes, fails or pauses, after `checkResumable`.
+ * `inDriverTerminal`: this is `perc drive` in the driver terminal, whose env is the one Herdr gives the agents, so
+ * their sessions record the Claude home it gives; a foreground drive runs in the user's shell and records none.
  */
-export async function drive(runId: string, deps: DriverDeps): Promise<RunState> {
+export async function drive(runId: string, deps: DriverDeps, { inDriverTerminal = false }: { inDriverTerminal?: boolean } = {}): Promise<RunState> {
   const { dir, meta, state, v } = await checkResumable(runId, deps);
   const now = deps.now ?? (() => new Date());
   const release = await acquireDriverLock(dir, runId, {
@@ -42,7 +45,7 @@ export async function drive(runId: string, deps: DriverDeps): Promise<RunState> 
     now,
   });
   try {
-    return await driveHeld(runId, deps, { dir, meta, state, v, now });
+    return await driveHeld(runId, deps, { dir, meta, state, v, now, inDriverTerminal });
   } finally {
     await release();
   }
@@ -51,7 +54,14 @@ export async function drive(runId: string, deps: DriverDeps): Promise<RunState> 
 async function driveHeld(
   runId: string,
   deps: DriverDeps,
-  { dir, meta, state, v, now }: { dir: string; meta: RunMeta; state: RunState; v: ValidateResult; now: () => Date },
+  {
+    dir,
+    meta,
+    state,
+    v,
+    now,
+    inDriverTerminal,
+  }: { dir: string; meta: RunMeta; state: RunState; v: ValidateResult; now: () => Date; inDriverTerminal: boolean },
 ): Promise<RunState> {
   await sweepLeftovers(dir, { recursive: true });
   await ensureWorktree({ repoRoot: meta.repoRoot, dir: meta.worktree, branch: meta.branch, base: meta.base });
@@ -102,6 +112,9 @@ async function driveHeld(
     ...(meta.space !== undefined ? { space: meta.space } : {}),
     keepTerminals: meta.keepTerminals,
     outliveParent: true,
+    // agents start in the worktree with the env Herdr gives the driver terminal: Claude's home as they will resolve it;
+    // a foreground drive's env is the user's shell's, so its sessions record none and status falls back
+    ...(inDriverTerminal ? { claudeHome: claudeHome(deps.env, deps.home, meta.worktree) } : {}),
     builtins: builtinHandlers({ deps, meta, v, dir, runId, now, gate }),
     gate,
     onAttention,

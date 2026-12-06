@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { UsageError } from '../util/errors.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
+import { claudeHome, foldCase, toPosix } from '../util/paths.ts';
 import { readSkill, skillFrontmatter, skillPath } from './skill.ts';
 
 export const SKILL_AGENTS = ['claude', 'codex', 'copilot', 'cursor', 'gemini'] as const;
@@ -8,20 +10,52 @@ export type SkillAgent = (typeof SKILL_AGENTS)[number];
 
 export const isSkillAgent = (s: string): s is SkillAgent => (SKILL_AGENTS as readonly string[]).includes(s);
 
-/** Each agent's personal skills folder, under the home directory. */
-const SKILL_DIRS: Record<SkillAgent, readonly string[]> = {
-  claude: ['.claude', 'skills'],
-  codex: ['.agents', 'skills'],
-  copilot: ['.agents', 'skills'],
-  cursor: ['.agents', 'skills'],
-  gemini: ['.gemini', 'skills'],
+/** Whether `p` names one folder wherever it is read from: absolute, and on Windows with a drive or UNC share. */
+function namesOneFolder(p: string, platform: NodeJS.Platform): boolean {
+  if (platform !== 'win32') return path.isAbsolute(p);
+  return path.win32.isAbsolute(p) && !/^[\\/]$/.test(path.win32.parse(p).root);
+}
+
+/**
+ * Claude's skills folder, under its home (`CLAUDE_CONFIG_DIR` or `~/.claude`); `undefined` when `CLAUDE_CONFIG_DIR`
+ * is relative (empty, or on Windows without a drive): Claude resolves it against the folder it runs in, so it names
+ * no one folder.
+ */
+function claudeSkills(home: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+  const set = env['CLAUDE_CONFIG_DIR'];
+  if (set === undefined) return path.join(claudeHome(env, home, home), 'skills');
+  return namesOneFolder(set, platform) ? path.join(set, 'skills') : undefined;
+}
+
+/** Each agent's personal skills folder: Claude's under its home, the rest under the home directory. */
+const SKILL_DIRS: Record<SkillAgent, (home: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string | undefined> = {
+  claude: claudeSkills,
+  codex: (home) => path.join(home, '.agents', 'skills'),
+  copilot: (home) => path.join(home, '.agents', 'skills'),
+  cursor: (home) => path.join(home, '.agents', 'skills'),
+  gemini: (home) => path.join(home, '.gemini', 'skills'),
 };
 
-export const skillDir = (agent: SkillAgent, home: string): string => path.join(home, ...SKILL_DIRS[agent]);
+/** The agent's personal skills folder, with paths read as on `platform`. */
+export function skillDir(agent: SkillAgent, home: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string {
+  const dir = SKILL_DIRS[agent](home, env, platform);
+  if (dir === undefined) {
+    throw new UsageError(
+      `CLAUDE_CONFIG_DIR is "${env['CLAUDE_CONFIG_DIR']}", which Claude reads relative to the folder it runs in; set it to an absolute path to install Claude's skill`,
+    );
+  }
+  return dir;
+}
 
-/** Every agent that reads the same folder as `agent`, in SKILL_AGENTS order. */
-export const sharedBy = (agent: SkillAgent): SkillAgent[] =>
-  SKILL_AGENTS.filter((a) => skillDir(a, '') === skillDir(agent, ''));
+/** Every agent that reads the same folder as `agent`, in SKILL_AGENTS order; paths compare as `platform` does. */
+export function sharedBy(agent: SkillAgent, home: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): SkillAgent[] {
+  const key = (a: SkillAgent): string | undefined => {
+    const dir = SKILL_DIRS[a](home, env, platform);
+    return dir === undefined ? undefined : foldCase(toPosix(path.resolve(dir)), platform);
+  };
+  const mine = key(agent);
+  return SKILL_AGENTS.filter((a) => a === agent || (mine !== undefined && key(a) === mine));
+}
 
 export const STUB_MARKER = '<!-- percolator:skill-stub -->';
 
@@ -51,7 +85,7 @@ async function isDanglingLink(p: string): Promise<boolean> {
   );
 }
 
-const stubFile = (agent: SkillAgent, home: string) => path.join(skillDir(agent, home), 'percolator-config', 'SKILL.md');
+const stubIn = (skills: string) => path.join(skills, 'percolator-config', 'SKILL.md');
 
 export type StubState = 'missing' | 'dangling' | 'foreign' | 'current' | 'stale';
 
@@ -71,10 +105,11 @@ export async function stubState(file: string, stub: string): Promise<StubState> 
 export async function installStub(
   agent: SkillAgent,
   home: string,
+  env: NodeJS.ProcessEnv,
   skillFile: string = skillPath(),
 ): Promise<{ file: string; changed: boolean }> {
+  const file = stubIn(skillDir(agent, home, env));
   const stub = stubText(skillFrontmatter(await readSkill(skillFile), skillFile));
-  const file = stubFile(agent, home);
   const state = await stubState(file, stub);
   if (state === 'dangling') {
     throw new Error(
@@ -98,7 +133,11 @@ export type StaleStub = { file: string; agents: SkillAgent[] };
  * Every installed stub perc wrote that differs from the one this perc would write, one per folder.
  * Writes nothing; a folder it cannot read is skipped.
  */
-export async function staleStubs(home: string, skillFile: string = skillPath()): Promise<StaleStub[]> {
+export async function staleStubs(
+  home: string,
+  env: NodeJS.ProcessEnv,
+  skillFile: string = skillPath(),
+): Promise<StaleStub[]> {
   let stub: string;
   try {
     stub = stubText(skillFrontmatter(await readSkill(skillFile), skillFile));
@@ -107,9 +146,11 @@ export async function staleStubs(home: string, skillFile: string = skillPath()):
   }
   const stale: StaleStub[] = [];
   for (const agent of SKILL_AGENTS) {
-    const agents = sharedBy(agent);
+    const dir = SKILL_DIRS[agent](home, env, process.platform);
+    if (dir === undefined) continue;
+    const agents = sharedBy(agent, home, env);
     if (agents[0] !== agent) continue;
-    const file = stubFile(agent, home);
+    const file = stubIn(dir);
     const state = await stubState(file, stub).catch(() => undefined);
     if (state === 'stale') stale.push({ file, agents });
   }
