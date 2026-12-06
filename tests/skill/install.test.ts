@@ -10,6 +10,8 @@ import {
   installStub,
   sharedBy,
   skillDir,
+  staleStubs,
+  stubState,
   stubText,
 } from '../../src/skill/install.ts';
 import { readSkill, skillFrontmatter, skillPath } from '../../src/skill/skill.ts';
@@ -148,4 +150,127 @@ test('install refuses a percolator-config link to a folder that no longer exists
   assert.deepEqual(await fs.readdir(path.dirname(link)), ['percolator-config']);
   assert.equal((await fs.lstat(link)).isSymbolicLink(), true);
   await assert.rejects(fs.stat(link), { code: 'ENOENT' });
+});
+
+const stubAt = (home: string, folder: string) => path.join(home, folder, 'skills', 'percolator-config', 'SKILL.md');
+async function put(file: string, text: string) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, text);
+}
+const old = stubText({ name: 'percolator-config', description: 'old' });
+async function danglingLink(home: string): Promise<string> {
+  const gone = path.join(home, 'gone', 'percolator-config');
+  await fs.mkdir(gone, { recursive: true });
+  const link = path.join(home, '.claude', 'skills', 'percolator-config');
+  await fs.mkdir(path.dirname(link), { recursive: true });
+  await fs.symlink(gone, link, 'junction');
+  await fs.rm(path.join(home, 'gone'), { recursive: true });
+  return link;
+}
+
+test('stubState classifies missing, foreign, current and stale', async () => {
+  const home = await tmp();
+  const f = target(home);
+  const stub = await realStub();
+  assert.equal(await stubState(f, stub), 'missing');
+  await put(f, 'mine\n');
+  assert.equal(await stubState(f, stub), 'foreign');
+  await fs.writeFile(f, stub);
+  assert.equal(await stubState(f, stub), 'current');
+  await fs.writeFile(f, old);
+  assert.equal(await stubState(f, stub), 'stale');
+});
+
+test('stubState reports a dangling percolator-config link', async () => {
+  const home = await tmp();
+  await danglingLink(home);
+  assert.equal(await stubState(target(home), await realStub()), 'dangling');
+});
+
+test('staleStubs reports nothing in an empty home', async () => {
+  const home = await tmp();
+  assert.deepEqual(await staleStubs(home), []);
+  assert.deepEqual(await fs.readdir(home), []);
+});
+
+test('staleStubs reports a stale stub in one folder', async () => {
+  const home = await tmp();
+  await put(stubAt(home, '.claude'), old);
+  assert.deepEqual(await staleStubs(home), [{ file: stubAt(home, '.claude'), agents: ['claude'] }]);
+});
+
+test('staleStubs reports the shared folder once with every agent that reads it', async () => {
+  const home = await tmp();
+  await put(stubAt(home, '.agents'), old);
+  assert.deepEqual(await staleStubs(home), [{ file: stubAt(home, '.agents'), agents: ['codex', 'copilot', 'cursor'] }]);
+});
+
+test('staleStubs reports every stale folder once, in order', async () => {
+  const home = await tmp();
+  for (const f of ['.gemini', '.agents', '.claude']) await put(stubAt(home, f), old);
+  assert.deepEqual(await staleStubs(home), [
+    { file: stubAt(home, '.claude'), agents: ['claude'] },
+    { file: stubAt(home, '.agents'), agents: ['codex', 'copilot', 'cursor'] },
+    { file: stubAt(home, '.gemini'), agents: ['gemini'] },
+  ]);
+});
+
+test('staleStubs reports nothing when every stub is current', async () => {
+  const home = await tmp();
+  for (const a of ['claude', 'codex', 'gemini'] as const) await installStub(a, home);
+  assert.deepEqual(await staleStubs(home), []);
+});
+
+test('staleStubs skips a skill perc did not write', async () => {
+  const home = await tmp();
+  const mine = '---\nname: percolator-config\ndescription: mine\n---\nmine\n';
+  await put(stubAt(home, '.claude'), mine);
+  assert.deepEqual(await staleStubs(home), []);
+  assert.equal(await fs.readFile(stubAt(home, '.claude'), 'utf8'), mine);
+});
+
+test('staleStubs skips a dangling percolator-config link', async () => {
+  const home = await tmp();
+  const link = await danglingLink(home);
+  assert.deepEqual(await staleStubs(home), []);
+  assert.equal((await fs.lstat(link)).isSymbolicLink(), true);
+  await assert.rejects(fs.stat(link), { code: 'ENOENT' });
+});
+
+test('staleStubs skips folders it cannot read and checks the rest', async () => {
+  const home = await tmp();
+  await fs.mkdir(stubAt(home, '.claude'), { recursive: true });
+  await put(path.join(home, '.gemini', 'skills'), 'not a folder\n');
+  await put(stubAt(home, '.agents'), old);
+  assert.deepEqual(await staleStubs(home), [{ file: stubAt(home, '.agents'), agents: ['codex', 'copilot', 'cursor'] }]);
+});
+
+test('staleStubs follows a linked folder to a current stub', async () => {
+  const home = await tmp();
+  const realDir = path.join(home, 'real', 'percolator-config');
+  await put(path.join(realDir, 'SKILL.md'), await realStub());
+  const link = path.join(home, '.claude', 'skills', 'percolator-config');
+  await fs.mkdir(path.dirname(link), { recursive: true });
+  await fs.symlink(realDir, link, 'junction');
+  assert.deepEqual(await staleStubs(home), []);
+});
+
+test('staleStubs reports nothing when the shipped skill has no frontmatter', async () => {
+  const home = await tmp();
+  await put(stubAt(home, '.claude'), old);
+  const skill = path.join(await tmp(), 'SKILL.md');
+  await fs.writeFile(skill, 'no frontmatter\n');
+  assert.deepEqual(await staleStubs(home, skill), []);
+});
+
+test('staleStubs writes nothing', async () => {
+  const home = await tmp();
+  const files = ['.claude', '.agents', '.gemini'].map((f) => stubAt(home, f));
+  for (const f of files) await put(f, old);
+  const before = await Promise.all(files.map(async (f) => ({ text: await fs.readFile(f, 'utf8'), mtime: (await fs.stat(f)).mtimeMs })));
+  assert.equal((await staleStubs(home)).length, 3);
+  for (const [i, f] of files.entries()) {
+    assert.deepEqual({ text: await fs.readFile(f, 'utf8'), mtime: (await fs.stat(f)).mtimeMs }, before[i]);
+    assert.deepEqual(await fs.readdir(path.dirname(f)), ['SKILL.md']);
+  }
 });

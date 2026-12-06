@@ -51,6 +51,19 @@ async function isDanglingLink(p: string): Promise<boolean> {
   );
 }
 
+const stubFile = (agent: SkillAgent, home: string) => path.join(skillDir(agent, home), 'percolator-config', 'SKILL.md');
+
+export type StubState = 'missing' | 'dangling' | 'foreign' | 'current' | 'stale';
+
+/** How the installed stub at `file` compares with `stub`; reads only, and lets read errors through. */
+export async function stubState(file: string, stub: string): Promise<StubState> {
+  if (await isDanglingLink(path.dirname(file))) return 'dangling';
+  if (!(await exists(file))) return 'missing';
+  const current = await fs.readFile(file, 'utf8');
+  if (!current.includes(STUB_MARKER)) return 'foreign';
+  return current === stub ? 'current' : 'stale';
+}
+
 /** Write the stub into the agent's skills folder; never touches a skill perc did not write. */
 export async function installStub(
   agent: SkillAgent,
@@ -58,22 +71,44 @@ export async function installStub(
   skillFile: string = skillPath(),
 ): Promise<{ file: string; changed: boolean }> {
   const stub = stubText(skillFrontmatter(await readSkill(skillFile), skillFile));
-  const file = path.join(skillDir(agent, home), 'percolator-config', 'SKILL.md');
-  const dir = path.dirname(file);
-  if (await isDanglingLink(dir)) {
-    throw new Error(`${dir} is a link to a folder that no longer exists; remove the link and rerun perc skill install`);
+  const file = stubFile(agent, home);
+  const state = await stubState(file, stub);
+  if (state === 'dangling') {
+    throw new Error(
+      `${path.dirname(file)} is a link to a folder that no longer exists; remove the link and rerun perc skill install`,
+    );
   }
-  if (await exists(file)) {
-    const current = await fs.readFile(file, 'utf8');
-    if (!current.includes(STUB_MARKER)) {
-      throw new Error(
-        `${file} is a percolator-config skill perc did not write; remove it (or its folder) and rerun perc skill install, or keep it and skip the install`,
-      );
-    }
-    if (current === stub) return { file, changed: false };
-  } else {
-    await fs.mkdir(path.dirname(file), { recursive: true });
+  if (state === 'foreign') {
+    throw new Error(
+      `${file} is a percolator-config skill perc did not write; remove it (or its folder) and rerun perc skill install, or keep it and skip the install`,
+    );
   }
+  if (state === 'current') return { file, changed: false };
+  if (state === 'missing') await fs.mkdir(path.dirname(file), { recursive: true });
   await writeFileAtomic(file, stub);
   return { file, changed: true };
+}
+
+export type StaleStub = { file: string; agents: SkillAgent[] };
+
+/**
+ * Every installed stub perc wrote that differs from the one this perc would write, one per folder.
+ * Writes nothing; a folder it cannot read is skipped.
+ */
+export async function staleStubs(home: string, skillFile: string = skillPath()): Promise<StaleStub[]> {
+  let stub: string;
+  try {
+    stub = stubText(skillFrontmatter(await readSkill(skillFile), skillFile));
+  } catch {
+    return [];
+  }
+  const stale: StaleStub[] = [];
+  for (const agent of SKILL_AGENTS) {
+    const agents = sharedBy(agent);
+    if (agents[0] !== agent) continue;
+    const file = stubFile(agent, home);
+    const state = await stubState(file, stub).catch(() => undefined);
+    if (state === 'stale') stale.push({ file, agents });
+  }
+  return stale;
 }
