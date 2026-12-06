@@ -3,7 +3,7 @@ import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { test } from 'node:test';
+import { test as serialTest } from 'node:test';
 import { main } from '../../src/cli.ts';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import { cliHc } from '../../src/herdr/hc.ts';
@@ -19,6 +19,11 @@ import type { FakeTerminal } from '../helpers/fake-hc.ts';
 import { git } from '../helpers/git-repo.ts';
 import { ENTRY, NOW, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+// A test that sets HC_TERMINAL_ID (withTerminalId) is a serialTest: process.env is shared, and serial tests never overlap the suite.
+const { test, end } = concurrentTests('perc run, drive, resume and status');
 
 const REPO = 'github.com/o/r';
 const BINDINGS = [
@@ -545,7 +550,7 @@ test('resume is refused when another host holds the driver lock', async () => {
   }
 });
 
-test('a stale driver lock (dead pid on this host) is replaced, then removed at the end', async () => {
+serialTest('a stale driver lock (dead pid on this host) is replaced, then removed at the end', async () => {
   const e = await setup();
   try {
     const meta = await e.prepare();
@@ -821,7 +826,7 @@ test('resume --foreground drives in this process', async () => {
   }
 });
 
-test('drive through main does not refuse its own terminal (HC_TERMINAL_ID)', async () => {
+serialTest('drive through main does not refuse its own terminal (HC_TERMINAL_ID)', async () => {
   const e = await setup();
   try {
     const meta = await e.prepare();
@@ -1098,3 +1103,5 @@ test('status <id> lists a skipped step with its reason', async () => {
     await e.cleanup();
   }
 });
+
+end();

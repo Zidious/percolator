@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { test } from 'node:test';
 import type { RunContext } from '../../src/engine/runtime.ts';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunState } from '../../src/engine/state.ts';
@@ -15,6 +14,10 @@ import type { ValidateResult } from '../../src/validate.ts';
 import { runDir, stepDir } from '../../src/workspace/run-dir.ts';
 import { setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+const { test, end } = concurrentTests('fan-out');
 
 const epic = (maxParallel?: number) =>
   [
@@ -394,3 +397,5 @@ test("seed copies the parent's outputs and writes slice.md", async () => {
     await fx.e.cleanup();
   }
 });
+
+end();

@@ -11,6 +11,7 @@ pnpm install --frozen-lockfile        # lockfile is committed; CI does the same
 pnpm typecheck                        # src + tests, no emit
 pnpm test                             # all tests; pnpm test:watch to watch
 node --test tests/util/paths.test.ts  # focused run
+node --test --test-shard=1/4 "tests/**/*.test.ts"  # one CI shard; the flag must come before the glob (pnpm test -- --test-shard=… runs every file)
 pnpm build                            # tsc → dist/ (gitignored)
 pnpm schema                           # regenerate schema/percolator.schema.json after changing the zod schema
 node src/cli.ts <command> …           # run perc from a checkout; `perc --help` lists commands
@@ -85,7 +86,7 @@ Read the module before changing it.
 
 ## Conventions
 
-- **Test fakes:** never spawn the real `hc`, `herdr-app` or `gh`: use `FakeHc`, `FakeHerdrApp`, `FakeGh`, `ExecRecorder` (`tests/helpers/`). Unit tests use `FakeGit` (`FakeStackGit` for stack code); real git only via `makeRepo()` / `setupRunEnv()` (copies of a repo built once per test process). A test that only needs run dirs, not a worktree, uses `fakeRunEnv()` and `fakeRunDir()` instead of `setupRunEnv()` and `prepareRun`. Git-heavy files run independent tests in a `describe` with `{ concurrency: true }`. Engine tests use `FakeRuntime`.
+- **Test fakes:** never spawn the real `hc`, `herdr-app` or `gh`: use `FakeHc`, `FakeHerdrApp`, `FakeGh`, `ExecRecorder` (`tests/helpers/`). Unit tests use `FakeGit` (`FakeStackGit` for stack code); real git only via `makeRepo()` / `setupRunEnv()` (copies of a repo built once per test process). A test that only needs run dirs, not a worktree, uses `fakeRunEnv()` and `fakeRunDir()` instead of `setupRunEnv()` and `prepareRun`. Git-heavy files run independent tests in a `describe` with `{ concurrency: true }`, or register them with `concurrentTests` (`tests/helpers/concurrent.ts`, at most `CONCURRENCY` at once) and call its `end()` last; a test that sets `process.env` stays a plain serial `test`. Engine tests use `FakeRuntime`.
 - **No prompts:** git and gh run with prompt-free env (`gitEnv`, the gh client's env); credentials in URLs are redacted from errors.
 - **Errors:** one line, name the file or run, say what to do next; tests assert the exact text. A mistake in how perc was called subclasses `UsageError` (`src/util/errors.ts`): the CLI prints it with the usage and exits 2.
 - **Panel contract:** `perc status --json` and `herdr/mods/percolator/status.js` with `model.js` (its only readers) change together; so do `perc pipelines --json` (`src/run/pipelines-json.ts`) and the start picker's readers in `status.js` and `model.js`, and `perc config show --json` (`src/config/show.ts`) and the Config tab's readers in `model.js`. After changing either mod, run `pnpm herdr:sync` so the running app shows it (Herdr does not follow symlinks or junctions). Herdr refuses cross-mod imports, so the cup carries copies of the panel's `status.js`, `mark.js`, `source.js`; re-copy them, and `tests/herdr/cup.test.ts` keeps them equal.

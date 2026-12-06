@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -15,6 +17,7 @@ interface Job {
   needs?: string | string[];
   concurrency?: unknown;
   if?: string;
+  'runs-on'?: string;
   permissions?: Record<string, string>;
   steps?: Step[];
 }
@@ -85,6 +88,89 @@ test('release: only the jobs that release join the release concurrency group, so
   for (const id of ['publish', 'github-release']) {
     assert.deepEqual(wf.jobs[id]!.concurrency, { group: 'release', 'cancel-in-progress': false }, `${id} concurrency`);
   }
+});
+
+// On Windows, `bash` on PATH may be System32's WSL launcher: use Git for Windows' bash, found from git (which the suite needs),
+// whose exec path is <git>/mingw64/libexec/git-core (or <git>/usr/libexec/git-core); its bash is <git>/bin/bash.exe.
+function gateBash(): string {
+  if (process.platform !== 'win32') return 'bash';
+  const r = spawnSync('git', ['--exec-path'], { encoding: 'utf8' });
+  assert.ok(r.status === 0, `git --exec-path: ${r.error?.message ?? r.stderr}`);
+  const bash = path.resolve(r.stdout.trim(), '..', '..', '..', 'bin', 'bash.exe');
+  assert.ok(existsSync(bash), `no Git for Windows bash at ${bash} (from git --exec-path ${r.stdout.trim()})`);
+  return bash;
+}
+
+type MatrixJob = Job & { strategy?: { matrix?: Record<string, unknown> }; env?: Record<string, string> };
+
+// release.yml's verify job stays unsharded on purpose: it runs on ubuntu only, where the whole suite takes about a minute.
+test('ci: the suite is split into shards, one job each, so no ci runner runs every test file (#102)', async () => {
+  const { wf } = await load('ci.yml');
+  const jobs = wf.jobs as Record<string, MatrixJob>;
+  const runsSuite = (r: string): boolean => /\bpnpm\b.*\btest\b|\bnode\b.*--test\b/.test(r);
+  const suiteJobs = Object.entries(jobs).filter(([, job]) => (job.steps ?? []).some((s) => runsSuite(s.run ?? '')));
+  assert.deepEqual(
+    suiteJobs.map(([id]) => id),
+    ['shard'],
+    'only the shard job runs the suite',
+  );
+  const shard = jobs.shard!;
+  const [run, ...more] = shard.steps!.map((s) => s.run ?? '').filter(runsSuite);
+  assert.equal(more.length, 0, 'the shard job runs the suite once');
+  const total = shard.strategy?.matrix?.shard as number[];
+  assert.ok(Array.isArray(total) && total.length >= 2, 'at least two shards');
+  assert.deepEqual(total, Array.from({ length: total.length }, (_, i) => i + 1), `matrix.shard lists 1..${total.length}`);
+  // The shard step is `pnpm test`'s script with --test-shard right after `node --test`: node ignores the flag after the file glob
+  // (it runs every file), so `pnpm test -- --test-shard=…` does not shard, and a copy of the glob must not drift from the script.
+  const pkg = JSON.parse(await fs.readFile(path.resolve(import.meta.dirname, '..', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+  const script = pkg.scripts.test!;
+  assert.ok(script.startsWith('node --test '), `package.json's test script starts with node --test: ${script}`);
+  assert.equal(run, script.replace(/^node --test /, `node --test --test-shard=\${{ matrix.shard }}/${total.length} `));
+});
+
+test('ci: the required checks test (<os>, <node>) still report, failing unless every shard passed (#102)', async () => {
+  // The main ruleset requires `test (ubuntu-latest, 24)`, `test (windows-latest, 24)` and `test (macos-latest, 24)`; GitHub names a
+  // matrix job's check after its id and matrix values, so the gate keeps the id `test` and a matrix of os × node, no shard.
+  const { wf } = await load('ci.yml');
+  const jobs = wf.jobs as Record<string, MatrixJob>;
+  const gate = jobs.test!;
+  assert.ok(gate, 'a job with id test');
+  assert.deepEqual(gate.strategy?.matrix, { os: ['ubuntu-latest', 'windows-latest', 'macos-latest'], node: [24] });
+  // The check's name comes from the id and matrix, not the runner: reading a result needs no macOS or Windows runner.
+  assert.equal(gate['runs-on'], 'ubuntu-latest', 'the gate runs on linux whatever its matrix os');
+  assert.deepEqual([gate.needs].flat(), ['shard']);
+  // Without always(), a failed shard skips the gate, and GitHub counts a skipped required check as passing.
+  assert.match(gate.if ?? '', /\balways\(\)/);
+  const [step, ...more] = gate.steps ?? [];
+  assert.equal(more.length, 0, 'the gate has one step');
+  const { run = '', shell, env = {} } = step as Step & { shell?: string; env?: Record<string, string> };
+  assert.equal(shell, 'bash', 'the gate script is bash');
+  assert.ok(!run.includes('${{'), `no \${{ in the gate's run: ${run}`);
+  const shardVar = Object.keys(env).find((k) => env[k] === '${{ needs.shard.result }}');
+  assert.ok(shardVar, 'the gate reads needs.shard.result through env');
+  // The script runs in a POSIX bash with this env var, so a spawn that failed, or a wrong bash (WSL's, which does not pass
+  // Windows env vars through), fails here with its stderr instead of passing a `not 0` check.
+  const gateRun = (shard: string): { status: number; stdout: string } => {
+    const r = spawnSync(gateBash(), ['-c', run], { env: { ...process.env, [shardVar]: shard }, encoding: 'utf8' });
+    assert.ok(r.error === undefined && r.status !== null, `bash ran the gate's script: ${r.error?.message ?? `signal ${r.signal}`}`);
+    return { status: r.status, stdout: `${r.stdout}${r.stderr}` };
+  };
+  assert.deepEqual(gateRun('success'), { status: 0, stdout: '' }, 'passes when every shard passed');
+  for (const shard of ['failure', 'cancelled', 'skipped']) {
+    assert.deepEqual(gateRun(shard), { status: 1, stdout: `shard: ${shard}; every shard must succeed\n` }, `fails when shard is ${shard}`);
+  }
+});
+
+test('ci: shard 1 runs the checks (typecheck, build, pack, schema), so no job sets up a runner only for them (#102)', async () => {
+  const { wf } = await load('ci.yml');
+  assert.deepEqual(Object.keys(wf.jobs).sort(), ['shard', 'test'], 'no separate check job');
+  const steps = wf.jobs.shard!.steps! as (Step & { if?: string })[];
+  const suiteAt = steps.findIndex((s) => /--test-shard/.test(s.run ?? ''));
+  const checks = ['pnpm typecheck', 'pnpm build', 'pnpm pack:check', 'pnpm schema', 'git diff --exit-code -- schema/'];
+  assert.deepEqual(steps.slice(suiteAt + 1).map((s) => s.run), checks, 'the checks follow the suite, in order');
+  // !cancelled(): a failing test does not hide a failing check (each check runs whatever came before); shard 1 only.
+  for (const s of steps.slice(suiteAt + 1)) assert.equal(s.if, '${{ !cancelled() && matrix.shard == 1 }}', `${s.run} if`);
+  for (const s of steps.slice(0, suiteAt + 1)) assert.equal(s.if, undefined, `${s.uses ?? s.run} runs in every shard`);
 });
 
 for (const name of ['release-pr.yml', 'release.yml']) {

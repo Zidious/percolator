@@ -21,5 +21,8 @@ test('gitEnv disables prompts', () => {
   const env = gitEnv();
   assert.equal(env.GIT_TERMINAL_PROMPT, '0');
   assert.equal(env.GCM_INTERACTIVE, 'never');
-  assert.equal(env.PATH, process.env.PATH);
+  // Windows names the variable `Path` when node is started directly (not through pnpm), and the copy is case-sensitive.
+  const pathKey = (e: NodeJS.ProcessEnv) => Object.keys(e).find((k) => k.toUpperCase() === 'PATH');
+  assert.equal(env[pathKey(env) ?? 'PATH'], process.env.PATH);
+  assert.equal(pathKey(env), pathKey(process.env));
 });
