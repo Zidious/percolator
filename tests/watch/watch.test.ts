@@ -799,12 +799,34 @@ test('a starting watcher drops a leftover stop request for its own pid', async (
   }
 });
 
+// Waits for the watcher's first heartbeat, failing if the watcher ends first (with its error) or takes over 5s, so a watcher
+// that rejects early fails the test instead of leaving the wait polling forever, which would hold up the whole suite.
+async function heartbeatOf(done: Promise<void>, home: string): Promise<void> {
+  let waiting = true;
+  let timer: NodeJS.Timeout | undefined;
+  const beat = (async () => {
+    while (waiting && !(await exists(watchFile(home)))) await new Promise((r) => setTimeout(r, 20));
+  })();
+  try {
+    await Promise.race([
+      beat,
+      done.then(() => {
+        throw new Error('the watcher stopped before it wrote watch.json');
+      }),
+      new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('the watcher did not write watch.json within 5s')), 5000))),
+    ]);
+  } finally {
+    waiting = false;
+    clearTimeout(timer);
+  }
+}
+
 test('the default sleep wakes on a stop request', async () => {
   const e = await setupRunEnv();
   try {
     const { sleep: _sleep, ...deps } = e.deps;
     const done = watchLoop({ repos: [], configFile: e.configFile, profile: 'work', intervalS: 60 }, { ...deps, out: () => {}, pid: 4242 });
-    while (!(await exists(watchFile(e.home)))) await new Promise((r) => setTimeout(r, 20));
+    await heartbeatOf(done, e.home);
     await requestStop(e.home, 4242, new Date());
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([

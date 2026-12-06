@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { test } from 'node:test';
-import { concurrentTests } from './concurrent.ts';
+import { CONCURRENCY, concurrentTests } from './concurrent.ts';
 
 const suite = concurrentTests('concurrentTests');
 const N = 3;
@@ -22,6 +22,22 @@ for (let i = 0; i < N; i++) {
   });
 }
 suite.end();
+
+const capped = concurrentTests('concurrentTests cap');
+let inFlight = 0;
+let peak = 0;
+for (let i = 0; i < CONCURRENCY + 4; i++) {
+  capped.test(`capped test ${i}`, async () => {
+    peak = Math.max(peak, ++inFlight);
+    await new Promise((r) => setTimeout(r, 50));
+    inFlight--;
+  });
+}
+capped.end();
+
+test(`at most ${CONCURRENCY} tests of a suite run at once`, () => {
+  assert.equal(peak, CONCURRENCY);
+});
 
 test('a test registered after end() is refused, naming the suite', () => {
   assert.throws(() => suite.test('late', () => {}), { message: 'concurrentTests: test "late" is registered after end(); register every test before calling end()' });

@@ -47,6 +47,7 @@ jobs:
       - run: node --test --test-shard=${{ matrix.shard }}/4 "tests/**/*.test.ts"
   # The main ruleset requires the checks `test (<os>, 24)`: GitHub names a matrix job's check after its id and matrix values, so
   # this gate keeps that id and matrix. always(): a failed shard would otherwise skip it, and a skipped required check counts as passed.
+  # The runner does not name the check, so every gate runs on ubuntu: comparing two results needs no macOS or Windows runner.
   test:
     needs: [check, shard]
     if: ${{ always() }}
@@ -55,7 +56,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [24]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - shell: bash
         env:

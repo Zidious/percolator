@@ -19,7 +19,7 @@ import type { RunEnv } from '../helpers/run-env.ts';
 import { concurrentTests } from '../helpers/concurrent.ts';
 
 // Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
-// The stack-parent describe below is concurrent on its own, with node's test (nodeTest).
+// The stack-parent describe below is concurrent on its own, with node's test (nodeTest); the readdir-mock test is a serial nodeTest.
 const { test, end } = concurrentTests('deleteRun, deleteIds and deleteFinished');
 
 type Env = RunEnv & {
@@ -490,7 +490,9 @@ test('planDelete reports ticket, status and dirty worktree', async () => {
   }
 });
 
-test("planDelete never lists Claude's session logs", async (t) => {
+// nodeTest, not the suite's test: it mocks readdir on the fs/promises object src shares, which would catch the concurrent
+// tests' calls too; a plain node:test test never overlaps the suite.
+nodeTest("planDelete never lists Claude's session logs", async (t) => {
   const e = await setup();
   try {
     const m = await e.prepare();
