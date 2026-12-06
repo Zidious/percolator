@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { expandHome, foldCase, isInside, samePath, toPosix } from '../../src/util/paths.ts';
+import { claudeHome, expandHome, foldCase, isInside, samePath, toPosix } from '../../src/util/paths.ts';
+
+test('claudeHome is CLAUDE_CONFIG_DIR when it is set and not empty, else <home>/.claude', () => {
+  const h = path.resolve('/h');
+  assert.equal(claudeHome({}, h), path.join(h, '.claude'));
+  assert.equal(claudeHome({ CLAUDE_CONFIG_DIR: '' }, h), path.join(h, '.claude'));
+  assert.equal(claudeHome({ CLAUDE_CONFIG_DIR: path.resolve('/c/cfg') }, h), path.resolve('/c/cfg'));
+});
+
+test('claudeHome expands a leading ~ against home and resolves a relative CLAUDE_CONFIG_DIR', () => {
+  const h = path.resolve('/h');
+  assert.equal(claudeHome({ CLAUDE_CONFIG_DIR: '~/cfg' }, h), path.join(h, 'cfg'));
+  assert.equal(claudeHome({ CLAUDE_CONFIG_DIR: 'cfg' }, h), path.resolve('cfg'));
+});
+
+test('claudeHome never throws, not even on a ~user CLAUDE_CONFIG_DIR', () => {
+  assert.equal(claudeHome({ CLAUDE_CONFIG_DIR: '~bob/cfg' }, path.resolve('/h')), path.resolve('~bob/cfg'));
+});
 
 test('expandHome handles both separators', () => {
   assert.equal(expandHome('~/dev/x', '/h'), path.resolve('/h', 'dev/x'));

@@ -1,3 +1,4 @@
+import '../helpers/no-claude-config-dir.ts';
 import { test as serialTest } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';

@@ -283,7 +283,7 @@ async function runSkill(args: string[], io: Io, home: string): Promise<number> {
   if (!isSkillAgent(values.agent)) throw new UsageError(`unknown agent "${values.agent}"; use ${agents}`);
   const { file, changed } = await installStub(values.agent, home);
   io.stdout(changed ? `wrote ${file}\n` : `${file} is up to date\n`);
-  const shared = sharedBy(values.agent);
+  const shared = sharedBy(values.agent, home);
   if (shared.length > 1) io.stdout(`${andList(shared)} read it\n`);
   return 0;
 }

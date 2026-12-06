@@ -1,3 +1,4 @@
+import '../helpers/no-claude-config-dir.ts';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -59,6 +60,15 @@ test('#88 install puts the claude stub under CLAUDE_CONFIG_DIR when it is set', 
 test('codex, copilot and cursor share one folder', () => {
   assert.deepEqual(sharedBy('cursor'), ['codex', 'copilot', 'cursor']);
   assert.deepEqual(sharedBy('claude'), ['claude']);
+});
+
+test("#88 skillDir and sharedBy follow CLAUDE_CONFIG_DIR for claude only", () => {
+  const h = path.join(os.tmpdir(), 'h');
+  const env = { CLAUDE_CONFIG_DIR: path.join(h, '.agents') };
+  assert.equal(skillDir('claude', h, env), path.join(h, '.agents', 'skills'));
+  assert.equal(skillDir('gemini', h, env), path.join(h, '.gemini', 'skills'));
+  assert.deepEqual(sharedBy('claude', h, env), ['claude', 'codex', 'copilot', 'cursor']);
+  assert.deepEqual(sharedBy('claude', h, {}), ['claude']);
 });
 
 test("the stub's frontmatter is valid YAML with the real name and description", async () => {

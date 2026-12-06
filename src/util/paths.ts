@@ -14,6 +14,16 @@ export function expandHome(p: string, home?: string): string {
   return path.resolve(p);
 }
 
+/**
+ * Claude Code's config and data folder (`projects/`, `skills/`): `CLAUDE_CONFIG_DIR` when it is set and not empty
+ * (a leading `~` or `~/` expanded against `home`), else `<home>/.claude`. Never throws.
+ */
+export function claudeHome(env: NodeJS.ProcessEnv, home: string): string {
+  const set = env['CLAUDE_CONFIG_DIR'];
+  if (set === undefined || set === '') return path.join(home, '.claude');
+  return /^~(?:[/\\]|$)/.test(set) ? expandHome(set, home) : path.resolve(set);
+}
+
 export function toPosix(p: string): string {
   return p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `${d.toLowerCase()}:`);
 }

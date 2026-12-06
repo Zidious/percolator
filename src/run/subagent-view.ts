@@ -6,6 +6,7 @@ import type { RunState } from '../engine/state.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
+import { claudeHome } from '../util/paths.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { runIdArg } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
@@ -50,7 +51,7 @@ async function hasEnded(dir: string, state: RunState | undefined, step: string, 
  * attempt that has ended); `undefined` when none did.
  */
 async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Promise<{ attemptDir: string; sub: SubagentJson } | undefined> {
-  const findLog = sessionLogFinder(path.join(deps.home, '.claude'));
+  const findLog = sessionLogFinder(claudeHome(process.env, deps.home));
   const state = await loadState(dir).catch(() => undefined);
   const steps = path.join(dir, 'steps');
   for (const step of await dirsIn(steps)) {

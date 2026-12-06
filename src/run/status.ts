@@ -48,7 +48,7 @@ import { readStack } from '../stack/file.ts';
 import type { StackFile } from '../stack/file.ts';
 import { stackJson } from '../stack/status.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
-import { samePath, toPosix } from '../util/paths.ts';
+import { claudeHome, samePath, toPosix } from '../util/paths.ts';
 
 /** How the driver was judged: its hc terminal, its `driver.json` lock, or neither (`hcError` when hc failed). */
 export type DriverLiveness = { alive: boolean | null; lock?: DriverLock; hcError?: string };
@@ -579,8 +579,8 @@ async function deciderOf(dir: string, h: StepRecord, decision: 'approve' | 'reje
 
 type SessionLogFinder = ReturnType<typeof sessionLogFinder>;
 
-/** A session log finder over the user's Claude home (`~/.claude`). */
-const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(path.join(deps.home, '.claude'));
+/** A session log finder over the user's Claude home (`CLAUDE_CONFIG_DIR`, else `~/.claude`). */
+const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(claudeHome(process.env, deps.home));
 
 /**
  * The Claude session of the attempt that ran in step dir `ran` (none: it has no dir): the latest in its

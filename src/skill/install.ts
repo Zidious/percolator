@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { exists, writeFileAtomic } from '../util/fs.ts';
+import { claudeHome, samePath } from '../util/paths.ts';
 import { readSkill, skillFrontmatter, skillPath } from './skill.ts';
 
 export const SKILL_AGENTS = ['claude', 'codex', 'copilot', 'cursor', 'gemini'] as const;
@@ -8,20 +10,21 @@ export type SkillAgent = (typeof SKILL_AGENTS)[number];
 
 export const isSkillAgent = (s: string): s is SkillAgent => (SKILL_AGENTS as readonly string[]).includes(s);
 
-/** Each agent's personal skills folder, under the home directory. */
-const SKILL_DIRS: Record<SkillAgent, readonly string[]> = {
-  claude: ['.claude', 'skills'],
-  codex: ['.agents', 'skills'],
-  copilot: ['.agents', 'skills'],
-  cursor: ['.agents', 'skills'],
-  gemini: ['.gemini', 'skills'],
+/** Each agent's personal skills folder: Claude's under its home (`CLAUDE_CONFIG_DIR` or `~/.claude`), the rest under the home directory. */
+const SKILL_DIRS: Record<SkillAgent, (home: string, env: NodeJS.ProcessEnv) => string> = {
+  claude: (home, env) => path.join(claudeHome(env, home), 'skills'),
+  codex: (home) => path.join(home, '.agents', 'skills'),
+  copilot: (home) => path.join(home, '.agents', 'skills'),
+  cursor: (home) => path.join(home, '.agents', 'skills'),
+  gemini: (home) => path.join(home, '.gemini', 'skills'),
 };
 
-export const skillDir = (agent: SkillAgent, home: string): string => path.join(home, ...SKILL_DIRS[agent]);
+export const skillDir = (agent: SkillAgent, home: string, env: NodeJS.ProcessEnv = process.env): string =>
+  SKILL_DIRS[agent](home, env);
 
 /** Every agent that reads the same folder as `agent`, in SKILL_AGENTS order. */
-export const sharedBy = (agent: SkillAgent): SkillAgent[] =>
-  SKILL_AGENTS.filter((a) => skillDir(a, '') === skillDir(agent, ''));
+export const sharedBy = (agent: SkillAgent, home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): SkillAgent[] =>
+  SKILL_AGENTS.filter((a) => samePath(skillDir(a, home, env), skillDir(agent, home, env)));
 
 export const STUB_MARKER = '<!-- percolator:skill-stub -->';
 
