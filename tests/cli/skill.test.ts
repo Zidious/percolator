@@ -1,4 +1,3 @@
-import '../helpers/no-claude-config-dir.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -23,10 +22,10 @@ async function tmpHome(): Promise<string> {
   return d;
 }
 
-async function run(argv: string[], home: string) {
+async function run(argv: string[], home: string, env: NodeJS.ProcessEnv = {}) {
   let out = '';
   let err = '';
-  const code = await main(argv, { stdout: (s) => (out += s), stderr: (s) => (err += s) }, { home });
+  const code = await main(argv, { stdout: (s) => (out += s), stderr: (s) => (err += s) }, { home, env });
   return { code, out, err };
 }
 
@@ -112,6 +111,23 @@ for (const [name, argv, text] of usageErrors) {
     assert.deepEqual(await fs.readdir(home), []);
   });
 }
+
+test('#88 perc skill install --agent claude writes under an absolute CLAUDE_CONFIG_DIR', async () => {
+  const home = await tmpHome();
+  const cfg = await tmpHome();
+  const file = path.join(cfg, 'skills', 'percolator-config', 'SKILL.md');
+  const { code, out, err } = await run(['skill', 'install', '--agent', 'claude'], home, { CLAUDE_CONFIG_DIR: cfg });
+  assert.deepEqual({ code, out, err }, { code: 0, out: `wrote ${file}\n`, err: '' });
+});
+
+test('#88 perc skill install --agent claude refuses a relative CLAUDE_CONFIG_DIR, exit 2, writing nothing', async () => {
+  const home = await tmpHome();
+  const { code, out, err } = await run(['skill', 'install', '--agent', 'claude'], home, { CLAUDE_CONFIG_DIR: 'cfg' });
+  assert.equal(code, 2);
+  assert.equal(out, '');
+  assert.ok(err.startsWith(`CLAUDE_CONFIG_DIR is "cfg", a relative path; set it to an absolute path to install Claude's skill\n\nusage: perc`), err);
+  assert.deepEqual(await fs.readdir(home), []);
+});
 
 test('the help lists skill and skill install', () => {
   assert.ok(USAGE.includes('  skill | skill install --agent <claude|codex|copilot|cursor|gemini>\n'));

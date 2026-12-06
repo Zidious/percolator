@@ -23,6 +23,7 @@ import { reusePriorGroom } from './reuse-groom.ts';
 import { prUrl } from './outputs.ts';
 import { checkResumable } from './resumable.ts';
 import { skipDecidedRoute } from './route.ts';
+import { claudeHome } from '../util/paths.ts';
 
 /** What implement's brief says about a stack: a stack child's part, else the cut of a stacking pipeline. */
 export function stackTask(meta: Pick<RunMeta, 'stack'>, pipeline: { stack?: unknown }): { stack?: StackTask } {
@@ -102,6 +103,8 @@ async function driveHeld(
     ...(meta.space !== undefined ? { space: meta.space } : {}),
     keepTerminals: meta.keepTerminals,
     outliveParent: true,
+    // agents start in the worktree with the env Herdr gives the driver: Claude's home as they will resolve it
+    claudeHome: claudeHome(deps.env, deps.home, meta.worktree),
     builtins: builtinHandlers({ deps, meta, v, dir, runId, now, gate }),
     gate,
     onAttention,

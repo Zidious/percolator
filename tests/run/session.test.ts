@@ -33,6 +33,12 @@ test('readSessions drops entries without a string id', async () => {
   assert.deepEqual(await readSessions(d), [{ id: 'a', at: 't' }]);
 });
 
+test("#88 readSessions keeps a session's Claude home when it is a string, and drops it otherwise", async () => {
+  const d = await tmp();
+  await fs.writeFile(path.join(d, SESSIONS_FILE), JSON.stringify([{ id: 'a', at: 't', claudeHome: '/c' }, { id: 'b', at: 't', claudeHome: 3 }]));
+  assert.deepEqual(await readSessions(d), [{ id: 'a', at: 't', claudeHome: '/c' }, { id: 'b', at: 't' }]);
+});
+
 test('readSessions of a JSON value that is not a list is empty', async () => {
   const d = await tmp();
   await fs.writeFile(path.join(d, SESSIONS_FILE), JSON.stringify({ id: 'a' }));

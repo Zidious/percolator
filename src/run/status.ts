@@ -42,7 +42,8 @@ import type {
   TicketJson,
   TimelineJson,
 } from './status-json.ts';
-import { readSessions, sessionLogFinder } from './session.ts';
+import { claudeLogFinder, readSessions } from './session.ts';
+import type { ClaudeLogs } from './session.ts';
 import { endedSubagents, listSubagents } from './subagents.ts';
 import { readStack } from '../stack/file.ts';
 import type { StackFile } from '../stack/file.ts';
@@ -577,10 +578,13 @@ async function deciderOf(dir: string, h: StepRecord, decision: 'approve' | 'reje
   }
 }
 
-type SessionLogFinder = ReturnType<typeof sessionLogFinder>;
+type SessionLogFinder = ClaudeLogs;
 
-/** A session log finder over the user's Claude home (`CLAUDE_CONFIG_DIR`, else `~/.claude`). */
-const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(claudeHome(process.env, deps.home));
+/**
+ * A session log finder over the Claude home each session recorded; a session recorded without one is looked for
+ * under the home this process's env gives (`CLAUDE_CONFIG_DIR`, else `~/.claude`).
+ */
+const claudeLogs = (deps: DriverDeps): SessionLogFinder => claudeLogFinder(claudeHome(deps.env, deps.home, process.cwd()));
 
 /**
  * The Claude session of the attempt that ran in step dir `ran` (none: it has no dir): the latest in its
@@ -589,10 +593,11 @@ const claudeLogs = (deps: DriverDeps): SessionLogFinder => sessionLogFinder(clau
  * `timelineOf` says which attempts have ended.
  */
 async function sessionOf(findLog: SessionLogFinder, ran: string | undefined, live?: string): Promise<SessionJson | undefined> {
-  const ids = ran !== undefined ? (await readSessions(ran)).map((r) => r.id) : [];
+  const records = ran !== undefined ? await readSessions(ran) : [];
+  const ids = records.map((r) => r.id);
   const id = ids.at(-1) ?? live;
   if (id === undefined) return undefined;
-  const log = await findLog(id);
+  const log = await findLog(id, records.at(-1)?.claudeHome);
   return { id, log, earlier: ids.slice(0, -1), subagents: log !== null ? await listSubagents(log) : [] };
 }
 

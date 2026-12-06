@@ -1,4 +1,3 @@
-import '../helpers/no-claude-config-dir.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -36,7 +35,7 @@ async function setup(): Promise<Env> {
     await fs.utimes(to, PAST, PAST);
   }
   const out: string[] = [];
-  const deps = { home, out: (s: string) => out.push(s) } as unknown as DriverDeps;
+  const deps = { home, env: {}, out: (s: string) => out.push(s) } as unknown as DriverDeps;
   return { home, out, deps, attempt };
 }
 
@@ -74,10 +73,10 @@ test('runSubagent: every call renders the view again while the log exists, even 
   assert.deepEqual(e.out, [file, file]);
 });
 
-const cli = async (home: string, argv: string[]) => {
+const cli = async (home: string, argv: string[], env: NodeJS.ProcessEnv = {}) => {
   let out = '';
   let err = '';
-  const code = await main(argv, { stdout: (s) => (out += s), stderr: (s) => (err += s) }, { home });
+  const code = await main(argv, { stdout: (s) => (out += s), stderr: (s) => (err += s) }, { home, env });
   return { code, out, err };
 };
 
@@ -119,18 +118,32 @@ test('perc subagent: a view saved before Claude pruned its logs is still printed
   assert.equal(await fs.readFile(file, 'utf8'), 'saved');
 });
 
-test('#88 perc subagent: finds the sub-agent under CLAUDE_CONFIG_DIR when it is set', async () => {
+test('#88 perc subagent: a session recorded without its Claude home is looked for under CLAUDE_CONFIG_DIR when it is set', async () => {
   const e = await setup();
   const claudeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-claude-config-'));
-  await fs.rename(path.join(e.home, '.claude', 'projects'), path.join(claudeHome, 'projects'));
-  const saved = process.env['CLAUDE_CONFIG_DIR'];
-  process.env['CLAUDE_CONFIG_DIR'] = claudeHome;
   try {
-    const r = await cli(e.home, ['subagent', RUN, 'a1']);
+    await fs.rename(path.join(e.home, '.claude', 'projects'), path.join(claudeHome, 'projects'));
+    const r = await cli(e.home, ['subagent', RUN, 'a1'], { CLAUDE_CONFIG_DIR: claudeHome });
     assert.deepEqual(r, { code: 0, out: `${path.join(e.attempt('groom', 2), 'subagents', 'a1.md')}\n`, err: '' });
   } finally {
-    if (saved === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
-    else process.env['CLAUDE_CONFIG_DIR'] = saved;
+    await fs.rm(claudeHome, { recursive: true, force: true });
+  }
+});
+
+test('#88 perc subagent: finds the sub-agent under the Claude home its session recorded, whatever perc is run with', async () => {
+  const e = await setup();
+  const claudeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-claude-config-'));
+  try {
+    await fs.rename(path.join(e.home, '.claude', 'projects'), path.join(claudeHome, 'projects'));
+    const at = '2026-11-30T10:00:00.000Z';
+    await fs.writeFile(path.join(e.attempt('groom', 2), 'sessions.json'), JSON.stringify([{ id: U1, at, claudeHome }]));
+    const other = path.join(e.home, 'elsewhere');
+    for (const env of [{}, { CLAUDE_CONFIG_DIR: other }]) {
+      const r = await cli(e.home, ['subagent', RUN, 'a1'], env);
+      assert.deepEqual(r, { code: 0, out: `${path.join(e.attempt('groom', 2), 'subagents', 'a1.md')}\n`, err: '' });
+      await fs.rm(path.join(e.attempt('groom', 2), 'subagents'), { recursive: true });
+    }
+  } finally {
     await fs.rm(claudeHome, { recursive: true, force: true });
   }
 });

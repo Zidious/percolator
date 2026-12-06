@@ -1205,6 +1205,15 @@ test('a claude step launch records its session and labels its terminal', async (
   assert.equal(run.labels['percolator.session'], 'u-1');
 });
 
+test("#88 a claude step launch records the Claude home it was given, so status finds the log whatever env asks", async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p' });
+  });
+  const claudeHome = path.resolve('/c/cfg');
+  await runtime(e, { newSessionId: () => 'u-1', now: () => NOW, claudeHome }).executeStep(step(), ctx());
+  assert.deepEqual(await sessionsOf(e), [{ id: 'u-1', at: '2026-11-30T01:02:03.000Z', claudeHome }]);
+});
+
 test('a relaunch in the same attempt dir appends a second session', async () => {
   const e = await env(async (t, n) => {
     if (n === 1) {

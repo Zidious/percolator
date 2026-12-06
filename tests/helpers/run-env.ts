@@ -124,6 +124,7 @@ async function homeEnv(root: string, o: EnvOptions): Promise<Omit<RunEnv, 'bare'
     app: new FakeHerdrApp(),
     gh: o.gh ?? new FakeGh(),
     home,
+    env: {},
     now: () => NOW,
     out: () => {},
     entry: ENTRY,

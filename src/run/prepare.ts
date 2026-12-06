@@ -29,6 +29,8 @@ export type DriverDeps = {
   app: HerdrApp;
   gh: Gh;
   home: string;
+  /** the environment perc runs in (Claude's home, `CLAUDE_CONFIG_DIR`, is read from it); tests pass `{}` */
+  env: NodeJS.ProcessEnv;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
   out: (s: string) => void;

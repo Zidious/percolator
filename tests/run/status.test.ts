@@ -1,5 +1,3 @@
-import '../helpers/no-claude-config-dir.ts';
-import { test as serialTest } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -2970,15 +2968,11 @@ test('children of a stack carry part k of n, pending until started', async () =>
   }
 });
 
-end();
-
-// Sets process.env, so it stays a plain node:test test, serial after the concurrent suite (AGENTS.md).
-serialTest('#88 a finished claude attempt finds its session log and sub-agents under CLAUDE_CONFIG_DIR when it is set', async () => {
+test('#88 a finished claude attempt recorded without its Claude home finds its session log and sub-agents under CLAUDE_CONFIG_DIR', async () => {
   const e = await setup();
   const claudeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-claude-config-'));
-  const saved = process.env['CLAUDE_CONFIG_DIR'];
-  process.env['CLAUDE_CONFIG_DIR'] = claudeHome;
   try {
+    e.deps.env = { CLAUDE_CONFIG_DIR: claudeHome };
     const m = await pausedAfterGroom(e);
     await sessionsAt(e, m, 'groom', 1, [U1]);
     await claudeFixture(e, U1);
@@ -2987,9 +2981,33 @@ serialTest('#88 a finished claude attempt finds its session log and sub-agents u
     assert.equal(session?.log, path.join(claudeHome, 'projects', 'p', `${U1}.jsonl`));
     assert.equal(subagentsOf(attemptOf(await timelineOf(e, m), 'groom', 1))?.length, 6);
   } finally {
-    if (saved === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
-    else process.env['CLAUDE_CONFIG_DIR'] = saved;
     await fs.rm(claudeHome, { recursive: true, force: true });
     await e.cleanup();
   }
 });
+
+test('#88 a finished claude attempt finds its session log under the Claude home its session recorded, whatever perc is run with', async () => {
+  const e = await setup();
+  const claudeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-claude-config-'));
+  try {
+    const m = await pausedAfterGroom(e);
+    await writeJson(path.join(e.dir(m), 'steps', 'groom', '1', 'sessions.json'), [{ id: U1, at: T1, claudeHome }]);
+    await claudeFixture(e, U1);
+    await fs.rename(path.join(e.home, '.claude', 'projects'), path.join(claudeHome, 'projects'));
+    const want = path.join(claudeHome, 'projects', 'p', `${U1}.jsonl`);
+    for (const env of [{}, { CLAUDE_CONFIG_DIR: path.join(e.home, 'elsewhere') }]) {
+      e.deps.env = env;
+      const attempt = attemptOf(await timelineOf(e, m), 'groom', 1);
+      assert.equal((attempt?.session as { log: string | null } | undefined)?.log, want);
+      assert.equal(subagentsOf(attempt)?.length, 6);
+      // perc status --json and the panel
+      const run = (await statusJson(e.deps)).runs.find((r) => r.id === m.runId) as Readable;
+      assert.equal((attemptOf(run.timeline, 'groom', 1)?.session as { log: string | null } | undefined)?.log, want);
+    }
+  } finally {
+    await fs.rm(claudeHome, { recursive: true, force: true });
+    await e.cleanup();
+  }
+});
+
+end();

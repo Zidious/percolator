@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
+import { UsageError } from '../util/errors.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
-import { claudeHome, samePath } from '../util/paths.ts';
+import { claudeHome, foldCase, toPosix } from '../util/paths.ts';
 import { readSkill, skillFrontmatter, skillPath } from './skill.ts';
 
 export const SKILL_AGENTS = ['claude', 'codex', 'copilot', 'cursor', 'gemini'] as const;
@@ -10,21 +10,44 @@ export type SkillAgent = (typeof SKILL_AGENTS)[number];
 
 export const isSkillAgent = (s: string): s is SkillAgent => (SKILL_AGENTS as readonly string[]).includes(s);
 
-/** Each agent's personal skills folder: Claude's under its home (`CLAUDE_CONFIG_DIR` or `~/.claude`), the rest under the home directory. */
-const SKILL_DIRS: Record<SkillAgent, (home: string, env: NodeJS.ProcessEnv) => string> = {
-  claude: (home, env) => path.join(claudeHome(env, home), 'skills'),
+/**
+ * Claude's skills folder, under its home (`CLAUDE_CONFIG_DIR` or `~/.claude`); `undefined` when `CLAUDE_CONFIG_DIR`
+ * is relative: Claude resolves it against the folder it runs in, so it names no one folder.
+ */
+function claudeSkills(home: string, env: NodeJS.ProcessEnv): string | undefined {
+  const set = env['CLAUDE_CONFIG_DIR'];
+  if (set !== undefined && set !== '' && !path.isAbsolute(set)) return undefined;
+  return path.join(claudeHome(env, home, home), 'skills');
+}
+
+/** Each agent's personal skills folder: Claude's under its home, the rest under the home directory. */
+const SKILL_DIRS: Record<SkillAgent, (home: string, env: NodeJS.ProcessEnv) => string | undefined> = {
+  claude: claudeSkills,
   codex: (home) => path.join(home, '.agents', 'skills'),
   copilot: (home) => path.join(home, '.agents', 'skills'),
   cursor: (home) => path.join(home, '.agents', 'skills'),
   gemini: (home) => path.join(home, '.gemini', 'skills'),
 };
 
-export const skillDir = (agent: SkillAgent, home: string, env: NodeJS.ProcessEnv = process.env): string =>
-  SKILL_DIRS[agent](home, env);
+export function skillDir(agent: SkillAgent, home: string, env: NodeJS.ProcessEnv): string {
+  const dir = SKILL_DIRS[agent](home, env);
+  if (dir === undefined) {
+    throw new UsageError(
+      `CLAUDE_CONFIG_DIR is "${env['CLAUDE_CONFIG_DIR']}", a relative path; set it to an absolute path to install Claude's skill`,
+    );
+  }
+  return dir;
+}
 
-/** Every agent that reads the same folder as `agent`, in SKILL_AGENTS order. */
-export const sharedBy = (agent: SkillAgent, home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): SkillAgent[] =>
-  SKILL_AGENTS.filter((a) => samePath(skillDir(a, home, env), skillDir(agent, home, env)));
+/** Every agent that reads the same folder as `agent`, in SKILL_AGENTS order; paths compare as `platform` does. */
+export function sharedBy(agent: SkillAgent, home: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): SkillAgent[] {
+  const key = (a: SkillAgent): string | undefined => {
+    const dir = SKILL_DIRS[a](home, env);
+    return dir === undefined ? undefined : foldCase(toPosix(path.resolve(dir)), platform);
+  };
+  const mine = key(agent);
+  return SKILL_AGENTS.filter((a) => a === agent || (mine !== undefined && key(a) === mine));
+}
 
 export const STUB_MARKER = '<!-- percolator:skill-stub -->';
 
@@ -58,10 +81,11 @@ async function isDanglingLink(p: string): Promise<boolean> {
 export async function installStub(
   agent: SkillAgent,
   home: string,
+  env: NodeJS.ProcessEnv,
   skillFile: string = skillPath(),
 ): Promise<{ file: string; changed: boolean }> {
+  const file = path.join(skillDir(agent, home, env), 'percolator-config', 'SKILL.md');
   const stub = stubText(skillFrontmatter(await readSkill(skillFile), skillFile));
-  const file = path.join(skillDir(agent, home), 'percolator-config', 'SKILL.md');
   const dir = path.dirname(file);
   if (await isDanglingLink(dir)) {
     throw new Error(`${dir} is a link to a folder that no longer exists; remove the link and rerun perc skill install`);

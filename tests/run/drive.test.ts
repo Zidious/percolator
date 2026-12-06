@@ -135,6 +135,21 @@ test('drive runs a ticket to a PR', async () => {
   }
 });
 
+test("#88 a claude step's session records Claude's home from the driver's env, a relative CLAUDE_CONFIG_DIR under the worktree", async () => {
+  const e = await setup();
+  try {
+    await e.writeConfig(TRACKER, BINDINGS.map((b) => (b.includes('groom:') ? '      groom: { agent: claude }' : b)));
+    const meta = await e.prepare();
+    e.decisions.push('/percolator approve');
+    const state = await drive(meta.runId, { ...e.deps, env: { CLAUDE_CONFIG_DIR: 'cfg' } });
+    assert.equal(state.status, 'completed', JSON.stringify(state));
+    const sessions = JSON.parse(await fs.readFile(path.join(e.runDir(meta), 'steps', 'groom', '1', 'sessions.json'), 'utf8')) as { claudeHome?: string }[];
+    assert.deepEqual(sessions.map((s) => s.claudeHome), [path.resolve(meta.worktree, 'cfg')]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('the driver prints each step as it starts and ends, and where a gate waits', async () => {
   const e = await setup(TRACKER);
   try {

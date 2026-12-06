@@ -66,6 +66,8 @@ export type HerdrRuntimeOptions = {
   now?: () => number;
   /** the Claude session id of each agent launch (adapters with `sessions`); default crypto.randomUUID */
   newSessionId?: () => string;
+  /** the Claude home its agents write their logs under, recorded with each session; default none recorded */
+  claudeHome?: string;
   /** the worktree's HEAD, recorded when an agent attempt starts ({{reviewed_head}}); default `git rev-parse HEAD` */
   head?: (worktree: string) => Promise<string>;
 };
@@ -357,7 +359,10 @@ export class HerdrRuntime implements Runtime {
         ...(o.space !== undefined ? { 'herdr.space': o.space } : {}),
         ...(sessionId !== undefined ? { 'percolator.session': sessionId } : {}),
       };
-      if (sessionId !== undefined) await appendSession(io.stepDir, { id: sessionId, at: new Date(this.#now()).toISOString() });
+      if (sessionId !== undefined) {
+        const at = new Date(this.#now()).toISOString();
+        await appendSession(io.stepDir, { id: sessionId, at, ...(o.claudeHome !== undefined ? { claudeHome: o.claudeHome } : {}) });
+      }
       const launched = await hc.run({ name: n, cwd: o.worktree, argv, labels, outliveParent: o.outliveParent ?? true });
       if (launched.firstMessageSent === false) {
         const transcript = await this.#saveTranscript(n, io);

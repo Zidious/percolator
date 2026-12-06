@@ -10,7 +10,7 @@ import { claudeHome } from '../util/paths.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { runIdArg } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
-import { readSessions, sessionLogFinder } from './session.ts';
+import { claudeLogFinder, readSessions } from './session.ts';
 import type { SubagentJson } from './status-json.ts';
 import { endedSubagents, listSubagents, renderSubagent } from './subagents.ts';
 
@@ -51,15 +51,16 @@ async function hasEnded(dir: string, state: RunState | undefined, step: string, 
  * attempt that has ended); `undefined` when none did.
  */
 async function findSubagent(dir: string, agentId: string, deps: DriverDeps): Promise<{ attemptDir: string; sub: SubagentJson } | undefined> {
-  const findLog = sessionLogFinder(claudeHome(process.env, deps.home));
+  // each session under the Claude home it recorded; an older record's under the one this process's env gives
+  const findLog = claudeLogFinder(claudeHome(deps.env, deps.home, process.cwd()));
   const state = await loadState(dir).catch(() => undefined);
   const steps = path.join(dir, 'steps');
   for (const step of await dirsIn(steps)) {
     const attempts = await dirsIn(path.join(steps, step));
     for (const attempt of attempts) {
       const attemptDir = path.join(steps, step, attempt);
-      for (const { id } of await readSessions(attemptDir)) {
-        const log = await findLog(id);
+      for (const { id, claudeHome: recorded } of await readSessions(attemptDir)) {
+        const log = await findLog(id, recorded);
         if (log === null) continue;
         const ended = await hasEnded(dir, state, step, attempt, attempts);
         const sub = endedSubagents(await listSubagents(log), ended).find((s) => s.id === agentId);

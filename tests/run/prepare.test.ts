@@ -252,6 +252,7 @@ describe('prepareRun', { concurrency: true }, () => {
     app: new FakeHerdrApp(),
     gh: new FakeGh(),
     home: path.resolve('/home'),
+    env: {},
     out: () => {},
     entry: ENTRY,
   });

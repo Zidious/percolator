@@ -2,8 +2,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from '../util/fs.ts';
 
-/** One agent launch's Claude session: the id perc chose and when it launched (ISO). */
-export type SessionRecord = { id: string; at: string };
+/**
+ * One agent launch's Claude session: the id perc chose, when it launched (ISO) and the Claude home it writes its log
+ * under, resolved from the driver's env (Claude's) when it launched; none in a record from before perc recorded it.
+ */
+export type SessionRecord = { id: string; at: string; claudeHome?: string };
 
 /** In an attempt dir: every session launched there, oldest first. */
 export const SESSIONS_FILE = 'sessions.json';
@@ -19,8 +22,9 @@ export async function readSessions(stepDir: string): Promise<SessionRecord[]> {
   if (!Array.isArray(parsed)) return [];
   return parsed.flatMap((r: unknown) => {
     if (typeof r !== 'object' || r === null) return [];
-    const { id, at } = r as { id?: unknown; at?: unknown };
-    return typeof id === 'string' ? [{ id, at: typeof at === 'string' ? at : '' }] : [];
+    const { id, at, claudeHome } = r as { id?: unknown; at?: unknown; claudeHome?: unknown };
+    if (typeof id !== 'string') return [];
+    return [{ id, at: typeof at === 'string' ? at : '', ...(typeof claudeHome === 'string' ? { claudeHome } : {}) }];
   });
 }
 
@@ -72,5 +76,18 @@ export function sessionLogFinder(
   };
 }
 
+/** Finds the Claude log of session `id` under `claudeHome` (none: the finder's default home); never throws. */
+export type ClaudeLogs = (id: string, claudeHome?: string) => Promise<string | null>;
+
+/** A `ClaudeLogs` with one `sessionLogFinder` per Claude home, so each home's projects dir is listed once. */
+export function claudeLogFinder(fallback: string): ClaudeLogs {
+  const finders = new Map<string, (id: string) => Promise<string | null>>();
+  return (id, claudeHome = fallback) => {
+    let find = finders.get(claudeHome);
+    if (find === undefined) finders.set(claudeHome, (find = sessionLogFinder(claudeHome)));
+    return find(id);
+  };
+}
+
 /** A session log finder that finds nothing and reads nothing, for callers that never show sessions. */
-export const noSessionLogs = async (_id: string): Promise<string | null> => null;
+export const noSessionLogs: ClaudeLogs = async () => null;
