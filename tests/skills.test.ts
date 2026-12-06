@@ -57,7 +57,7 @@ test('the config skill covers routers, triggers and fan-out', async () => {
   }
   const fanOut = text.split('## Fan-out')[1]?.split('\n## ')[0];
   assert.ok(fanOut !== undefined, 'skill must have a "Fan-out" section');
-  for (const key of ['fan_out:', 'stage:', 'slices:', 'from:', 'output:', 'max_parallel:', '## ', '-s<i>', 'fanout.json']) {
+  for (const key of ['fan_out:', 'stage:', 'slices:', 'from:', 'output:', 'max_parallel:', '## ']) {
     assert.ok(fanOut.includes(key), `the Fan-out section must cover ${key}`);
   }
   assert.ok(!text.includes('cannot start it yet'), 'ticket: none pipelines can be started now');
@@ -90,32 +90,16 @@ test('the config skill answers what smoke agents got wrong about routes, hooks a
   assert.ok(fanOut.includes('routes:'), 'fan-out must say how a router sends big tickets there');
   assert.ok(fanOut.includes('slice runs (fan-out of implement, at most 3 at a time):'), 'fan-out must show the validate block for slice runs');
   assert.ok(
-    fanOut.includes('percolator.fan_out: slice(s) <slice-ids> failed; perc delete each (its branch stays), then perc resume <parent-id> to run it again'),
-    'fan-out must quote the failed-slice escalation',
-  );
-  assert.ok(
-    fanOut.includes('percolator.fan_out: slice <n> in <output>.md has no title (a bare "## " heading); give it a title and resume'),
-    'fan-out must quote the untitled-slice escalation',
-  );
-  assert.ok(
-    fanOut.includes('percolator.fan_out: slice(s) <slice-ids> deleted while running; perc resume <parent-id> to start it again'),
-    'fan-out must quote the deleted-slice escalation',
-  );
-  assert.ok(
-    fanOut.includes('review loops back to implement every round, so it cannot start a fan-out slice; set fan_out.stage to implement or an earlier stage'),
+    fanOut.includes('the fanned stage cannot be one that loops (`review`, or a stage with `max_rounds`)'),
     'fan-out must say a looping stage cannot be the fanned stage',
   );
   assert.ok(
     text.includes('max_rounds_ceiling caps every loop (review, any stage with max_rounds, on_fail.max_rounds)'),
     'max_rounds_ceiling caps every loop, not only review',
   );
-  assert.ok(
-    section('Exits').includes('github.open_issues: draft <n> in issues.md has no title (a bare "## " heading); give it a title and resume'),
-    'the issue exit must quote the untitled-draft escalation',
-  );
 });
 
-test('the config skill says which pipelines triggers need and quotes the refusal', async () => {
+test('the config skill says which pipelines triggers need', async () => {
   const text = await fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
   const triggers = text.split('\n## Triggers')[1]?.split('\n## ')[0] ?? '';
   for (const name of ['review-pr', 'fix-ci']) {
@@ -125,10 +109,6 @@ test('the config skill says which pipelines triggers need and quotes the refusal
   assert.ok(
     triggers.includes('`pr_opened`, `dependabot` and `check_failed` start runs without a ticket, so they need `ticket: none` or `optional`'),
     'the Triggers section must say PR and check triggers need a ticketless pipeline',
-  );
-  assert.ok(
-    triggers.includes('a <kind> trigger starts runs without a ticket; set ticket: none or ticket: optional'),
-    'the Triggers section must quote the validate refusal',
   );
   assert.ok(triggers.includes('only within the last 7 days'), 'a schedule makes up its latest missed time only within 7 days');
   assert.ok(

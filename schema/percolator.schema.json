@@ -1087,7 +1087,7 @@
                           "stack": {
                             "type": "boolean",
                             "const": true,
-                            "description": "true"
+                            "description": "true; perc watch follows the stacks of this pipeline's runs and starts their stack.on pipelines."
                           }
                         },
                         "required": [

@@ -31,10 +31,14 @@ async function run(argv: string[], home: string) {
 
 const stubFile = (home: string, folder: string) => path.join(home, folder, 'skills', 'percolator-config', 'SKILL.md');
 
-test('perc skill prints the shipped skill', async () => {
+test('perc skill prints the shipped skill, then where the config schema is', async () => {
   const { code, out, err } = await run(['skill'], await tmpHome());
   assert.equal(code, 0);
-  assert.equal(out, await fs.readFile(skillPath(), 'utf8'));
+  const schema = path.resolve(import.meta.dirname, '..', '..', 'schema', 'percolator.schema.json');
+  assert.equal(
+    out,
+    `${await fs.readFile(skillPath(), 'utf8')}\nThe config schema, with a description of every key: ${schema}\n`,
+  );
   assert.equal(err, '');
 });
 

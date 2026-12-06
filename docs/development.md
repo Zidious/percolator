@@ -13,7 +13,7 @@ node src/cli.ts run Zidious/percolator#8
 
 Exit codes: `0` ok, `1` error or failed run, `2` usage.
 
-To contribute, see [`AGENTS.md`](../AGENTS.md) for the test and build commands, the hard rules and the code layout.
+To contribute, see [`AGENTS.md`](../AGENTS.md) for the test and build commands and the hard rules.
 
 ## Releases
 
