@@ -197,9 +197,12 @@ test('#103: the config skill says a prompt carries the method the stage contract
     'a review prompt must say what to review, against what, and how a granted or verify round checks',
     'End each question you escalate with "Recommended: <your recommendation>".',
     '{{reviewed_head}}',
+    // perc init's review prompt reviews the whole branch diff in every round: it does not scope later rounds
+    "`perc init`'s config does all of this except scoping later rounds with `{{reviewed_head}}`, which is optional; copy its wording.",
   ]) {
     assert.ok(text.includes(rule), `the skill must say: ${rule}`);
   }
+  assert.ok(!text.includes("`perc init`'s config does all of this;"), "the skill must not say perc init's config scopes later rounds");
 });
 
 test('#103: the {{reviewed_head}} advice gives the round-1 fallback, in the skill and the docs', async () => {

@@ -14,7 +14,7 @@ import { HcError } from '../herdr/hc.ts';
 import type { Hc, Terminal } from '../herdr/hc.ts';
 import { appendSession } from '../run/session.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
-import { buildSkillPlugins, findSkill, stepDir } from '../workspace/run-dir.ts';
+import { buildSkillPlugins, findSkill, roundDir, stepDir } from '../workspace/run-dir.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
 import { collectOutputs, readDone } from './outcome.ts';
 import { buildTask } from './task.ts';
@@ -115,25 +115,13 @@ const gitHead = (worktree: string): Promise<string> => runGit(['rev-parse', 'HEA
 async function reviewedHead(runDir: string, ctx: RunContext, stepId: string): Promise<string> {
   const finished = ctx.state.history.findLast((r) => r.stepId === stepId && (r.status === 'pass' || r.status === 'fail'));
   if (finished === undefined) return '';
-  const used = attemptOfOutputs(runDir, stepId, finished.outputs);
-  for (let a = used ?? finished.attempt; a >= 1; a--) {
-    try {
-      return (await fs.readFile(path.join(stepDir(runDir, stepId, a), HEAD_FILE), 'utf8')).trim();
-    } catch {
-      if (used !== undefined) return '';
-    }
+  const dir = await roundDir(runDir, stepId, finished.attempt, finished.outputs, (d) => exists(path.join(d, HEAD_FILE)));
+  if (dir === undefined) return '';
+  try {
+    return (await fs.readFile(path.join(dir, HEAD_FILE), 'utf8')).trim();
+  } catch {
+    return '';
   }
-  return '';
-}
-
-/** The attempt whose dir holds `outputs` (paths relative to the run dir), or undefined when none points into one. */
-function attemptOfOutputs(runDir: string, stepId: string, outputs: Record<string, string>): number | undefined {
-  const stepsOf = path.join(runDir, 'steps', stepId);
-  for (const p of Object.values(outputs)) {
-    const [first] = path.relative(stepsOf, path.resolve(runDir, p)).split(path.sep);
-    if (first !== undefined && /^[1-9]\d*$/.test(first)) return Number(first);
-  }
-  return undefined;
 }
 
 /** Why terminal `n`, labelled `percolator.run=<owner>`, is left alone; undefined when it belongs to `runId`. */
