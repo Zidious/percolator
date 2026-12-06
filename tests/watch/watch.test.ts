@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import { runGit } from '../../src/grounds/git.ts';
 import { readRunMeta } from '../../src/run/meta.ts';
@@ -15,6 +14,10 @@ import { otherWatcher, watcherStatus, watchFile } from '../../src/watch/heartbea
 import { requestStop, stopFile, waitForWatcherExit, watchLoop } from '../../src/watch/watch.ts';
 import { setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+const { test, end } = concurrentTests('perc watch');
 
 const REPO = 'github.com/o/r';
 
@@ -853,3 +856,5 @@ test('waitForWatcherExit is false after the timeout, polling every 500ms', async
     await fs.rm(home, { recursive: true, force: true });
   }
 });
+
+end();

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { test } from 'node:test';
 import { drive } from '../../src/run/drive.ts';
 import { readRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
@@ -14,6 +13,10 @@ import { FakeGh } from '../helpers/fake-gh.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import { setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+const { test, end } = concurrentTests('route');
 
 const REPO = 'github.com/o/r';
 
@@ -341,3 +344,4 @@ test('parsePick reads the pipeline and whether the agent is unsure', () => {
   assert.deepEqual(parsePick('', from), { unsure: true });
 });
 
+end();

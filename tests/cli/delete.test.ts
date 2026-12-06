@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { test } from 'node:test';
 import { main } from '../../src/cli.ts';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunState } from '../../src/engine/state.ts';
@@ -11,6 +10,10 @@ import type { DriverDeps } from '../../src/run/prepare.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
 import { NOW, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+const { test, end } = concurrentTests('perc delete and clean');
 
 type Env = RunEnv & {
   dir(m: RunMeta): string;
@@ -415,3 +418,5 @@ test('delete --finished skips a run whose dir disappears after the listing', asy
     await e.cleanup();
   }
 });
+
+end();

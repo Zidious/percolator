@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import fsp from 'node:fs/promises';
-import { describe, test } from 'node:test';
+import { describe, test as nodeTest } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunState } from '../../src/engine/state.ts';
 import { deleteFinished, deleteIds, deleteRun, isFinished, planDelete } from '../../src/run/delete.ts';
@@ -16,6 +16,11 @@ import { removeWorktree } from '../../src/workspace/worktree.ts';
 import { git } from '../helpers/git-repo.ts';
 import { NOW, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+// The stack-parent describe below is concurrent on its own, with node's test (nodeTest).
+const { test, end } = concurrentTests('deleteRun, deleteIds and deleteFinished');
 
 type Env = RunEnv & {
   dir(m: RunMeta): string;
@@ -696,7 +701,7 @@ describe('deleting a stack parent', { concurrency: true }, () => {
     return o;
   };
 
-  test('deleteFinished keeps a run whose stack has open PRs and says so', async () => {
+  nodeTest('deleteFinished keeps a run whose stack has open PRs and says so', async () => {
     const e = await setup();
     try {
       const m = await finishedStack(e, ['merged', 'draft', 'ready']);
@@ -709,7 +714,7 @@ describe('deleting a stack parent', { concurrency: true }, () => {
     }
   });
 
-  test('deleteFinished deletes a run whose stack is all merged or closed, or no longer followed', async () => {
+  nodeTest('deleteFinished deletes a run whose stack is all merged or closed, or no longer followed', async () => {
     const e = await setup();
     try {
       const m = await finishedStack(e, ['merged', 'closed']);
@@ -723,7 +728,7 @@ describe('deleting a stack parent', { concurrency: true }, () => {
     }
   });
 
-  test('deleteFinished treats a broken stack.json as no open PRs', async () => {
+  nodeTest('deleteFinished treats a broken stack.json as no open PRs', async () => {
     const e = await setup();
     try {
       const m = await e.prepare();
@@ -736,7 +741,7 @@ describe('deleting a stack parent', { concurrency: true }, () => {
     }
   });
 
-  test('deleteIds deletes a run with open stack PRs and says its stack is no longer followed', async () => {
+  nodeTest('deleteIds deletes a run with open stack PRs and says its stack is no longer followed', async () => {
     const e = await setup();
     try {
       const m = await finishedStack(e, ['draft', 'ready']);
@@ -748,7 +753,7 @@ describe('deleting a stack parent', { concurrency: true }, () => {
     }
   });
 
-  test('deleting the finished child runs of a kept stack leaves its descriptions', async () => {
+  nodeTest('deleting the finished child runs of a kept stack leaves its descriptions', async () => {
     const e = await setup();
     try {
       const m = await finishedStack(e, ['draft']);
@@ -761,7 +766,7 @@ describe('deleting a stack parent', { concurrency: true }, () => {
     }
   });
 
-  test('deleteFinished deletes a run whose open-looking stack PRs the watcher saw merged or closed', async () => {
+  nodeTest('deleteFinished deletes a run whose open-looking stack PRs the watcher saw merged or closed', async () => {
     const e = await setup();
     try {
       const m = await finishedStack(e, ['draft', 'ready']);
@@ -776,3 +781,5 @@ describe('deleting a stack parent', { concurrency: true }, () => {
     }
   });
 });
+
+end();

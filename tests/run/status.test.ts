@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunState, StepRecord } from '../../src/engine/state.ts';
 import { listRuns, writeRunMeta } from '../../src/run/meta.ts';
@@ -19,6 +18,10 @@ import { gateItem, writeItems } from '../../src/tracker/gate-items.ts';
 import type { Preset } from '../../src/tracker/gate-items.ts';
 import { NOW, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+const { test, end } = concurrentTests('perc status');
 
 const REPO = 'github.com/o/r';
 const TICKET = `${REPO}#5`;
@@ -2927,3 +2930,5 @@ test('children of a stack carry part k of n, pending until started', async () =>
     await e.cleanup();
   }
 });
+
+end();

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
-import { test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { answerClosed } from '../../src/stack/closed.ts';
@@ -10,6 +9,10 @@ import { runDir } from '../../src/workspace/run-dir.ts';
 import { fakeRunDir } from '../helpers/fake-run.ts';
 import { fakeRunEnv, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+const { test, end } = concurrentTests('a closed stack PR');
 
 const STACKING = [
   '    pipelines:',
@@ -270,3 +273,5 @@ test('drop skips a PR above that the watcher saw closed, even if stack.json stil
   assert.deepEqual(closes(fx), [14]);
   await fx.e.cleanup();
 });
+
+end();

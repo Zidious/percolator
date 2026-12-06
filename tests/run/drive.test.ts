@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { test } from 'node:test';
 import { loadState, newState, saveState } from '../../src/engine/state.ts';
 import { main } from '../../src/cli.ts';
 import { drive, stackTask } from '../../src/run/drive.ts';
@@ -20,6 +19,10 @@ import type { FakeTerminal } from '../helpers/fake-hc.ts';
 import { git } from '../helpers/git-repo.ts';
 import { NOW, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+const { test, end } = concurrentTests('drive');
 
 const REPO = 'github.com/o/r';
 const BINDINGS = [
@@ -1169,3 +1172,5 @@ test('with another run gate waiting on the ticket a bare approve is ignored; one
   }
 });
 const gateCommentsAll = (e: Env) => e.deps.gh.issues.get(`${REPO}#5`)!.comments;
+
+end();

@@ -1,4 +1,3 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -6,6 +5,10 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { defaultWorktreeDir, excludeWorktreesDir, ensureWorktree, removeWorktree, worktreeDirty } from '../../src/workspace/worktree.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own repo, so the tests run concurrently (AGENTS.md); end() closes the file.
+const { test, end } = concurrentTests('worktrees');
 
 const run = promisify(execFile);
 const G = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'advice.detachedHead=false'];
@@ -230,3 +233,5 @@ test('worktreeDirty refuses to answer for a worktree whose .git is gone, instead
     await cleanup();
   }
 });
+
+end();

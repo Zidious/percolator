@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
-import { test } from 'node:test';
 import type { PipelineSpec } from '../../src/config/pipelines.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { deleteFinished } from '../../src/run/delete.ts';
@@ -19,6 +18,10 @@ import { fakeRunDir } from '../helpers/fake-run.ts';
 import { FakeStackGit } from '../helpers/fake-stack-git.ts';
 import { fakeRunEnv, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
+import { concurrentTests } from '../helpers/concurrent.ts';
+
+// Git-heavy: each test builds its own run env, so the tests run concurrently (AGENTS.md); end() closes the file.
+const { test, end } = concurrentTests('the stack watch');
 
 const STACKING = [
   '    pipelines:',
@@ -923,3 +926,5 @@ test('a fold while a closed-PR question waits renumbers it, so onto-base drops t
   assert.equal(s.closedAsk, undefined);
   await fx.e.cleanup();
 });
+
+end();
