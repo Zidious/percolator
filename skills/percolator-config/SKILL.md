@@ -53,7 +53,7 @@ profiles:                       # checked in order: the FIRST whose match fits w
     tracker: { kind: github, approvers: [<login>, …] }
     runtime: { base: main, worktree_root: …, keep_terminals: false, space: true }
     trust_repo_config: false
-    use: [ { from: <ground>, file|dir: …, as: policy|context|skills|plugins|prompt|graph, applies_to: [<stage>…], required: true } ]
+    use: [ { from: <ground>, file|dir: …, as: policy|context|skills|plugins|prompt|graph, applies_to: [<stage>…], required: true } ]   # applies_to: stages or nodes of any pipeline of the profile
     pipelines:
       feature:                                       # the ticket → PR pipeline; the recommended config binds it here
         default: true                                # what perc run uses without --pipeline
