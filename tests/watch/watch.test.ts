@@ -799,8 +799,9 @@ test('a starting watcher drops a leftover stop request for its own pid', async (
   }
 });
 
-// Waits for the watcher's first heartbeat, failing if the watcher ends first (with its error) or takes over 5s, so a watcher
-// that rejects early fails the test instead of leaving the wait polling forever, which would hold up the whole suite.
+// Waits for the watcher's first heartbeat, failing if the watcher ends first (with its error) or takes over 30s, so a watcher
+// that rejects early fails the test instead of leaving the wait polling forever, which would hold up the whole suite. The limit
+// only catches a stuck watcher: the file's other tests run alongside this one and can slow its first beat.
 async function heartbeatOf(done: Promise<void>, home: string): Promise<void> {
   let waiting = true;
   let timer: NodeJS.Timeout | undefined;
@@ -813,7 +814,7 @@ async function heartbeatOf(done: Promise<void>, home: string): Promise<void> {
       done.then(() => {
         throw new Error('the watcher stopped before it wrote watch.json');
       }),
-      new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('the watcher did not write watch.json within 5s')), 5000))),
+      new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('the watcher did not write watch.json within 30s')), 30_000))),
     ]);
   } finally {
     waiting = false;
@@ -823,18 +824,24 @@ async function heartbeatOf(done: Promise<void>, home: string): Promise<void> {
 
 test('the default sleep wakes on a stop request', async () => {
   const e = await setupRunEnv();
+  // the loop ends only on a stop request or an abort: the finally aborts it however the test ends, so a failed wait never
+  // leaves it running (its timers would keep the test process alive) or outliving its home
+  const ac = new AbortController();
+  let done: Promise<void> | undefined;
+  let timer: NodeJS.Timeout | undefined;
   try {
     const { sleep: _sleep, ...deps } = e.deps;
-    const done = watchLoop({ repos: [], configFile: e.configFile, profile: 'work', intervalS: 60 }, { ...deps, out: () => {}, pid: 4242 });
+    done = watchLoop({ repos: [], configFile: e.configFile, profile: 'work', intervalS: 60 }, { ...deps, out: () => {}, pid: 4242, signal: ac.signal });
     await heartbeatOf(done, e.home);
     await requestStop(e.home, 4242, new Date());
-    let timer: NodeJS.Timeout | undefined;
     await Promise.race([
       done,
       new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('the watcher did not stop within 5s')), 5000))),
     ]);
-    clearTimeout(timer);
   } finally {
+    clearTimeout(timer);
+    ac.abort();
+    await done?.catch(() => {});
     await e.cleanup();
   }
 });

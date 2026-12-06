@@ -7,7 +7,7 @@ import type { TestContext } from 'node:test';
  */
 export const CONCURRENCY = 8;
 
-type TestFn =(t: TestContext) => void | Promise<void>;
+type TestFn = (t: TestContext) => void | Promise<void>;
 
 /**
  * Top-level tests of a file run one at a time. For a git-heavy file whose tests are independent (AGENTS.md), register them with

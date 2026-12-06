@@ -101,7 +101,7 @@ function gateBash(): string {
   return bash;
 }
 
-type MatrixJob =Job & { strategy?: { matrix?: Record<string, unknown> }; env?: Record<string, string> };
+type MatrixJob = Job & { strategy?: { matrix?: Record<string, unknown> }; env?: Record<string, string> };
 
 // release.yml's verify job stays unsharded on purpose: it runs on ubuntu only, where the whole suite takes about a minute.
 test('ci: the suite is split into shards, one job each, so no ci runner runs every test file (#102)', async () => {
