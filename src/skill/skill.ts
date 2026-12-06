@@ -6,6 +6,9 @@ import { parse } from 'yaml';
 export const skillPath = (): string =>
   path.resolve(import.meta.dirname, '..', '..', 'skills', 'percolator-config', 'SKILL.md');
 
+/** The config's JSON schema shipped with the package, which describes every key. */
+export const schemaPath = (): string => path.resolve(import.meta.dirname, '..', '..', 'schema', 'percolator.schema.json');
+
 /** The skill's text; `file` defaults to the shipped one. */
 export async function readSkill(file: string = skillPath()): Promise<string> {
   return fs.readFile(file, 'utf8');

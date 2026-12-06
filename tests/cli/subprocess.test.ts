@@ -54,7 +54,9 @@ test('perc validate keeps its exit code when stdout is closed', async () => {
   assert.doesNotMatch(stderr, /EPIPE/);
 });
 
-test('perc skill prints the skill from a checkout', async () => {
+test('perc skill prints the skill and the schema path from a checkout', async () => {
   const { stdout } = await execFileP(process.execPath, ['src/cli.ts', 'skill'], { cwd: root });
-  assert.equal(stdout, await fs.readFile(path.join(root, 'skills', 'percolator-config', 'SKILL.md'), 'utf8'));
+  const skill = await fs.readFile(path.join(root, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
+  const schema = path.join(root, 'schema', 'percolator.schema.json');
+  assert.equal(stdout, `${skill}\nThe config schema, with a description of every key: ${schema}\n`);
 });

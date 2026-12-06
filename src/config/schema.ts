@@ -444,7 +444,11 @@ export const TriggerSchema = z.union([
     })
     .describe('Start a run when a check fails on a branch.'),
   z
-    .strictObject({ stack: z.literal(true).describe('true') })
+    .strictObject({
+      stack: z
+        .literal(true)
+        .describe("true; perc watch follows the stacks of this pipeline's runs and starts their stack.on pipelines."),
+    })
     .describe("Follow the stacks of this pipeline's runs: start its stack.on pipelines on their events."),
 ]);
 export type Trigger = z.infer<typeof TriggerSchema>;

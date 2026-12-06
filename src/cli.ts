@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { installStub, isSkillAgent, SKILL_AGENTS, sharedBy } from './skill/install.ts';
-import { readSkill } from './skill/skill.ts';
+import { readSkill, schemaPath } from './skill/skill.ts';
 import { initConfig } from './config/init.ts';
 import { configShow, configShowText } from './config/show.ts';
 import { writeJsonSchema } from './config/json-schema.ts';
@@ -270,7 +270,7 @@ const andList = (xs: readonly string[]) => `${xs.slice(0, -1).join(', ')} and ${
 async function runSkill(args: string[], io: Io, home: string): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === undefined) {
-    io.stdout(await readSkill());
+    io.stdout(`${await readSkill()}\nThe config schema, with a description of every key: ${schemaPath()}\n`);
     return 0;
   }
   if (sub !== 'install') {
