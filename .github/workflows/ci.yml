@@ -3,28 +3,6 @@ on:
   push:
   pull_request:
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [24]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm build
-      - run: pnpm pack:check
-      - run: pnpm schema
-      - run: git diff --exit-code -- schema/
   shard:
     strategy:
       fail-fast: false
@@ -45,11 +23,23 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # node --test ignores --test-shard after the file glob, so this cannot be `pnpm test -- --test-shard=…`.
       - run: node --test --test-shard=${{ matrix.shard }}/4 "tests/**/*.test.ts"
+      # Every job pays for its own checkout and install, so the checks ride along in shard 1 instead of a job of their own.
+      # !cancelled(): each check runs even when the suite or an earlier check failed, so one failure does not hide another.
+      - if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: pnpm typecheck
+      - if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: pnpm build
+      - if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: pnpm pack:check
+      - if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: pnpm schema
+      - if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: git diff --exit-code -- schema/
   # The main ruleset requires the checks `test (<os>, 24)`: GitHub names a matrix job's check after its id and matrix values, so
   # this gate keeps that id and matrix. always(): a failed shard would otherwise skip it, and a skipped required check counts as passed.
-  # The runner does not name the check, so every gate runs on ubuntu: comparing two results needs no macOS or Windows runner.
+  # The runner does not name the check, so every gate runs on ubuntu: reading a result needs no macOS or Windows runner.
   test:
-    needs: [check, shard]
+    needs: [shard]
     if: ${{ always() }}
     strategy:
       fail-fast: false
@@ -60,10 +50,9 @@ jobs:
     steps:
       - shell: bash
         env:
-          CHECK: ${{ needs.check.result }}
           SHARD: ${{ needs.shard.result }}
         run: |
-          if [ "$CHECK" != success ] || [ "$SHARD" != success ]; then
-            echo "check: $CHECK, shard: $SHARD; every job must succeed"
+          if [ "$SHARD" != success ]; then
+            echo "shard: $SHARD; every shard must succeed"
             exit 1
           fi
