@@ -239,7 +239,7 @@
                       ]
                     },
                     "verify_only": {
-                      "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                      "description": "Gate nodes only, with findings and ticked: back: in the round after a fix only the ticked items count; how much that round checks is up to its step's prompt.",
                       "type": "boolean"
                     },
                     "resolve": {
@@ -429,7 +429,7 @@
                         ]
                       },
                       "verify_only": {
-                        "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                        "description": "Gate nodes only, with findings and ticked: back: in the round after a fix only the ticked items count; how much that round checks is up to its step's prompt.",
                         "type": "boolean"
                       },
                       "resolve": {
@@ -628,7 +628,7 @@
                   ]
                 },
                 "verify_only": {
-                  "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                  "description": "Gate nodes only, with findings and ticked: back: in the round after a fix only the ticked items count; how much that round checks is up to its step's prompt.",
                   "type": "boolean"
                 },
                 "resolve": {
@@ -1369,7 +1369,7 @@
                             ]
                           },
                           "verify_only": {
-                            "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                            "description": "Gate nodes only, with findings and ticked: back: in the round after a fix only the ticked items count; how much that round checks is up to its step's prompt.",
                             "type": "boolean"
                           },
                           "resolve": {
@@ -1559,7 +1559,7 @@
                               ]
                             },
                             "verify_only": {
-                              "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                              "description": "Gate nodes only, with findings and ticked: back: in the round after a fix only the ticked items count; how much that round checks is up to its step's prompt.",
                               "type": "boolean"
                             },
                             "resolve": {
@@ -1758,7 +1758,7 @@
                         ]
                       },
                       "verify_only": {
-                        "description": "Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.",
+                        "description": "Gate nodes only, with findings and ticked: back: in the round after a fix only the ticked items count; how much that round checks is up to its step's prompt.",
                         "type": "boolean"
                       },
                       "resolve": {

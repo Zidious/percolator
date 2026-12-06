@@ -222,7 +222,7 @@ export const NodeDefSchema = z
     verify_only: z
       .boolean()
       .optional()
-      .describe('Gate nodes only, with findings and ticked: back: the round after a fix verifies only the ticked items instead of reviewing everything again.'),
+      .describe('Gate nodes only, with findings and ticked: back: in the round after a fix only the ticked items count; how much that round checks is up to its step\'s prompt.'),
     resolve: z
       .boolean()
       .optional()

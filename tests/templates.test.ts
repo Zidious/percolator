@@ -136,8 +136,43 @@ test("#103: the template's feature prompts carry the method perc's task text no 
     assert.ok(plan.includes('Record in plan.md every decision or clarification the owner gave you in the terminal.'), plan);
     assert.ok(plan.includes('each ending with "Recommended: <your recommendation>"'), plan);
     const implement = prompt('feature', 'implement');
-    assert.ok(implement.includes('If the change is big, split it into a stack of pull requests (stack.md).'), implement);
+    // only a run whose contract reads stack.md splits: not a stack's PR runs, nor a copy of feature without stack:
+    assert.ok(implement.includes('When the stage contract says Percolator reads stack.md and the change is big, split it into a stack of pull requests (stack.md).'), implement);
+    assert.doesNotMatch(implement, /^If the change is big/m);
     assert.ok(implement.includes('In a PR of a stack, fix only what belongs to that PR; if you cannot finish a cherry-pick, escalate.'), implement);
+  });
+});
+
+test('#103: every agent prompt in the template, commented examples included, asks for "Recommended:" on each question', async () => {
+  await withTemplate(async (tmp, configFile) => {
+    await fs.writeFile(configFile, uncommentExamples(await fs.readFile(TEMPLATE, 'utf8')));
+    const rs = await validateAll({ configFile, cwd: tmp, profile: 'default', home: tmp });
+    const missing: string[] = [];
+    for (const r of rs) {
+      for (const s of r.graph.steps) {
+        // the router's choose agent runs perc's built-in pick prompt (it asks through unsure and the pick-pipeline gate)
+        if (s.def?.agent === undefined || (r.pipeline.router && s.id === 'route.1')) continue;
+        if (!String(s.def.prompt ?? '').includes('"Recommended: <your recommendation>"')) missing.push(`${r.pipeline.name}.${s.id}`);
+      }
+    }
+    assert.deepEqual(missing, []);
+  });
+});
+
+test('#103: the commented examples\' review and plan bindings carry the review scope, the granted round and the record rule', async () => {
+  await withTemplate(async (tmp, configFile) => {
+    await fs.writeFile(configFile, uncommentExamples(await fs.readFile(TEMPLATE, 'utf8')));
+    const config = await loadUserConfig(configFile);
+    const pipelines = config.profiles['default']!.pipelines!;
+    const prompt = (pipeline: string, stage: string) =>
+      ((pipelines[pipeline]!.bindings as Record<string, { prompt?: unknown }>)[stage]!.prompt ?? '') as string;
+    for (const p of ['hotfix', 'epic']) {
+      const review = prompt(p, 'review');
+      assert.ok(review.includes('Review the branch diff (git diff {{base}}...HEAD) against the'), `${p}: ${review}`);
+      assert.ok(review.includes('In a round the owner granted at the cap, check only that each ticked finding is fixed and that its fix broke nothing nearby'), `${p}: ${review}`);
+    }
+    const plan = prompt('epic', 'plan');
+    assert.ok(plan.includes('Record in plan.md every decision or clarification the owner gave you in the terminal.'), plan);
   });
 });
 

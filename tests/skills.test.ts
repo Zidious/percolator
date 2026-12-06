@@ -189,3 +189,15 @@ test('the config skill covers gates that tick findings and github.pr_reply', asy
     assert.ok(text.includes(key), `the skill must cover ${key}`);
   }
 });
+
+test('#103: the config skill says a prompt carries the method the stage contract no longer gives', async () => {
+  const text = await fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
+  for (const rule of [
+    'The stage contract Percolator writes carries only facts and formats',
+    'a review prompt must say what to review, against what, and how a granted or verify round checks',
+    'End each question you escalate with "Recommended: <your recommendation>".',
+    '{{reviewed_head}}',
+  ]) {
+    assert.ok(text.includes(rule), `the skill must say: ${rule}`);
+  }
+});

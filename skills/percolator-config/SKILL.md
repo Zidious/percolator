@@ -38,6 +38,8 @@ Ask one question at a time and wait for the answer; skip what the request alread
 
 Stop asking when the user has nothing more to change.
 
+Write a prompt for every agent step. The stage contract Percolator writes carries only facts and formats: the inputs, the outputs and their format, `done.json`, what Percolator does itself. How to work comes only from the prompt (and the repo's AGENTS.md). So a review prompt must say what to review, against what, and how a granted or verify round checks: for example "Review the branch diff (git diff {{base}}...HEAD) against the plan.", and that a round granted at the cap checks only the ticked findings. `{{reviewed_head}}`, the HEAD the step's previous round started from (empty in round 1), scopes later rounds to the fix: `git diff {{reviewed_head}}...HEAD`. End each prompt with `End each question you escalate with "Recommended: <your recommendation>".`, so the panel's Agree has an answer to fill in. `perc init`'s config does all of this; copy its wording.
+
 If the request asks for something the config cannot do (see "What the config cannot do"), say so in your first reply, before editing anything, and offer the nearest thing it can do.
 
 ## Where keys go

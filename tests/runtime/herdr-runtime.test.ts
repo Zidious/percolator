@@ -8,6 +8,7 @@ import type { GraphFragment } from '../../src/config/schema.ts';
 import { runGraph } from '../../src/engine/engine.ts';
 import type { RunContext } from '../../src/engine/runtime.ts';
 import { newState } from '../../src/engine/state.ts';
+import type { StepRecord } from '../../src/engine/state.ts';
 import { buildGraph, contractsFor } from '../../src/graph/build.ts';
 import { FEATURE } from '../../src/graph/core.ts';
 import type { Step } from '../../src/graph/build.ts';
@@ -52,9 +53,10 @@ function step(over: Partial<Step> = {}): Step {
   };
 }
 
-function ctx(executed: Record<string, number> = {}): RunContext {
+function ctx(executed: Record<string, number> = {}, history: StepRecord[] = []): RunContext {
   const state = newState({ runId: RUN_ID, ticket: '#123', profile: 'default', groundVersions: {} });
   state.executed = executed;
+  state.history = history;
   const graph = { pipeline: 'feature', contracts: contractsFor(FEATURE, 'feature'), steps: [step()] } as unknown as RunContext['graph'];
   return { state, graph, round: 1, maxRounds: 1, previousOutputs: {} };
 }
@@ -584,11 +586,29 @@ test('#103: each agent attempt records the HEAD it starts from; {{reviewed_head}
   assert.equal(await fs.readFile(path.join(dir(1), 'head.txt'), 'utf8'), 'aaa1111\n');
 
   // attempt 2 escalates: it never finished a round, so attempt 3 still reads attempt 1's HEAD
-  assert.equal((await rt.executeStep(s, ctx({ plan: 1 }))).status, 'escalate');
+  const record = (attempt: number, status: StepRecord['status']): StepRecord => ({ stepId: 'plan', attempt, startedAt: '', endedAt: '', status, outputs: {} });
+  assert.equal((await rt.executeStep(s, ctx({ plan: 1 }, [record(1, 'fail')]))).status, 'escalate');
   assert.match(await fs.readFile(path.join(dir(2), 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
-  assert.equal((await rt.executeStep(s, ctx({ plan: 2 }))).status, 'pass');
+  assert.equal((await rt.executeStep(s, ctx({ plan: 2 }, [record(1, 'fail'), record(2, 'escalate')]))).status, 'pass');
   assert.match(await fs.readFile(path.join(dir(3), 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
   assert.equal(await fs.readFile(path.join(dir(3), 'head.txt'), 'utf8'), 'ccc3333\n');
+});
+
+test('#103: a contract retry keeps the earlier round\'s {{reviewed_head}}', async () => {
+  // attempt 2 wrote a fail done.json without its outputs: the engine records a contract_error and retries the round
+  const e = await env(async (t) => {
+    const attempt = Number(path.basename(dirOf(e.hc, t)));
+    await finishWith(e.hc, t, { status: attempt === 3 ? 'pass' : 'fail' }, attempt === 2 ? {} : { plan: 'p' });
+  });
+  const heads = ['aaa1111', 'bbb2222', 'ccc3333'];
+  const rt = runtime(e, { head: async () => heads.shift()! });
+  const s = step({ def: { agent: 'claude', prompt: 'since [{{reviewed_head}}]' } as Step['def'] });
+  const record = (attempt: number, status: StepRecord['status']): StepRecord => ({ stepId: 'plan', attempt, startedAt: '', endedAt: '', status, outputs: {} });
+
+  await rt.executeStep(s, ctx());
+  await rt.executeStep(s, ctx({ plan: 1 }, [record(1, 'fail')]));
+  assert.equal((await rt.executeStep(s, ctx({ plan: 2 }, [record(1, 'fail'), record(2, 'contract_error')]))).status, 'pass');
+  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '3', 'task.md'), 'utf8'), /## Task\n\nsince \[aaa1111\]\n/);
 });
 
 test('#103: an escalated first attempt leaves {{reviewed_head}} empty', async () => {
@@ -610,6 +630,20 @@ test('#103: a HEAD that is not a commit escalates before any terminal starts', a
     status: 'escalate',
     outputs: {},
     reason: `git rev-parse HEAD in ${e.worktree} printed "fatal: nope", not a commit; check the worktree and resume the run`,
+  });
+  assert.equal(e.hc.calls.length, 0);
+});
+
+test('#103: a failing git rev-parse HEAD escalates naming the worktree and what to do', async () => {
+  const e = await env();
+  const head = async (): Promise<string> => {
+    throw new Error('git rev-parse HEAD failed: fatal: not a git repository');
+  };
+  const out = await runtime(e, { head }).executeStep(step(), ctx());
+  assert.deepEqual(out, {
+    status: 'escalate',
+    outputs: {},
+    reason: `git rev-parse HEAD in ${e.worktree} failed: fatal: not a git repository; check the worktree and resume the run`,
   });
   assert.equal(e.hc.calls.length, 0);
 });
