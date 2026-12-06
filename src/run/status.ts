@@ -633,7 +633,7 @@ async function timelineOf(o: {
       entry.decision = { ...made, ...(by !== undefined ? { by } : {}) };
     }
     // a round finished by an adopted terminal ran in an earlier attempt's dir
-    const session = agents.has(h.stepId) ? await sessionOf(o.findLog, await roundDir(dir, h.stepId, h.attempt, h.outputs, exists)) : undefined;
+    const session = agents.has(h.stepId) && h.status !== 'skipped' ? await sessionOf(o.findLog, await roundDir(dir, h.stepId, h.attempt, h.outputs, exists)) : undefined;
     if (session !== undefined) entry.session = session;
     out.push(entry);
   }
