@@ -1005,6 +1005,35 @@ test('keepTerminals false adopts a live attempt whose done.json is ok', async ()
   assert.equal(e.hc.terminals.size, 0);
 });
 
+test('#51: an agent escalating with questions keeps its terminal live for the answer', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) {
+      t.status = 'idle';
+      await finishWith(e.hc, t, { status: 'escalate', questions: ['q1'] });
+    }
+  });
+  const out = await runtime(e).executeStep(step(), ctx());
+  assert.equal(out.status, 'escalate');
+  assert.deepEqual(out.questions, ['q1']);
+  assert.deepEqual(subs(e.hc).filter((s) => s === 'kill' || s === 'rm'), []);
+  assert.equal(e.hc.terminals.get(terminalName(RUN_ID, '#123', 'plan', 1))?.state, 'live');
+});
+
+test('#51: a kept escalated terminal whose agent rewrote done.json to pass is collected on resume, not relaunched', async () => {
+  const e = await env(async (t, n) => {
+    // a fresh attempt 2 would finish here
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p2' });
+  });
+  const first = terminalName(RUN_ID, '#123', 'plan', 1);
+  const prev = e.hc.add({ name: first, labels: ours, argv: taskArgv(path.join(e.runDir, 'steps', 'plan', '1')) });
+  // attempt 1 escalated; the owner answered in its terminal and the agent then wrote a pass with its outputs
+  await finishWith(e.hc, prev, { status: 'pass' }, { plan: 'p1' });
+  const escalated: StepRecord = { stepId: 'plan', attempt: 1, startedAt: '', endedAt: '', status: 'escalate', outputs: {} };
+  const out = await runtime(e, { keepTerminals: true }).executeStep(step(), ctx({ plan: 1 }, [escalated]));
+  assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
+  assert.ok(!subs(e.hc).includes('run'));
+});
+
 test('a finished script terminal is collected from its exit code on resume', async () => {
   const e = await env((t) => {
     // a relaunched script would pass here
