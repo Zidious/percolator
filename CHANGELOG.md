@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.0-beta.2] - 2026-12-07
+
+### Added
+
+- **skill:** perc skill names installed stubs that are out of date (#115)
+
+### Fixed
+
+- **runtime:** send the owner's answers to the escalated agent's live terminal instead of starting a fresh agent (#118)
+- honour CLAUDE_CONFIG_DIR for Claude session logs, sub-agents and the skill stub (#117)
+- **graph:** refuse a later layer's stages that leave out a locked binding's stage (#116)
+- **runtime:** keep only facts and formats in perc's task text (#109)
+- **grounds:** check a profile mapping's applies_to against every pipeline of the profile (#107)
+- **ci:** shard the test suite and run git-heavy test files concurrently (#110)
+
 ## [0.1.0-beta.1] - 2026-12-05
 
 ### Added
