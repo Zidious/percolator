@@ -9,6 +9,8 @@
 
 <p align="center"><b>Tickets in. Pull requests out.</b></p>
 
+<p align="center"><a href="https://www.npmjs.com/package/percolator-cli"><img alt="npm" src="https://img.shields.io/npm/v/percolator-cli/beta"></a></p>
+
 Percolator is a deterministic software factory. Point `perc` at a GitHub issue and it walks the ticket through fixed stages, running the agent you choose at each one, and ends with a pull request. It stops for your approval where you ask it to, and it saves every step, so a stopped run picks up where it left off.
 
 ## What you need
