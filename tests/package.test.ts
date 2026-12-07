@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,6 +29,27 @@ test('package.json publishes dist, schema, skills, templates, the Herdr layout a
   });
   assert.deepEqual(pkg.bin, { perc: 'dist/cli.js' });
   assert.equal(pkg.main, 'dist/index.js');
+});
+
+test('pnpm test fails a test that never settles and exits, instead of waiting forever', async () => {
+  const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
+  const script: string = pkg.scripts.test;
+  const timeout = /--test-timeout=(\d+)/.exec(script);
+  assert.ok(timeout, `package.json's test script sets no --test-timeout: ${script}`);
+  // the slowest git-heavy tests take about a minute on a loaded Windows run
+  assert.ok(Number(timeout[1]) >= 120_000, `--test-timeout=${timeout[1]} leaves no room for the slowest tests`);
+  // the script's own flags, with a short timeout, on a file whose tests never settle
+  const flags = script
+    .split(' ')
+    .filter((a) => a.startsWith('--test-'))
+    .map((a) => (a.startsWith('--test-timeout=') ? '--test-timeout=500' : a));
+  const fixture = path.join(root, 'tests', 'fixtures', 'hang', 'never-settles.ts');
+  // without NODE_TEST_CONTEXT, which would make the child report to this runner instead of printing
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  const r = spawnSync(process.execPath, ['--test', ...flags, fixture], { encoding: 'utf8', env, timeout: 30_000 });
+  assert.equal(r.signal, null, `node --test ${flags.join(' ')} was still running after 30s`);
+  assert.equal(r.status, 1, r.stdout);
+  assert.equal(r.stdout.match(/test timed out after 500ms/g)?.length, 2, r.stdout);
 });
 
 test('committed JSON schema matches the generated one byte for byte', async () => {

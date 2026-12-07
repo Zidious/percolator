@@ -10,8 +10,8 @@ Keep this file to what an agent would get wrong without it and cannot learn from
 pnpm install --frozen-lockfile        # the lockfile is committed
 pnpm typecheck                        # src + tests, no emit
 pnpm test                             # all tests
-node --test tests/util/paths.test.ts  # focused run
-node --test --test-shard=1/4 "tests/**/*.test.ts"  # one CI shard; the flag goes before the glob
+node --test --test-timeout=180000 --test-force-exit tests/util/paths.test.ts  # focused run; without both flags a hung test never exits
+node --test --test-shard=1/4 --test-timeout=180000 --test-force-exit "tests/**/*.test.ts"  # one CI shard; flags go before the glob
 pnpm build                            # tsc → dist/
 pnpm schema                           # after changing the zod schema
 pnpm herdr:sync                       # after any panel or cup change, so the running Herdr app shows it

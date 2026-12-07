@@ -26,7 +26,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # node --test ignores --test-shard after the file glob, so this cannot be `pnpm test -- --test-shard=…`.
-      - run: node --test --test-shard=${{ matrix.shard }}/4 "tests/**/*.test.ts"
+      - run: node --test --test-shard=${{ matrix.shard }}/4 --test-timeout=180000 --test-force-exit "tests/**/*.test.ts"
       # Every job pays for its own checkout and install, so the checks ride along in shard 1 instead of a job of their own.
       # !cancelled(): each check runs even when the suite or an earlier check failed, so one failure does not hide another.
       - if: ${{ !cancelled() && matrix.shard == 1 }}
