@@ -116,6 +116,14 @@ test('the README says how to install from npm', async () => {
   assert.doesNotMatch(readme, /isn't on npm yet/);
 });
 
+test('the README badge shows the version the install line gets, the beta tag, and links to the package on npm', async () => {
+  const readme = await fs.readFile(path.join(ROOT, 'README.md'), 'utf8');
+  assert.match(
+    readme,
+    /<a href="https:\/\/www\.npmjs\.com\/package\/percolator-cli"><img alt="npm" src="https:\/\/img\.shields\.io\/npm\/v\/percolator-cli\/beta"><\/a>/,
+  );
+});
+
 test('the release docs recover from main moving after the release PR by reverting the release commit', async () => {
   const dev = await fs.readFile(path.join(ROOT, 'docs', 'development.md'), 'utf8');
   assert.match(dev, /main moved since the release PR was prepared, so its CHANGELOG entry misses commits/);
