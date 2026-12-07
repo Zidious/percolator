@@ -1316,6 +1316,23 @@ test('#51: a kept terminal adopted for an escalation nobody had seen gets the ow
   assert.ok(!subs(e.hc).includes('run'));
 });
 
+test('#51: a kept terminal\'s escalation collected but not recorded before perc stopped is collected again, not killed', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p3' });
+  });
+  const dir1 = path.join(e.runDir, 'steps', 'plan', '1');
+  const first = terminalName(RUN_ID, '#123', 'plan', 1);
+  const prev = e.hc.add({ name: first, labels: ours, argv: taskArgv(dir1), status: 'idle' });
+  await finishWith(e.hc, prev, { status: 'escalate', questions: ['q1'] });
+  const broke: StepRecord = { stepId: 'plan', attempt: 1, startedAt: '', endedAt: '', status: 'contract_error', outputs: {} };
+  const q1 = { status: 'escalate', outputs: {}, questions: ['q1'] };
+  assert.deepEqual(await runtime(e, { keepTerminals: true }).executeStep(step(), ctx({ plan: 1 }, [broke])), q1);
+  // perc stopped before the engine recorded it: attempt 2 runs again
+  assert.deepEqual(await runtime(e, { keepTerminals: true }).executeStep(step(), ctx({ plan: 1 }, [broke])), q1);
+  assert.ok(!e.hc.calls.some((x) => x[0] === 'kill' && x[1] === first));
+  assert.ok(!subs(e.hc).includes('run'));
+});
+
 test('#51: a stop between moving the escalation aside and clearing its marker, then a stop after the send, still surfaces the next questions', async () => {
   const { e, c, dir1, first } = await escalatedWithAnswers((_t, _n, e) => {
     if (sendsOf(e.hc).length > 0) throw new Error('perc stopped');
@@ -1357,11 +1374,17 @@ test('#51: an escalation whose outputs cannot be collected closes the terminal, 
   assert.equal(out.questions, undefined);
   assert.match(out.reason!, /both produce "plan"/);
   assert.deepEqual(e.hc.calls.filter((x) => x[0] === 'kill' || x[0] === 'rm'), [['kill', first], ['rm', first]]);
-  // the owner fixes the outputs and resumes; q1's answers are still on record
+  // the owner fixes the outputs and resumes; q1's answers are still on record, but q2 was never shown: it is asked now
   await fs.rm(path.join(dir1, 'outputs', 'plan.txt'));
   c.state.executed = { plan: 2 };
   c.state.history.push(escalationRecord(2));
-  assert.deepEqual(await runtime(e).executeStep(step(), c), { status: 'pass', outputs: { plan: 'steps/plan/3/outputs/plan.md' } });
+  assert.deepEqual(await runtime(e).executeStep(step(), c), { status: 'escalate', outputs: { plan: 'steps/plan/1/outputs/plan.md' }, questions: ['q2'] });
+  assert.equal(sendsOf(e.hc).length, 1);
+  assert.ok(!subs(e.hc).includes('run'));
+  // the owner answers q2: its agent is gone, so a fresh attempt starts, and nothing is sent
+  c.state.executed = { plan: 3 };
+  c.state.history.push(escalationRecord(3));
+  assert.deepEqual(await runtime(e).executeStep(step(), c), { status: 'pass', outputs: { plan: 'steps/plan/4/outputs/plan.md' } });
   assert.equal(sendsOf(e.hc).length, 1);
 });
 
@@ -1393,6 +1416,101 @@ test('#51: a send refused because the terminal finished, whatever kind hc report
   };
   const out = await runtime(e).executeStep(step(), c);
   assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/2/outputs/plan.md' } });
+  const calls = e.hc.calls.filter((x) => x[0] === 'kill' || x[0] === 'rm' || x[0] === 'run').map((x) => (x[0] === 'run' ? 'run' : `${x[0]} ${x[1]}`));
+  assert.deepEqual(calls.slice(0, 3), [`kill ${first}`, `rm ${first}`, 'run']);
+});
+
+test('#51: a send that fails while hc itself is unreachable escalates naming the terminal, it does not throw', async () => {
+  const { e, c, dir1, first } = await escalatedWithAnswers(() => {});
+  e.hc.send = async (n, text) => {
+    e.hc.calls.push(['send', n, text]);
+    throw new HcError('send', 'unavailable', 'herdr server is not running', 1);
+  };
+  const get = e.hc.get.bind(e.hc);
+  e.hc.get = async (n) => {
+    if (sendsOf(e.hc).length > 0) throw new HcError('get', 'unavailable', 'herdr server is not running', 1);
+    return get(n);
+  };
+  const out = await runtime(e).executeStep(step(), c);
+  assert.deepEqual(out, {
+    status: 'escalate',
+    outputs: {},
+    reason: `could not send the owner's answers to ${first} (hc send failed: herdr server is not running (unavailable)); check that terminal, then resume`,
+  });
+  // the answers wait for the next resume
+  assert.ok(await fs.stat(path.join(dir1, 'escalated.json')));
+});
+
+test('#51: an agent that passes and exits as the reply goes out is collected, not relaunched', async () => {
+  const { e, c, first } = await escalatedWithAnswers(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'fresh' });
+  });
+  e.hc.send = async (n, text) => {
+    e.hc.calls.push(['send', n, text]);
+    // the agent, still working after the escalation, finishes and exits just before the reply arrives
+    const t = e.hc.terminals.get(n)!;
+    await finishWith(e.hc, t, { status: 'pass' }, { plan: 'done by the first agent' });
+    t.state = 'finished';
+    throw new HcError('send', 'finished', `terminal ${n} has finished`, 11);
+  };
+  const out = await runtime(e).executeStep(step(), c);
+  assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
+  assert.ok(!subs(e.hc).includes('run'), 'no fresh agent');
+  assert.deepEqual(e.hc.calls.filter((x) => x[0] === 'kill' || x[0] === 'rm'), [['kill', first], ['rm', first]]);
+});
+
+test('#51: an escalated agent that passed in its terminal and then exited is collected on resume, not relaunched', async () => {
+  const { e, c, first } = await escalatedWithAnswers(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'fresh' });
+  });
+  // the owner answered in the terminal; the agent wrote pass with its outputs, then the owner closed the agent
+  const t = e.hc.terminals.get(first)!;
+  await finishWith(e.hc, t, { status: 'pass' }, { plan: 'done by the first agent' });
+  t.state = 'finished';
+  const out = await runtime(e).executeStep(step(), c);
+  assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/1/outputs/plan.md' } });
+  assert.ok(!subs(e.hc).includes('run'), 'no fresh agent');
+  assert.deepEqual(sendsOf(e.hc), []);
+  assert.deepEqual(e.hc.calls.filter((x) => x[0] === 'kill' || x[0] === 'rm'), [['kill', first], ['rm', first]]);
+});
+
+test('#51: an escalation collected after its terminal was gone is asked once, and the next resume starts a fresh agent', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p2' });
+  });
+  const dir1 = path.join(e.runDir, 'steps', 'plan', '1');
+  await fs.mkdir(path.join(dir1, 'outputs'), { recursive: true });
+  // attempt 1's agent escalated and its terminal is gone; perc stopped before the engine recorded it
+  await fs.writeFile(path.join(dir1, 'done.json'), JSON.stringify({ status: 'escalate', questions: ['q1'] }));
+  assert.deepEqual(await runtime(e).executeStep(step(), ctx()), { status: 'escalate', outputs: {}, questions: ['q1'] });
+  const out = await runtime(e).executeStep(step(), ctx({ plan: 1 }, [escalationRecord(1)]));
+  assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/2/outputs/plan.md' } });
+});
+
+test('#51: a new escalation collected from an exited agent is asked again when perc stopped before recording it', async () => {
+  const { e, c, dir1 } = await escalatedWithAnswers(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'fresh' });
+  });
+  // the answers went out; the agent asked q2 and exited
+  await fs.rm(path.join(dir1, 'escalated-attempt.txt'));
+  await fs.rename(path.join(dir1, 'done.json'), path.join(dir1, 'escalated.sent.json'));
+  e.hc.terminals.delete(terminalName(RUN_ID, '#123', 'plan', 1));
+  await fs.writeFile(path.join(dir1, 'done.json'), JSON.stringify({ status: 'escalate', questions: ['q2'] }));
+  const q2 = { status: 'escalate', outputs: {}, questions: ['q2'] };
+  assert.deepEqual(await runtime(e).executeStep(step(), c), q2);
+  // perc stopped before the engine recorded it: the same attempt runs again
+  assert.deepEqual(await runtime(e).executeStep(step(), c), q2);
+  assert.ok(!subs(e.hc).includes('run'));
+});
+
+test('#51: an escalated agent that exited still waiting on the escalation the owner saw is removed, and a fresh agent starts', async () => {
+  const { e, c, first } = await escalatedWithAnswers(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'fresh' });
+  });
+  e.hc.terminals.get(first)!.state = 'finished';
+  const out = await runtime(e).executeStep(step(), c);
+  assert.deepEqual(out, { status: 'pass', outputs: { plan: 'steps/plan/2/outputs/plan.md' } });
+  assert.deepEqual(sendsOf(e.hc), []);
   const calls = e.hc.calls.filter((x) => x[0] === 'kill' || x[0] === 'rm' || x[0] === 'run').map((x) => (x[0] === 'run' ? 'run' : `${x[0]} ${x[1]}`));
   assert.deepEqual(calls.slice(0, 3), [`kill ${first}`, `rm ${first}`, 'run']);
 });
