@@ -20,7 +20,7 @@ stateDiagram-v2
 | **Your turn · \<gate\>** | A gate waits for you, such as `approve-groom` after groom. | `perc approve <id>`, or `perc reject <id> "what to change"` to send it back. Approvers can also reply `/percolator approve` or `/percolator reject <what to change>` on the issue. |
 | **Your turn · \<gate\>** with items | A gate with findings asks you to tick items. | `perc answer <id> --agree 1,3` (see [below](#answering-a-gate-with-findings)). |
 | **Your turn · pick-pipeline** | A router's agent is unsure which pipeline fits. | `perc approve <id>` to take its pick, `perc approve <id> --pipeline <name>` to pick another, or `perc reject <id> "why"`. |
-| **Your turn · \<step\> has questions** | An agent asked you something. | `perc answer <id> --answer 1="…" --na 2`. The step runs again with your answers. |
+| **Your turn · \<step\> has questions** | An agent asked you something. | `perc answer <id> --answer 1="…" --na 2`. Your answers go to the same agent in its terminal. If that terminal has closed, the step runs again with them. |
 | **Your turn · review findings at cap** | Review used all its rounds. | `perc answer <id> --agree 1,3` for one more round on those findings, or `perc answer <id>` with none ticked to deliver as is. |
 | **Paused · \<step\>** | A loop hit its cap, a step timed out, or a step couldn't go on. The run's message says why and what to fix. | Fix what it names, then `perc resume <id>`. |
 | **A stacked PR was closed** | A pull request of a stack was closed without merging while ones above it are open. | `perc stack <id> onto-base`, `drop` or `replan`, or reply `/percolator stack <id> …` on the issue. |

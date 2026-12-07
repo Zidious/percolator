@@ -224,7 +224,7 @@ export function buildTask(t: TaskInput): string {
   sections.push(outputs);
 
   let finish =
-    `## When you finish\n\nWrite ${t.doneFile} last, as one JSON object: {"status":"pass"}, {"status":"fail"} (review findings, or the step failed) or {"status":"escalate","reason":"…"} when a person is needed. Questions only the owner can answer go in an escalation, {"status":"escalate","questions":["…","…"]}, and this step runs again with their answers as input answers; the panel's Agree answers a question with the text after its last "Recommended:". Write done.json and every output with your file-writing tool, never through a shell command (echo, Set-Content, a heredoc): a shell can turn backslashes in Windows paths into other characters. Give paths in them relative to the run dir, with /, where you can.`;
+    `## When you finish\n\nWrite ${t.doneFile} last, as one JSON object: {"status":"pass"}, {"status":"fail"} (review findings, or the step failed) or {"status":"escalate","reason":"…"} when a person is needed. Questions only the owner can answer go in an escalation, {"status":"escalate","questions":["…","…"]}, and the answers come back to you in this terminal (if it has closed, this step runs again with them as input answers); the panel's Agree answers a question with the text after its last "Recommended:". Write done.json and every output with your file-writing tool, never through a shell command (echo, Set-Content, a heredoc): a shell can turn backslashes in Windows paths into other characters. Give paths in them relative to the run dir, with /, where you can.`;
   if (t.parentTerminal !== undefined) finish += ` Then run: hc send ${t.parentTerminal} "${step.id} done"`;
   sections.push(finish);
 

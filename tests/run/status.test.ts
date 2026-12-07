@@ -2080,7 +2080,7 @@ test('paused on questions', async () => {
       kind: 'questions',
       since: T2,
       message: 'plan has questions for you',
-      detail: 'Answer each one or mark it N/A; plan then runs again with your answers.',
+      detail: "Answer each one or mark it N/A; your answers go back to plan's agent, or plan runs again with them if its terminal has closed.",
       review: [{ step: 'plan', key: 'notes', path: path.join(e.dir(m), plan) }],
       actions: ['answer'],
       asked: {
@@ -2224,7 +2224,7 @@ test('yourTurn questions and findings, and attentionNext gives the same', () => 
   const q = yourTurn({ ...TURN, kind: 'questions', step: 'plan' });
   assert.deepEqual(q, {
     message: 'plan has questions for you',
-    detail: 'Answer each one or mark it N/A; plan then runs again with your answers.',
+    detail: "Answer each one or mark it N/A; your answers go back to plan's agent, or plan runs again with them if its terminal has closed.",
     next: ['perc answer r1 --answer <n>="<text>" --na <n> …'],
   });
   const f = yourTurn({ ...TURN, kind: 'findings', step: 'review' });

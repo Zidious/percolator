@@ -95,6 +95,24 @@ test('cliHc.kill ignores an already finished terminal; rm ignores not_found', as
   assert.deepEqual(rec.calls[1]!.args, ['rm', '--json', '--', 't']);
 });
 
+test('cliHc.send puts -- before the terminal and its text, and surfaces hc errors', async () => {
+  const rec = new ExecRecorder();
+  rec.respond((a) => a.includes('t1'), { stdout: '{"sent":true}' });
+  rec.respond((a) => a.includes('t2'), { code: 9, stderr: JSON.stringify({ error: { kind: 'blocked', message: 'it is blocked' } }) });
+  const hc = cliHc({ exec: rec.exec });
+  await hc.send('t1', '-the answers are in C:\\run\\answers.md');
+  assert.deepEqual(rec.calls[0]!.args, ['send', '--json', '--', 't1', '-the answers are in C:\\run\\answers.md']);
+  await assert.rejects(hc.send('t2', 'x'), { message: 'hc send failed: it is blocked (blocked)' });
+});
+
+test('cliHc.send takes exit 0 as sent, whatever hc prints', async () => {
+  for (const stdout of ['', 'sent\n', '{"sent":true}']) {
+    const rec = new ExecRecorder();
+    rec.respond(() => true, { stdout });
+    await cliHc({ exec: rec.exec }).send('t1', 'x');
+  }
+});
+
 test('cliHc.kill still throws other errors', async () => {
   const rec = new ExecRecorder();
   rec.respond(() => true, { code: 9, stderr: JSON.stringify({ error: { kind: 'blocked', message: 'no' } }) });

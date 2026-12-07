@@ -172,12 +172,13 @@ test('#88 a foreground drive (perc answer --foreground) records no Claude home',
   try {
     await claudeGroom(e);
     const meta = await e.prepare();
-    // groom's first attempt asks a question; the answer re-runs it as attempt 2
+    // groom's first attempt asks a question and its agent exits; the answer re-runs it as attempt 2
     e.onWait.fn = async (t) => {
       if (t.labels['percolator.step'] !== 'groom') return false;
       const dir = path.dirname(e.deps.hc.taskFileOf(t));
       if (path.basename(dir) !== '1') return false;
       await fs.writeFile(path.join(dir, 'done.json'), JSON.stringify({ status: 'escalate', questions: ['Which parser?'] }));
+      t.state = 'finished';
       return true;
     };
     await drive(meta.runId, e.deps);
@@ -187,6 +188,39 @@ test('#88 a foreground drive (perc answer --foreground) records no Claude home',
     assert.equal(await percMain(argv, { ...e.deps, env: { CLAUDE_CONFIG_DIR: 'cfg' } }), 0);
     const sessions = JSON.parse(await fs.readFile(path.join(e.runDir(meta), 'steps', 'groom', '2', 'sessions.json'), 'utf8')) as { claudeHome?: string }[];
     assert.deepEqual(sessions.map((s) => s.claudeHome), [undefined]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('#51 perc answer sends the answers to the escalated agent, which finishes the step in its own terminal', async () => {
+  const e = await setup();
+  try {
+    await claudeGroom(e);
+    const meta = await e.prepare();
+    const hc = e.deps.hc as FakeHc;
+    const sends = () => hc.calls.filter((c) => c[0] === 'send');
+    // groom asks a question and waits for the answer in its terminal; once it arrives, the default behaviour passes
+    e.onWait.fn = async (t) => {
+      if (t.labels['percolator.step'] !== 'groom' || sends().length > 0) return false;
+      await fs.writeFile(path.join(path.dirname(hc.taskFileOf(t)), 'done.json'), JSON.stringify({ status: 'escalate', questions: ['Which parser?'] }));
+      return true;
+    };
+    await drive(meta.runId, e.deps);
+    assert.equal((await loadState(e.runDir(meta))).asking?.kind, 'questions');
+    e.decisions.push('/percolator approve');
+    assert.equal(await percMain(['answer', meta.runId, '--answer', '1=PEG', '--foreground'], e.deps), 0);
+
+    const groomRuns = hc.calls.filter((c) => c[0] === 'run' && (c[1] as { labels: Record<string, string> }).labels['percolator.step'] === 'groom');
+    assert.equal(groomRuns.length, 1);
+    const groomTerminal = (groomRuns[0]![1] as { name: string }).name;
+    assert.deepEqual(sends().map((c) => c[1]), [groomTerminal]);
+    assert.match(sends()[0]![2] as string, /^The owner answered your questions in .*answers\.md\. /);
+    const state = await loadState(e.runDir(meta));
+    assert.equal(state.status, 'completed', state.pausedReason);
+    const groomed = state.history.filter((r) => r.stepId === 'groom');
+    assert.deepEqual(groomed.map((r) => [r.attempt, r.status]), [[1, 'escalate'], [2, 'pass']]);
+    assert.deepEqual(groomed[1]!.outputs, { groomed_ticket: 'steps/groom/1/outputs/groomed_ticket.md' });
   } finally {
     await e.cleanup();
   }

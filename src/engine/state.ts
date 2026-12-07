@@ -87,7 +87,7 @@ export type RunState = {
   mappingKeys?: string[];
   /** set while the run is paused for the owner's answers (`perc answer`) */
   asking?: Asking;
-  /** stepId → output key → run-dir-relative path: the owner's answers, which override that step's outputs until it runs again */
+  /** stepId → output key → run-dir-relative path: the owner's answers, which override that step's outputs until it next passes or fails */
   answered?: Record<string, Record<string, string>>;
 };
 
@@ -137,7 +137,10 @@ function isFindingSource(v: unknown): boolean {
   return isRecord(v) && typeof v['stepId'] === 'string' && Number.isInteger(v['attempt']) && typeof v['findings'] === 'string';
 }
 
-/** The owner answered the step's questions (file at `answersRel`): the step re-runs with them as input `answers`. Leaves `status` to the caller. */
+/**
+ * The owner answered the step's questions (file at `answersRel`): on resume they go to the agent that asked, in its
+ * terminal, or the step re-runs with them as input `answers` if that terminal has closed. Leaves `status` to the caller.
+ */
 export function answerQuestions(state: RunState, answersRel: string): void {
   const asking = state.asking;
   if (asking?.kind !== 'questions') throw new Error('run state is not asking questions');

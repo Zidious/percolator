@@ -73,6 +73,24 @@ try {
     });
     console.log(`argv launch: address=${launched.address} firstMessageSent=${String(launched.firstMessageSent)}`);
 
+    // 2b. hc send to an idle program: what an escalated agent's answer goes through; exit 0 is the delivery
+    const sendName = `${runId.slice(0, 29)}-sd`;
+    owned.push(sendName);
+    await hc.run({ name: sendName, cwd: worktree, argv: [process.execPath, '-e', 'setInterval(()=>{},1e3)'], labels: { 'percolator.run': runId } });
+    await sleep(1000);
+    const sent = await nodeExec('hc', ['send', '--json', '--', sendName, 'hello from smoke']);
+    console.log(`hc send: exit ${sent.code} stdout=${JSON.stringify(sent.stdout.trim())}`);
+    await hc.send(sendName, 'hello again from smoke');
+    console.log('cliHc.send ok');
+    // a reply to an agent that has exited, or whose terminal is gone: perc re-reads the terminal rather than trust
+    // the kind, but print the kinds so a change in hc shows here
+    await hc.kill(sendName);
+    const toFinished = await nodeExec('hc', ['send', '--json', '--', sendName, 'to a finished terminal']);
+    console.log(`hc send to a finished terminal: exit ${toFinished.code} stdout=${JSON.stringify(toFinished.stdout.trim())} stderr=${JSON.stringify(toFinished.stderr.trim())}`);
+    await hc.rm(sendName);
+    const toGone = await nodeExec('hc', ['send', '--json', '--', sendName, 'to a removed terminal']);
+    console.log(`hc send to a removed terminal: exit ${toGone.code} stdout=${JSON.stringify(toGone.stdout.trim())} stderr=${JSON.stringify(toGone.stderr.trim())}`);
+
     // 3. only with --space: one labelled terminal in an existing space, and what herdr-app shows for it
     if (values.space !== undefined) {
       const name = `${runId.slice(0, 27)}-sp`;
