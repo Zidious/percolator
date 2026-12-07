@@ -17,6 +17,7 @@ import { exists, writeFileAtomic } from '../util/fs.ts';
 import { buildSkillPlugins, findSkill, roundDir, stepDir } from '../workspace/run-dir.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
 import { collectOutputs, readDone } from './outcome.ts';
+import type { DoneResult } from './outcome.ts';
 import { buildTask } from './task.ts';
 import type { StackTask } from './task.ts';
 
@@ -110,15 +111,51 @@ const HEAD_FILE = 'head.txt';
 const ESCALATED_FILE = 'escalated.json';
 const ESCALATED_SENT_FILE = 'escalated.sent.json';
 /**
- * In an agent's step dir, beside an escalate done.json that perc collected: the attempt the engine records for that
- * escalation. Without it, an escalate done.json is one nobody has seen yet (written after a timeout, say).
+ * In an agent's step dir, beside an escalate done.json that perc collected: that escalation (its reason and questions)
+ * and the attempt the engine records for it. An escalate done.json that differs from it, or with no marker beside it,
+ * is one nobody has seen yet (written after a timeout, or after the owner answered in the terminal itself).
  */
-const ESCALATED_ATTEMPT_FILE = 'escalated-attempt.txt';
+const ESCALATED_ATTEMPT_FILE = 'escalated-attempt.json';
 /** In an agent's step dir: the latest attempt a resume adopted its terminal for. */
 const RAN_ATTEMPT_FILE = 'ran-attempt.txt';
 
+type Escalation = { reason?: string; questions?: string[] };
+const escalationKey = (e: Escalation): string => JSON.stringify([e.reason ?? null, e.questions ?? null]);
+
 const writeAttempt = (io: StepIo, file: string, attempt: number): Promise<void> =>
   writeFileAtomic(path.join(io.stepDir, file), `${attempt}\n`);
+
+/** Mark `escalation`, collected as `attempt`, as shown to the owner. */
+const markSeen = (io: StepIo, attempt: number, escalation: Escalation): Promise<void> =>
+  writeFileAtomic(
+    path.join(io.stepDir, ESCALATED_ATTEMPT_FILE),
+    `${JSON.stringify({ attempt, reason: escalation.reason, questions: escalation.questions })}\n`,
+  );
+
+/**
+ * The attempt `done` was collected as, when it is the escalation the marker records; undefined for any other done.json.
+ * One collected as the current attempt itself was not recorded by the engine yet: callers compare with it.
+ */
+async function seenAs(io: StepIo, done: DoneResult): Promise<number | undefined> {
+  if (done.kind !== 'ok' || done.status !== 'escalate') return undefined;
+  const marker = await readMarker(io);
+  return marker !== undefined && escalationKey(marker) === escalationKey(done) ? marker.attempt : undefined;
+}
+
+async function readMarker(io: StepIo): Promise<(Escalation & { attempt: number }) | undefined> {
+  const text = await fs.readFile(path.join(io.stepDir, ESCALATED_ATTEMPT_FILE), 'utf8').catch(() => '');
+  try {
+    const m = JSON.parse(text) as { attempt?: unknown; reason?: unknown; questions?: unknown };
+    if (!Number.isInteger(m.attempt)) return undefined;
+    return {
+      attempt: m.attempt as number,
+      ...(typeof m.reason === 'string' ? { reason: m.reason } : {}),
+      ...(Array.isArray(m.questions) ? { questions: m.questions.map(String) } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 async function readAttempt(io: StepIo, file: string): Promise<number | undefined> {
   const text = await fs.readFile(path.join(io.stepDir, file), 'utf8').catch(() => '');
@@ -230,8 +267,8 @@ export class HerdrRuntime implements Runtime {
         }
         const done = await readDone(path.join(prevIo.stepDir, 'done.json'));
         // recorded by the engine: collected by an earlier attempt (one collected as `attempt` itself was not recorded)
-        const marked = await readAttempt(prevIo, ESCALATED_ATTEMPT_FILE);
-        const seenEscalation = done.kind === 'ok' && done.status === 'escalate' && marked !== undefined && marked < attempt;
+        const marked = await seenAs(prevIo, done);
+        const seenEscalation = marked !== undefined && marked < attempt;
         if (seenEscalation) {
           // its agent waits for a reply to an escalation this resume does not answer: end it, so none runs beside it
           const foreign = notOurs(t, prevName, o.runId);
@@ -280,20 +317,25 @@ export class HerdrRuntime implements Runtime {
     await writeAttempt(io, RAN_ATTEMPT_FILE, attempt);
     const doneFile = path.join(io.stepDir, 'done.json');
     const pending = path.join(io.stepDir, ESCALATED_FILE);
-    const done = await readDone(doneFile);
+    const marker = path.join(io.stepDir, ESCALATED_ATTEMPT_FILE);
     // collected by an earlier attempt, so the engine recorded it; one collected as `attempt` itself was not recorded
-    const seen = await readAttempt(io, ESCALATED_ATTEMPT_FILE);
-    if (done.kind === 'ok' && done.status === 'escalate' && seen !== undefined && seen < attempt) {
-      // marker first: a stop in between leaves an escalation nobody has seen, asked again rather than answered;
-      // a marker left beside the pending reply would mark the agent's next escalation as seen
-      await fs.rm(path.join(io.stepDir, ESCALATED_ATTEMPT_FILE), { force: true });
-      await fs.rename(doneFile, pending);
-    }
+    const seen = await seenAs(io, await readDone(doneFile));
+    if (seen !== undefined && seen < attempt) await fs.rename(doneFile, pending);
     // pending and nothing newer: not sent yet (a resume that stopped after moving it aside sends it now)
     if (!(await exists(doneFile)) && (await exists(pending))) {
-      // no marker may outlive the reply: the agent's next escalation is one nobody has seen
-      await fs.rm(path.join(io.stepDir, ESCALATED_ATTEMPT_FILE), { force: true });
       const asked = await readDone(pending);
+      if ((await readMarker(io)) !== undefined && (await seenAs(io, asked)) === undefined) {
+        // the agent wrote this (a pass, a fail, new questions) just before it was moved aside: it goes back, unless the
+        // agent has written a newer one since, and is collected as is; the escalation the owner saw is not its own now
+        await fs.copyFile(pending, doneFile, fs.constants.COPYFILE_EXCL).catch((err: NodeJS.ErrnoException) => {
+          if (err.code !== 'EEXIST') throw err;
+        });
+        await fs.rm(pending);
+        await fs.rm(marker, { force: true });
+        return this.#await(step, true, io, n, attempt);
+      }
+      // no marker may outlive the reply: the agent's next escalation is one nobody has seen
+      await fs.rm(marker, { force: true });
       // the answers on record may be an earlier round's: they are this escalation's only when it asked questions
       const answers = asked.kind === 'ok' && asked.questions !== undefined ? ctx.state.answered?.[step.id]?.answers : undefined;
       const task = path.join(io.stepDir, 'task.md');
@@ -326,19 +368,20 @@ export class HerdrRuntime implements Runtime {
   /**
    * The terminal that ran the escalated attempt has finished or is gone (`t` undefined). Collect the done.json its
    * agent wrote after the escalation the owner saw (a pass, a fail, or an escalation nobody has seen), and remove a
-   * finished terminal. Undefined when there is nothing new to collect: the escalation the owner saw, or no valid done.json.
+   * finished terminal unless terminals are kept. Undefined when there is nothing new to collect: the escalation the
+   * owner saw, or no valid done.json.
    */
   async #collectExited(io: StepIo, n: string, t: Terminal | undefined, attempt: number): Promise<NodeOutcome | undefined> {
     const done = await readDone(path.join(io.stepDir, 'done.json'));
     // collected by an earlier attempt, so the engine recorded it; one collected as `attempt` itself was not recorded
-    const marked = await readAttempt(io, ESCALATED_ATTEMPT_FILE);
-    const seen = done.kind === 'ok' && done.status === 'escalate' && marked !== undefined && marked < attempt;
+    const marked = await seenAs(io, done);
+    const seen = marked !== undefined && marked < attempt;
     let outcome: NodeOutcome | undefined;
     if (done.kind === 'ok' && !seen) {
       if (t !== undefined) await this.#saveTranscript(n, io);
       outcome = await this.#collectAgent(true, done, io, attempt);
     }
-    if (t !== undefined) {
+    if (t !== undefined && !this.#o.keepTerminals) {
       await this.#o.hc.kill(n);
       await this.#o.hc.rm(n);
     }
@@ -585,7 +628,7 @@ export class HerdrRuntime implements Runtime {
     // kept for the reply. An escalation for outputs perc could not collect is not the agent's to answer (its questions
     // were not shown), and a terminal that has finished (by now, not only at the last poll) cannot take a reply.
     if (isAgent && result.status === 'escalate' && !('error' in collected)) {
-      await writeAttempt(io, ESCALATED_ATTEMPT_FILE, attempt);
+      await markSeen(io, attempt, result);
       if ((await hc.get(n))?.state === 'live') return outcome;
     }
     if (!o.keepTerminals) {
@@ -610,7 +653,7 @@ export class HerdrRuntime implements Runtime {
     attempt: number,
   ): Promise<NodeOutcome> {
     const collected = await collectOutputs(io.outputsDir, this.#o.runDir);
-    if (isAgent && result.status === 'escalate' && !('error' in collected)) await writeAttempt(io, ESCALATED_ATTEMPT_FILE, attempt);
+    if (isAgent && result.status === 'escalate' && !('error' in collected)) await markSeen(io, attempt, result);
     return this.#outcomeOf(result, collected);
   }
 
