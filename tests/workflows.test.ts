@@ -18,6 +18,7 @@ interface Job {
   concurrency?: unknown;
   if?: string;
   'runs-on'?: string;
+  environment?: unknown;
   permissions?: Record<string, string>;
   steps?: Step[];
 }
@@ -87,6 +88,14 @@ test('release: only the jobs that release join the release concurrency group, so
   for (const id of ['detect', 'verify']) assert.equal(wf.jobs[id]!.concurrency, undefined, `${id} has no concurrency`);
   for (const id of ['publish', 'github-release']) {
     assert.deepEqual(wf.jobs[id]!.concurrency, { group: 'release', 'cancel-in-progress': false }, `${id} concurrency`);
+  }
+});
+
+test('release: only publish runs in the RELEASE environment, the one npm trusted publishing accepts tokens from', async () => {
+  // npm's trusted publisher for percolator-cli names environment RELEASE: an OIDC token from any other job or environment is refused.
+  const { wf } = await load('release.yml');
+  for (const [id, job] of Object.entries(wf.jobs)) {
+    assert.equal(job.environment, id === 'publish' ? 'RELEASE' : undefined, `${id} environment`);
   }
 });
 

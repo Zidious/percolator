@@ -29,6 +29,7 @@ Do not run `node scripts/release.ts prepare` by hand in the repo; the workflow d
 ### One-time setup (owner)
 
 1. Settings, Actions, General: allow GitHub Actions to create and approve pull requests.
-2. First publish: run **release-pr**, check out `release/next`, run `pnpm install --frozen-lockfile`, log in to npm (`pnpm login`), then run `pnpm publish --access public --tag beta --no-git-checks` once (pnpm refuses to publish from a branch other than `main` without `--no-git-checks`); it publishes `0.1.0-beta.0`. Then on npmjs.com set `percolator-cli`'s trusted publisher: GitHub Actions, repository `Zidious/percolator`, workflow `release.yml`. Then merge the PR; `release.yml` skips the publish that is already done, then tags and releases.
+2. Settings, Environments: create `RELEASE`. Only the publish job runs in it, and npm accepts the publish only from that environment.
+3. First publish: run **release-pr**, check out `release/next`, run `pnpm install --frozen-lockfile`, log in to npm (`pnpm login`), then run `pnpm publish --access public --tag beta --no-git-checks` once (pnpm refuses to publish from a branch other than `main` without `--no-git-checks`); it publishes `0.1.0-beta.0`. Then on npmjs.com set `percolator-cli`'s trusted publisher: GitHub Actions, repository `Zidious/percolator`, workflow `release.yml`, environment `RELEASE`. Then merge the PR; `release.yml` skips the publish that is already done, then tags and releases.
 
 There is no npm token: publishing uses trusted publishing (OIDC).

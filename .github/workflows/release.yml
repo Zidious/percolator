@@ -75,6 +75,7 @@ jobs:
     needs: [detect, verify]
     if: needs.detect.outputs.release == 'true'
     runs-on: ubuntu-latest
+    environment: RELEASE
     concurrency:
       group: release
       cancel-in-progress: false
