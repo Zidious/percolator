@@ -11,6 +11,8 @@ import { GraphFragmentSchema } from '../../src/config/schema.ts';
 import type { Profile } from '../../src/config/schema.ts';
 import type { ResolvedGround } from '../../src/grounds/resolve.ts';
 import { mappingsFor } from '../../src/grounds/mappings.ts';
+import { main } from '../../src/cli.ts';
+import { FakeGh } from '../helpers/fake-gh.ts';
 import { FakeGit } from '../helpers/fake-git.ts';
 
 const fx = (p: string) => path.resolve(import.meta.dirname, '..', 'fixtures', p);
@@ -226,6 +228,20 @@ profiles:
     nodes:
       lint: ${extra.lint ?? '{ agent: claude, after: implement }'}
 `;
+
+test('perc validate with board makes no gh call', async () => {
+  await withConfig(
+    (abs) => promptConfig(abs, {}) + '    pipelines:\n      feature:\n        board: {}\n',
+    async (cfg) => {
+      const gh = new FakeGh();
+      let out = '';
+      let err = '';
+      const code = await main(['validate', '--config', cfg, '--profile', 'work'], { stdout: (s) => (out += s), stderr: (s) => (err += s) }, { gh });
+      assert.equal(code, 0, err);
+      assert.equal(gh.calls.length, 0);
+    },
+  );
+});
 
 test('every node prompt file is resolved inside its ground before start, all problems at once', async () => {
   await withConfig(

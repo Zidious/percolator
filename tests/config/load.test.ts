@@ -355,6 +355,27 @@ test('a profile with pipelines loads', async () => {
   );
 });
 
+const boardYaml = (board: string) =>
+  ['version: 1', 'profiles:', '  default:', '    pipelines:', '      feature:', `        board: ${board}`, ''].join('\n');
+
+test('a pipeline board key parses, and an unknown event under it is refused', async () => {
+  await withYaml(boardYaml('{ started: In Progress }'), async (file) => {
+    const data = await loadUserConfig(file);
+    assert.deepEqual(data.profiles.default!.pipelines!.feature!.board, { started: 'In Progress' });
+  });
+  await withYaml(boardYaml('{ done: X }'), async (file) => {
+    await assert.rejects(loadUserConfig(file), (e: Error) => {
+      assert.ok(e instanceof ConfigError);
+      assert.match(e.message, /pipelines\.feature\.board/);
+      assert.match(e.message, /done/);
+      return true;
+    });
+  });
+  await withYaml(boardYaml("{ started: '' }"), async (file) => {
+    await assert.rejects(loadUserConfig(file), (e: Error) => e instanceof ConfigError && /pipelines\.feature\.board\.started/.test(e.message));
+  });
+});
+
 test('a router pipeline loads', async () => {
   await withYaml(
     [

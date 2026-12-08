@@ -814,6 +814,33 @@
                     "none"
                   ]
                 },
+                "board": {
+                  "type": "object",
+                  "properties": {
+                    "started": {
+                      "description": "Column the card moves to when the run starts; default the first of In Progress, Doing, WIP the board has.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "waiting": {
+                      "description": "Column while the run waits on you at a gate or a pause; back to started's column when answered; no default (unset: the card stays).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "pr_opened": {
+                      "description": "Column when the first PR opens (a stack's PR 1, a fan-out's first slice PR); default Has PR, In review or Code review.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "merged": {
+                      "description": "Column when perc watch sees every PR of a stack merged (stacks only); default Done, Closed or Released.",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "description": "Move the ticket's card forward on every GitHub Project board the issue is on, on these run events; needs a ticket."
+                },
                 "inputs": {
                   "description": "Named values a run takes (perc run --input key=value), available to prompts as {{input_<name>}}.",
                   "type": "object",

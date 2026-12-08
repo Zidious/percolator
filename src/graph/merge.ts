@@ -56,7 +56,7 @@ export type StagesSetting = { layer: number; value: string[]; locator?: Locator 
 export type MergedPipeline = Merged & { name: string; header: Sourced<PipelineHeader>; stagesHistory: StagesSetting[] };
 
 /** The pipeline keys kept as its header, in a fixed order; a test keeps them equal to the schema's. */
-export const HEADER_KEYS = ['default', 'description', 'stages', 'outputs', 'exit', 'ticket', 'inputs', 'router', 'routes', 'choose', 'fallback', 'next', 'triggers', 'fan_out', 'stack'] as const;
+export const HEADER_KEYS = ['default', 'description', 'stages', 'outputs', 'exit', 'ticket', 'board', 'inputs', 'router', 'routes', 'choose', 'fallback', 'next', 'triggers', 'fan_out', 'stack'] as const;
 
 function headerOf(p: Pipeline): PipelineHeader {
   const h: Record<string, unknown> = {};

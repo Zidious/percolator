@@ -6,6 +6,8 @@ import type { Profile } from './schema.ts';
 import { CORE_STAGES, FEATURE } from '../graph/core.ts';
 import { withDefaultBindings } from '../graph/build.ts';
 import { HEADER_KEYS, withPrefix } from '../graph/merge.ts';
+import { boardColumns } from '../tracker/board.ts';
+import type { BoardConfig } from '../tracker/board.ts';
 import type { Git } from '../grounds/git.ts';
 import type { Layer, ResolvedMapping } from '../grounds/mappings.ts';
 import { groundVersion, inspectConfig } from '../validate.ts';
@@ -111,7 +113,8 @@ function pipelineEntries(r: ValidateResult, base: { layers: Layer[]; mappings: R
   for (const k of HEADER_KEYS) {
     if (header[k] === undefined) continue;
     const s = sources[k] ?? { source: r.merged.header.source };
-    out.push(entry({ key: `pipelines.${name}.${k}`, value: header[k], source: s.source, locked: lockedBy !== undefined, pipeline: name }, s.locator, k, lockedBy));
+    const value = k === 'board' ? boardColumns(header.board as BoardConfig) : header[k];
+    out.push(entry({ key: `pipelines.${name}.${k}`, value, source: s.source, locked: lockedBy !== undefined, pipeline: name }, s.locator, k, lockedBy));
   }
   const stages = r.pipeline.stages ?? CORE_STAGES;
   const bindings = withDefaultBindings(r.merged.bindings, {
