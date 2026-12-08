@@ -23,7 +23,7 @@ test('perc status <id> prints board lines', async () => {
     assert.equal(await main(['status', m.runId], { stdout: (s) => lines.push(...s.split('\n')), stderr: () => {} }, e.deps), 0);
     assert.ok(lines.includes('  board In Progress on "Roadmap"'), lines.join('\n'));
     assert.ok(lines.includes('  board (no column) on "Sprint"'), lines.join('\n'));
-    assert.ok(lines.includes('  board warning: no column for pr_opened'), lines.join('\n'));
+    assert.ok(lines.includes('  board warning: started: no column for pr_opened'), lines.join('\n'));
   } finally {
     await e.cleanup();
   }

@@ -68,13 +68,14 @@ export async function boardJson(runDir: string): Promise<BoardJson | null> {
     if (err instanceof BoardFileError) {
       return { boards: [], warnings: [`${BOARD_FILE} is unreadable (${err.reason}); the next board move rewrites it`] };
     }
-    const why = ((err as Error).cause as Error | undefined)?.message ?? (err as Error).message;
+    // an errno message ends in `, <syscall> '<path>'` when it names the file (EACCES, EPERM, EBUSY on open)
+    const why = (((err as Error).cause as Error | undefined)?.message ?? (err as Error).message).replace(/, \w+ '.*'$/s, '');
     return { boards: [], warnings: [`${BOARD_FILE} could not be read (${why}); check that it is a file perc can read`] };
   }
   if (file === undefined) return null;
   return {
     boards: Object.values(file.boards).map((b) => ({ title: b.title, url: b.url, column: b.column })),
-    warnings: BOARD_EVENTS.flatMap((e) => file.warnings[e] ?? []),
+    warnings: BOARD_EVENTS.flatMap((e) => (file.warnings[e] ?? []).map((w) => `${e}: ${w}`)),
   };
 }
 
@@ -236,6 +237,8 @@ export async function moveCard(o: {
     await update(runDir, (f, unreadable) => {
       if (unreadable && !replaced) warnings.push(lost);
       f.warnings[e] = [...warnings];
+      // a clean started takes the card out of waiting, so what the waiting move reported is over
+      if (e === 'started' && warnings.length === 0) delete f.warnings.waiting;
     }, o.lockWaitMs);
   } catch (err) {
     warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${saveError(err, runDir)}`);

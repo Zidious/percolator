@@ -2983,7 +2983,7 @@ test('runStatusJson lists boards and warnings from board.json', async () => {
         { title: 'Roadmap', url: 'https://github.com/orgs/o/projects/2', column: 'In Progress' },
         { title: 'Sprint', url: 'https://github.com/orgs/o/projects/1', column: null },
       ],
-      warnings: ['s1', 's2', 'p1', 'm1'],
+      warnings: ['started: s1', 'started: s2', 'pr_opened: p1', 'merged: m1'],
     });
   } finally {
     await e.cleanup();

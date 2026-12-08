@@ -131,7 +131,8 @@ export type StackJson = {
   seenAt: string | null;
   asking: { k: number; commentUrl: string | null } | null;
 };
-/** The run's cards as it last set or read them (`board.json`; no network), and its board warnings, oldest event first. */
+/** The run's cards as it last set or read them (`board.json`; no network), and its board warnings, each as `<event>: <warning>`, in event order
+ * (started, waiting, pr_opened, merged); a clean started clears waiting's. An unreadable board.json is one warning without an event. */
 export type BoardJson = { boards: { title: string; url: string; column: string | null }[]; warnings: string[] };
 export type RunStatusJson =
   | {
