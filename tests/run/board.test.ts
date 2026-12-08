@@ -264,18 +264,74 @@ test('moveCard keeps what another writer saved', async () => {
   assert.deepEqual(file.warnings, { merged: ['m'], started: [] });
 });
 
-test('moveCard treats an unreadable board.json as empty and still moves', async () => {
+test('moveCard treats an unreadable board.json as empty, still moves, and warns once that it was replaced', async () => {
   const dir = await runDir();
-  await fs.writeFile(path.join(dir, BOARD_FILE), '{ not json');
+  const file = path.join(dir, BOARD_FILE);
+  await fs.writeFile(file, '{ not json');
   const gh = new FakeGh();
-  gh.boards.set(KEY, [card('Todo')]);
-  assert.deepEqual(await move(gh, dir, 'started'), []);
+  gh.boards.set(KEY, [card('Todo'), card('Todo', { id: 'P2', title: 'Ops', url: URL2 })]);
+  const want = [`${file} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`];
+  assert.deepEqual(await move(gh, dir, 'started'), want);
   assert.equal(columnOf(gh), 'In Progress');
   assert.deepEqual(await saved(dir), {
     version: 1,
-    boards: { P1: { title: 'Roadmap', url: URL1, column: 'In Progress', at: AT } },
-    warnings: { started: [] },
+    boards: { P1: { title: 'Roadmap', url: URL1, column: 'In Progress', at: AT }, P2: { title: 'Ops', url: URL2, column: 'In Progress', at: AT } },
+    warnings: { started: want },
   });
+  assert.deepEqual(await move(gh, dir, 'started'), []);
+});
+
+test('moveCard keeps the waiting mark through an event that finds no column, so started brings the card back', async () => {
+  for (const [event, board] of [['pr_opened', { pr_opened: 'Ready' }], ['merged', { merged: 'Shipped' }]] as const) {
+    const dir = await runDir();
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+    await move(gh, dir, 'waiting', WAIT);
+    assert.equal((await move(gh, dir, event, { ...WAIT, ...board })).length, 1, event);
+    assert.equal((await saved(dir)).boards['P1']!.waitingOption, 'P1:Needs input', event);
+    assert.deepEqual(await move(gh, dir, 'started', WAIT), [], event);
+    assert.equal(columnOf(gh), 'In Progress', event);
+  }
+});
+
+test('moveCard keeps a waiting mark another writer saved while it moved', async () => {
+  const dir = await runDir();
+  const file = path.join(dir, BOARD_FILE);
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Needs input', { columns: LATE_WAIT })]);
+  gh.setBoardColumn = async () => {
+    await fs.writeFile(file, JSON.stringify({
+      version: 1, boards: { P1: { title: 'Roadmap', url: URL1, column: 'In Progress', at: AT, waitingOption: 'P1:Needs input' } }, warnings: {},
+    }));
+    throw new Error('HTTP 502');
+  };
+  assert.equal((await move(gh, dir, 'pr_opened', WAIT)).length, 1);
+  assert.equal((await saved(dir)).boards['P1']!.waitingOption, 'P1:Needs input');
+});
+
+test('moveCard waits for the board.json lock before it writes', async () => {
+  const dir = await runDir();
+  const lock = path.join(dir, `${BOARD_FILE}.lock`);
+  await fs.writeFile(lock, JSON.stringify({ pid: 4242, at: new Date().toISOString() }));
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  const done = move(gh, dir, 'started');
+  await new Promise((r) => setTimeout(r, 200));
+  await assert.rejects(fs.stat(path.join(dir, BOARD_FILE)), { code: 'ENOENT' });
+  await fs.rm(lock);
+  assert.deepEqual(await done, []);
+  assert.equal((await saved(dir)).boards['P1']!.column, 'In Progress');
+});
+
+test('moveCard saves no column from a field that is not Status or the target', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  const c = card(undefined);
+  c.fields.push({ id: 'P1:prio', name: 'Priority', options: [{ id: 'P1:p1', name: 'P1' }] });
+  c.values['P1:prio'] = 'P1:p1';
+  gh.boards.set(KEY, [c]);
+  assert.equal((await move(gh, dir, 'pr_opened', { pr_opened: 'Ready' })).length, 1);
+  assert.equal((await saved(dir)).boards['P1']!.column, null);
 });
 
 const LATE_WAIT = ['Todo', 'In Progress', 'Needs input', 'Has PR', 'Done'];
@@ -341,7 +397,7 @@ test('readBoardFile throws naming the file when a record or warning list has the
   ];
   for (const b of bad) {
     await fs.writeFile(file, JSON.stringify({ version: 1, ...(b as object) }));
-    await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file`, JSON.stringify(b));
+    await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file; delete it, and the next board move rewrites it`, JSON.stringify(b));
   }
   await fs.writeFile(file, JSON.stringify({ version: 1, boards: { P1: { ...rec, column: null, waitingOption: 'w' } }, warnings: { merged: ['m'] } }));
   assert.ok(await readBoardFile(dir));
@@ -355,7 +411,8 @@ test('readBoardFile throws naming the file when it is unreadable', async () => {
   const dir = await runDir();
   const file = path.join(dir, BOARD_FILE);
   await fs.writeFile(file, '{ not json');
-  await assert.rejects(readBoardFile(dir), (err: Error) => err.message.startsWith(`${file} is unreadable: `));
+  await assert.rejects(readBoardFile(dir), (err: Error) => err.message.startsWith(`${file} is unreadable: `)
+    && err.message.endsWith('; delete it, and the next board move rewrites it'));
   await fs.writeFile(file, JSON.stringify({ version: 2, boards: {}, warnings: {} }));
-  await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file`);
+  await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file; delete it, and the next board move rewrites it`);
 });
