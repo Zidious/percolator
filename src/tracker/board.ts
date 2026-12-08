@@ -19,11 +19,14 @@ export function columnKey(name: string): string {
   return name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
-/** Same `columnKey`; names with no letters or digits (emoji only) compare trimmed and lower-cased instead. */
+/** Trimmed, lower-cased, NFC, without variation selectors (such as U+FE0E and U+FE0F after an emoji). */
+const plainName = (name: string): string => name.normalize('NFC').replace(/\p{Variation_Selector}/gu, '').trim().toLowerCase();
+
+/** Same `columnKey`; names with no letters or digits (emoji only) compare by `plainName` instead. */
 export function sameColumn(a: string, b: string): boolean {
   const ka = columnKey(a);
   const kb = columnKey(b);
-  return ka === '' || kb === '' ? a.trim().toLowerCase() === b.trim().toLowerCase() : ka === kb;
+  return ka === '' || kb === '' ? plainName(a) === plainName(b) : ka === kb;
 }
 
 /** The explicit column as a one-item list, else the common names. */
@@ -57,9 +60,9 @@ export type MovePlan =
   | { kind: 'missing'; wanted: readonly string[] }
   | { kind: 'no-started' };
 
-/** The name of the option the card holds, in any single-select field, that is final (Done, Closed, Released, or merged's column). */
-function finalOption(card: BoardCard, board: BoardConfig): string | undefined {
-  for (const f of card.fields) {
+/** The name of the option the card holds that is final (Done, Closed, Released, or merged's column), in the field named Status or the target field; other fields are side fields and may hold Done of their own. */
+function finalOption(card: BoardCard, board: BoardConfig, targetField: string | undefined): string | undefined {
+  for (const f of card.fields.filter((x) => sameColumn(x.name, 'Status') || x.id === targetField)) {
     const option = f.options.find((x) => x.id === card.values[f.id]);
     if (option === undefined) continue;
     if (FINAL_COLUMNS.some((n) => sameColumn(n, option.name))) return option.name;
@@ -70,8 +73,6 @@ function finalOption(card: BoardCard, board: BoardConfig): string | undefined {
 
 /** `waitingOption`: the option this run moved the card to on `waiting`, when it is marked. */
 export function planMove(card: BoardCard, board: BoardConfig, e: BoardEvent, o: { waitingOption?: string } = {}): MovePlan {
-  const final = finalOption(card, board);
-  if (final !== undefined) return { kind: 'stay', current: final };
   const wanted = wantedColumns(board, e);
   // The back move is checked in the field the card waited in, which may not be the field the wanted names first match.
   const markedField = e === 'started' && o.waitingOption !== undefined
@@ -79,6 +80,8 @@ export function planMove(card: BoardCard, board: BoardConfig, e: BoardEvent, o: 
     : undefined;
   const back = markedField === undefined ? undefined : findColumn(card, wanted, markedField.id);
   const to = back ?? findColumn(card, wanted);
+  const final = finalOption(card, board, to?.fieldId ?? markedField?.id);
+  if (final !== undefined) return { kind: 'stay', current: final };
   if (to === undefined) return { kind: 'missing', wanted };
   let started: Column | undefined;
   if (e === 'waiting') {

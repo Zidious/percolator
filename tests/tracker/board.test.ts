@@ -185,3 +185,26 @@ test('planMove keeps a card that is final in another field', () => {
   const s: BoardCard = { ...shipped, fields: [...shipped.fields, ...stage.fields.map((f) => ({ ...f, id: 'stage' }))] };
   assert.deepEqual(planMove(s, { merged: 'Shipped' }, 'started'), { kind: 'stay', current: 'Shipped' });
 });
+
+test('planMove ignores a Done option in a side field that is neither Status nor the target', () => {
+  const status = boardCard({ id: 'P1', title: 'B', columns: ['Todo', 'In Progress', 'In review', 'Done'], at: 'Todo' });
+  const design = boardCard({ id: 'P1', title: 'B', columns: ['Todo', 'Done'], field: 'Design', at: 'Done' });
+  const c: BoardCard = {
+    ...status,
+    fields: [...status.fields, ...design.fields.map((f) => ({ ...f, id: 'design' }))],
+    values: { ...status.values, design: 'P1:Done' },
+  };
+  const want = { started: 'In Progress', pr_opened: 'In review', merged: 'Done' } as const;
+  for (const e of ['started', 'pr_opened', 'merged'] as const) {
+    const p = planMove(c, {}, e);
+    assert.equal(p.kind, 'move', e);
+    assert.equal(p.kind === 'move' && p.to.fieldName, 'Status');
+    assert.equal(p.kind === 'move' && p.to.name, want[e]);
+  }
+});
+
+test('findColumn matches an emoji with and without a variation selector', () => {
+  const c = card(undefined, ['Todo', '⏸️', 'Done']);
+  assert.equal(findColumn(c, ['⏸'])?.name, '⏸️');
+  assert.equal(findColumn(card(undefined, ['⏸']), ['⏸︎'])?.name, '⏸');
+});
