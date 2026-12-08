@@ -155,7 +155,9 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
   }
 
   const login = (a: unknown): string => String((a as { login?: unknown } | null | undefined)?.login ?? '');
-  const list = (j: unknown): Record<string, unknown>[] => (Array.isArray(j) ? (j as Record<string, unknown>[]) : []);
+  const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+  /** The object elements of a JSON array; anything else (null, strings, nested arrays) is dropped. */
+  const list = (j: unknown): Record<string, unknown>[] => (Array.isArray(j) ? j.filter(isObj) : []);
 
   /** `gh api` addressing: `--hostname` when the repo names a host, and the owner/repo slug. */
   function apiRepo(sub: string, repo: string): { host: string[]; slug: string } {
@@ -402,32 +404,36 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
           'api', ...host, 'graphql', '-f', `query=${ISSUE_BOARDS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`,
           ...(after === undefined ? [] : ['-f', `after=${after}`]),
         ]);
-        const j = parseJson('api project items', out) as { data?: { repository?: { issue?: { projectItems?: Record<string, unknown> } | null } | null } } | null;
-        const items = j?.data?.repository?.issue?.projectItems;
-        if (!items) throw new Error(`gh api graphql returned no issue ${repo}#${n}`);
+        const j = parseJson('api project items', out);
+        const issue = isObj(j) && isObj(j['data']) && isObj(j['data']['repository']) ? j['data']['repository']['issue'] : undefined;
+        if (!isObj(issue)) throw new Error(`gh api graphql returned no issue ${repo}#${n}`);
+        const items = issue['projectItems'];
+        if (!isObj(items)) throw new Error(`gh api graphql returned no project items for ${repo}#${n}`);
         for (const it of list(items['nodes'])) {
-          const project = it['project'] as Record<string, unknown> | undefined;
-          if (it['isArchived'] === true || !project || project['closed'] === true || typeof it['id'] !== 'string') continue;
-          const fields: BoardField[] = list((project['fields'] as { nodes?: unknown } | undefined)?.nodes)
+          const project = it['project'];
+          if (it['isArchived'] === true || typeof it['id'] !== 'string' || !isObj(project) || typeof project['id'] !== 'string' || project['closed'] === true) continue;
+          const fields: BoardField[] = list(isObj(project['fields']) ? project['fields']['nodes'] : undefined)
             .filter((f) => typeof f['id'] === 'string')
             .map((f) => ({
               id: String(f['id']), name: String(f['name'] ?? ''),
-              options: list(f['options']).map((o) => ({ id: String(o['id'] ?? ''), name: String(o['name'] ?? '') })),
+              options: list(f['options'])
+                .filter((o) => typeof o['id'] === 'string' && typeof o['name'] === 'string')
+                .map((o) => ({ id: String(o['id']), name: String(o['name']) })),
             }));
           const values: Record<string, string> = {};
-          for (const v of list((it['fieldValues'] as { nodes?: unknown } | undefined)?.nodes)) {
-            const fieldId = (v['field'] as { id?: unknown } | undefined)?.id;
+          for (const v of list(isObj(it['fieldValues']) ? it['fieldValues']['nodes'] : undefined)) {
+            const fieldId = isObj(v['field']) ? v['field']['id'] : undefined;
             if (typeof v['optionId'] === 'string' && typeof fieldId === 'string') values[fieldId] = v['optionId'];
           }
           cards.push({
             itemId: it['id'],
-            project: { id: String(project['id'] ?? ''), title: String(project['title'] ?? ''), url: String(project['url'] ?? '') },
+            project: { id: project['id'], title: String(project['title'] ?? ''), url: String(project['url'] ?? '') },
             fields, values,
           });
         }
-        const info = items['pageInfo'] as { hasNextPage?: unknown; endCursor?: unknown } | undefined;
-        if (info?.hasNextPage !== true || typeof info.endCursor !== 'string') break;
-        after = info.endCursor;
+        const info = items['pageInfo'];
+        if (!isObj(info) || info['hasNextPage'] !== true || typeof info['endCursor'] !== 'string') break;
+        after = info['endCursor'];
       }
       return cards;
     },

@@ -21,6 +21,10 @@ export type FakePr = {
   /** The comment `closePr` left. */
   closeComment?: string;
 };
+export type FakeRun = FailedRun & { repo: string; branch: string; workflow?: string };
+export type FakeRelease = { repo: string; tag: string; target: string; notes: string; url: string };
+export type FakeReview = { repo: string; number: number; body: string; url: string };
+
 /** A card on board `id` with one single-select field (default `Status`); option ids are `<id>:<column>`; `at` is the column it sits in. */
 export function boardCard(o: { id: string; title: string; columns: string[]; at?: string; field?: string; url?: string }): BoardCard {
   const fieldId = `${o.id}:field`;
@@ -31,9 +35,6 @@ export function boardCard(o: { id: string; title: string; columns: string[]; at?
     values: o.at === undefined ? {} : { [fieldId]: `${o.id}:${o.at}` },
   };
 }
-export type FakeRun =FailedRun & { repo: string; branch: string; workflow?: string };
-export type FakeRelease = { repo: string; tag: string; target: string; notes: string; url: string };
-export type FakeReview = { repo: string; number: number; body: string; url: string };
 
 /** `root` is the id of the first comment of the comment's thread (its own id for a thread's first comment). */
 export type FakeReviewComment = IssueComment & { repo: string; number: number; root: number };
@@ -402,7 +403,7 @@ export class FakeGh implements Gh {
 
   async setBoardColumn(repo: string, o: { projectId: string; itemId: string; fieldId: string; optionId: string }): Promise<void> {
     this.enter('setBoardColumn', [repo, o]);
-    const card = [...this.boards.values()].flat().find((c) => c.project.id === o.projectId && c.itemId === o.itemId);
+    const card = [...this.boards].filter(([k]) => k.startsWith(`${repo}#`)).flatMap(([, cards]) => cards).find((c) => c.project.id === o.projectId && c.itemId === o.itemId);
     if (!card) throw new GhError('api project move', `no item ${o.itemId} on project ${o.projectId}`);
     card.values[o.fieldId] = o.optionId;
   }

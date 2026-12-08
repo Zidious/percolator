@@ -539,6 +539,41 @@ test('issueBoards refuses a reply with no issue', async () => {
   await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7), { message: 'gh api graphql returned no issue github.com/o/r#7' });
 });
 
+test('issueBoards stops after 10 pages however long gh keeps paging', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: boardReply([item()], { hasNextPage: true, endCursor: 'c' }) });
+  const boards = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
+  assert.equal(rec.calls.length, 10);
+  assert.equal(boards.length, 10);
+});
+
+test('issueBoards drops null and invalid nodes instead of failing', async () => {
+  const good = item();
+  const messy = {
+    id: 'I9', isArchived: false,
+    project: {
+      id: 'P9', title: 'T', url: 'u', closed: false,
+      fields: { nodes: [
+        null, 'x', {}, { name: 'NoId', options: [] }, { id: 7 },
+        { id: 'F9', name: 'Status', options: [null, { id: 'a' }, { name: 'b' }, { id: 'o1', name: 'Todo' }] },
+      ] },
+    },
+    fieldValues: { nodes: [null, {}, { optionId: 'o1' }, { optionId: 'o1', field: null }, { optionId: 5, field: { id: 'F9' } }, { optionId: 'o1', field: { id: 'F9' } }] },
+  };
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: boardReply([null, 'x', { project: null, id: 'I0' }, { id: 5, project: good.project }, { id: 'I3', project: null }, messy, good]) });
+  const boards = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
+  assert.deepEqual(boards.map((b) => b.itemId), ['I9', 'I1']);
+  assert.deepEqual(boards[0]!.fields, [{ id: 'F9', name: 'Status', options: [{ id: 'o1', name: 'Todo' }] }]);
+  assert.deepEqual(boards[0]!.values, { F9: 'o1' });
+});
+
+test('issueBoards tells an issue with no project items from no issue', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: '{"data":{"repository":{"issue":{}}}}' });
+  await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7), { message: 'gh api graphql returned no project items for github.com/o/r#7' });
+});
+
 test('issueBoards rejects with GhError on a non-zero exit', async () => {
   const rec = new ExecRecorder();
   rec.respond(() => true, { code: 1, stderr: 'boom' });

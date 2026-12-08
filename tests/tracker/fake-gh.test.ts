@@ -247,6 +247,18 @@ test('FakeGh issueBoards returns a copy and setBoardColumn changes the value', a
   assert.deepEqual(gh.calls.map((c) => c.method), ['issueBoards', 'issueBoards', 'issueBoards', 'setBoardColumn', 'issueBoards']);
 });
 
+test('FakeGh setBoardColumn only touches cards of issues in that repo', async () => {
+  const gh = new FakeGh();
+  gh.boards.set('github.com/o/a#1', [boardCard({ id: 'P1', title: 'T', columns: ['Todo', 'Done'], at: 'Todo' })]);
+  gh.boards.set('github.com/o/b#1', [boardCard({ id: 'P1', title: 'T', columns: ['Todo', 'Done'], at: 'Todo' })]);
+  const f = 'P1:field';
+  await gh.setBoardColumn('github.com/o/b', { projectId: 'P1', itemId: 'P1:item', fieldId: f, optionId: 'P1:Done' });
+  assert.equal((await gh.issueBoards('github.com/o/a', 1))[0]!.values[f], 'P1:Todo');
+  assert.equal((await gh.issueBoards('github.com/o/b', 1))[0]!.values[f], 'P1:Done');
+  await assert.rejects(gh.setBoardColumn('github.com/o/c', { projectId: 'P1', itemId: 'P1:item', fieldId: f, optionId: 'P1:Done' }),
+    { name: 'GhError' });
+});
+
 test("FakeGh fail('setBoardColumn') rejects with GhError", async () => {
   const gh = new FakeGh();
   gh.fail('setBoardColumn', 'boom');
