@@ -64,9 +64,10 @@ export async function boardJson(runDir: string): Promise<BoardJson | null> {
   try {
     file = await readBoardFile(runDir);
   } catch (err) {
-    // the error's message names the run's file; status names it itself. Only bad content is rewritten by the next move.
+    // the error's message names the run's file; status names it itself. Only bad content is rewritten by the next move,
+    // and a run that has finished makes none.
     if (err instanceof BoardFileError) {
-      return { boards: [], warnings: [`${BOARD_FILE} is unreadable (${err.reason}); the next board move rewrites it`] };
+      return { boards: [], warnings: [`${BOARD_FILE} is unreadable (${err.reason}); it is rewritten at the run's next board move, if any`] };
     }
     // an errno message ends in `, <syscall> '<path>'` when it names the file (EACCES, EPERM, EBUSY on open)
     const why = (((err as Error).cause as Error | undefined)?.message ?? (err as Error).message).replace(/, \w+ '.*'$/s, '');
@@ -167,6 +168,7 @@ export async function moveCard(o: {
   const { gh, runDir, board, event: e, pipeline } = o;
   if (e === 'waiting' && board.waiting === undefined) return { warnings: [], parked: false };
   const warnings: string[] = [];
+  let cards: BoardCard[] | undefined;
   let replaced = false;
   let parked = false;
   /**
@@ -183,7 +185,6 @@ export async function moveCard(o: {
     }, o.lockWaitMs)) replaced = true;
   };
   try {
-    let cards: BoardCard[] | undefined;
     try {
       cards = await gh.issueBoards(o.repo, o.issue);
     } catch (err) {
@@ -258,6 +259,11 @@ export async function moveCard(o: {
       f.warnings[e] = [...warnings];
       // a clean started takes the card out of waiting, so what the waiting move reported is over
       if (e === 'started' && warnings.length === 0) endWaiting(f, lost);
+      // a successful read lists every board the issue is on: the others it has left
+      if (cards !== undefined) {
+        const on = new Set(cards.map((c) => c.project.id));
+        for (const id of Object.keys(f.boards)) if (!on.has(id)) delete f.boards[id];
+      }
     }, o.lockWaitMs);
   } catch (err) {
     warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${saveError(err, runDir)}`);

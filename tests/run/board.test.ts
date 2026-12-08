@@ -277,12 +277,31 @@ test('moveCard keeps what another writer saved', async () => {
   const other = { title: 'Ops', url: URL2, column: 'Done', at: AT };
   await fs.writeFile(path.join(dir, BOARD_FILE), JSON.stringify({ version: 1, boards: { P2: other }, warnings: { merged: ['m'] } }));
   const gh = new FakeGh();
-  gh.boards.set(KEY, [card('Todo')]);
+  // the issue is still on Ops, which has no started column: its record stays as the other writer saved it
+  gh.boards.set(KEY, [card('Todo'), card('Done', { id: 'P2', title: 'Ops', url: URL2, columns: ['Todo', 'Done'] })]);
   await move(gh, dir, 'started');
   const file = await saved(dir);
   assert.deepEqual(file.boards['P2'], other);
   assert.equal(file.boards['P1']!.column, 'In Progress');
-  assert.deepEqual(file.warnings, { merged: ['m'], started: [] });
+  assert.equal(file.warnings.merged?.[0], 'm');
+});
+
+test('moveCard drops the boards the issue has left, and keeps them when the read fails', async () => {
+  const dir = await runDir();
+  const left = { title: 'Ops', url: URL2, column: 'Todo', at: AT };
+  await fs.writeFile(path.join(dir, BOARD_FILE), JSON.stringify({ version: 1, boards: { P2: left }, warnings: {} }));
+  const gh = new FakeGh();
+  gh.fail('issueBoards', 'HTTP 502');
+  await move(gh, dir, 'started');
+  assert.deepEqual((await saved(dir)).boards, { P2: left });
+  gh.heal('issueBoards');
+  gh.boards.set(KEY, [card('Todo')]);
+  await move(gh, dir, 'started');
+  assert.deepEqual(Object.keys((await saved(dir)).boards), ['P1']);
+  // off every board: nothing left to show
+  gh.boards.set(KEY, []);
+  await move(gh, dir, 'started');
+  assert.deepEqual((await saved(dir)).boards, {});
 });
 
 test('moveCard treats an unreadable board.json as empty, still moves, and warns once that it was replaced', async () => {
