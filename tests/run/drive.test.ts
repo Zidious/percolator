@@ -1321,13 +1321,8 @@ test('drive moves the card to waiting at a gate and back when it is approved', a
     seedCard(e);
     const meta = await e.prepare();
     const seen = new Set<string | undefined>();
-    e.onSleep.fn = async () => {
-      // the waiting move is queued when the gate starts waiting: give it time to land before alice answers
-      if (gateComments(e).length > 0) {
-        for (let i = 0; i < 400 && columnOf(e) !== 'Needs input'; i++) await new Promise((r) => setTimeout(r, 5));
-      }
-      seen.add(columnOf(e));
-    };
+    // the gate's first sleep comes after the waiting move, and alice answers in it
+    e.onSleep.fn = () => void seen.add(columnOf(e));
     e.decisions.push('/percolator approve');
     const state = await drive(meta.runId, e.deps);
     assert.equal(state.status, 'completed');
@@ -1358,20 +1353,50 @@ test('drive moves the card to waiting when the run pauses and back on resume', a
   }
 });
 
-test('drive leaves the card in waiting when the gate escalates', async () => {
+/** a broken decision file ends the gate's first wait undecided, so the gate escalates and the run pauses at it */
+const gateBreaks = (e: Env, meta: RunMeta) => {
+  e.onSleep.fn = async () => {
+    if (gateComments(e).length > 0) await fs.writeFile(path.join(e.runDir(meta), 'steps', 'approve-groom', '1', 'decision.json'), '{ broken');
+  };
+};
+
+test('drive leaves the card in waiting when the gate escalates, and perc resume brings it back', async () => {
   const e = await setup(withBoard('{ waiting: Needs input }'));
   try {
     seedCard(e);
     const meta = await e.prepare();
-    // a broken decision file ends the gate's wait undecided
-    e.onSleep.fn = async () => {
-      if (gateComments(e).length > 0) await fs.writeFile(path.join(e.runDir(meta), 'steps', 'approve-groom', '1', 'decision.json'), '{ broken');
-    };
+    gateBreaks(e, meta);
     const state = await drive(meta.runId, e.deps);
     assert.equal(state.status, 'paused');
     assert.equal(state.currentStep, 'approve-groom');
     assert.equal(columnOf(e), 'Needs input');
     assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input']);
+    // the cause fixed: the gate waits again in a new attempt, and alice approves
+    e.onSleep.fn = () => {};
+    e.decisions.push('/percolator approve');
+    assert.equal(await percMain(['resume', meta.runId, '--foreground'], e.deps), 0);
+    // back at drive start, waiting again while the gate waits, back when it is approved, then the PR
+    assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input', 'In Progress', 'Needs input', 'In Progress', 'Has PR']);
+    assert.equal(columnOf(e), 'Has PR');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive makes no waiting move when the gate finds its decision already made', async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e);
+    const meta = await e.prepare();
+    gateBreaks(e, meta);
+    assert.equal((await drive(meta.runId, e.deps)).status, 'paused');
+    e.onSleep.fn = () => {};
+    // the owner approved while no driver ran: the gate's next attempt finds the decision and never waits
+    const next = path.join(e.runDir(meta), 'steps', 'approve-groom', '2');
+    await fs.mkdir(next, { recursive: true });
+    await fs.writeFile(path.join(next, 'decision.json'), JSON.stringify({ decision: 'approve', by: 'bob', via: 'local' }));
+    assert.equal(await percMain(['resume', meta.runId, '--foreground'], e.deps), 0);
+    assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input', 'In Progress', 'Has PR']);
   } finally {
     await e.cleanup();
   }
@@ -1382,10 +1407,11 @@ test('drive resume moves nothing already in place', async () => {
   try {
     seedCard(e, 'Has PR');
     const meta = await e.prepare();
-    groomAsks(e);
+    gateBreaks(e, meta);
     assert.equal((await drive(meta.runId, e.deps)).status, 'paused');
+    e.onSleep.fn = () => {};
     e.decisions.push('/percolator approve');
-    assert.equal(await percMain(['answer', meta.runId, '--answer', '1=PEG', '--foreground'], e.deps), 0);
+    assert.equal(await percMain(['resume', meta.runId, '--foreground'], e.deps), 0);
     assert.equal((await loadState(e.runDir(meta))).status, 'completed');
     assert.ok(calls(e, 'issueBoards').length > 0);
     assert.deepEqual(boardMoves(e), []);

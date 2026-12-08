@@ -85,18 +85,29 @@ async function driveHeld(
   // the ticket's card on its boards: started here and at every drive (back from waiting after an answer or resume),
   // waiting while the gate waits or the run pauses, pr_opened from github.open_pr
   const mover = boardMover({ gh: deps.gh, out: deps.out, meta, board: v.pipeline.board, runDir: dir, now });
+  // the card moves to waiting at the gate's first sleep after it starts waiting, not when it starts: a gate that
+  // finds its decision already made (the owner answered while no driver ran) never sleeps, so the card stays put;
+  // the gate sleeps only after onWaiting, so a flag left set by such a gate is set again before it is read
+  let gateWaiting = false;
+  const gateSleep = async (ms: number): Promise<void> => {
+    if (gateWaiting) {
+      gateWaiting = false;
+      await mover.waiting();
+    }
+    await (sleep ?? ((t: number) => new Promise<void>((r) => setTimeout(r, t))))(ms);
+  };
   // one gate for the run: gate steps, and stack.promote asking before it readies a PR
   const gate = mover.gate(githubGate({
     gh: deps.gh,
     runDir: dir,
     runId,
     ...(v.tracker?.approvers !== undefined ? { approvers: v.tracker.approvers } : {}),
-    ...(sleep !== undefined ? { sleep } : {}),
+    sleep: gateSleep,
     now: nowMs,
     ...(meta.ticket !== undefined ? { otherGatesWaiting: async () => (await gatesWaitingOn(deps.home, meta.ticket!, runId)).length > 0 } : {}),
     onWaiting: (stepId, url) => {
       deps.out(`${stepId}: waiting for approval: ${url ?? `perc approve ${runId} | perc reject ${runId} <feedback>`}`);
-      mover.waiting();
+      gateWaiting = true;
     },
   }));
   const runtime = new HerdrRuntime({

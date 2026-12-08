@@ -535,9 +535,8 @@ test('boardMover.gate moves back after a decided wait, not after an escalation',
     const m = mover(gh, dir, out, { board });
     let during: string | undefined;
     const gate = m.gate(async () => {
-      m.waiting();
-      // the waiting move is queued: let it land before the gate decides
-      for (let i = 0; i < 400 && columnOf(gh) !== 'Needs input'; i++) await new Promise((r) => setTimeout(r, 5));
+      // resolves once the waiting move has run
+      await m.waiting();
       during = columnOf(gh);
       return { status, outputs: {} };
     });

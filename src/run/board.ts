@@ -215,8 +215,8 @@ export async function moveCard(o: {
 export type BoardMover = {
   /** run one event (queued behind any earlier one); never throws; prints each warning as `board: <warning>` */
   event(e: BoardEvent): Promise<void>;
-  /** the gate started waiting: queue a waiting move (sync, for githubGate's onWaiting) */
-  waiting(): void;
+  /** the gate is waiting: queue a waiting move; resolves once it has run (never rejects) */
+  waiting(): Promise<void>;
   /** `gate` with the card moved back to started after it decides (pass or fail) a wait that moved it */
   gate(gate: StepHandler): StepHandler;
 };
@@ -228,7 +228,7 @@ export function boardMover(o: {
 }): BoardMover {
   const { board, meta } = o;
   if (board === undefined || meta.issue === undefined || meta.ticket === undefined) {
-    return { event: async () => {}, waiting: () => {}, gate: (gate) => gate };
+    return { event: async () => {}, waiting: async () => {}, gate: (gate) => gate };
   }
   const { issue, ticket } = meta;
   let chain: Promise<void> = Promise.resolve();
@@ -247,7 +247,7 @@ export function boardMover(o: {
     event,
     waiting: () => {
       waits++;
-      void event('waiting');
+      return event('waiting');
     },
     gate: (gate) => async (step, ctx, io) => {
       const before = waits;

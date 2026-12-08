@@ -76,7 +76,7 @@ test('builtinHandlers has github.pr_reply', () => {
 
 function recordingMover(): BoardMover & { events: BoardEvent[] } {
   const events: BoardEvent[] = [];
-  return { events, event: async (e) => void events.push(e), waiting: () => void events.push('waiting'), gate: (g) => g };
+  return { events, event: async (e) => void events.push(e), waiting: async () => void events.push('waiting'), gate: (g) => g };
 }
 
 const opened: StepHandler = async () => ({ status: 'pass', outputs: { pr_url: 'outputs/pr_url.md' } });
