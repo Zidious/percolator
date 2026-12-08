@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeGh } from '../helpers/fake-gh.ts';
+import { FakeGh, boardCard } from '../helpers/fake-gh.ts';
 import { commentIdOf } from '../../src/tracker/gh.ts';
 
 test('FakeGh comments are authored by the user with increasing createdAt', async () => {
@@ -227,4 +227,29 @@ test('FakeGh prView reports seeded headSha, mergeable and state', async () => {
   assert.equal(v.headRefOid, 'deadbeef');
   assert.equal(v.mergeable, 'CONFLICTING');
   assert.equal(v.state, 'MERGED');
+});
+
+test('FakeGh issueBoards returns a copy and setBoardColumn changes the value', async () => {
+  const R = 'github.com/o/r';
+  const gh = new FakeGh();
+  assert.deepEqual(await gh.issueBoards(R, 1), []);
+  gh.boards.set(`${R}#1`, [boardCard({ id: 'P1', title: 'Roadmap', columns: ['Todo', 'In Progress'], at: 'Todo' })]);
+  const first = await gh.issueBoards(R, 1);
+  assert.equal(first[0]!.project.url, 'https://github.com/users/o/projects/P1');
+  const f = first[0]!.fields[0]!;
+  assert.equal(f.name, 'Status');
+  assert.deepEqual(f.options, [{ id: 'P1:Todo', name: 'Todo' }, { id: 'P1:In Progress', name: 'In Progress' }]);
+  assert.deepEqual(first[0]!.values, { [f.id]: 'P1:Todo' });
+  first[0]!.values[f.id] = 'mutated';
+  assert.equal((await gh.issueBoards(R, 1))[0]!.values[f.id], 'P1:Todo');
+  await gh.setBoardColumn(R, { projectId: 'P1', itemId: first[0]!.itemId, fieldId: f.id, optionId: 'P1:In Progress' });
+  assert.equal((await gh.issueBoards(R, 1))[0]!.values[f.id], 'P1:In Progress');
+  assert.deepEqual(gh.calls.map((c) => c.method), ['issueBoards', 'issueBoards', 'issueBoards', 'setBoardColumn', 'issueBoards']);
+});
+
+test("FakeGh fail('setBoardColumn') rejects with GhError", async () => {
+  const gh = new FakeGh();
+  gh.fail('setBoardColumn', 'boom');
+  await assert.rejects(gh.setBoardColumn('github.com/o/r', { projectId: 'P', itemId: 'I', fieldId: 'F', optionId: 'o' }),
+    { name: 'GhError', message: 'gh setBoardColumn failed: boom' });
 });

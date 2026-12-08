@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cliGh, GhError } from '../../src/tracker/gh.ts';
+import { cliGh, GhError, ISSUE_BOARDS_QUERY, SET_COLUMN_MUTATION } from '../../src/tracker/gh.ts';
 import { ExecRecorder } from '../helpers/exec-recorder.ts';
 
 const R = 'github.com/o/r';
@@ -473,6 +473,88 @@ test('readyPr, retargetPr and closePr pass their values after --', async () => {
 test('retargetPr refuses a dash-leading base', async () => {
   const gh = cliGh({ exec: new ExecRecorder().exec });
   await assert.rejects(gh.retargetPr(R, 3, '-x'), { message: 'gh pr edit: base must not start with "-": -x' });
+});
+
+const boardReply = (items: unknown[], page = { hasNextPage: false, endCursor: null as string | null }): string =>
+  JSON.stringify({ data: { repository: { issue: { projectItems: { nodes: items, pageInfo: page } } } } });
+const item = (o: { id?: string; archived?: boolean; closed?: boolean; project?: string } = {}) => ({
+  id: o.id ?? 'I1',
+  isArchived: o.archived ?? false,
+  project: {
+    id: o.project ?? 'P1', title: 'Roadmap', url: 'u', closed: o.closed ?? false,
+    fields: { nodes: [
+      { id: 'F1', name: 'Status', options: ['Todo', 'In Progress', 'Has PR', 'Done'].map((n, i) => ({ id: `o${i + 1}`, name: n })) },
+      {},
+    ] },
+  },
+  fieldValues: { nodes: [{ optionId: 'o2', field: { id: 'F1' } }, {}] },
+});
+
+test('issueBoards sends the query as argv', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: boardReply([]) });
+  await cliGh({ exec: rec.exec }).issueBoards(R, 7);
+  const args = rec.calls[0]!.args;
+  assert.deepEqual(args.slice(0, 4), ['api', '--hostname', 'github.com', 'graphql']);
+  assert.deepEqual(args.slice(4), ['-f', `query=${ISSUE_BOARDS_QUERY}`, '-f', 'owner=o', '-f', 'name=r', '-F', 'number=7']);
+  assert.equal(rec.calls[0]!.opts?.env?.['GH_PROMPT_DISABLED'], '1');
+  const ghe = new ExecRecorder();
+  ghe.respond(() => true, { stdout: boardReply([]) });
+  await cliGh({ exec: ghe.exec }).issueBoards('ghe.example.com/o/r', 7);
+  assert.deepEqual(ghe.calls[0]!.args.slice(0, 4), ['api', '--hostname', 'ghe.example.com', 'graphql']);
+});
+
+test('issueBoards parses boards, fields in board order and current values', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: boardReply([item()]) });
+  assert.deepEqual(await cliGh({ exec: rec.exec }).issueBoards(R, 7), [{
+    itemId: 'I1',
+    project: { id: 'P1', title: 'Roadmap', url: 'u' },
+    fields: [{ id: 'F1', name: 'Status', options: [
+      { id: 'o1', name: 'Todo' }, { id: 'o2', name: 'In Progress' }, { id: 'o3', name: 'Has PR' }, { id: 'o4', name: 'Done' },
+    ] }],
+    values: { F1: 'o2' },
+  }]);
+});
+
+test('issueBoards follows pages', async () => {
+  const rec = new ExecRecorder();
+  rec.respond((a) => !a.includes('after=c1'), { stdout: boardReply([item({ id: 'I1' })], { hasNextPage: true, endCursor: 'c1' }) });
+  rec.respond((a) => a.includes('after=c1'), { stdout: boardReply([item({ id: 'I2', project: 'P2' })]) });
+  const boards = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
+  assert.deepEqual(boards.map((b) => b.itemId), ['I1', 'I2']);
+  assert.equal(rec.calls.length, 2);
+  assert.deepEqual(rec.calls[1]!.args.slice(-2), ['-f', 'after=c1']);
+});
+
+test('issueBoards skips closed boards and archived items', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: boardReply([item({ id: 'A', archived: true }), item({ id: 'B', closed: true }), item({ id: 'C' })]) });
+  assert.deepEqual((await cliGh({ exec: rec.exec }).issueBoards(R, 7)).map((b) => b.itemId), ['C']);
+});
+
+test('issueBoards refuses a reply with no issue', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: '{"data":{"repository":{"issue":null}}}' });
+  await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7), { message: 'gh api graphql returned no issue github.com/o/r#7' });
+});
+
+test('issueBoards rejects with GhError on a non-zero exit', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { code: 1, stderr: 'boom' });
+  await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7), (e: Error) => e instanceof GhError && e.message === 'gh api project items failed: boom');
+});
+
+test('setBoardColumn sends the mutation', async () => {
+  const rec = new ExecRecorder();
+  await cliGh({ exec: rec.exec }).setBoardColumn(R, { projectId: 'P1', itemId: 'I1', fieldId: 'F1', optionId: 'o3' });
+  assert.deepEqual(rec.calls[0]!.args, [
+    'api', '--hostname', 'github.com', 'graphql', '-f', `query=${SET_COLUMN_MUTATION}`, '-f', 'project=P1', '-f', 'item=I1', '-f', 'field=F1', '-f', 'option=o3',
+  ]);
+  const bad = new ExecRecorder();
+  bad.respond(() => true, { code: 1, stderr: 'nope' });
+  await assert.rejects(cliGh({ exec: bad.exec }).setBoardColumn(R, { projectId: 'P1', itemId: 'I1', fieldId: 'F1', optionId: 'o3' }),
+    { message: 'gh api project move failed: nope' });
 });
 
 test('createPr with draft adds --draft before --body-file', async () => {

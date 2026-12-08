@@ -6,6 +6,9 @@
 //     the REST review comments, the GraphQL review threads, and the conversation comments via the REST issues endpoint, never
 //     `gh issue`) and prints each review comment with the first comment of its thread, then the conversation comments.
 //     It never posts, replies or resolves; the writing calls (`replyToReviewComment`, `resolveReviewThread`, `prComment`) have no smoke.
+//   node tests/smoke/gh.smoke.ts --boards <owner/repo#n | issue URL>
+//     READ-ONLY: calls only `issueBoards()` (never `setBoardColumn()`); prints each open project board the issue is on: its title and
+//     url, each single-select field with its options in board order, and the option each field currently holds.
 //   node tests/smoke/gh.smoke.ts --advisory <GHSA-xxxx-xxxx-xxxx> --repo <owner/repo>
 //     WRITES: calls `advisoryFork()`, which asks GitHub to create the advisory's temporary private fork
 //     (or returns the one it already has), and prints its full_name and clone_url. Needs admin or
@@ -14,7 +17,7 @@ import { parseArgs } from 'node:util';
 import { cliGh } from '../../src/tracker/gh.ts';
 import { parsePr, parseTicket } from '../../src/tracker/ticket.ts';
 
-const { values } = parseArgs({ options: { issue: { type: 'string' }, pr: { type: 'string' }, advisory: { type: 'string' }, repo: { type: 'string' } } });
+const { values } = parseArgs({ options: { issue: { type: 'string' }, boards: { type: 'string' }, pr: { type: 'string' }, advisory: { type: 'string' }, repo: { type: 'string' } } });
 if (values.advisory !== undefined) {
   if (values.repo === undefined) {
     console.error('usage: node tests/smoke/gh.smoke.ts --advisory <GHSA-xxxx-xxxx-xxxx> --repo <owner/repo>');
@@ -22,6 +25,20 @@ if (values.advisory !== undefined) {
   }
   const fork = await cliGh().advisoryFork(values.repo, values.advisory);
   console.log(JSON.stringify({ repo: values.repo, advisory: values.advisory, fork }, null, 2));
+  console.log('gh smoke ok');
+  process.exit(0);
+}
+if (values.boards !== undefined) {
+  const ref = parseTicket(values.boards);
+  const boards = await cliGh().issueBoards(ref.repo, ref.number);
+  for (const b of boards) {
+    console.log(`${b.project.title} (${b.project.url})`);
+    for (const f of b.fields) {
+      const now = f.options.find((o) => o.id === b.values[f.id])?.name ?? '(unset)';
+      console.log(`  ${f.name}: ${f.options.map((o) => o.name).join(' | ')}  [now: ${now}]`);
+    }
+  }
+  if (boards.length === 0) console.log('the issue is on no open project board');
   console.log('gh smoke ok');
   process.exit(0);
 }
@@ -39,7 +56,7 @@ if (values.pr !== undefined) {
   process.exit(0);
 }
 if (values.issue === undefined) {
-  console.error('usage: node tests/smoke/gh.smoke.ts --issue <owner/repo#n> | --pr <owner/repo#n> | --advisory <GHSA> --repo <owner/repo>');
+  console.error('usage: node tests/smoke/gh.smoke.ts --issue <owner/repo#n> | --boards <owner/repo#n> | --pr <owner/repo#n> | --advisory <GHSA> --repo <owner/repo>');
   process.exit(2);
 }
 const ref = parseTicket(values.issue);

@@ -1,12 +1,12 @@
 import { checkGhsa, GhError } from '../../src/tracker/gh.ts';
 import type {
-  AdvisoryFork, FailedRun, Gh, Issue, IssueComment, IssueHit, IssueRef, PrRef, PrReview, PrState, PrView,
+  AdvisoryFork, BoardCard, FailedRun, Gh, Issue, IssueComment, IssueHit, IssueRef, PrRef, PrReview, PrState, PrView,
 } from '../../src/tracker/gh.ts';
 
 export type FakeGhMethod =
   | 'issue' | 'comment' | 'editComment' | 'deleteComment' | 'user' | 'findPr' | 'createPr' | 'editPr'
   | 'createIssue' | 'myIssues' | 'findComment' | 'release' | 'createRelease' | 'prReviews' | 'postReview' | 'prReviewComments' | 'prComments' | 'prComment' | 'reviewThreadRoot' | 'replyToReviewComment' | 'resolveReviewThread' | 'advisoryFork'
-  | 'listIssues' | 'listPrs' | 'failedRuns' | 'prView' | 'readyPr' | 'retargetPr' | 'closePr';
+  | 'listIssues' | 'listPrs' | 'failedRuns' | 'prView' | 'readyPr' | 'retargetPr' | 'closePr' | 'issueBoards' | 'setBoardColumn';
 export type FakePr = {
   number: number; url: string; repo: string; base: string; head: string; title: string; body: string;
   /** Defaults to the fake's user when unset. */
@@ -21,7 +21,17 @@ export type FakePr = {
   /** The comment `closePr` left. */
   closeComment?: string;
 };
-export type FakeRun = FailedRun & { repo: string; branch: string; workflow?: string };
+/** A card on board `id` with one single-select field (default `Status`); option ids are `<id>:<column>`; `at` is the column it sits in. */
+export function boardCard(o: { id: string; title: string; columns: string[]; at?: string; field?: string; url?: string }): BoardCard {
+  const fieldId = `${o.id}:field`;
+  return {
+    itemId: `${o.id}:item`,
+    project: { id: o.id, title: o.title, url: o.url ?? `https://github.com/users/o/projects/${o.id}` },
+    fields: [{ id: fieldId, name: o.field ?? 'Status', options: o.columns.map((c) => ({ id: `${o.id}:${c}`, name: c })) }],
+    values: o.at === undefined ? {} : { [fieldId]: `${o.id}:${o.at}` },
+  };
+}
+export type FakeRun =FailedRun & { repo: string; branch: string; workflow?: string };
 export type FakeRelease = { repo: string; tag: string; target: string; notes: string; url: string };
 export type FakeReview = { repo: string; number: number; body: string; url: string };
 
@@ -39,6 +49,8 @@ export class FakeGh implements Gh {
   resolvedThreads: { repo: string; number: number; commentId: number }[] = [];
   forks: ({ repo: string; ghsa: string } & AdvisoryFork)[] = [];
   runs: FakeRun[] = [];
+  /** An issue's board cards, by `repo#n`. */
+  boards = new Map<string, BoardCard[]>();
   private nextRun = 1;
   /** Login that authors comments made through `comment()` and answers `user()`. */
   userLogin: string;
@@ -381,6 +393,18 @@ export class FakeGh implements Gh {
   async listPrs(repo: string): Promise<PrRef[]> {
     this.enter('listPrs', [repo]);
     return this.prs.filter((p) => p.repo === repo && (p.state ?? 'OPEN') === 'OPEN').map((p) => ({ number: p.number, url: p.url, author: p.author ?? this.userLogin }));
+  }
+
+  async issueBoards(repo: string, n: number): Promise<BoardCard[]> {
+    this.enter('issueBoards', [repo, n]);
+    return structuredClone(this.boards.get(this.key(repo, n)) ?? []);
+  }
+
+  async setBoardColumn(repo: string, o: { projectId: string; itemId: string; fieldId: string; optionId: string }): Promise<void> {
+    this.enter('setBoardColumn', [repo, o]);
+    const card = [...this.boards.values()].flat().find((c) => c.project.id === o.projectId && c.itemId === o.itemId);
+    if (!card) throw new GhError('api project move', `no item ${o.itemId} on project ${o.projectId}`);
+    card.values[o.fieldId] = o.optionId;
   }
 
   async failedRuns(repo: string, o: { branch: string; workflow?: string }): Promise<FailedRun[]> {

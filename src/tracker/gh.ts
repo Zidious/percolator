@@ -25,6 +25,11 @@ export type PrRef = { number: number; url: string; author: string };
 /** `attempt` counts re-runs of the same run (1 for the first). */
 /** `headSha`: the commit the run checked, when gh says */
 export type FailedRun = { databaseId: number; attempt: number; url: string; workflowName: string; headSha?: string };
+export type BoardOption = { id: string; name: string };
+/** A single-select field; `options` in board order. */
+export type BoardField = { id: string; name: string; options: BoardOption[] };
+/** The issue's item on one open board: its single-select fields and, by field id, the option id it holds. */
+export type BoardCard = { itemId: string; project: { id: string; title: string; url: string }; fields: BoardField[]; values: Record<string, string> };
 
 export interface Gh {
   issue(repo: string, n: number): Promise<Issue>;
@@ -83,6 +88,13 @@ export interface Gh {
   listPrs(repo: string): Promise<PrRef[]>;
   /** Failed workflow runs on `branch` (up to 20), optionally of one workflow. */
   failedRuns(repo: string, o: { branch: string; workflow?: string }): Promise<FailedRun[]>;
+  /**
+   * The issue's items on open project boards (closed boards and archived items skipped). Reads at most 20
+   * items per page (10 pages), 50 fields and 50 field values per board; each field's `options` come in board order.
+   */
+  issueBoards(repo: string, n: number): Promise<BoardCard[]>;
+  /** Sets a single-select field of a board item to one of its options. */
+  setBoardColumn(repo: string, o: { projectId: string; itemId: string; fieldId: string; optionId: string }): Promise<void>;
 }
 
 export class GhError extends Error {
@@ -100,6 +112,14 @@ export const PR_LIST_LIMIT = 100;
 const GH_ENV = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' };
 const THREADS_QUERY = 'query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100, after: $endCursor) { nodes { id isResolved comments(first: 100) { nodes { databaseId } } } pageInfo { hasNextPage endCursor } } } } }';
 const RESOLVE_MUTATION = 'mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }';
+export const ISSUE_BOARDS_QUERY = 'query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { issue(number: $number) { '
+  + 'projectItems(first: 20, after: $after) { nodes { id isArchived '
+  + 'project { id title url closed fields(first: 50) { nodes { ... on ProjectV2SingleSelectField { id name options { id name } } } } } '
+  + 'fieldValues(first: 50) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2SingleSelectField { id } } } } } } '
+  + 'pageInfo { hasNextPage endCursor } } } } }';
+export const SET_COLUMN_MUTATION = 'mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) { updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { singleSelectOptionId: $option } }) { projectV2Item { id } } }';
+/** The most pages of an issue's project items `issueBoards` reads. */
+const BOARD_PAGES = 10;
 const GHSA = /^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/;
 
 /** Refuses anything but a GitHub security advisory id. */
@@ -371,6 +391,52 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
       return list(parseJson('pr list', out)).map((p) => ({
         number: Number(p['number']), url: String(p['url'] ?? ''), author: login(p['author']),
       }));
+    },
+    async issueBoards(repo, n) {
+      const { host, slug } = apiRepo('api project items', repo);
+      const [owner, name] = slug.split('/') as [string, string];
+      const cards: BoardCard[] = [];
+      let after: string | undefined;
+      for (let page = 0; page < BOARD_PAGES; page++) {
+        const out = await call('api project items', [
+          'api', ...host, 'graphql', '-f', `query=${ISSUE_BOARDS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`,
+          ...(after === undefined ? [] : ['-f', `after=${after}`]),
+        ]);
+        const j = parseJson('api project items', out) as { data?: { repository?: { issue?: { projectItems?: Record<string, unknown> } | null } | null } } | null;
+        const items = j?.data?.repository?.issue?.projectItems;
+        if (!items) throw new Error(`gh api graphql returned no issue ${repo}#${n}`);
+        for (const it of list(items['nodes'])) {
+          const project = it['project'] as Record<string, unknown> | undefined;
+          if (it['isArchived'] === true || !project || project['closed'] === true || typeof it['id'] !== 'string') continue;
+          const fields: BoardField[] = list((project['fields'] as { nodes?: unknown } | undefined)?.nodes)
+            .filter((f) => typeof f['id'] === 'string')
+            .map((f) => ({
+              id: String(f['id']), name: String(f['name'] ?? ''),
+              options: list(f['options']).map((o) => ({ id: String(o['id'] ?? ''), name: String(o['name'] ?? '') })),
+            }));
+          const values: Record<string, string> = {};
+          for (const v of list((it['fieldValues'] as { nodes?: unknown } | undefined)?.nodes)) {
+            const fieldId = (v['field'] as { id?: unknown } | undefined)?.id;
+            if (typeof v['optionId'] === 'string' && typeof fieldId === 'string') values[fieldId] = v['optionId'];
+          }
+          cards.push({
+            itemId: it['id'],
+            project: { id: String(project['id'] ?? ''), title: String(project['title'] ?? ''), url: String(project['url'] ?? '') },
+            fields, values,
+          });
+        }
+        const info = items['pageInfo'] as { hasNextPage?: unknown; endCursor?: unknown } | undefined;
+        if (info?.hasNextPage !== true || typeof info.endCursor !== 'string') break;
+        after = info.endCursor;
+      }
+      return cards;
+    },
+    async setBoardColumn(repo, p) {
+      const { host } = apiRepo('api project move', repo);
+      await call('api project move', [
+        'api', ...host, 'graphql', '-f', `query=${SET_COLUMN_MUTATION}`, '-f', `project=${p.projectId}`, '-f', `item=${p.itemId}`,
+        '-f', `field=${p.fieldId}`, '-f', `option=${p.optionId}`,
+      ]);
     },
     async failedRuns(repo, p) {
       noDash('run list', 'branch', p.branch);
