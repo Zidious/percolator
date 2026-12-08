@@ -230,7 +230,7 @@ export async function moveCard(o: {
   } catch (err) {
     warnings.push(`board move ${e} of ${o.ticket} failed: ${(err as Error).message}; check the card's column by hand`);
   }
-  const lost = `${path.join(runDir, BOARD_FILE)} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`;
+  const lost = lostWarning(runDir);
   // pushed now, so it is not lost when the last write cannot run its callback
   if (replaced) warnings.push(lost);
   try {
@@ -238,7 +238,7 @@ export async function moveCard(o: {
       if (unreadable && !replaced) warnings.push(lost);
       f.warnings[e] = [...warnings];
       // a clean started takes the card out of waiting, so what the waiting move reported is over
-      if (e === 'started' && warnings.length === 0) delete f.warnings.waiting;
+      if (e === 'started' && warnings.length === 0) endWaiting(f, lost);
     }, o.lockWaitMs);
   } catch (err) {
     warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${saveError(err, runDir)}`);
@@ -248,6 +248,36 @@ export async function moveCard(o: {
   function record(card: BoardCard, column: string | null): BoardRecord {
     return { title: card.project.title, url: card.project.url, column, at: o.now().toISOString() };
   }
+}
+
+function lostWarning(runDir: string): string {
+  return `${path.join(runDir, BOARD_FILE)} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`;
+}
+
+/** Drops waiting's warnings, except `lost`: with the marks gone, nothing shows the card has left its waiting column. */
+function endWaiting(f: BoardFile, lost: string): void {
+  const keep = (f.warnings.waiting ?? []).filter((w) => w === lost);
+  if (keep.length === 0) delete f.warnings.waiting;
+  else f.warnings.waiting = keep;
+}
+
+/**
+ * The gate decided a wait whose waiting move did not park the card: drop what that move reported (see `endWaiting`). Never
+ * throws; returns the warnings.
+ */
+export async function waitingOver(o: { runDir: string; lockWaitMs?: number }): Promise<string[]> {
+  const lost = lostWarning(o.runDir);
+  const warnings: string[] = [];
+  try {
+    await update(o.runDir, (f, unreadable) => {
+      if (!unreadable) return endWaiting(f, lost);
+      warnings.push(lost);
+      f.warnings.waiting = [lost];
+    }, o.lockWaitMs);
+  } catch (err) {
+    warnings.push(`could not save ${path.join(o.runDir, BOARD_FILE)}: ${saveError(err, o.runDir)}`);
+  }
+  return warnings;
 }
 
 export type BoardMover = {
@@ -272,16 +302,20 @@ export function boardMover(o: {
   let chain: Promise<void> = Promise.resolve();
   // counted, not a flag: a gate call compares the count before and after, so no other call can reset what it saw
   let waits = 0;
-  /** queues move `e`; resolves with whether it left the card parked in waiting (false if it threw) */
-  const run = (e: BoardEvent): Promise<boolean> => {
+  // waiting moves that ran, parked or not: a decided gate clears what they reported
+  let tried = 0;
+  /** queues `job`, prints its warnings; resolves with whether it left the card parked in waiting (false if it threw) */
+  const queue = (job: () => Promise<{ warnings: string[]; parked: boolean }>): Promise<boolean> => {
     const link = chain.then(async () => {
-      const { warnings, parked } = await moveCard({ gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now });
+      const { warnings, parked } = await job();
       for (const w of warnings) o.out(`board: ${w}`);
       return parked;
     }).catch(() => false);
     chain = link.then(() => {});
     return link;
   };
+  const run = (e: BoardEvent): Promise<boolean> =>
+    queue(() => moveCard({ gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now }));
   return {
     event: async (e) => {
       await run(e);
@@ -289,12 +323,18 @@ export function boardMover(o: {
     // counted only when this move left the card parked: no waiting column, or a card left where it was, has nothing to come
     // back from, so the gate does not move it to started
     waiting: async () => {
-      if (await run('waiting')) waits++;
+      // no waiting column: the move does nothing and reports nothing
+      if (board.waiting === undefined) return;
+      const parked = await run('waiting');
+      tried++;
+      if (parked) waits++;
     },
     gate: (gate) => async (step, ctx, io) => {
-      const before = waits;
+      const before = { waits, tried };
       const outcome = await gate(step, ctx, io);
-      if (waits !== before && (outcome.status === 'pass' || outcome.status === 'fail')) await run('started');
+      if (outcome.status !== 'pass' && outcome.status !== 'fail') return outcome;
+      if (waits !== before.waits) await run('started');
+      else if (tried !== before.tried) await queue(async () => ({ warnings: await waitingOver({ runDir: o.runDir }), parked: false }));
       return outcome;
     },
   };
