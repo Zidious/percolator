@@ -278,6 +278,75 @@ test('moveCard treats an unreadable board.json as empty and still moves', async 
   });
 });
 
+const LATE_WAIT = ['Todo', 'In Progress', 'Needs input', 'Has PR', 'Done'];
+
+test('moveCard keeps the waiting mark when the back move fails, so the next started brings the card back', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+  await move(gh, dir, 'waiting', WAIT);
+  assert.equal(columnOf(gh), 'Needs input');
+  gh.fail('setBoardColumn', 'HTTP 502');
+  assert.equal((await move(gh, dir, 'started', WAIT)).length, 1);
+  assert.equal((await saved(dir)).boards['P1']!.waitingOption, 'P1:Needs input');
+  gh.heal('setBoardColumn');
+  assert.deepEqual(await move(gh, dir, 'started', WAIT), []);
+  assert.equal(columnOf(gh), 'In Progress');
+});
+
+test('moveCard keeps the waiting mark when the waiting move fails', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+  gh.fail('setBoardColumn', 'timeout');
+  assert.equal((await move(gh, dir, 'waiting', WAIT)).length, 1);
+  const rec = (await saved(dir)).boards['P1']!;
+  assert.equal(rec.waitingOption, 'P1:Needs input');
+  assert.equal(rec.column, 'In Progress');
+});
+
+test('moveCard does not move the card when it cannot save the waiting mark', async () => {
+  const dir = await runDir();
+  await fs.mkdir(path.join(dir, BOARD_FILE));
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  const [w] = await move(gh, dir, 'waiting', WAIT);
+  const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(w!, new RegExp(`^${esc(`could not save the waiting mark for board "Roadmap" (${URL1}), so the card was not moved: `)}.+${esc(`; check that ${dir} is writable`)}$`));
+  assert.deepEqual(moves(gh), []);
+  assert.equal(columnOf(gh), 'In Progress');
+});
+
+test('moveCard finds the scope fix past the 200 characters it shows', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.fail('issueBoards', `${'x'.repeat(250)} Your token has not been granted the required scopes`);
+  assert.deepEqual(await move(gh, dir, 'started'), [`could not read the project boards of github.com/o/r#7: ${SCOPE_FIX}`]);
+});
+
+test('readBoardFile throws naming the file when a record or warning list has the wrong shape', async () => {
+  const dir = await runDir();
+  const file = path.join(dir, BOARD_FILE);
+  const rec = { title: 'Roadmap', url: URL1, column: 'Todo', at: AT };
+  const bad: unknown[] = [
+    { boards: { P1: { ...rec, title: 1 } }, warnings: {} },
+    { boards: { P1: { ...rec, url: null } }, warnings: {} },
+    { boards: { P1: { ...rec, column: 5 } }, warnings: {} },
+    { boards: { P1: { ...rec, at: undefined } }, warnings: {} },
+    { boards: { P1: { ...rec, waitingOption: 3 } }, warnings: {} },
+    { boards: { P1: 'x' }, warnings: {} },
+    { boards: {}, warnings: { started: 'x' } },
+    { boards: {}, warnings: { started: [1] } },
+    { boards: {}, warnings: { later: [] } },
+  ];
+  for (const b of bad) {
+    await fs.writeFile(file, JSON.stringify({ version: 1, ...(b as object) }));
+    await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file`, JSON.stringify(b));
+  }
+  await fs.writeFile(file, JSON.stringify({ version: 1, boards: { P1: { ...rec, column: null, waitingOption: 'w' } }, warnings: { merged: ['m'] } }));
+  assert.ok(await readBoardFile(dir));
+});
+
 test('readBoardFile is undefined without board.json', async () => {
   assert.equal(await readBoardFile(await runDir()), undefined);
 });

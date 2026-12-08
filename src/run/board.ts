@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import { columnKey, planMove } from '../tracker/board.ts';
+import { BOARD_EVENTS, columnKey, planMove } from '../tracker/board.ts';
 import type { BoardConfig, BoardEvent } from '../tracker/board.ts';
 import type { BoardCard, Gh } from '../tracker/gh.ts';
 import { readJson, writeFileAtomic } from '../util/fs.ts';
@@ -22,10 +22,22 @@ export async function readBoardFile(runDir: string): Promise<BoardFile | undefin
     throw new Error(`${file} is unreadable: ${(err as Error).message}`);
   }
   if (data === undefined) return undefined;
-  if (!isObj(data) || data['version'] !== 1 || !isObj(data['boards']) || !isObj(data['warnings'])) {
+  if (!isObj(data) || data['version'] !== 1 || !isObj(data['boards']) || !isObj(data['warnings'])
+    || !Object.values(data['boards']).every(isRecord) || !Object.entries(data['warnings']).every(isWarnings)) {
     throw new Error(`${file} is unreadable: not a version 1 board file`);
   }
   return data as BoardFile;
+}
+
+const isString = (v: unknown): v is string => typeof v === 'string';
+
+function isRecord(r: unknown): boolean {
+  return isObj(r) && isString(r['title']) && isString(r['url']) && (r['column'] === null || isString(r['column'])) && isString(r['at'])
+    && (r['waitingOption'] === undefined || isString(r['waitingOption']));
+}
+
+function isWarnings([event, list]: [string, unknown]): boolean {
+  return (BOARD_EVENTS as readonly string[]).includes(event) && Array.isArray(list) && list.every(isString);
 }
 
 /** The saved file, or an empty one when it is missing or unreadable. */
@@ -38,6 +50,7 @@ async function readOrEmpty(runDir: string): Promise<BoardFile> {
 }
 
 /** Re-read the file, change it, write it back atomically, so what another writer saved survives. */
+// Best-effort merge without a lock: a writer racing between the read and the rename can be lost; the next move rewrites a stale record.
 async function update(runDir: string, change: (f: BoardFile) => void): Promise<void> {
   const f = await readOrEmpty(runDir);
   change(f);
@@ -46,8 +59,8 @@ async function update(runDir: string, change: (f: BoardFile) => void): Promise<v
 
 /** A gh error as one line of at most 200 characters, with `fix` after it, or the scope fix when the token lacks the project scope. */
 function ghText(err: unknown, fix: string): string {
-  const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim().slice(0, 200);
-  return SCOPE.test(msg) ? 'the gh token lacks the project scope; run gh auth refresh -s project' : `${msg}; ${fix}`;
+  const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
+  return SCOPE.test(msg) ? 'the gh token lacks the project scope; run gh auth refresh -s project' : `${msg.slice(0, 200)}; ${fix}`;
 }
 
 function names(list: readonly string[]): string {
@@ -107,9 +120,14 @@ export async function moveCard(o: {
           if (e === 'waiting') {
             // saved before the move, so a crash after it still lets started bring the card back
             const optionId = plan.to.optionId;
-            await update(runDir, (f) => {
-              f.boards[card.project.id] = { ...record(card, column), waitingOption: optionId };
-            });
+            try {
+              await update(runDir, (f) => {
+                f.boards[card.project.id] = { ...record(card, column), waitingOption: optionId };
+              });
+            } catch (err) {
+              warnings.push(`could not save the waiting mark for ${where}, so the card was not moved: ${(err as Error).message}; check that ${runDir} is writable`);
+              continue;
+            }
           }
           try {
             await gh.setBoardColumn(o.repo, { projectId: card.project.id, itemId: card.itemId, fieldId: plan.to.fieldId, optionId: plan.to.optionId });
@@ -117,24 +135,26 @@ export async function moveCard(o: {
             if (e === 'waiting') waitingOption = plan.to.optionId;
           } catch (err) {
             warnings.push(`could not move the card on ${where} to "${plan.to.name}": ${ghText(err, 'move it by hand')}`);
+            // gh may have applied the move anyway, and a failed back move leaves the card waiting: keep the mark either way
+            waitingOption = e === 'waiting' ? plan.to.optionId : marked;
           }
         }
         await update(runDir, (f) => {
           f.boards[card.project.id] = { ...record(card, column), ...(waitingOption === undefined ? {} : { waitingOption }) };
         });
       } catch (err) {
-        warnings.push(`could not save the column of ${where} for ${o.ticket}: ${(err as Error).message}`);
+        warnings.push(`could not save the column of ${where} for ${o.ticket}: ${(err as Error).message}; check that ${runDir} is writable`);
       }
     }
   } catch (err) {
-    warnings.push(`board move ${e} of ${o.ticket} failed: ${(err as Error).message}`);
+    warnings.push(`board move ${e} of ${o.ticket} failed: ${(err as Error).message}; check the card's column by hand`);
   }
   try {
     await update(runDir, (f) => {
       f.warnings[e] = [...warnings];
     });
   } catch (err) {
-    warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${(err as Error).message}`);
+    warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${(err as Error).message}; check that ${runDir} is writable`);
   }
   return warnings;
 
