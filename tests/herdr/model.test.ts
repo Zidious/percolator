@@ -67,6 +67,8 @@ import {
   loopSpans,
   stageName,
   triggerLine,
+  boardLine,
+  boardWarnings,
   inputRows,
   moveRow,
   canPick,
@@ -2289,6 +2291,30 @@ test('triggerLine names the trigger that started the run, with its detail', () =
   const { trigger: _t, ...noKey } = readable('t3') as Readable & { trigger?: unknown };
   assert.equal(triggerLine(noKey as RunStatusJson), null);
   assert.equal(triggerLine(byId('t5')), null);
+});
+
+const withBoard = (board: unknown) => ({ ...readable('t3'), board }) as unknown as RunStatusJson;
+const roadmap = { title: 'Roadmap', url: 'https://github.com/orgs/o/projects/1', column: 'In Progress' };
+
+test('boardLine names each board\'s column', () => {
+  assert.equal(boardLine(withBoard({ boards: [roadmap], warnings: [] })), 'Board: In Progress · Roadmap');
+  const team = { title: 'Team', url: 'https://github.com/orgs/o/projects/2', column: 'Has PR' };
+  assert.equal(boardLine(withBoard({ boards: [roadmap, team], warnings: [] })), 'Board: In Progress · Roadmap; Has PR · Team');
+  assert.equal(boardLine(withBoard({ boards: [{ ...roadmap, column: null }], warnings: [] })), 'Board: no column · Roadmap');
+});
+
+test('boardLine is null without a board', () => {
+  assert.equal(boardLine(withBoard(null)), null);
+  const { board: _b, ...older } = withBoard(null) as unknown as Record<string, unknown>;
+  assert.equal(boardLine(older as unknown as RunStatusJson), null);
+  assert.equal(boardLine(withBoard({ boards: [], warnings: ['w'] })), null);
+});
+
+test('boardWarnings lists the warnings', () => {
+  assert.deepEqual(boardWarnings(withBoard({ boards: [roadmap], warnings: ['a', 'b'] })), ['a', 'b']);
+  assert.deepEqual(boardWarnings(withBoard(null)), []);
+  const { board: _b, ...older } = withBoard(null) as unknown as Record<string, unknown>;
+  assert.deepEqual(boardWarnings(older as unknown as RunStatusJson), []);
 });
 
 test('inputRows lists each input as a history row: name, value on one line, the full value on hover', () => {

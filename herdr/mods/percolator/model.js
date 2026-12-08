@@ -1852,6 +1852,19 @@ export function triggerLine(run) {
   return t.detail ? `Started by ${head} ${t.detail}` : `Started by ${head}`;
 }
 
+/** "Board: In Progress · Roadmap" (boards joined by "; "; a null column reads "no column"), or null with no board. */
+export function boardLine(run) {
+  const boards = run?.board?.boards;
+  if (!Array.isArray(boards) || boards.length === 0) return null;
+  return `Board: ${boards.map((b) => `${b.column ?? 'no column'} · ${b.title}`).join('; ')}`;
+}
+
+/** The run's board warnings, [] when none. */
+export function boardWarnings(run) {
+  const w = run?.board?.warnings;
+  return Array.isArray(w) ? w : [];
+}
+
 /** The history's rows for the run's inputs, in input order: the name, the value on one line, the full value on hover. */
 export function inputRows(run) {
   return Object.entries(run?.inputs ?? {}).map(([name, value]) => ({
