@@ -19,6 +19,13 @@ export function columnKey(name: string): string {
   return name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
+/** Same `columnKey`; names with no letters or digits (emoji only) compare trimmed and lower-cased instead. */
+export function sameColumn(a: string, b: string): boolean {
+  const ka = columnKey(a);
+  const kb = columnKey(b);
+  return ka === '' || kb === '' ? a.trim().toLowerCase() === b.trim().toLowerCase() : ka === kb;
+}
+
 /** The explicit column as a one-item list, else the common names. */
 export function wantedColumns(board: BoardConfig, e: BoardEvent): readonly string[] {
   const explicit = board[e];
@@ -29,13 +36,12 @@ export type Column = { fieldId: string; fieldName: string; optionId: string; nam
 
 /** The field named Status first, then the other single-select fields in board order; the first with a wanted name (tried in order) wins. When a field has two options with the same normalised name, the first in board order wins. */
 export function findColumn(card: BoardCard, wanted: readonly string[], fieldId?: string): Column | undefined {
-  const status = columnKey('Status');
   const fields = fieldId === undefined
-    ? [...card.fields.filter((f) => columnKey(f.name) === status), ...card.fields.filter((f) => columnKey(f.name) !== status)]
+    ? [...card.fields.filter((f) => sameColumn(f.name, 'Status')), ...card.fields.filter((f) => !sameColumn(f.name, 'Status'))]
     : card.fields.filter((f) => f.id === fieldId);
   for (const f of fields) {
     for (const w of wanted) {
-      const index = f.options.findIndex((o) => columnKey(o.name) === columnKey(w));
+      const index = f.options.findIndex((o) => sameColumn(o.name, w));
       if (index >= 0) {
         const o = f.options[index]!;
         return { fieldId: f.id, fieldName: f.name, optionId: o.id, name: o.name, index };
@@ -51,8 +57,21 @@ export type MovePlan =
   | { kind: 'missing'; wanted: readonly string[] }
   | { kind: 'no-started' };
 
+/** The name of the option the card holds, in any single-select field, that is final (Done, Closed, Released, or merged's column). */
+function finalOption(card: BoardCard, board: BoardConfig): string | undefined {
+  for (const f of card.fields) {
+    const option = f.options.find((x) => x.id === card.values[f.id]);
+    if (option === undefined) continue;
+    if (FINAL_COLUMNS.some((n) => sameColumn(n, option.name))) return option.name;
+    if (findColumn(card, wantedColumns(board, 'merged'), f.id)?.optionId === option.id) return option.name;
+  }
+  return undefined;
+}
+
 /** `waitingOption`: the option this run moved the card to on `waiting`, when it is marked. */
 export function planMove(card: BoardCard, board: BoardConfig, e: BoardEvent, o: { waitingOption?: string } = {}): MovePlan {
+  const final = finalOption(card, board);
+  if (final !== undefined) return { kind: 'stay', current: final };
   const wanted = wantedColumns(board, e);
   // The back move is checked in the field the card waited in, which may not be the field the wanted names first match.
   const markedField = e === 'started' && o.waitingOption !== undefined
@@ -70,10 +89,6 @@ export function planMove(card: BoardCard, board: BoardConfig, e: BoardEvent, o: 
   const currentId = card.values[to.fieldId];
   const currentIndex = currentId === undefined ? -1 : options.findIndex((x) => x.id === currentId);
   const current = currentIndex >= 0 ? options[currentIndex]!.name : null;
-  const mergedCol = findColumn(card, wantedColumns(board, 'merged'), to.fieldId);
-  if (current !== null && (FINAL_COLUMNS.some((n) => columnKey(n) === columnKey(current)) || mergedCol?.optionId === currentId)) {
-    return { kind: 'stay', current };
-  }
   if (back !== undefined && currentId === o.waitingOption) return { kind: 'move', to, current };
   if (e === 'waiting') {
     if (current !== null && currentId === to.optionId) return { kind: 'stay', current };

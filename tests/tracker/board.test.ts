@@ -156,3 +156,32 @@ test('boardColumns lists common names and explicit columns', () => {
   assert.equal(b.waiting, 'Needs input');
   assert.equal(b.merged, 'Shipped');
 });
+
+test('findColumn matches an emoji-only column by its name', () => {
+  const c = card(undefined, ['🚧', '👀', '✅']);
+  assert.equal(findColumn(c, ['👀'])?.name, '👀');
+  assert.equal(findColumn(c, ['—']), undefined);
+  assert.equal(findColumn(card(undefined, ['🏗 In progress']), ['In Progress'])?.name, '🏗 In progress');
+});
+
+test('planMove waiting moves to an emoji-only waiting column', () => {
+  const c = card('In Progress', ['Todo', 'In Progress', '🚧', '👀', 'Done']);
+  const p = planMove(c, { waiting: '👀' }, 'waiting');
+  assert.equal(p.kind === 'move' && p.to.name, '👀');
+});
+
+test('planMove keeps a Done card when the wanted column is missing', () => {
+  assert.deepEqual(planMove(card('Done', ['Todo', 'Done']), {}, 'started'), { kind: 'stay', current: 'Done' });
+});
+
+test('planMove keeps a card that is final in another field', () => {
+  const status = boardCard({ id: 'P1', title: 'B', columns: ['Todo', 'Done'], at: 'Done' });
+  const stage = boardCard({ id: 'P1', title: 'B', columns: ['Doing', 'Review'], field: 'Stage' });
+  const c: BoardCard = { ...status, fields: [...status.fields, ...stage.fields.map((f) => ({ ...f, id: 'stage' }))] };
+  for (const e of ['started', 'pr_opened'] as const) {
+    assert.deepEqual(planMove(c, {}, e), { kind: 'stay', current: 'Done' });
+  }
+  const shipped = boardCard({ id: 'P1', title: 'B', columns: ['Todo', 'Shipped'], at: 'Shipped' });
+  const s: BoardCard = { ...shipped, fields: [...shipped.fields, ...stage.fields.map((f) => ({ ...f, id: 'stage' }))] };
+  assert.deepEqual(planMove(s, { merged: 'Shipped' }, 'started'), { kind: 'stay', current: 'Shipped' });
+});
