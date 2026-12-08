@@ -3,8 +3,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { BOARD_FILE, moveCard, readBoardFile } from '../../src/run/board.ts';
-import type { BoardFile } from '../../src/run/board.ts';
+import { BOARD_FILE, boardMover, moveCard, readBoardFile } from '../../src/run/board.ts';
+import type { BoardFile, BoardMover } from '../../src/run/board.ts';
 import type { BoardConfig, BoardEvent } from '../../src/tracker/board.ts';
 import type { BoardCard } from '../../src/tracker/gh.ts';
 import { boardCard, FakeGh } from '../helpers/fake-gh.ts';
@@ -487,4 +487,87 @@ test('readBoardFile throws naming the file when it is unreadable', async () => {
     && err.message.endsWith('; delete it, and the next board move rewrites it'));
   await fs.writeFile(file, JSON.stringify({ version: 2, boards: {}, warnings: {} }));
   await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file; delete it, and the next board move rewrites it`);
+});
+
+const META = { repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature' };
+
+function mover(gh: FakeGh, dir: string, out: string[], o: { board?: BoardConfig; meta?: Partial<typeof META> } = {}): BoardMover {
+  return boardMover({ gh, out: (s) => out.push(s), meta: { ...META, ...o.meta }, board: o.board, runDir: dir, now: () => new Date(AT) });
+}
+
+const STEP = {} as never;
+const IO = { stepDir: 'sd', outputsDir: 'od' };
+
+test('boardMover without board or ticket makes no gh call', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  const out: string[] = [];
+  const noTicket = { meta: { issue: undefined, ticket: undefined }, board: { waiting: 'Needs input' } };
+  for (const m of [mover(gh, dir, out), mover(gh, dir, out, noTicket)]) {
+    await m.event('started');
+    const gate = m.gate(async () => {
+      m.waiting();
+      return { status: 'pass', outputs: {} };
+    });
+    assert.equal((await gate(STEP, STEP, IO)).status, 'pass');
+  }
+  assert.deepEqual(gh.calls, []);
+  assert.deepEqual(out, []);
+  assert.equal(await readBoardFile(dir), undefined);
+});
+
+test('boardMover prints each warning as board: <warning>', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  const out: string[] = [];
+  await mover(gh, dir, out, { board: {} }).event('started');
+  assert.deepEqual(out, [`board: ${TICKET} is on no open project board; add it to one, or remove board from pipeline feature`]);
+});
+
+test('boardMover.gate moves back after a decided wait, not after an escalation', async () => {
+  const board = { waiting: 'Needs input' };
+  for (const [status, after] of [['pass', 'In Progress'], ['fail', 'In Progress'], ['escalate', 'Needs input']] as const) {
+    const dir = await runDir();
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress')]);
+    const out: string[] = [];
+    const m = mover(gh, dir, out, { board });
+    let during: string | undefined;
+    const gate = m.gate(async () => {
+      m.waiting();
+      // the waiting move is queued: let it land before the gate decides
+      for (let i = 0; i < 400 && columnOf(gh) !== 'Needs input'; i++) await new Promise((r) => setTimeout(r, 5));
+      during = columnOf(gh);
+      return { status, outputs: {} };
+    });
+    assert.equal((await gate(STEP, STEP, IO)).status, status);
+    assert.equal(during, 'Needs input', status);
+    assert.equal(columnOf(gh), after, status);
+    assert.deepEqual(out, []);
+  }
+});
+
+test('boardMover.gate moves nothing when the gate did not wait', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Needs input')]);
+  const m = mover(gh, dir, [], { board: { waiting: 'Needs input' } });
+  await m.gate(async () => ({ status: 'pass', outputs: {} }))(STEP, STEP, IO);
+  assert.deepEqual(gh.calls, []);
+});
+
+test('boardMover.gate passes a throw through without the back move', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  const m = mover(gh, dir, [], { board: { waiting: 'Needs input' } });
+  const gate = m.gate(async () => {
+    m.waiting();
+    throw new Error('aborted');
+  });
+  await assert.rejects(gate(STEP, STEP, IO), { message: 'aborted' });
+  // queued behind the waiting move: once it ran, every earlier move has
+  await m.event('pr_opened');
+  assert.deepEqual(moves(gh).map((x) => (x as { optionId: string }).optionId), ['P1:Needs input', 'P1:Has PR']);
 });

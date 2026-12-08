@@ -2,7 +2,9 @@ import fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { BOARD_EVENTS, planMove, sameColumn } from '../tracker/board.ts';
 import type { BoardConfig, BoardEvent } from '../tracker/board.ts';
+import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import type { BoardCard, Gh } from '../tracker/gh.ts';
+import type { RunMeta } from './meta.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { withFileLock } from '../util/lock-file.ts';
 
@@ -208,4 +210,50 @@ export async function moveCard(o: {
   function record(card: BoardCard, column: string | null): BoardRecord {
     return { title: card.project.title, url: card.project.url, column, at: o.now().toISOString() };
   }
+}
+
+export type BoardMover = {
+  /** run one event (queued behind any earlier one); never throws; prints each warning as `board: <warning>` */
+  event(e: BoardEvent): Promise<void>;
+  /** the gate started waiting: queue a waiting move (sync, for githubGate's onWaiting) */
+  waiting(): void;
+  /** `gate` with the card moved back to started after it decides (pass or fail) a wait that moved it */
+  gate(gate: StepHandler): StepHandler;
+};
+
+/** a mover that does nothing when the pipeline has no board or the run no ticket */
+export function boardMover(o: {
+  gh: Gh; out: (s: string) => void; meta: Pick<RunMeta, 'repo' | 'issue' | 'ticket' | 'pipeline'>;
+  board: BoardConfig | undefined; runDir: string; now: () => Date;
+}): BoardMover {
+  const { board, meta } = o;
+  if (board === undefined || meta.issue === undefined || meta.ticket === undefined) {
+    return { event: async () => {}, waiting: () => {}, gate: (gate) => gate };
+  }
+  const { issue, ticket } = meta;
+  let chain: Promise<void> = Promise.resolve();
+  // counted, not a flag: a gate call compares the count before and after, so no other call can reset what it saw
+  let waits = 0;
+  const event = (e: BoardEvent): Promise<void> => {
+    chain = chain
+      .then(async () => {
+        const warnings = await moveCard({ gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now });
+        for (const w of warnings) o.out(`board: ${w}`);
+      })
+      .catch(() => {});
+    return chain;
+  };
+  return {
+    event,
+    waiting: () => {
+      waits++;
+      void event('waiting');
+    },
+    gate: (gate) => async (step, ctx, io) => {
+      const before = waits;
+      const outcome = await gate(step, ctx, io);
+      if (waits !== before && (outcome.status === 'pass' || outcome.status === 'fail')) await event('started');
+      return outcome;
+    },
+  };
 }

@@ -18,6 +18,7 @@ import { githubPrReply } from '../tracker/pr-reply.ts';
 import { parseTicket } from '../tracker/ticket.ts';
 import type { ValidateResult } from '../validate.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
+import type { BoardMover } from './board.ts';
 import { startLinkedRun } from './child.ts';
 import { fanOut, percolatorSeed } from './fan-out.ts';
 import { newRunId } from './meta.ts';
@@ -36,6 +37,18 @@ type OptionalBuiltin =
  */
 export type BuiltinHandlers = Record<Exclude<BuiltinName, OptionalBuiltin>, StepHandler> & Partial<Record<OptionalBuiltin, StepHandler>>;
 
+/**
+ * `openPr`, moving the ticket's card to pr_opened once it passes; a stack's PR runs after the first leave it, as the
+ * card is the whole stack's. Its outcome is returned unchanged.
+ */
+export function movesCardOnPr(openPr: StepHandler, meta: Pick<RunMeta, 'stack'>, board: BoardMover | undefined): StepHandler {
+  return async (step, ctx, io) => {
+    const outcome = await openPr(step, ctx, io);
+    if (outcome.status === 'pass' && (meta.stack === undefined || meta.stack.k === 1)) await board?.event('pr_opened');
+    return outcome;
+  };
+}
+
 /** The builtin handlers of run `runId`, wired to its meta, its validated config, the driver deps and the run's gate (stack.promote asks through it). */
 export function builtinHandlers({
   deps,
@@ -45,6 +58,7 @@ export function builtinHandlers({
   runId,
   now,
   gate,
+  board,
 }: {
   deps: DriverDeps;
   meta: RunMeta;
@@ -53,6 +67,7 @@ export function builtinHandlers({
   runId: string;
   now: () => Date;
   gate: StepHandler;
+  board?: BoardMover;
 }): BuiltinHandlers {
   const ticket = meta.ticket === undefined ? undefined : parseTicket(meta.ticket);
   // an issue exit's `next`: one linked run of that pipeline per issue it opened
@@ -79,7 +94,7 @@ export function builtinHandlers({
       inputs: meta.inputs,
       ...(v.tracker?.approvers !== undefined ? { approvers: v.tracker.approvers } : {}),
     }),
-    'github.open_pr': githubOpenPr({
+    'github.open_pr': movesCardOnPr(githubOpenPr({
       gh: deps.gh,
       runDir: dir,
       worktree: meta.worktree,
@@ -100,7 +115,7 @@ export function builtinHandlers({
             },
           }
         : {}),
-    }),
+    }), meta, board),
     'github.comment': githubComment({ gh: deps.gh, runDir: dir, runId }),
     'percolator.report': percolatorReport({ runDir: dir }),
     'github.open_issues': githubOpenIssues({ gh: deps.gh, runDir: dir, runId, repo: meta.repo, ...nextRuns(v.pipeline.next) }),

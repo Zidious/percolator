@@ -13,7 +13,7 @@ import { statusJson } from '../../src/run/status.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
 import { writeDecision } from '../../src/tracker/gate-store.ts';
 import { GATE_MARKER } from '../../src/tracker/markers.ts';
-import { FakeGh } from '../helpers/fake-gh.ts';
+import { boardCard, FakeGh } from '../helpers/fake-gh.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import type { FakeTerminal } from '../helpers/fake-hc.ts';
 import { git } from '../helpers/git-repo.ts';
@@ -1278,5 +1278,151 @@ test('with another run gate waiting on the ticket a bare approve is ignored; one
   }
 });
 const gateCommentsAll = (e: Env) => e.deps.gh.issues.get(`${REPO}#5`)!.comments;
+
+const COLUMNS = ['Todo', 'Needs input', 'In Progress', 'Has PR', 'Done'];
+const withBoard = (board: string) => [TRACKER, '    pipelines:', '      feature:', `        board: ${board}`].join('\n');
+const seedCard = (e: Env, at = 'Todo') => e.deps.gh.boards.set(`${REPO}#5`, [boardCard({ id: 'P1', title: 'Roadmap', columns: COLUMNS, at })]);
+const columnOf = (e: Env) => e.deps.gh.boards.get(`${REPO}#5`)![0]!.values['P1:field']?.slice('P1:'.length);
+const boardMoves = (e: Env) => calls(e, 'setBoardColumn').map((c) => (c.args[1] as { optionId: string }).optionId.slice('P1:'.length));
+/** groom's first attempt asks a question and its agent exits, so the run pauses; an answer re-runs it as attempt 2 */
+const groomAsks = (e: Env, onRetry: () => void = () => {}) => {
+  e.onWait.fn = async (t) => {
+    if (t.labels['percolator.step'] !== 'groom') return false;
+    const dir = path.dirname(e.deps.hc.taskFileOf(t));
+    if (path.basename(dir) !== '1') {
+      onRetry();
+      return false;
+    }
+    await fs.writeFile(path.join(dir, 'done.json'), JSON.stringify({ status: 'escalate', questions: ['Which parser?'] }));
+    t.state = 'finished';
+    return true;
+  };
+};
+
+test('drive moves the card to In Progress at start and to Has PR when deliver opens the PR', async () => {
+  const e = await setup(withBoard('{}'));
+  try {
+    seedCard(e);
+    const meta = await e.prepare();
+    e.decisions.push('/percolator approve');
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed');
+    assert.equal(columnOf(e), 'Has PR');
+    assert.deepEqual(boardMoves(e), ['In Progress', 'Has PR']);
+    assert.deepEqual(e.out.filter((l) => l.startsWith('board: ')), []);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive moves the card to waiting at a gate and back when it is approved', async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e);
+    const meta = await e.prepare();
+    const seen = new Set<string | undefined>();
+    e.onSleep.fn = async () => {
+      // the waiting move is queued when the gate starts waiting: give it time to land before alice answers
+      if (gateComments(e).length > 0) {
+        for (let i = 0; i < 400 && columnOf(e) !== 'Needs input'; i++) await new Promise((r) => setTimeout(r, 5));
+      }
+      seen.add(columnOf(e));
+    };
+    e.decisions.push('/percolator approve');
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed');
+    assert.ok(seen.has('Needs input'), [...seen].join(', '));
+    assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input', 'In Progress', 'Has PR']);
+    assert.equal(columnOf(e), 'Has PR');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive moves the card to waiting when the run pauses and back on resume', async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e);
+    const meta = await e.prepare();
+    let atRetry: string | undefined;
+    groomAsks(e, () => void (atRetry ??= columnOf(e)));
+    const paused = await drive(meta.runId, e.deps);
+    assert.equal(paused.status, 'paused');
+    assert.equal(columnOf(e), 'Needs input');
+    e.decisions.push('/percolator approve');
+    assert.equal(await percMain(['answer', meta.runId, '--answer', '1=PEG', '--foreground'], e.deps), 0);
+    assert.equal(atRetry, 'In Progress');
+    assert.equal(columnOf(e), 'Has PR');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive leaves the card in waiting when the gate escalates', async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e);
+    const meta = await e.prepare();
+    // a broken decision file ends the gate's wait undecided
+    e.onSleep.fn = async () => {
+      if (gateComments(e).length > 0) await fs.writeFile(path.join(e.runDir(meta), 'steps', 'approve-groom', '1', 'decision.json'), '{ broken');
+    };
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'paused');
+    assert.equal(state.currentStep, 'approve-groom');
+    assert.equal(columnOf(e), 'Needs input');
+    assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive resume moves nothing already in place', async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e, 'Has PR');
+    const meta = await e.prepare();
+    groomAsks(e);
+    assert.equal((await drive(meta.runId, e.deps)).status, 'paused');
+    e.decisions.push('/percolator approve');
+    assert.equal(await percMain(['answer', meta.runId, '--answer', '1=PEG', '--foreground'], e.deps), 0);
+    assert.equal((await loadState(e.runDir(meta))).status, 'completed');
+    assert.ok(calls(e, 'issueBoards').length > 0);
+    assert.deepEqual(boardMoves(e), []);
+    assert.equal(columnOf(e), 'Has PR');
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive carries on when the board read fails', async () => {
+  const e = await setup(withBoard('{}'));
+  try {
+    seedCard(e);
+    e.deps.gh.fail('issueBoards', 'HTTP 502');
+    const meta = await e.prepare();
+    e.decisions.push('/percolator approve');
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed');
+    assert.equal(calls(e, 'createPr').length, 1);
+    assert.ok(e.out.some((l) => l.startsWith(`board: could not read the project boards of ${REPO}#5`)), e.out.join('\n'));
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive without board makes no board call', async () => {
+  const e = await setup();
+  try {
+    seedCard(e);
+    const meta = await e.prepare();
+    e.decisions.push('/percolator approve');
+    assert.equal((await drive(meta.runId, e.deps)).status, 'completed');
+    assert.deepEqual(calls(e, 'issueBoards'), []);
+    assert.deepEqual(calls(e, 'setBoardColumn'), []);
+  } finally {
+    await e.cleanup();
+  }
+});
 
 end();

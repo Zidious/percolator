@@ -13,6 +13,7 @@ import type { ValidateResult } from '../validate.ts';
 import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { ensureWorktree } from '../workspace/worktree.ts';
 import { numberFindings } from './answer.ts';
+import { boardMover } from './board.ts';
 import { builtinHandlers } from './builtins.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
@@ -81,8 +82,11 @@ async function driveHeld(
     deps.out(`${a.stepId}: working again`);
     attentionWrite = attentionWrite.then(() => fs.rm(attentionFile, { force: true })).catch(() => {});
   };
+  // the ticket's card on its boards: started here and at every drive (back from waiting after an answer or resume),
+  // waiting while the gate waits or the run pauses, pr_opened from github.open_pr
+  const mover = boardMover({ gh: deps.gh, out: deps.out, meta, board: v.pipeline.board, runDir: dir, now });
   // one gate for the run: gate steps, and stack.promote asking before it readies a PR
-  const gate = githubGate({
+  const gate = mover.gate(githubGate({
     gh: deps.gh,
     runDir: dir,
     runId,
@@ -90,9 +94,11 @@ async function driveHeld(
     ...(sleep !== undefined ? { sleep } : {}),
     now: nowMs,
     ...(meta.ticket !== undefined ? { otherGatesWaiting: async () => (await gatesWaitingOn(deps.home, meta.ticket!, runId)).length > 0 } : {}),
-    onWaiting: (stepId, url) =>
-      deps.out(`${stepId}: waiting for approval: ${url ?? `perc approve ${runId} | perc reject ${runId} <feedback>`}`),
-  });
+    onWaiting: (stepId, url) => {
+      deps.out(`${stepId}: waiting for approval: ${url ?? `perc approve ${runId} | perc reject ${runId} <feedback>`}`);
+      mover.waiting();
+    },
+  }));
   const runtime = new HerdrRuntime({
     hc: deps.hc,
     runId,
@@ -115,7 +121,7 @@ async function driveHeld(
     // agents start in the worktree with the env Herdr gives the driver terminal: Claude's home as they will resolve it;
     // a foreground drive's env is the user's shell's, so its sessions record none and status falls back
     ...(inDriverTerminal ? { claudeHome: claudeHome(deps.env, deps.home, meta.worktree) } : {}),
-    builtins: builtinHandlers({ deps, meta, v, dir, runId, now, gate }),
+    builtins: builtinHandlers({ deps, meta, v, dir, runId, now, gate, board: mover }),
     gate,
     onAttention,
     onAttentionCleared,
@@ -143,6 +149,7 @@ async function driveHeld(
       return outcome;
     },
   };
+  await mover.event('started');
   const end = await runGraph(v.graph, state, {
     runtime: logged,
     save,
@@ -152,6 +159,8 @@ async function driveHeld(
   });
 
   if (end.status === 'paused') {
+    // every pause waits on the owner: questions, an escalation, the round cap
+    await mover.event('waiting');
     // the findings file is split once, here, so perc status and perc answer number the same items
     if (await numberFindings(dir, end)) await saveState(dir, end);
     deps.out(`run ${runId} paused at ${end.currentStep}: ${unnamed(end.pausedReason ?? '', end.currentStep ?? '')}`);
