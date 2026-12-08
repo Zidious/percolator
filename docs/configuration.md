@@ -48,6 +48,10 @@ Each stage is bound to a **node**: an `agent` (`claude`, `codex`, or any `comman
 
 Percolator gives each agent a task file with the facts: its inputs, which outputs to write and in what format, and what Percolator does itself. **How** to do the work comes from your `prompt`, its skills and the repo's `AGENTS.md` or `CLAUDE.md`. So a review prompt should say what to review and against what. Prompts can use `{{run_id}}`, `{{ticket}}`, `{{step}}`, `{{stage}}`, `{{round}}`, `{{max_rounds}}`, `{{worktree}}`, `{{branch}}`, `{{base}}`, `{{reviewed_head}}` (where the previous round started, empty in round 1, so give a fallback: "Review git diff {{reviewed_head}}...HEAD; if no commit is given there (round 1), review git diff {{base}}...HEAD."), `{{run_dir}}`, `{{outputs_dir}}`, `{{pipeline}}` and `{{input_<name>}}`. Scripts get `{run_dir}`, `{outputs_dir}`, `{worktree}` and `{input_<name>}` in their `command`.
 
+## Moving the ticket's card on a project board
+
+A pipeline with a ticket can set `board: {}` to have its runs move the ticket's card across the columns of the GitHub Project boards the issue is on. The keys `started`, `waiting`, `pr_opened` and `merged` each take a column name; an event left out is matched by common column names (`waiting` has none, so it moves nothing until you name a column). `perc config show` lists the columns each event looks for. How the cards move is in [Integrations](integrations.md#github-project-boards).
+
 ## Hooks, gates and loops
 
 ```yaml
