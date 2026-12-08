@@ -536,7 +536,9 @@ test('issueBoards skips closed boards and archived items', async () => {
 test('issueBoards refuses a reply with no issue', async () => {
   const rec = new ExecRecorder();
   rec.respond(() => true, { stdout: '{"data":{"repository":{"issue":null}}}' });
-  await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7), { message: 'gh api graphql returned no issue github.com/o/r#7' });
+  await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7), {
+    message: 'gh api project items returned no issue github.com/o/r#7: check that the issue exists and that the gh token can read it',
+  });
 });
 
 test('issueBoards stops after 10 pages however long gh keeps paging', async () => {
@@ -571,7 +573,9 @@ test('issueBoards drops null and invalid nodes instead of failing', async () => 
 test('issueBoards tells an issue with no project items from no issue', async () => {
   const rec = new ExecRecorder();
   rec.respond(() => true, { stdout: '{"data":{"repository":{"issue":{}}}}' });
-  await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7), { message: 'gh api graphql returned no project items for github.com/o/r#7' });
+  await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7), {
+    message: 'gh api project items returned no project items for github.com/o/r#7: run gh auth refresh -s project so the token can read project boards',
+  });
 });
 
 test('issueBoards rejects with GhError on a non-zero exit', async () => {
@@ -598,4 +602,26 @@ test('createPr with draft adds --draft before --body-file', async () => {
   const gh = cliGh({ exec: rec.exec });
   await gh.createPr(R, { base: 'main', head: 'h', title: 'Ti', bodyFile: 'b.md', draft: true });
   assert.deepEqual(rec.calls[0]!.args, ['pr', 'create', '--repo', R, '--base', 'main', '--head', 'h', '--title=Ti', '--draft', '--body-file', 'b.md']);
+});
+
+test('issueBoards reads the boards it can when gh exits 1 with partial data for unreadable items', async () => {
+  const rec = new ExecRecorder();
+  const errors = [{ type: 'FORBIDDEN', path: ['repository', 'issue', 'projectItems', 'nodes', 1, 'project'], message: 'Resource protected by organization SAML enforcement.' }];
+  const stdout = JSON.stringify({ ...JSON.parse(boardReply([item(), { id: 'I2', isArchived: false, project: null }])), errors });
+  rec.respond(() => true, { code: 1, stdout, stderr: 'gh: Resource protected by organization SAML enforcement.' });
+  assert.deepEqual((await cliGh({ exec: rec.exec }).issueBoards(R, 7)).map((b) => b.itemId), ['I1']);
+});
+
+test('issueBoards rejects with GhError when the error is not on one item', async () => {
+  const rec = new ExecRecorder();
+  const scope = { data: { repository: { issue: { projectItems: null } } }, errors: [{ type: 'INSUFFICIENT_SCOPES', path: ['repository', 'issue', 'projectItems'], message: 'needs project' }] };
+  rec.respond(() => true, { code: 1, stdout: JSON.stringify(scope), stderr: 'gh: needs project' });
+  await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7), (e: Error) => e instanceof GhError && e.message === 'gh api project items failed: gh: needs project');
+  const noPath = new ExecRecorder();
+  const top = { ...JSON.parse(boardReply([item()])), errors: [{ type: 'INSUFFICIENT_SCOPES', message: 'needs project' }] };
+  noPath.respond(() => true, { code: 1, stdout: JSON.stringify(top), stderr: 'gh: needs project' });
+  await assert.rejects(cliGh({ exec: noPath.exec }).issueBoards(R, 7), GhError);
+  const noData = new ExecRecorder();
+  noData.respond(() => true, { code: 1, stdout: '{"errors":[{"message":"x"}]}', stderr: 'gh: x' });
+  await assert.rejects(cliGh({ exec: noData.exec }).issueBoards(R, 7), GhError);
 });

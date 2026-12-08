@@ -8,7 +8,8 @@
 //     It never posts, replies or resolves; the writing calls (`replyToReviewComment`, `resolveReviewThread`, `prComment`) have no smoke.
 //   node tests/smoke/gh.smoke.ts --boards <owner/repo#n | issue URL>
 //     READ-ONLY: calls only `issueBoards()` (never `setBoardColumn()`); prints each open project board the issue is on: its title and
-//     url, each single-select field with its options in board order, and the option each field currently holds.
+//     url, each single-select field with its options in board order, and the option each field currently holds. On an issue that is
+//     also on a board the token can't read (an SSO org's), the readable boards still print instead of the read failing.
 //   node tests/smoke/gh.smoke.ts --advisory <GHSA-xxxx-xxxx-xxxx> --repo <owner/repo>
 //     WRITES: calls `advisoryFork()`, which asks GitHub to create the advisory's temporary private fork
 //     (or returns the one it already has), and prints its full_name and clone_url. Needs admin or
