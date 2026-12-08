@@ -158,6 +158,8 @@ async function driveHeld(
   const reusing = reusePriorGroom(skipDecidedRoute(runtime, dir, v.pipeline), dir);
   const logged: Runtime = {
     executeStep: async (step, ctx) => {
+      // a card held for the gate the drive resumed at comes back when another step runs first (that gate was skipped)
+      await mover.stepStarts(step.id);
       deps.out(`${step.id}: started`);
       const outcome = await reusing.executeStep(step, ctx);
       deps.out(`${step.id}: ${outcome.status}${outcome.reason !== undefined ? `: ${outcome.reason}` : ''}`);
@@ -165,9 +167,10 @@ async function driveHeld(
     },
   };
   // a drive that resumes at a gate (it escalated, or the driver died while it waited) is still to decide: the card stays
-  // in waiting, and comes back when the gate decides; a granted round jumps back to its loop instead
-  const atGate = state.grantedRound === undefined && v.graph.steps.find((s) => s.id === state.currentStep)?.def.kind === 'gate';
-  await mover.start({ atGate });
+  // in waiting, and comes back when the gate decides; a granted round jumps back to its loop instead. The step at the
+  // cursor, not currentStep: an answer that moves the run past its loop moves only the cursor
+  const resumeAt = state.grantedRound === undefined ? v.graph.steps[state.cursor] : undefined;
+  await mover.start(resumeAt?.def.kind === 'gate' ? { gate: resumeAt.id } : {});
   const end = await runGraph(v.graph, state, {
     runtime: logged,
     save,
@@ -189,6 +192,8 @@ async function driveHeld(
     );
     return end;
   }
+  // the run ended without reaching the gate it resumed at
+  await mover.release();
   await sweepTerminals(deps.hc, runId, { exceptRole: 'driver' });
   if (end.status === 'completed') {
     const url = await prUrl(dir, end);

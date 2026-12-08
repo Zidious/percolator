@@ -607,6 +607,7 @@ function mover(
 }
 
 const STEP = {} as never;
+const APPROVE = { id: 'approve' } as never;
 const IO = { stepDir: 'sd', outputsDir: 'od' };
 
 test('boardMover without board or ticket makes no gh call', async () => {
@@ -748,22 +749,56 @@ test('boardMover.start at an undecided gate leaves the card in waiting until the
     await mover(gh, dir, [], { board }).event('waiting');
     gh.calls = [];
     const m = mover(gh, dir, [], { board });
-    await m.start({ atGate: true });
+    await m.start({ gate: 'approve' });
     assert.deepEqual(moves(gh), [], decides);
     assert.equal(columnOf(gh), 'Needs input');
+    await m.stepStarts('approve');
     const gate = m.gate(async () => {
       if (decides === 'after waiting') await m.waiting();
       assert.equal(columnOf(gh), 'Needs input', decides);
       return { status: 'pass', outputs: {} };
     });
-    await gate(STEP, STEP, IO);
+    await gate(APPROVE, STEP, IO);
     assert.equal(columnOf(gh), 'In Progress', decides);
     assert.deepEqual(moves(gh).map((x) => (x as { optionId: string }).optionId), ['P1:In Progress'], decides);
     // the hold ends with that gate: a later gate that did not wait moves nothing
     gh.calls = [];
-    await m.gate(async () => ({ status: 'pass', outputs: {} }))(STEP, STEP, IO);
+    await m.gate(async () => ({ status: 'pass', outputs: {} }))(APPROVE, STEP, IO);
     assert.deepEqual(gh.calls, []);
   }
+});
+
+test('boardMover.start at a gate that is then skipped brings the card back when the next step starts', async () => {
+  const board = { waiting: 'Needs input' };
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  await mover(gh, dir, [], { board }).event('waiting');
+  const m = mover(gh, dir, [], { board });
+  await m.start({ gate: 'approve' });
+  assert.equal(columnOf(gh), 'Needs input');
+  // the gate's guard skipped it: plan is the next step to run
+  await m.stepStarts('plan');
+  assert.equal(columnOf(gh), 'In Progress');
+  // the hold is gone: a later gate that did not wait, and pr_opened, move only forward
+  gh.calls = [];
+  await m.gate(async () => ({ status: 'pass', outputs: {} }))({ id: 'sign-off' } as never, STEP, IO);
+  assert.deepEqual(gh.calls, []);
+});
+
+test('boardMover.release brings back a card held for a gate no step reached', async () => {
+  const board = { waiting: 'Needs input' };
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  await mover(gh, dir, [], { board }).event('waiting');
+  const m = mover(gh, dir, [], { board });
+  await m.start({ gate: 'approve' });
+  await m.release();
+  assert.equal(columnOf(gh), 'In Progress');
+  gh.calls = [];
+  await m.release();
+  assert.deepEqual(gh.calls, []);
 });
 
 test('boardMover.start not at a gate brings the card back from waiting', async () => {
@@ -772,7 +807,7 @@ test('boardMover.start not at a gate brings the card back from waiting', async (
   const gh = new FakeGh();
   gh.boards.set(KEY, [card('In Progress')]);
   await mover(gh, dir, [], { board }).event('waiting');
-  await mover(gh, dir, [], { board }).start({ atGate: false });
+  await mover(gh, dir, [], { board }).start({});
   assert.equal(columnOf(gh), 'In Progress');
 });
 
@@ -783,7 +818,7 @@ test('boardMover leaves the card in waiting while othersWaiting says another run
   gh.boards.set(KEY, [card('Needs input')]);
   let others = true;
   const m = mover(gh, dir, [], { board, othersWaiting: async () => others });
-  await m.start({ atGate: false });
+  await m.start({});
   assert.equal(columnOf(gh), 'Needs input');
   others = false;
   await m.event('started');

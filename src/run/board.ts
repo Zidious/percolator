@@ -309,10 +309,14 @@ export type BoardMover = {
   /** run one event (queued behind any earlier one); never throws; prints each warning as `board: <warning>` */
   event(e: BoardEvent): Promise<void>;
   /**
-   * the drive starts: the started move. `atGate`: the run resumes at a gate, which is still to decide, so a card in
-   * waiting stays there and comes back once that gate decides.
+   * the drive starts: the started move. `gate`: the id of the gate step the run resumes at, which is still to decide, so
+   * a card in waiting stays there and comes back once that gate decides (or the run goes on without it).
    */
-  start(o: { atGate: boolean }): Promise<void>;
+  start(o: { gate?: string }): Promise<void>;
+  /** step `stepId` is about to run: a card held for another gate (a skipped one) comes back to started */
+  stepStarts(stepId: string): Promise<void>;
+  /** the run goes on without the held gate (it ended): the card comes back to started; nothing when none is held */
+  release(): Promise<void>;
   /** the gate is waiting: queue a waiting move; resolves once it has run (never rejects) */
   waiting(): Promise<void>;
   /** `gate` with the card moved back to started after it decides (pass or fail) a wait that left the card waiting */
@@ -329,7 +333,8 @@ export function boardMover(o: {
 }): BoardMover {
   const { board, meta } = o;
   if (board === undefined || meta.issue === undefined || meta.ticket === undefined) {
-    return { event: async () => {}, start: async () => {}, waiting: async () => {}, gate: (gate) => gate };
+    const none = async (): Promise<void> => {};
+    return { event: none, start: none, stepStarts: none, release: none, waiting: none, gate: (gate) => gate };
   }
   const { issue, ticket } = meta;
   let chain: Promise<void> = Promise.resolve();
@@ -337,8 +342,9 @@ export function boardMover(o: {
   let waits = 0;
   // waiting moves that ran, parked or not: a decided gate clears what they reported
   let tried = 0;
-  // the drive started at an undecided gate with the started move held: the next gate to decide brings the card back
-  let held = false;
+  // the gate step the drive started at, undecided, with the started move held: that gate deciding brings the card
+  // back, and so does any other step running first (the gate was skipped) or the run ending without it
+  let held: string | undefined;
   /** queues `job`, prints its warnings; resolves with whether it left the card parked in waiting (false if it threw) */
   const queue = (job: () => Promise<{ warnings: string[]; parked: boolean }>): Promise<boolean> => {
     const link = chain.then(async () => {
@@ -354,14 +360,21 @@ export function boardMover(o: {
       gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now,
       ...(holdWaiting === undefined ? {} : { holdWaiting }),
     }));
+  const release = async (): Promise<void> => {
+    if (held === undefined) return chain;
+    held = undefined;
+    await run('started');
+  };
   return {
     event: async (e) => {
       await run(e);
     },
-    start: async ({ atGate }) => {
-      held = atGate && board.waiting !== undefined;
-      await run('started', held ? async () => true : o.othersWaiting);
+    start: async ({ gate }) => {
+      held = board.waiting === undefined ? undefined : gate;
+      await run('started', held !== undefined ? async () => true : o.othersWaiting);
     },
+    stepStarts: (stepId) => (stepId === held ? chain : release()),
+    release,
     // counted only when this move left the card parked: no waiting column, or a card left where it was, has nothing to come
     // back from, so the gate does not move it to started
     waiting: async () => {
@@ -373,8 +386,8 @@ export function boardMover(o: {
     },
     gate: (gate) => async (step, ctx, io) => {
       const before = { waits, tried };
-      const wasHeld = held;
-      held = false;
+      const wasHeld = held !== undefined && held === step.id;
+      if (wasHeld) held = undefined;
       const outcome = await gate(step, ctx, io);
       if (outcome.status !== 'pass' && outcome.status !== 'fail') return outcome;
       if (waits !== before.waits || wasHeld) await run('started');

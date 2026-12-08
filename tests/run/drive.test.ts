@@ -1383,6 +1383,31 @@ test('drive leaves the card in waiting when the gate escalates, and perc resume 
   }
 });
 
+test('drive brings the card back at start when the cursor has moved past the gate its state still names', async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e);
+    const meta = await e.prepare();
+    gateBreaks(e, meta);
+    assert.equal((await drive(meta.runId, e.deps)).status, 'paused');
+    e.onSleep.fn = () => {};
+    // as an answer that moves the run past its loop does: the cursor moves on, currentStep still names the gate
+    const state = await loadState(e.runDir(meta));
+    assert.equal(state.currentStep, 'approve-groom');
+    await saveState(e.runDir(meta), { ...state, cursor: state.cursor + 1 });
+    let atResume: string | undefined;
+    e.onWait.fn = () => {
+      atResume ??= columnOf(e);
+      return false;
+    };
+    assert.equal(await percMain(['resume', meta.runId, '--foreground'], e.deps), 0);
+    assert.equal(atResume, 'In Progress');
+    assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input', 'In Progress', 'Has PR']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('drive makes no waiting move when the gate finds its decision already made', async () => {
   const e = await setup(withBoard('{ waiting: Needs input }'));
   try {

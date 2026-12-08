@@ -86,7 +86,7 @@ test('builtinHandlers has github.pr_reply', () => {
 function recordingMover(): BoardMover & { events: BoardEvent[] } {
   const events: BoardEvent[] = [];
   return {
-    events, event: async (e) => void events.push(e), start: async () => void events.push('started'), waiting: async () => void events.push('waiting'), gate: (g) => g,
+    events, event: async (e) => void events.push(e), start: async () => void events.push('started'), stepStarts: async () => {}, release: async () => {},waiting: async () => void events.push('waiting'), gate: (g) => g,
   };
 }
 
@@ -134,7 +134,7 @@ test('two fan-out slices that each open their PR move the card to Has PR once', 
     assert.deepEqual(prMoves(gh), ['P1:Has PR']);
     // a slice that starts after the card reached Has PR leaves it there
     gh.calls = [];
-    await realMover(gh, dirs[2]!, {}).start({ atGate: false });
+    await realMover(gh, dirs[2]!, {}).start({});
     assert.equal(gh.calls.filter((c) => c.method === 'issueBoards').length, 1);
     assert.deepEqual(prMoves(gh), []);
     assert.equal(gh.boards.get(TICKET)![0]!.values['P1:field'], 'P1:Has PR');
