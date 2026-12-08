@@ -8,6 +8,8 @@ import type { RunState } from '../engine/state.ts';
 import { runGit } from '../grounds/git.ts';
 import { terminalName } from '../runtime/herdr-runtime.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
+import { lockIsLive, readDriverLock } from './lock.ts';
+import type { Liveness } from './lock.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 
@@ -187,7 +189,7 @@ export type PromoteWaiting = { number: number; stepId: string };
 export const promoteFile = (runDir: string): string => path.join(runDir, 'stack-promote.json');
 
 /** The run's stack-promote.json; undefined when it has none or it cannot be read. */
-async function readPromoteWaiting(runDir: string): Promise<PromoteWaiting | undefined> {
+export async function readPromoteWaiting(runDir: string): Promise<PromoteWaiting | undefined> {
   try {
     const p = JSON.parse(await fs.readFile(promoteFile(runDir), 'utf8')) as Partial<PromoteWaiting>;
     return isInt(p.number) && typeof p.stepId === 'string' ? { number: p.number!, stepId: p.stepId } : undefined;
@@ -236,6 +238,30 @@ export async function gatesWaitingOn(home: string, ticket: string, except: strin
     if (m === undefined || m.ticket !== ticket || m.runId === except || (status !== 'running' && status !== 'paused')) continue;
     // an unreadable waiting.json still means a gate waits there
     if ((await readWaiting(l.dir).catch(() => true)) !== undefined) out.push(m.runId);
+  }
+  return out;
+}
+
+/** The dirs of the other runs on a ticket: `all` of them, and those of them that wait for the owner. */
+export type OtherRuns = { waiting: string[]; all: string[] };
+
+/**
+ * The runs on `ticket` other than `except`, from one listing. `waiting`: paused, or running with a gate waiting (a
+ * waiting.json) and a live driver. A run whose driver died mid-gate stays `running` with its waiting.json, but nothing
+ * waits there until it is resumed.
+ */
+export async function otherRunsOn(home: string, ticket: string, except: string, l: Liveness = {}): Promise<OtherRuns> {
+  const out: OtherRuns = { waiting: [], all: [] };
+  for (const r of await listRuns(home)) {
+    const m = r.meta;
+    const status = r.state?.status;
+    if (m === undefined || m.ticket !== ticket || m.runId === except) continue;
+    out.all.push(r.dir);
+    if (status === 'paused') out.waiting.push(r.dir);
+    else if (status === 'running' && (await readWaiting(r.dir).catch(() => true)) !== undefined) {
+      const lock = await readDriverLock(r.dir);
+      if (lock !== undefined && lockIsLive(lock, l)) out.waiting.push(r.dir);
+    }
   }
   return out;
 }

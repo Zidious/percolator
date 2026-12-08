@@ -30,6 +30,12 @@ export type BoardOption = { id: string; name: string };
 export type BoardField = { id: string; name: string; options: BoardOption[] };
 /** The issue's item on one open board: its single-select fields and, by field id, the option id it holds. */
 export type BoardCard = { itemId: string; project: { id: string; title: string; url: string }; fields: BoardField[]; values: Record<string, string> };
+/**
+ * `cards`: the issue's items it could read. `complete`: false when an item was left out because the token could not read
+ * it, or the page limit cut the read short, so the issue may be on boards `cards` lacks. `hidden`: the boards of items left
+ * out because they are archived or the board is closed; either can come back.
+ */
+export type BoardRead = { cards: BoardCard[]; complete: boolean; hidden: string[] };
 
 export interface Gh {
   issue(repo: string, n: number): Promise<Issue>;
@@ -92,7 +98,7 @@ export interface Gh {
    * The issue's items on open project boards (closed boards and archived items skipped). Reads at most 20
    * items per page (10 pages), 50 fields and 50 field values per board; each field's `options` come in board order.
    */
-  issueBoards(repo: string, n: number): Promise<BoardCard[]>;
+  issueBoards(repo: string, n: number): Promise<BoardRead>;
   /** Sets a single-select field of a board item to one of its options. */
   setBoardColumn(repo: string, o: { projectId: string; itemId: string; fieldId: string; optionId: string }): Promise<void>;
 }
@@ -418,9 +424,12 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
       const { host, slug } = apiRepo('api project items', repo);
       const [owner, name] = slug.split('/') as [string, string];
       const cards: BoardCard[] = [];
+      const hidden: string[] = [];
       let after: string | undefined;
       /** gh's stderr from a page read without the items it failed on. */
       let unreadable: string | undefined;
+      // false once an item is left out for an error, or the last page allowed still had a next one
+      let complete = true;
       for (let page = 0; page < BOARD_PAGES; page++) {
         // On a GraphQL error gh exits 1 but still prints the reply, `data` included (checked by smoke, gh 2.58).
         // GitHub nulls a board the token can't read (SAML/SSO, no access) and adds an error whose path is below
@@ -432,7 +441,10 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
         ], { env: GH_ENV });
         const partial = r.code === 0 ? undefined : itemErrorsOnly(r.stdout);
         if (r.code !== 0 && partial === undefined) throw new GhError('api project items', r.stderr.trim().slice(0, 500));
-        if (partial !== undefined) unreadable = r.stderr.trim().slice(0, 500);
+        if (partial !== undefined) {
+          unreadable = r.stderr.trim().slice(0, 500);
+          complete = false;
+        }
         const j = partial === undefined ? parseJson('api project items', r.stdout) : partial.reply;
         const issue = isObj(j) && isObj(j['data']) && isObj(j['data']['repository']) ? j['data']['repository']['issue'] : undefined;
         if (!isObj(issue)) throw new Error(`gh api project items returned no issue ${repo}#${n}: check that the issue exists and that the gh token can read it`);
@@ -442,7 +454,11 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
         for (const [i, it] of nodes.entries()) {
           if (!isObj(it) || partial?.failed.has(i)) continue;
           const project = it['project'];
-          if (it['isArchived'] === true || typeof it['id'] !== 'string' || !isObj(project) || typeof project['id'] !== 'string' || project['closed'] === true) continue;
+          if (typeof it['id'] !== 'string' || !isObj(project) || typeof project['id'] !== 'string') continue;
+          if (it['isArchived'] === true || project['closed'] === true) {
+            hidden.push(project['id']);
+            continue;
+          }
           const fields: BoardField[] = list(isObj(project['fields']) ? project['fields']['nodes'] : undefined)
             .filter((f) => typeof f['id'] === 'string')
             .map((f) => ({
@@ -464,10 +480,11 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
         }
         const info = items['pageInfo'];
         if (!isObj(info) || info['hasNextPage'] !== true || typeof info['endCursor'] !== 'string') break;
+        if (page === BOARD_PAGES - 1) complete = false;
         after = info['endCursor'];
       }
       if (cards.length === 0 && unreadable !== undefined) throw new GhError('api project items', unreadable);
-      return cards;
+      return { cards, complete, hidden };
     },
     async setBoardColumn(repo, p) {
       const { host } = apiRepo('api project move', repo);

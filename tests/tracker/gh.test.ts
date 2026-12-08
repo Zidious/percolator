@@ -507,14 +507,18 @@ test('issueBoards sends the query as argv', async () => {
 test('issueBoards parses boards, fields in board order and current values', async () => {
   const rec = new ExecRecorder();
   rec.respond(() => true, { stdout: boardReply([item()]) });
-  assert.deepEqual(await cliGh({ exec: rec.exec }).issueBoards(R, 7), [{
-    itemId: 'I1',
-    project: { id: 'P1', title: 'Roadmap', url: 'u' },
-    fields: [{ id: 'F1', name: 'Status', options: [
-      { id: 'o1', name: 'Todo' }, { id: 'o2', name: 'In Progress' }, { id: 'o3', name: 'Has PR' }, { id: 'o4', name: 'Done' },
-    ] }],
-    values: { F1: 'o2' },
-  }]);
+  assert.deepEqual(await cliGh({ exec: rec.exec }).issueBoards(R, 7), {
+    cards: [{
+      itemId: 'I1',
+      project: { id: 'P1', title: 'Roadmap', url: 'u' },
+      fields: [{ id: 'F1', name: 'Status', options: [
+        { id: 'o1', name: 'Todo' }, { id: 'o2', name: 'In Progress' }, { id: 'o3', name: 'Has PR' }, { id: 'o4', name: 'Done' },
+      ] }],
+      values: { F1: 'o2' },
+    }],
+    complete: true,
+    hidden: [],
+  });
 });
 
 test('issueBoards follows pages', async () => {
@@ -522,15 +526,20 @@ test('issueBoards follows pages', async () => {
   rec.respond((a) => !a.includes('after=c1'), { stdout: boardReply([item({ id: 'I1' })], { hasNextPage: true, endCursor: 'c1' }) });
   rec.respond((a) => a.includes('after=c1'), { stdout: boardReply([item({ id: 'I2', project: 'P2' })]) });
   const boards = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
-  assert.deepEqual(boards.map((b) => b.itemId), ['I1', 'I2']);
+  assert.deepEqual(boards.cards.map((b) => b.itemId), ['I1', 'I2']);
+  assert.equal(boards.complete, true);
   assert.equal(rec.calls.length, 2);
   assert.deepEqual(rec.calls[1]!.args.slice(-2), ['-f', 'after=c1']);
 });
 
-test('issueBoards skips closed boards and archived items', async () => {
+test('issueBoards skips closed boards and archived items, and names their boards as hidden', async () => {
   const rec = new ExecRecorder();
-  rec.respond(() => true, { stdout: boardReply([item({ id: 'A', archived: true }), item({ id: 'B', closed: true }), item({ id: 'C' })]) });
-  assert.deepEqual((await cliGh({ exec: rec.exec }).issueBoards(R, 7)).map((b) => b.itemId), ['C']);
+  const items = [item({ id: 'A', archived: true, project: 'PA' }), item({ id: 'B', closed: true, project: 'PB' }), item({ id: 'C' })];
+  rec.respond(() => true, { stdout: boardReply(items) });
+  const boards = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
+  assert.deepEqual(boards.cards.map((b) => b.itemId), ['C']);
+  assert.deepEqual(boards.hidden, ['PA', 'PB']);
+  assert.equal(boards.complete, true);
 });
 
 test('issueBoards refuses a reply with no issue', async () => {
@@ -541,12 +550,13 @@ test('issueBoards refuses a reply with no issue', async () => {
   });
 });
 
-test('issueBoards stops after 10 pages however long gh keeps paging', async () => {
+test('issueBoards stops after 10 pages however long gh keeps paging, and says the read is not complete', async () => {
   const rec = new ExecRecorder();
   rec.respond(() => true, { stdout: boardReply([item()], { hasNextPage: true, endCursor: 'c' }) });
   const boards = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
   assert.equal(rec.calls.length, 10);
-  assert.equal(boards.length, 10);
+  assert.equal(boards.cards.length, 10);
+  assert.equal(boards.complete, false);
 });
 
 test('issueBoards drops null and invalid nodes instead of failing', async () => {
@@ -564,7 +574,7 @@ test('issueBoards drops null and invalid nodes instead of failing', async () => 
   };
   const rec = new ExecRecorder();
   rec.respond(() => true, { stdout: boardReply([null, 'x', { project: null, id: 'I0' }, { id: 5, project: good.project }, { id: 'I3', project: null }, messy, good]) });
-  const boards = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
+  const { cards: boards } = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
   assert.deepEqual(boards.map((b) => b.itemId), ['I9', 'I1']);
   assert.deepEqual(boards[0]!.fields, [{ id: 'F9', name: 'Status', options: [{ id: 'o1', name: 'Todo' }] }]);
   assert.deepEqual(boards[0]!.values, { F9: 'o1' });
@@ -609,7 +619,10 @@ test('issueBoards reads the boards it can when gh exits 1 with partial data for 
   const errors = [{ type: 'FORBIDDEN', path: ['repository', 'issue', 'projectItems', 'nodes', 1, 'project'], message: 'Resource protected by organization SAML enforcement.' }];
   const stdout = JSON.stringify({ ...JSON.parse(boardReply([item(), { id: 'I2', isArchived: false, project: null }])), errors });
   rec.respond(() => true, { code: 1, stdout, stderr: 'gh: Resource protected by organization SAML enforcement.' });
-  assert.deepEqual((await cliGh({ exec: rec.exec }).issueBoards(R, 7)).map((b) => b.itemId), ['I1']);
+  const boards = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
+  assert.deepEqual(boards.cards.map((b) => b.itemId), ['I1']);
+  // the item left out may be on a board the issue is still on
+  assert.equal(boards.complete, false);
 });
 
 test('issueBoards rejects with GhError when the error is not on one item', async () => {
@@ -633,7 +646,9 @@ test('issueBoards skips an item with an error below it even when its project cam
   const errors = [{ type: 'FORBIDDEN', path: ['repository', 'issue', 'projectItems', 'nodes', 0, 'fieldValues', 'nodes', 0], message: 'no access' }];
   const stdout = JSON.stringify({ ...JSON.parse(boardReply([nulled, item({ id: 'I2', project: 'P2' })])), errors });
   rec.respond(() => true, { code: 1, stdout, stderr: 'gh: no access' });
-  assert.deepEqual((await cliGh({ exec: rec.exec }).issueBoards(R, 7)).map((b) => b.itemId), ['I2']);
+  const boards = await cliGh({ exec: rec.exec }).issueBoards(R, 7);
+  assert.deepEqual(boards.cards.map((b) => b.itemId), ['I2']);
+  assert.equal(boards.complete, false);
 });
 
 test('issueBoards rejects with gh stderr when every item it was given failed to read', async () => {

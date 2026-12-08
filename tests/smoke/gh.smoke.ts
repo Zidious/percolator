@@ -32,7 +32,7 @@ if (values.advisory !== undefined) {
 }
 if (values.boards !== undefined) {
   const ref = parseTicket(values.boards);
-  const boards = await cliGh().issueBoards(ref.repo, ref.number);
+  const { cards: boards, complete, hidden } = await cliGh().issueBoards(ref.repo, ref.number);
   for (const b of boards) {
     console.log(`${b.project.title} (${b.project.url})`);
     for (const f of b.fields) {
@@ -41,6 +41,8 @@ if (values.boards !== undefined) {
     }
   }
   if (boards.length === 0) console.log('the issue is on no open project board');
+  if (hidden.length > 0) console.log(`archived or on a closed board: ${hidden.join(', ')}`);
+  if (!complete) console.log('the read left items out (an item the token cannot read, or past the page limit)');
   console.log('gh smoke ok');
   process.exit(0);
 }

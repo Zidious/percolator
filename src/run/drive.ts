@@ -17,7 +17,7 @@ import { boardMover } from './board.ts';
 import { builtinHandlers } from './builtins.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
-import { gatesWaitingOn } from './meta.ts';
+import { gatesWaitingOn, readPromoteWaiting, otherRunsOn } from './meta.ts';
 import type { RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { reusePriorGroom } from './reuse-groom.ts';
@@ -82,9 +82,14 @@ async function driveHeld(
     deps.out(`${a.stepId}: working again`);
     attentionWrite = attentionWrite.then(() => fs.rm(attentionFile, { force: true })).catch(() => {});
   };
-  // the ticket's card on its boards: started here and at every drive (back from waiting after an answer or resume),
-  // waiting while the gate waits or the run pauses, pr_opened from github.open_pr
-  const mover = boardMover({ gh: deps.gh, out: deps.out, meta, board: v.pipeline.board, runDir: dir, now });
+  // the ticket's card on its boards: started here and at every drive (back from waiting after an answer or resume; a
+  // resume at an undecided gate or stack.promote ask brings it back once that decides), waiting while the gate waits or
+  // the run pauses, pr_opened from github.open_pr
+  // the card is shared by every run on the ticket: started leaves it in waiting while another waiting run holds its mark
+  const mover = boardMover({
+    gh: deps.gh, out: deps.out, meta, board: v.pipeline.board, runDir: dir, now,
+    ...(meta.ticket !== undefined ? { otherRuns: () => otherRunsOn(deps.home, meta.ticket!, runId, liveness(deps)) } : {}),
+  });
   // the card moves to waiting at the gate's first sleep after it starts waiting, not when it starts: a gate that
   // finds its decision already made (the owner answered while no driver ran) never sleeps, so the card stays put;
   // the gate sleeps only after onWaiting, so a flag left set by such a gate is set again before it is read
@@ -154,13 +159,21 @@ async function driveHeld(
   const reusing = reusePriorGroom(skipDecidedRoute(runtime, dir, v.pipeline), dir);
   const logged: Runtime = {
     executeStep: async (step, ctx) => {
+      // a card held for the gate the drive resumed at comes back when another step runs first (that gate was skipped)
+      await mover.stepStarts(step.id);
       deps.out(`${step.id}: started`);
       const outcome = await reusing.executeStep(step, ctx);
       deps.out(`${step.id}: ${outcome.status}${outcome.reason !== undefined ? `: ${outcome.reason}` : ''}`);
       return outcome;
     },
   };
-  await mover.event('started');
+  // a drive that resumes at a gate (it escalated, or the driver died while it waited) is still to decide: the card stays
+  // in waiting, and comes back when the gate decides; a granted round jumps back to its loop instead. The step at the
+  // cursor, not currentStep: an answer that moves the run past its loop moves only the cursor. stack.promote asks through
+  // the same gate, with its step id, and its stack-promote.json names the step while the ask is undecided
+  const resumeAt = state.grantedRound === undefined ? v.graph.steps[state.cursor] : undefined;
+  const asking = resumeAt !== undefined && (resumeAt.def.kind === 'gate' || (await readPromoteWaiting(dir))?.stepId === resumeAt.id);
+  await mover.start(asking ? { gate: resumeAt.id } : {});
   const end = await runGraph(v.graph, state, {
     runtime: logged,
     save,
@@ -182,6 +195,8 @@ async function driveHeld(
     );
     return end;
   }
+  // the run ended without reaching the gate it resumed at
+  await mover.release();
   await sweepTerminals(deps.hc, runId, { exceptRole: 'driver' });
   if (end.status === 'completed') {
     const url = await prUrl(dir, end);
