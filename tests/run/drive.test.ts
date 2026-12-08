@@ -11,7 +11,7 @@ import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
 import { statusJson } from '../../src/run/status.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
-import { writeDecision } from '../../src/tracker/gate-store.ts';
+import { readWaiting, writeDecision } from '../../src/tracker/gate-store.ts';
 import { GATE_MARKER } from '../../src/tracker/markers.ts';
 import { boardCard, FakeGh } from '../helpers/fake-gh.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
@@ -1375,8 +1375,8 @@ test('drive leaves the card in waiting when the gate escalates, and perc resume 
     e.onSleep.fn = () => {};
     e.decisions.push('/percolator approve');
     assert.equal(await percMain(['resume', meta.runId, '--foreground'], e.deps), 0);
-    // back at drive start, waiting again while the gate waits, back when it is approved, then the PR
-    assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input', 'In Progress', 'Needs input', 'In Progress', 'Has PR']);
+    // the resume starts at the undecided gate: the card stays in waiting while it waits, and comes back when it is approved
+    assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input', 'In Progress', 'Has PR']);
     assert.equal(columnOf(e), 'Has PR');
   } finally {
     await e.cleanup();
@@ -1397,6 +1397,61 @@ test('drive makes no waiting move when the gate finds its decision already made'
     await fs.writeFile(path.join(next, 'decision.json'), JSON.stringify({ decision: 'approve', by: 'bob', via: 'local' }));
     assert.equal(await percMain(['resume', meta.runId, '--foreground'], e.deps), 0);
     assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input', 'In Progress', 'Has PR']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive moves the card back to started when perc reject decides the gate', async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e);
+    const meta = await e.prepare();
+    // the first wait is rejected with perc reject, the second approved with perc approve
+    const decided: string[] = [];
+    let atReject: string | undefined;
+    e.onSleep.fn = async () => {
+      const waiting = await readWaiting(e.runDir(meta));
+      if (waiting === undefined || decided.includes(waiting.stepDir)) return;
+      decided.push(waiting.stepDir);
+      if (decided.length === 1) atReject = columnOf(e);
+      const argv = decided.length === 1 ? ['reject', meta.runId, 'tighten the scope'] : ['approve', meta.runId];
+      assert.equal(await percMain(argv, e.deps), 0);
+    };
+    let atRegroom: string | undefined;
+    e.onWait.fn = (t) => {
+      if (t.labels['percolator.step'] === 'groom' && decided.length === 1) atRegroom ??= columnOf(e);
+      return false;
+    };
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed');
+    assert.equal(atReject, 'Needs input');
+    // the rejection sends the run back to groom with the card in started
+    assert.equal(atRegroom, 'In Progress');
+    assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input', 'In Progress', 'Needs input', 'In Progress', 'Has PR']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive leaves the card in waiting at start while another run on the ticket is paused', async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e, 'Needs input');
+    const meta = await e.prepare();
+    const otherId = 't5-other-20260101-000000-abcd';
+    const other = path.join(e.deps.home, '.percolator', 'runs', otherId);
+    await fs.mkdir(other, { recursive: true });
+    await writeRunMeta(other, { ...meta, runId: otherId, createdAt: '2020-01-01T00:00:00.000Z' });
+    await saveState(other, { ...newState({ runId: otherId, ticket: meta.ticket!, profile: 'work', groundVersions: {} }), status: 'paused' });
+    let atGate: string | undefined;
+    e.onSleep.fn = () => void (atGate ??= columnOf(e));
+    e.decisions.push('/percolator approve');
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed');
+    assert.equal(atGate, 'Needs input');
+    // started never takes the card out of waiting while the other run waits; the PR still moves it on
+    assert.deepEqual(boardMoves(e), ['Has PR']);
   } finally {
     await e.cleanup();
   }

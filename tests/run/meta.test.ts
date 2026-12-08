@@ -9,7 +9,7 @@ import type { Step } from '../../src/graph/build.ts';
 import { githubGate } from '../../src/tracker/gate.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
-import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
+import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, othersWaitingOn, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { makeRepo, git } from '../helpers/git-repo.ts';
 
@@ -376,6 +376,25 @@ test('gatesWaitingOn lists the other live runs on the ticket whose gate waits', 
     assert.deepEqual((await gatesWaitingOn(home, 'o/r#7', 'a')).sort(), ['b']);
     assert.deepEqual((await gatesWaitingOn(home, 'o/r#7', 'x')).sort(), ['a', 'b']);
     assert.deepEqual(await gatesWaitingOn(home, 'o/r#8', 'a'), []);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('othersWaitingOn is true while another live run on the ticket is paused or waits at a gate', async () => {
+  const { dir: home, cleanup } = await tmp();
+  try {
+    await liveRun(home, 'a', 'running');
+    assert.equal(await othersWaitingOn(home, 'o/r#7', 'b'), false);
+    await liveRun(home, 'g', 'running', { waiting: 'approve-fix' });
+    assert.equal(await othersWaitingOn(home, 'o/r#7', 'a'), true);
+    assert.equal(await othersWaitingOn(home, 'o/r#7', 'g'), false);
+    await liveRun(home, 'p', 'paused');
+    assert.equal(await othersWaitingOn(home, 'o/r#7', 'g'), true);
+    assert.equal(await othersWaitingOn(home, 'o/r#8', 'a'), false);
+    const done = path.join(home, '.percolator', 'runs', 'p');
+    await saveState(done, { ...newState({ runId: 'p', ticket: 'o/r#7', profile: 'work', groundVersions: {} }), status: 'completed' });
+    assert.equal(await othersWaitingOn(home, 'o/r#7', 'g'), false);
   } finally {
     await cleanup();
   }

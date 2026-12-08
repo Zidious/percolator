@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { BOARD_EVENTS, planMove, sameColumn } from '../tracker/board.ts';
+import { BOARD_EVENTS, findColumn, planMove, sameColumn } from '../tracker/board.ts';
 import type { BoardConfig, BoardEvent } from '../tracker/board.ts';
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import type { BoardCard, Gh } from '../tracker/gh.ts';
@@ -145,15 +145,24 @@ function currentColumn(card: BoardCard, marked: string | undefined): string | nu
   return null;
 }
 
+/** The waiting column's option id when the card is in it (in field `fieldId`, else wherever the waiting name matches first). */
+function inWaiting(card: BoardCard, board: BoardConfig, fieldId?: string): string | undefined {
+  if (board.waiting === undefined) return undefined;
+  const w = findColumn(card, [board.waiting], fieldId);
+  return w !== undefined && card.values[w.fieldId] === w.optionId ? w.optionId : undefined;
+}
+
 /**
  * Move run `runDir`'s ticket `ticket` (formatTicket form `<host>/<owner>/<repo>#<n>` for messages; `repo` and `issue` for gh) for event `e`
  * on every board; save each board's column and the event's warnings. Never throws; returns the warnings, and `parked`: whether
  * this move left the card holding the run's waiting mark (set by this move, or kept on a card that still holds it) on a board
  * the issue is on now. `lockWaitMs` (tests) is how long a held `board.json.lock` is waited for.
+ * `holdWaiting`: asked before a started move would take the card out of the waiting column; true keeps it there (no
+ * warning, the mark kept), as the card is shared by every run on the ticket and another one still waits.
  */
 export async function moveCard(o: {
   gh: Gh; runDir: string; repo: string; issue: number; ticket: string; pipeline: string;
-  board: BoardConfig; event: BoardEvent; now: () => Date; lockWaitMs?: number;
+  board: BoardConfig; event: BoardEvent; now: () => Date; lockWaitMs?: number; holdWaiting?: () => Promise<boolean>;
 }): Promise<{ warnings: string[]; parked: boolean }> {
   const { gh, runDir, board, event: e, pipeline } = o;
   if (e === 'waiting' && board.waiting === undefined) return { warnings: [], parked: false };
@@ -197,6 +206,16 @@ export async function moveCard(o: {
         } else if (plan.kind === 'no-started') {
           warnings.push(`${where} has no column for started, so waiting does not move the card; add one, or set board.started in pipeline ${pipeline}`);
         } else if (plan.kind === 'stay') {
+          column = plan.current;
+          // a card already in waiting (parked by this run or another) is marked for this run too, so whichever run
+          // carries on last brings it back
+          const w = e === 'waiting' ? inWaiting(card, board) : undefined;
+          if (w !== undefined) {
+            mark = { set: w };
+            parked = true;
+          }
+        } else if (e === 'started' && inWaiting(card, board, plan.to.fieldId) !== undefined && (await o.holdWaiting?.().catch(() => false)) === true) {
+          // another run still waits on the shared card: it stays, and this run keeps its mark
           column = plan.current;
         } else {
           column = plan.current;
@@ -283,20 +302,28 @@ export async function waitingOver(o: { runDir: string; lockWaitMs?: number }): P
 export type BoardMover = {
   /** run one event (queued behind any earlier one); never throws; prints each warning as `board: <warning>` */
   event(e: BoardEvent): Promise<void>;
+  /**
+   * the drive starts: the started move. `atGate`: the run resumes at a gate, which is still to decide, so a card in
+   * waiting stays there and comes back once that gate decides.
+   */
+  start(o: { atGate: boolean }): Promise<void>;
   /** the gate is waiting: queue a waiting move; resolves once it has run (never rejects) */
   waiting(): Promise<void>;
   /** `gate` with the card moved back to started after it decides (pass or fail) a wait that left the card waiting */
   gate(gate: StepHandler): StepHandler;
 };
 
-/** a mover that does nothing when the pipeline has no board or the run no ticket */
+/**
+ * a mover that does nothing when the pipeline has no board or the run no ticket. `othersWaiting`: whether another run on
+ * the ticket waits for the owner, so a started move leaves the shared card in waiting.
+ */
 export function boardMover(o: {
   gh: Gh; out: (s: string) => void; meta: Pick<RunMeta, 'repo' | 'issue' | 'ticket' | 'pipeline'>;
-  board: BoardConfig | undefined; runDir: string; now: () => Date;
+  board: BoardConfig | undefined; runDir: string; now: () => Date; othersWaiting?: () => Promise<boolean>;
 }): BoardMover {
   const { board, meta } = o;
   if (board === undefined || meta.issue === undefined || meta.ticket === undefined) {
-    return { event: async () => {}, waiting: async () => {}, gate: (gate) => gate };
+    return { event: async () => {}, start: async () => {}, waiting: async () => {}, gate: (gate) => gate };
   }
   const { issue, ticket } = meta;
   let chain: Promise<void> = Promise.resolve();
@@ -304,6 +331,8 @@ export function boardMover(o: {
   let waits = 0;
   // waiting moves that ran, parked or not: a decided gate clears what they reported
   let tried = 0;
+  // the drive started at an undecided gate with the started move held: the next gate to decide brings the card back
+  let held = false;
   /** queues `job`, prints its warnings; resolves with whether it left the card parked in waiting (false if it threw) */
   const queue = (job: () => Promise<{ warnings: string[]; parked: boolean }>): Promise<boolean> => {
     const link = chain.then(async () => {
@@ -314,11 +343,18 @@ export function boardMover(o: {
     chain = link.then(() => {});
     return link;
   };
-  const run = (e: BoardEvent): Promise<boolean> =>
-    queue(() => moveCard({ gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now }));
+  const run = (e: BoardEvent, holdWaiting = o.othersWaiting): Promise<boolean> =>
+    queue(() => moveCard({
+      gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now,
+      ...(holdWaiting === undefined ? {} : { holdWaiting }),
+    }));
   return {
     event: async (e) => {
       await run(e);
+    },
+    start: async ({ atGate }) => {
+      held = atGate && board.waiting !== undefined;
+      await run('started', held ? async () => true : o.othersWaiting);
     },
     // counted only when this move left the card parked: no waiting column, or a card left where it was, has nothing to come
     // back from, so the gate does not move it to started
@@ -331,9 +367,11 @@ export function boardMover(o: {
     },
     gate: (gate) => async (step, ctx, io) => {
       const before = { waits, tried };
+      const wasHeld = held;
+      held = false;
       const outcome = await gate(step, ctx, io);
       if (outcome.status !== 'pass' && outcome.status !== 'fail') return outcome;
-      if (waits !== before.waits) await run('started');
+      if (waits !== before.waits || wasHeld) await run('started');
       else if (tried !== before.tried) await queue(async () => ({ warnings: await waitingOver({ runDir: o.runDir }), parked: false }));
       return outcome;
     },

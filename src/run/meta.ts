@@ -240,6 +240,12 @@ export async function gatesWaitingOn(home: string, ticket: string, except: strin
   return out;
 }
 
+/** Whether a live run on `ticket` other than `except` waits for the owner: paused, or with a gate waiting. */
+export async function othersWaitingOn(home: string, ticket: string, except: string): Promise<boolean> {
+  const paused = (await listRuns(home)).some((l) => l.meta?.ticket === ticket && l.meta.runId !== except && l.state?.status === 'paused');
+  return paused || (await gatesWaitingOn(home, ticket, except)).length > 0;
+}
+
 export type RunListing = { dir: string; meta?: RunMeta; state?: RunState; error?: string };
 
 /** Every dir under `<home>/.percolator/runs`, newest first; broken runs come last with their error. */

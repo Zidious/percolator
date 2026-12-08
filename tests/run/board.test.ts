@@ -26,8 +26,11 @@ function card(at: string | undefined, o: { id?: string; title?: string; url?: st
   return boardCard({ id: o.id ?? 'P1', title: o.title ?? 'Roadmap', url: o.url ?? URL1, columns: o.columns ?? COLUMNS, ...(at === undefined ? {} : { at }) });
 }
 
-async function move(gh: FakeGh, dir: string, event: BoardEvent, board: BoardConfig = {}): Promise<string[]> {
-  return (await moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board, event, now: () => new Date(AT) })).warnings;
+async function move(gh: FakeGh, dir: string, event: BoardEvent, board: BoardConfig = {}, holdWaiting?: () => Promise<boolean>): Promise<string[]> {
+  return (await moveCard({
+    gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board, event, now: () => new Date(AT),
+    ...(holdWaiting === undefined ? {} : { holdWaiting }),
+  })).warnings;
 }
 
 function moves(gh: FakeGh): unknown[] {
@@ -443,6 +446,72 @@ test('moveCard keeps the waiting mark when the waiting move fails', async () => 
   assert.equal(rec.column, 'In Progress');
 });
 
+test('moveCard started leaves the card in waiting, with no warning, while another run on the ticket waits', async () => {
+  // a forward move out of waiting (waiting before started), and this run's own back move (waiting after started)
+  for (const columns of [COLUMNS, LATE_WAIT]) {
+    const dir = await runDir();
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress', { columns })]);
+    if (columns === LATE_WAIT) await move(gh, dir, 'waiting', WAIT);
+    else gh.boards.get(KEY)![0]!.values['P1:field'] = 'P1:Needs input';
+    gh.calls = [];
+    let asked = 0;
+    assert.deepEqual(await move(gh, dir, 'started', WAIT, async () => (asked++, true)), [], columns.join());
+    assert.equal(asked, 1);
+    assert.deepEqual(moves(gh), []);
+    assert.equal(columnOf(gh), 'Needs input');
+    const rec = (await saved(dir)).boards['P1']!;
+    assert.equal(rec.column, 'Needs input');
+    assert.equal(rec.waitingOption, columns === LATE_WAIT ? 'P1:Needs input' : undefined);
+    // once no other run waits, the card moves on
+    assert.deepEqual(await move(gh, dir, 'started', WAIT, async () => false), []);
+    assert.equal(columnOf(gh), 'In Progress', columns.join());
+  }
+});
+
+test('moveCard started asks whether other runs wait only for a move out of waiting', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  let asked = 0;
+  assert.deepEqual(await move(gh, dir, 'started', WAIT, async () => (asked++, true)), []);
+  assert.equal(asked, 0);
+  assert.equal(columnOf(gh), 'In Progress');
+});
+
+test('moveCard waiting on a card already in waiting gives this run its own mark', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Needs input', { columns: LATE_WAIT })]);
+  assert.deepEqual(await move(gh, dir, 'waiting', WAIT), []);
+  assert.deepEqual(moves(gh), []);
+  assert.equal((await saved(dir)).boards['P1']!.waitingOption, 'P1:Needs input');
+});
+
+test('two runs on one ticket: the card stays in waiting until the last waiting run carries on', async () => {
+  for (const columns of [COLUMNS, LATE_WAIT]) {
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress', { columns })]);
+    const dirs = { s1: await runDir(), s2: await runDir() };
+    const waiting = new Set<keyof typeof dirs>();
+    const others = (self: keyof typeof dirs) => async () => [...waiting].some((r) => r !== self);
+    // both slices pause: s1 moves the card, s2 finds it there
+    for (const r of ['s1', 's2'] as const) {
+      waiting.add(r);
+      await move(gh, dirs[r], 'waiting', WAIT);
+      assert.equal(columnOf(gh), 'Needs input', `${columns.join()} ${r}`);
+    }
+    // s1 is answered first: s2 still waits
+    waiting.delete('s1');
+    assert.deepEqual(await move(gh, dirs.s1, 'started', WAIT, others('s1')), []);
+    assert.equal(columnOf(gh), 'Needs input', columns.join());
+    // s2 is answered last: the card comes back
+    waiting.delete('s2');
+    assert.deepEqual(await move(gh, dirs.s2, 'started', WAIT, others('s2')), []);
+    assert.equal(columnOf(gh), 'In Progress', columns.join());
+  }
+});
+
 test('moveCard does not move the card when it cannot save the waiting mark', async () => {
   const dir = await runDir();
   await fs.mkdir(path.join(dir, BOARD_FILE));
@@ -509,8 +578,13 @@ test('readBoardFile throws naming the file when it is unreadable', async () => {
 
 const META = { repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature' };
 
-function mover(gh: FakeGh, dir: string, out: string[], o: { board?: BoardConfig; meta?: Partial<typeof META> } = {}): BoardMover {
-  return boardMover({ gh, out: (s) => out.push(s), meta: { ...META, ...o.meta }, board: o.board, runDir: dir, now: () => new Date(AT) });
+function mover(
+  gh: FakeGh, dir: string, out: string[], o: { board?: BoardConfig; meta?: Partial<typeof META>; othersWaiting?: () => Promise<boolean> } = {},
+): BoardMover {
+  return boardMover({
+    gh, out: (s) => out.push(s), meta: { ...META, ...o.meta }, board: o.board, runDir: dir, now: () => new Date(AT),
+    ...(o.othersWaiting === undefined ? {} : { othersWaiting: o.othersWaiting }),
+  });
 }
 
 const STEP = {} as never;
@@ -642,6 +716,58 @@ test('boardMover.gate moves back a card an earlier wait parked and this wait fou
     await m.waiting();
     return { status: 'pass', outputs: {} };
   })(STEP, STEP, IO);
+  assert.equal(columnOf(gh), 'In Progress');
+});
+
+test('boardMover.start at an undecided gate leaves the card in waiting until the gate decides', async () => {
+  const board = { waiting: 'Needs input' };
+  for (const decides of ['at once', 'after waiting'] as const) {
+    const dir = await runDir();
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress')]);
+    // the drive before paused at the gate with the card in waiting
+    await mover(gh, dir, [], { board }).event('waiting');
+    gh.calls = [];
+    const m = mover(gh, dir, [], { board });
+    await m.start({ atGate: true });
+    assert.deepEqual(moves(gh), [], decides);
+    assert.equal(columnOf(gh), 'Needs input');
+    const gate = m.gate(async () => {
+      if (decides === 'after waiting') await m.waiting();
+      assert.equal(columnOf(gh), 'Needs input', decides);
+      return { status: 'pass', outputs: {} };
+    });
+    await gate(STEP, STEP, IO);
+    assert.equal(columnOf(gh), 'In Progress', decides);
+    assert.deepEqual(moves(gh).map((x) => (x as { optionId: string }).optionId), ['P1:In Progress'], decides);
+    // the hold ends with that gate: a later gate that did not wait moves nothing
+    gh.calls = [];
+    await m.gate(async () => ({ status: 'pass', outputs: {} }))(STEP, STEP, IO);
+    assert.deepEqual(gh.calls, []);
+  }
+});
+
+test('boardMover.start not at a gate brings the card back from waiting', async () => {
+  const board = { waiting: 'Needs input' };
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  await mover(gh, dir, [], { board }).event('waiting');
+  await mover(gh, dir, [], { board }).start({ atGate: false });
+  assert.equal(columnOf(gh), 'In Progress');
+});
+
+test('boardMover leaves the card in waiting while othersWaiting says another run waits', async () => {
+  const board = { waiting: 'Needs input' };
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Needs input')]);
+  let others = true;
+  const m = mover(gh, dir, [], { board, othersWaiting: async () => others });
+  await m.start({ atGate: false });
+  assert.equal(columnOf(gh), 'Needs input');
+  others = false;
+  await m.event('started');
   assert.equal(columnOf(gh), 'In Progress');
 });
 

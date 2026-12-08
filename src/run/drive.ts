@@ -17,7 +17,7 @@ import { boardMover } from './board.ts';
 import { builtinHandlers } from './builtins.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
-import { gatesWaitingOn } from './meta.ts';
+import { gatesWaitingOn, othersWaitingOn } from './meta.ts';
 import type { RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { reusePriorGroom } from './reuse-groom.ts';
@@ -84,7 +84,11 @@ async function driveHeld(
   };
   // the ticket's card on its boards: started here and at every drive (back from waiting after an answer or resume),
   // waiting while the gate waits or the run pauses, pr_opened from github.open_pr
-  const mover = boardMover({ gh: deps.gh, out: deps.out, meta, board: v.pipeline.board, runDir: dir, now });
+  // the card is shared by every run on the ticket: started leaves it in waiting while another of them waits
+  const mover = boardMover({
+    gh: deps.gh, out: deps.out, meta, board: v.pipeline.board, runDir: dir, now,
+    ...(meta.ticket !== undefined ? { othersWaiting: () => othersWaitingOn(deps.home, meta.ticket!, runId) } : {}),
+  });
   // the card moves to waiting at the gate's first sleep after it starts waiting, not when it starts: a gate that
   // finds its decision already made (the owner answered while no driver ran) never sleeps, so the card stays put;
   // the gate sleeps only after onWaiting, so a flag left set by such a gate is set again before it is read
@@ -160,7 +164,10 @@ async function driveHeld(
       return outcome;
     },
   };
-  await mover.event('started');
+  // a drive that resumes at a gate (it escalated, or the driver died while it waited) is still to decide: the card stays
+  // in waiting, and comes back when the gate decides; a granted round jumps back to its loop instead
+  const atGate = state.grantedRound === undefined && v.graph.steps.find((s) => s.id === state.currentStep)?.def.kind === 'gate';
+  await mover.start({ atGate });
   const end = await runGraph(v.graph, state, {
     runtime: logged,
     save,
