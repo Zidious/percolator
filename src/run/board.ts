@@ -277,8 +277,9 @@ export async function moveCard(o: {
     await update(runDir, (f, unreadable) => {
       if (unreadable && !replaced) warnings.push(lost);
       f.warnings[e] = [...warnings];
-      // a clean started takes the card out of waiting, so what the waiting move reported is over
-      if (e === 'started' && warnings.length === 0) endWaiting(f, lost);
+      // a clean started takes the card out of waiting, so what the waiting move reported is over; one that left the card
+      // in waiting on a board has not
+      if (e === 'started' && warnings.length === 0 && !held) endWaiting(f, lost);
       // a complete read lists every board the issue is on, open or hidden (archived item, closed board): it has left the
       // others. A partial one may have left out a board the issue is on, and its waiting mark with it.
       if (read?.complete === true) {

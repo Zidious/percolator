@@ -518,6 +518,28 @@ test('moveCard started leaves the card in waiting, with no warning, while anothe
   }
 });
 
+test('moveCard started that leaves the card in waiting keeps what the waiting move reported', async () => {
+  for (const by of ['another waiting run', 'the gate the drive resumes at'] as const) {
+    const dir = await runDir();
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+    await move(gh, dir, 'waiting', WAIT);
+    await fs.writeFile(path.join(dir, BOARD_FILE), JSON.stringify({ ...(await saved(dir)), warnings: { waiting: ['w1'] } }));
+    const other = await markedRun();
+    const r = await moveCard({
+      gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: WAIT, event: 'started', now: () => new Date(AT),
+      ...(by === 'another waiting run' ? { others: async () => [other] } : { holdOwn: true }),
+    });
+    assert.deepEqual(r.warnings, [], by);
+    assert.equal(columnOf(gh), 'Needs input', by);
+    assert.deepEqual((await boardJson(dir))?.warnings, ['waiting: w1'], by);
+    // the card really leaves waiting: what the waiting move reported is over
+    await move(gh, dir, 'started', WAIT);
+    assert.equal(columnOf(gh), 'In Progress', by);
+    assert.deepEqual((await boardJson(dir))?.warnings, [], by);
+  }
+});
+
 test('moveCard started moves the card on when the other waiting runs hold no mark it shows', async () => {
   const cases: { name: string; other: () => Promise<string> }[] = [
     // its pipeline has no board, or it never parked the card
