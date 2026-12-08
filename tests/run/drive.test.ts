@@ -1459,16 +1459,24 @@ test('drive moves the card back to started when perc reject decides the gate', a
   }
 });
 
-test('drive leaves the card in waiting at start while another run on the ticket is paused', async () => {
+/** Another run on `meta`'s ticket, paused; with `mark`, its board.json holds that waiting mark on board P1. */
+async function pausedOther(e: Env, meta: RunMeta, mark?: string): Promise<void> {
+  const otherId = 't5-other-20260101-000000-abcd';
+  const other = path.join(e.deps.home, '.percolator', 'runs', otherId);
+  await fs.mkdir(other, { recursive: true });
+  await writeRunMeta(other, { ...meta, runId: otherId, createdAt: '2020-01-01T00:00:00.000Z' });
+  await saveState(other, { ...newState({ runId: otherId, ticket: meta.ticket!, profile: 'work', groundVersions: {} }), status: 'paused' });
+  if (mark === undefined) return;
+  const rec = { title: 'Roadmap', url: 'u', column: 'Needs input', at: 'x', waitingOption: mark };
+  await fs.writeFile(path.join(other, 'board.json'), JSON.stringify({ version: 1, boards: { P1: rec }, warnings: {} }));
+}
+
+test('drive leaves the card in waiting at start while another paused run on the ticket holds its waiting mark', async () => {
   const e = await setup(withBoard('{ waiting: Needs input }'));
   try {
     seedCard(e, 'Needs input');
     const meta = await e.prepare();
-    const otherId = 't5-other-20260101-000000-abcd';
-    const other = path.join(e.deps.home, '.percolator', 'runs', otherId);
-    await fs.mkdir(other, { recursive: true });
-    await writeRunMeta(other, { ...meta, runId: otherId, createdAt: '2020-01-01T00:00:00.000Z' });
-    await saveState(other, { ...newState({ runId: otherId, ticket: meta.ticket!, profile: 'work', groundVersions: {} }), status: 'paused' });
+    await pausedOther(e, meta, 'P1:Needs input');
     let atGate: string | undefined;
     e.onSleep.fn = () => void (atGate ??= columnOf(e));
     e.decisions.push('/percolator approve');
@@ -1477,6 +1485,21 @@ test('drive leaves the card in waiting at start while another run on the ticket 
     assert.equal(atGate, 'Needs input');
     // started never takes the card out of waiting while the other run waits; the PR still moves it on
     assert.deepEqual(boardMoves(e), ['Has PR']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('drive moves the card out of waiting at start when the paused run on the ticket holds no waiting mark', async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e, 'Needs input');
+    const meta = await e.prepare();
+    // its pipeline has no board, so it never parked the card and its resume brings nothing back
+    await pausedOther(e, meta);
+    e.decisions.push('/percolator approve');
+    assert.equal((await drive(meta.runId, e.deps)).status, 'completed');
+    assert.equal(boardMoves(e)[0], 'In Progress');
   } finally {
     await e.cleanup();
   }

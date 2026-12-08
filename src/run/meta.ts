@@ -8,6 +8,8 @@ import type { RunState } from '../engine/state.ts';
 import { runGit } from '../grounds/git.ts';
 import { terminalName } from '../runtime/herdr-runtime.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
+import { lockIsLive, readDriverLock } from './lock.ts';
+import type { Liveness } from './lock.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 
@@ -240,10 +242,24 @@ export async function gatesWaitingOn(home: string, ticket: string, except: strin
   return out;
 }
 
-/** Whether a live run on `ticket` other than `except` waits for the owner: paused, or with a gate waiting. */
-export async function othersWaitingOn(home: string, ticket: string, except: string): Promise<boolean> {
-  const paused = (await listRuns(home)).some((l) => l.meta?.ticket === ticket && l.meta.runId !== except && l.state?.status === 'paused');
-  return paused || (await gatesWaitingOn(home, ticket, except)).length > 0;
+/**
+ * The dirs of the runs on `ticket` other than `except` that wait for the owner: paused, or running with a gate waiting
+ * (a waiting.json) and a live driver. A run whose driver died mid-gate stays `running` with its waiting.json, but nothing
+ * waits there until it is resumed.
+ */
+export async function waitingRunsOn(home: string, ticket: string, except: string, l: Liveness = {}): Promise<string[]> {
+  const out: string[] = [];
+  for (const r of await listRuns(home)) {
+    const m = r.meta;
+    const status = r.state?.status;
+    if (m === undefined || m.ticket !== ticket || m.runId === except) continue;
+    if (status === 'paused') out.push(r.dir);
+    else if (status === 'running' && (await readWaiting(r.dir).catch(() => true)) !== undefined) {
+      const lock = await readDriverLock(r.dir);
+      if (lock !== undefined && lockIsLive(lock, l)) out.push(r.dir);
+    }
+  }
+  return out;
 }
 
 export type RunListing = { dir: string; meta?: RunMeta; state?: RunState; error?: string };

@@ -9,7 +9,7 @@ import type { Step } from '../../src/graph/build.ts';
 import { githubGate } from '../../src/tracker/gate.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
-import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, othersWaitingOn, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
+import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, waitingRunsOn, spaceName, writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { makeRepo, git } from '../helpers/git-repo.ts';
 
@@ -381,20 +381,34 @@ test('gatesWaitingOn lists the other live runs on the ticket whose gate waits', 
   }
 });
 
-test('othersWaitingOn is true while another live run on the ticket is paused or waits at a gate', async () => {
+test('waitingRunsOn lists the other runs on the ticket that are paused, or wait at a gate with a live driver', async () => {
   const { dir: home, cleanup } = await tmp();
   try {
+    const dirOf = (id: string) => path.join(home, '.percolator', 'runs', id);
+    const driven = async (id: string, pid: number) => fs.writeFile(path.join(dirOf(id), 'driver.json'),
+      JSON.stringify({ pid, host: os.hostname(), terminal: null, startedAt: 'x' }));
+    const l = { pidAlive: (pid: number) => pid === 1 };
     await liveRun(home, 'a', 'running');
-    assert.equal(await othersWaitingOn(home, 'o/r#7', 'b'), false);
+    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'b', l), []);
     await liveRun(home, 'g', 'running', { waiting: 'approve-fix' });
-    assert.equal(await othersWaitingOn(home, 'o/r#7', 'a'), true);
-    assert.equal(await othersWaitingOn(home, 'o/r#7', 'g'), false);
+    await driven('g', 1);
+    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'a', l), [dirOf('g')]);
+    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'g', l), []);
+    // its driver died mid-gate: status stays running and waiting.json stays, but nothing waits there any more
+    await driven('g', 2);
+    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'a', l), []);
+    await fs.rm(path.join(dirOf('g'), 'driver.json'));
+    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'a', l), []);
+    // a paused run waits without a driver
     await liveRun(home, 'p', 'paused');
-    assert.equal(await othersWaitingOn(home, 'o/r#7', 'g'), true);
-    assert.equal(await othersWaitingOn(home, 'o/r#8', 'a'), false);
-    const done = path.join(home, '.percolator', 'runs', 'p');
-    await saveState(done, { ...newState({ runId: 'p', ticket: 'o/r#7', profile: 'work', groundVersions: {} }), status: 'completed' });
-    assert.equal(await othersWaitingOn(home, 'o/r#7', 'g'), false);
+    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'g', l), [dirOf('p')]);
+    assert.deepEqual(await waitingRunsOn(home, 'o/r#8', 'a', l), []);
+    await saveState(dirOf('p'), { ...newState({ runId: 'p', ticket: 'o/r#7', profile: 'work', groundVersions: {} }), status: 'completed' });
+    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'g', l), []);
+    // perc delete removes the run dir: a deleted run is not listed
+    await liveRun(home, 'd', 'paused');
+    await fs.rm(dirOf('d'), { recursive: true });
+    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'g', l), []);
   } finally {
     await cleanup();
   }

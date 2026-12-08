@@ -17,7 +17,7 @@ import { boardMover } from './board.ts';
 import { builtinHandlers } from './builtins.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
-import { gatesWaitingOn, othersWaitingOn } from './meta.ts';
+import { gatesWaitingOn, waitingRunsOn } from './meta.ts';
 import type { RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { reusePriorGroom } from './reuse-groom.ts';
@@ -84,10 +84,10 @@ async function driveHeld(
   };
   // the ticket's card on its boards: started here and at every drive (back from waiting after an answer or resume),
   // waiting while the gate waits or the run pauses, pr_opened from github.open_pr
-  // the card is shared by every run on the ticket: started leaves it in waiting while another of them waits
+  // the card is shared by every run on the ticket: started leaves it in waiting while another waiting run holds its mark
   const mover = boardMover({
     gh: deps.gh, out: deps.out, meta, board: v.pipeline.board, runDir: dir, now,
-    ...(meta.ticket !== undefined ? { othersWaiting: () => othersWaitingOn(deps.home, meta.ticket!, runId) } : {}),
+    ...(meta.ticket !== undefined ? { othersWaiting: () => waitingRunsOn(deps.home, meta.ticket!, runId, liveness(deps)) } : {}),
   });
   // the card moves to waiting at the gate's first sleep after it starts waiting, not when it starts: a gate that
   // finds its decision already made (the owner answered while no driver ran) never sleeps, so the card stays put;
