@@ -16,7 +16,7 @@ export const FINAL_COLUMNS: readonly string[] = ['Done', 'Closed', 'Released'];
 
 /** Lower case, letters and digits only. */
 export function columnKey(name: string): string {
-  return name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  return name.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 /** Trimmed, lower-cased, NFC, without variation selectors (such as U+FE0E and U+FE0F after an emoji). */
@@ -60,9 +60,10 @@ export type MovePlan =
   | { kind: 'missing'; wanted: readonly string[] }
   | { kind: 'no-started' };
 
-/** The name of the option the card holds that is final (Done, Closed, Released, or merged's column), in the field named Status or the target field; other fields are side fields and may hold Done of their own. */
+/** The name of the final option held in Status, the target field, or the explicitly configured merged field; unrelated side fields are ignored. */
 function finalOption(card: BoardCard, board: BoardConfig, targetField: string | undefined): string | undefined {
-  for (const f of card.fields.filter((x) => sameColumn(x.name, 'Status') || x.id === targetField)) {
+  const merged = board.merged === undefined ? undefined : findColumn(card, [board.merged]);
+  for (const f of card.fields.filter((x) => sameColumn(x.name, 'Status') || x.id === targetField || x.id === merged?.fieldId)) {
     const option = f.options.find((x) => x.id === card.values[f.id]);
     if (option === undefined) continue;
     if (FINAL_COLUMNS.some((n) => sameColumn(n, option.name))) return option.name;
