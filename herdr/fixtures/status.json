@@ -306,7 +306,7 @@
           { "title": "Roadmap", "url": "https://github.com/orgs/acme/projects/1", "column": "In Progress" }
         ],
         "warnings": [
-          "Board \"Roadmap\" (https://github.com/orgs/acme/projects/1) has no column for pr_opened (looked for Has PR, In review or Code review); add one to its Status field, or set board.pr_opened in pipeline feature"
+          "board \"Roadmap\" (https://github.com/orgs/acme/projects/1) has no column for pr_opened (looked for Has PR, In review or Code review); add one to its Status field, or set board.pr_opened in pipeline feature"
         ]
       },
       "comment": null
