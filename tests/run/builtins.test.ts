@@ -175,8 +175,8 @@ test("stack.promote's ask waits with the card at Has PR and moves it neither to 
     const outcome = await h['stack.promote'](step, ctx, { stepDir: sd, outputsDir: path.join(sd, 'outputs') });
     assert.equal(outcome.status, 'pass');
     assert.ok(sleeps >= 1);
-    // read for waiting and for the back move, moved by neither
-    assert.equal(fx.gh.calls.filter((c) => c.method === 'issueBoards').length, 2);
+    // read for waiting, which leaves the card where it is, so the decided gate has nothing to move back
+    assert.equal(fx.gh.calls.filter((c) => c.method === 'issueBoards').length, 1);
     assert.deepEqual(prMoves(fx.gh), []);
     assert.equal(fx.gh.boards.get(TICKET)![0]!.values['P1:field'], 'P1:Has PR');
   } finally {
