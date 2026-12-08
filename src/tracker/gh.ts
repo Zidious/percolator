@@ -25,6 +25,11 @@ export type PrRef = { number: number; url: string; author: string };
 /** `attempt` counts re-runs of the same run (1 for the first). */
 /** `headSha`: the commit the run checked, when gh says */
 export type FailedRun = { databaseId: number; attempt: number; url: string; workflowName: string; headSha?: string };
+export type BoardOption = { id: string; name: string };
+/** A single-select field; `options` in board order. */
+export type BoardField = { id: string; name: string; options: BoardOption[] };
+/** The issue's item on one open board: its single-select fields and, by field id, the option id it holds. */
+export type BoardCard = { itemId: string; project: { id: string; title: string; url: string }; fields: BoardField[]; values: Record<string, string> };
 
 export interface Gh {
   issue(repo: string, n: number): Promise<Issue>;
@@ -83,6 +88,13 @@ export interface Gh {
   listPrs(repo: string): Promise<PrRef[]>;
   /** Failed workflow runs on `branch` (up to 20), optionally of one workflow. */
   failedRuns(repo: string, o: { branch: string; workflow?: string }): Promise<FailedRun[]>;
+  /**
+   * The issue's items on open project boards (closed boards and archived items skipped). Reads at most 20
+   * items per page (10 pages), 50 fields and 50 field values per board; each field's `options` come in board order.
+   */
+  issueBoards(repo: string, n: number): Promise<BoardCard[]>;
+  /** Sets a single-select field of a board item to one of its options. */
+  setBoardColumn(repo: string, o: { projectId: string; itemId: string; fieldId: string; optionId: string }): Promise<void>;
 }
 
 export class GhError extends Error {
@@ -100,6 +112,14 @@ export const PR_LIST_LIMIT = 100;
 const GH_ENV = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' };
 const THREADS_QUERY = 'query($owner: String!, $name: String!, $number: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100, after: $endCursor) { nodes { id isResolved comments(first: 100) { nodes { databaseId } } } pageInfo { hasNextPage endCursor } } } } }';
 const RESOLVE_MUTATION = 'mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }';
+export const ISSUE_BOARDS_QUERY = 'query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { issue(number: $number) { '
+  + 'projectItems(first: 20, after: $after) { nodes { id isArchived '
+  + 'project { id title url closed fields(first: 50) { nodes { ... on ProjectV2SingleSelectField { id name options { id name } } } } } '
+  + 'fieldValues(first: 50) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { optionId field { ... on ProjectV2SingleSelectField { id } } } } } } '
+  + 'pageInfo { hasNextPage endCursor } } } } }';
+export const SET_COLUMN_MUTATION = 'mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) { updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { singleSelectOptionId: $option } }) { projectV2Item { id } } }';
+/** The most pages of an issue's project items `issueBoards` reads. */
+const BOARD_PAGES = 10;
 const GHSA = /^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/;
 
 /** Refuses anything but a GitHub security advisory id. */
@@ -135,7 +155,29 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
   }
 
   const login = (a: unknown): string => String((a as { login?: unknown } | null | undefined)?.login ?? '');
-  const list = (j: unknown): Record<string, unknown>[] => (Array.isArray(j) ? (j as Record<string, unknown>[]) : []);
+  const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+  /** The object elements of a JSON array; anything else (null, strings, nested arrays) is dropped. */
+  const list = (j: unknown): Record<string, unknown>[] => (Array.isArray(j) ? j.filter(isObj) : []);
+  /** A failed board read's reply and the indexes of the items it failed on, when each error is on one project item (path below `projectItems.nodes.<i>`), else undefined. */
+  const itemErrorsOnly = (stdout: string): { reply: Record<string, unknown>; failed: Set<number> } | undefined => {
+    let j: unknown;
+    try {
+      j = JSON.parse(stdout);
+    } catch {
+      return undefined;
+    }
+    if (!isObj(j) || !isObj(j['data']) || !Array.isArray(j['errors']) || j['errors'].length === 0) return undefined;
+    const failed = new Set<number>();
+    for (const e of j['errors']) {
+      const p = isObj(e) ? e['path'] : undefined;
+      if (!Array.isArray(p)) return undefined;
+      const at = p.indexOf('projectItems');
+      const i = p[at + 2];
+      if (at < 0 || p[at + 1] !== 'nodes' || typeof i !== 'number') return undefined;
+      failed.add(i);
+    }
+    return { reply: j, failed };
+  };
 
   /** `gh api` addressing: `--hostname` when the repo names a host, and the owner/repo slug. */
   function apiRepo(sub: string, repo: string): { host: string[]; slug: string } {
@@ -371,6 +413,68 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
       return list(parseJson('pr list', out)).map((p) => ({
         number: Number(p['number']), url: String(p['url'] ?? ''), author: login(p['author']),
       }));
+    },
+    async issueBoards(repo, n) {
+      const { host, slug } = apiRepo('api project items', repo);
+      const [owner, name] = slug.split('/') as [string, string];
+      const cards: BoardCard[] = [];
+      let after: string | undefined;
+      /** gh's stderr from a page read without the items it failed on. */
+      let unreadable: string | undefined;
+      for (let page = 0; page < BOARD_PAGES; page++) {
+        // On a GraphQL error gh exits 1 but still prints the reply, `data` included (checked by smoke, gh 2.58).
+        // GitHub nulls a board the token can't read (SAML/SSO, no access) and adds an error whose path is below
+        // that item; such a reply is read without every item an error is below (it may be only partly there).
+        // Any other error (a missing `project` scope) fails, and so does a read that leaves no card.
+        const r = await exec(bin, [
+          'api', ...host, 'graphql', '-f', `query=${ISSUE_BOARDS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`,
+          ...(after === undefined ? [] : ['-f', `after=${after}`]),
+        ], { env: GH_ENV });
+        const partial = r.code === 0 ? undefined : itemErrorsOnly(r.stdout);
+        if (r.code !== 0 && partial === undefined) throw new GhError('api project items', r.stderr.trim().slice(0, 500));
+        if (partial !== undefined) unreadable = r.stderr.trim().slice(0, 500);
+        const j = partial === undefined ? parseJson('api project items', r.stdout) : partial.reply;
+        const issue = isObj(j) && isObj(j['data']) && isObj(j['data']['repository']) ? j['data']['repository']['issue'] : undefined;
+        if (!isObj(issue)) throw new Error(`gh api project items returned no issue ${repo}#${n}: check that the issue exists and that the gh token can read it`);
+        const items = issue['projectItems'];
+        if (!isObj(items)) throw new Error(`gh api project items returned no project items for ${repo}#${n}: run gh auth refresh -s project so the token can read project boards`);
+        const nodes = Array.isArray(items['nodes']) ? items['nodes'] : [];
+        for (const [i, it] of nodes.entries()) {
+          if (!isObj(it) || partial?.failed.has(i)) continue;
+          const project = it['project'];
+          if (it['isArchived'] === true || typeof it['id'] !== 'string' || !isObj(project) || typeof project['id'] !== 'string' || project['closed'] === true) continue;
+          const fields: BoardField[] = list(isObj(project['fields']) ? project['fields']['nodes'] : undefined)
+            .filter((f) => typeof f['id'] === 'string')
+            .map((f) => ({
+              id: String(f['id']), name: String(f['name'] ?? ''),
+              options: list(f['options'])
+                .filter((o) => typeof o['id'] === 'string' && typeof o['name'] === 'string')
+                .map((o) => ({ id: String(o['id']), name: String(o['name']) })),
+            }));
+          const values: Record<string, string> = {};
+          for (const v of list(isObj(it['fieldValues']) ? it['fieldValues']['nodes'] : undefined)) {
+            const fieldId = isObj(v['field']) ? v['field']['id'] : undefined;
+            if (typeof v['optionId'] === 'string' && typeof fieldId === 'string') values[fieldId] = v['optionId'];
+          }
+          cards.push({
+            itemId: it['id'],
+            project: { id: project['id'], title: String(project['title'] ?? ''), url: String(project['url'] ?? '') },
+            fields, values,
+          });
+        }
+        const info = items['pageInfo'];
+        if (!isObj(info) || info['hasNextPage'] !== true || typeof info['endCursor'] !== 'string') break;
+        after = info['endCursor'];
+      }
+      if (cards.length === 0 && unreadable !== undefined) throw new GhError('api project items', unreadable);
+      return cards;
+    },
+    async setBoardColumn(repo, p) {
+      const { host } = apiRepo('api project move', repo);
+      await call('api project move', [
+        'api', ...host, 'graphql', '-f', `query=${SET_COLUMN_MUTATION}`, '-f', `project=${p.projectId}`, '-f', `item=${p.itemId}`,
+        '-f', `field=${p.fieldId}`, '-f', `option=${p.optionId}`,
+      ]);
     },
     async failedRuns(repo, p) {
       noDash('run list', 'branch', p.branch);
