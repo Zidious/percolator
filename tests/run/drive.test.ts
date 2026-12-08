@@ -1383,6 +1383,33 @@ test('drive leaves the card in waiting when the gate escalates, and perc resume 
   }
 });
 
+test("drive leaves the card in waiting at start when it resumes at stack.promote's undecided ask", async () => {
+  const e = await setup(withBoard('{ waiting: Needs input }'));
+  try {
+    seedCard(e);
+    const meta = await e.prepare();
+    gateBreaks(e, meta);
+    assert.equal((await drive(meta.runId, e.deps)).status, 'paused');
+    e.onSleep.fn = () => {};
+    // the run escalated while stack.promote asked: stack-promote.json still names the step at the cursor, which asks
+    // through the gate but is no gate step itself
+    const state = await loadState(e.runDir(meta));
+    await saveState(e.runDir(meta), { ...state, cursor: state.cursor + 1 });
+    await fs.writeFile(path.join(e.runDir(meta), 'stack-promote.json'), JSON.stringify({ number: 2, stepId: 'plan' }));
+    let atAsk: string | undefined;
+    e.onWait.fn = (t) => {
+      if (t.labels['percolator.step'] === 'plan') atAsk ??= columnOf(e);
+      return false;
+    };
+    assert.equal(await percMain(['resume', meta.runId, '--foreground'], e.deps), 0);
+    assert.equal(atAsk, 'Needs input');
+    // the hold ends when the run goes on past that step
+    assert.deepEqual(boardMoves(e), ['In Progress', 'Needs input', 'In Progress', 'Has PR']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('drive brings the card back at start when the cursor has moved past the gate its state still names', async () => {
   const e = await setup(withBoard('{ waiting: Needs input }'));
   try {

@@ -17,7 +17,7 @@ import { boardMover } from './board.ts';
 import { builtinHandlers } from './builtins.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
-import { gatesWaitingOn, waitingRunsOn } from './meta.ts';
+import { gatesWaitingOn, readPromoteWaiting, waitingRunsOn } from './meta.ts';
 import type { RunMeta } from './meta.ts';
 import type { DriverDeps } from './prepare.ts';
 import { reusePriorGroom } from './reuse-groom.ts';
@@ -168,9 +168,11 @@ async function driveHeld(
   };
   // a drive that resumes at a gate (it escalated, or the driver died while it waited) is still to decide: the card stays
   // in waiting, and comes back when the gate decides; a granted round jumps back to its loop instead. The step at the
-  // cursor, not currentStep: an answer that moves the run past its loop moves only the cursor
+  // cursor, not currentStep: an answer that moves the run past its loop moves only the cursor. stack.promote asks through
+  // the same gate, with its step id, and its stack-promote.json names the step while the ask is undecided
   const resumeAt = state.grantedRound === undefined ? v.graph.steps[state.cursor] : undefined;
-  await mover.start(resumeAt?.def.kind === 'gate' ? { gate: resumeAt.id } : {});
+  const asking = resumeAt !== undefined && (resumeAt.def.kind === 'gate' || (await readPromoteWaiting(dir))?.stepId === resumeAt.id);
+  await mover.start(asking ? { gate: resumeAt.id } : {});
   const end = await runGraph(v.graph, state, {
     runtime: logged,
     save,

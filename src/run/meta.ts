@@ -189,7 +189,7 @@ export type PromoteWaiting = { number: number; stepId: string };
 export const promoteFile = (runDir: string): string => path.join(runDir, 'stack-promote.json');
 
 /** The run's stack-promote.json; undefined when it has none or it cannot be read. */
-async function readPromoteWaiting(runDir: string): Promise<PromoteWaiting | undefined> {
+export async function readPromoteWaiting(runDir: string): Promise<PromoteWaiting | undefined> {
   try {
     const p = JSON.parse(await fs.readFile(promoteFile(runDir), 'utf8')) as Partial<PromoteWaiting>;
     return isInt(p.number) && typeof p.stepId === 'string' ? { number: p.number!, stepId: p.stepId } : undefined;
