@@ -487,6 +487,20 @@ describe('prepareRun', { concurrency: true }, () => {
     }
   });
 
+  test('a stacking pipeline without gh stack is refused before any worktree exists', async () => {
+    const e = await setup();
+    try {
+      await e.writeConfig(STACKING);
+      (e.deps.ghStack as FakeGhStack).installed = undefined;
+      await assert.rejects(prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps), {
+        message: 'pipeline "feature" opens stacked PRs, which needs gh stack 0.3.0 or later, but it is not installed; run: gh extension install github/gh-stack',
+      });
+      assert.equal(await exists(path.join(e.root, '.worktrees')), false);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
   test('a stack child records meta.stack and builds the child graph', async () => {
     const e = await setup();
     try {

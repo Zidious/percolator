@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { main } from '../../src/cli.ts';
 import { FakeHerdrApp } from '../helpers/fake-app.ts';
+import { FakeGhStack } from '../helpers/fake-gh-stack.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 
 const fx = (p: string) => path.resolve(import.meta.dirname, '..', 'fixtures', p);
@@ -180,6 +181,44 @@ async function pipelinesConfig(): Promise<string> {
   );
   return cfg;
 }
+
+async function stackingConfig(stack: boolean): Promise<string> {
+  const cfg = path.join(tmp, stack ? 'stacking.yaml' : 'plain.yaml');
+  await fs.writeFile(
+    cfg,
+    [
+      'version: 1',
+      'profiles:',
+      '  default:',
+      '    bindings:',
+      '      intake: { builtin: github.intake }',
+      '      groom: { agent: claude }',
+      '      plan: { agent: claude }',
+      '      implement: { agent: claude }',
+      '      review: { agent: claude }',
+      '      deliver: { builtin: github.open_pr }',
+      ...(stack ? ['    pipelines:', '      feature:', '        stack: { base: main }'] : []),
+      '',
+    ].join('\n'),
+  );
+  return cfg;
+}
+
+test('perc validate of a stacking pipeline without gh stack exits 1 and says how to install it', async () => {
+  const ghStack = new FakeGhStack();
+  ghStack.installed = undefined;
+  let err = '';
+  const code = await main(['validate', '--config', await stackingConfig(true), '--profile', 'default'], { stdout: () => {}, stderr: (s) => (err += s) }, { ghStack });
+  assert.equal(code, 1);
+  assert.match(err, /gh extension install github\/gh-stack/);
+});
+
+test('perc validate without a stack does not ask gh stack anything', async () => {
+  const ghStack = new FakeGhStack();
+  const code = await main(['validate', '--config', await stackingConfig(false), '--profile', 'default'], { stdout: () => {}, stderr: () => {} }, { ghStack });
+  assert.equal(code, 0);
+  assert.deepEqual(ghStack.calls, []);
+});
 
 test('perc validate prints every pipeline', async () => {
   const cfg = await pipelinesConfig();

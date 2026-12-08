@@ -40,6 +40,8 @@ import { readItems } from './tracker/gate-items.ts';
 import { readWaiting, writeDecision } from './tracker/gate-store.ts';
 import { cliGh } from './tracker/gh.ts';
 import { cliGhStack } from './tracker/gh-stack.ts';
+import type { GhStack } from './tracker/gh-stack.ts';
+import { requireGhStack } from './stack/require.ts';
 import { askLine } from './util/ask.ts';
 import { isDirectRun } from './util/entry.ts';
 import { UsageError } from './util/errors.ts';
@@ -77,7 +79,7 @@ export const COMMANDS: readonly Command[] = [
       '(--pipeline: that one only)',
       '(default config: ~/.percolator/config.yaml)',
     ],
-    run: (args, c) => runValidate(args, c.io),
+    run: (args, c) => runValidate(args, c.io, c.driver().ghStack),
   },
   {
     name: 'config',
@@ -249,7 +251,7 @@ next: perc validate --config ${file} --profile default
   return 0;
 }
 
-async function runValidate(args: string[], io: Io): Promise<number> {
+async function runValidate(args: string[], io: Io, ghStack: GhStack): Promise<number> {
   const { values } = parse(args, {
     config: { type: 'string' },
     profile: { type: 'string' },
@@ -262,6 +264,7 @@ async function runValidate(args: string[], io: Io): Promise<number> {
     ...(values.update ? { update: true } : {}),
   };
   const results = values.pipeline !== undefined ? [await validate({ ...opts, pipeline: values.pipeline })] : await validateAll(opts);
+  for (const r of results) if (r.pipeline.stack !== undefined) await requireGhStack(r.pipeline.name, ghStack);
   io.stdout(validateText(results));
   return 0;
 }
