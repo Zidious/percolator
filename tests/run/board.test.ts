@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { test } from 'node:test';
+import { BOARD_FILE, moveCard, readBoardFile } from '../../src/run/board.ts';
+import type { BoardFile } from '../../src/run/board.ts';
+import type { BoardConfig, BoardEvent } from '../../src/tracker/board.ts';
+import type { BoardCard } from '../../src/tracker/gh.ts';
+import { boardCard, FakeGh } from '../helpers/fake-gh.ts';
+
+const REPO = 'github.com/o/r';
+const KEY = `${REPO}#7`;
+const TICKET = 'github.com/o/r#7';
+const AT = '2026-12-08T10:00:00.000Z';
+const URL1 = 'https://github.com/users/o/projects/1';
+const URL2 = 'https://github.com/users/o/projects/2';
+const COLUMNS = ['Todo', 'Needs input', 'In Progress', 'Has PR', 'Done'];
+const SCOPE_FIX = 'the gh token lacks the project scope; run gh auth refresh -s project';
+
+async function runDir(): Promise<string> {
+  return fs.mkdtemp(path.join(os.tmpdir(), 'perc-board-'));
+}
+
+function card(at: string | undefined, o: { id?: string; title?: string; url?: string; columns?: string[] } = {}): BoardCard {
+  return boardCard({ id: o.id ?? 'P1', title: o.title ?? 'Roadmap', url: o.url ?? URL1, columns: o.columns ?? COLUMNS, ...(at === undefined ? {} : { at }) });
+}
+
+function move(gh: FakeGh, dir: string, event: BoardEvent, board: BoardConfig = {}): Promise<string[]> {
+  return moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board, event, now: () => new Date(AT) });
+}
+
+function moves(gh: FakeGh): unknown[] {
+  return gh.calls.filter((c) => c.method === 'setBoardColumn').map((c) => c.args[1]);
+}
+
+async function saved(dir: string): Promise<BoardFile> {
+  return JSON.parse(await fs.readFile(path.join(dir, BOARD_FILE), 'utf8')) as BoardFile;
+}
+
+function columnOf(gh: FakeGh, id = 'P1'): string | undefined {
+  const c = gh.boards.get(KEY)!.find((x) => x.project.id === id)!;
+  const v = c.values[`${id}:field`];
+  return v?.slice(id.length + 1);
+}
+
+test('moveCard moves the card to In Progress and saves its column', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  assert.deepEqual(await move(gh, dir, 'started'), []);
+  assert.deepEqual(moves(gh), [{ projectId: 'P1', itemId: 'P1:item', fieldId: 'P1:field', optionId: 'P1:In Progress' }]);
+  assert.deepEqual(await saved(dir), {
+    version: 1,
+    boards: { P1: { title: 'Roadmap', url: URL1, column: 'In Progress', at: AT } },
+    warnings: { started: [] },
+  });
+});
+
+test('moveCard moves nothing already in place and records the column read', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Has PR')]);
+  assert.deepEqual(await move(gh, dir, 'started'), []);
+  assert.deepEqual(moves(gh), []);
+  assert.equal((await saved(dir)).boards['P1']!.column, 'Has PR');
+});
+
+test('moveCard warns when the issue is on no board', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  const want = ['github.com/o/r#7 is on no open project board; add it to one, or remove board from pipeline feature'];
+  assert.deepEqual(await move(gh, dir, 'started'), want);
+  assert.deepEqual((await saved(dir)).warnings, { started: want });
+});
+
+test('moveCard leaves a board with no matching column and names it', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo', { columns: ['Todo', 'In Progress', 'Done'] })]);
+  assert.deepEqual(await move(gh, dir, 'pr_opened'), [
+    `board "Roadmap" (${URL1}) has no column for pr_opened (looked for Has PR, In review or Code review); add one to its Status field, or set board.pr_opened in pipeline feature`,
+  ]);
+  assert.deepEqual(moves(gh), []);
+  assert.equal((await saved(dir)).boards['P1']!.column, 'Todo');
+});
+
+test('moveCard missing explicit column names it', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  assert.deepEqual(await move(gh, dir, 'pr_opened', { pr_opened: 'Ready' }), [
+    `board "Roadmap" (${URL1}) has no column for pr_opened (looked for Ready); add one to its Status field, or set board.pr_opened in pipeline feature`,
+  ]);
+});
+
+test('moveCard skips waiting when it is not set', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  assert.deepEqual(await move(gh, dir, 'waiting'), []);
+  assert.deepEqual(gh.calls, []);
+});
+
+test('moveCard turns a read failure into a warning', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.fail('issueBoards', 'connect:\n  network   unreachable');
+  const want = ['could not read the project boards of github.com/o/r#7: gh issueBoards failed: connect: network unreachable; check gh auth status and that the issue exists'];
+  assert.deepEqual(await move(gh, dir, 'started'), want);
+  assert.deepEqual((await saved(dir)).warnings, { started: want });
+});
+
+test('moveCard cuts a long gh message to 200 characters', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.fail('issueBoards', 'x'.repeat(300));
+  const [w] = await move(gh, dir, 'started');
+  const msg = `gh issueBoards failed: ${'x'.repeat(300)}`.slice(0, 200);
+  assert.equal(w, `could not read the project boards of github.com/o/r#7: ${msg}; check gh auth status and that the issue exists`);
+});
+
+test('moveCard names the project scope fix', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.fail('issueBoards', "Your token has not been granted the required scopes to execute this query. ['read:project']");
+  assert.deepEqual(await move(gh, dir, 'started'), [`could not read the project boards of github.com/o/r#7: ${SCOPE_FIX}`]);
+
+  const gh2 = new FakeGh();
+  gh2.boards.set(KEY, [card('Todo')]);
+  gh2.fail('setBoardColumn', 'INSUFFICIENT_SCOPES: missing project');
+  assert.deepEqual(await move(gh2, await runDir(), 'started'), [`could not move the card on board "Roadmap" (${URL1}) to "In Progress": ${SCOPE_FIX}`]);
+});
+
+test('moveCard turns a move failure into a warning', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  gh.fail('setBoardColumn', 'something broke');
+  assert.deepEqual(await move(gh, dir, 'started'), [
+    `could not move the card on board "Roadmap" (${URL1}) to "In Progress": gh setBoardColumn failed: something broke; move it by hand`,
+  ]);
+  assert.equal((await saved(dir)).boards['P1']!.column, 'Todo');
+});
+
+test('moveCard moves every board and warns only for the failing one', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo'), card('Todo', { id: 'P2', title: 'Ops', url: URL2, columns: ['Todo', 'Done'] })]);
+  const warnings = await move(gh, dir, 'started');
+  assert.deepEqual(warnings, [
+    `board "Ops" (${URL2}) has no column for started (looked for In Progress, Doing or WIP); add one to its Status field, or set board.started in pipeline feature`,
+  ]);
+  assert.equal(moves(gh).length, 1);
+  assert.equal(columnOf(gh), 'In Progress');
+  const file = await saved(dir);
+  assert.equal(file.boards['P1']!.column, 'In Progress');
+  assert.equal(file.boards['P2']!.column, 'Todo');
+});
+
+test('moveCard warns waiting has no started column', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo', { columns: ['Todo', 'Needs input', 'Done'] })]);
+  assert.deepEqual(await move(gh, dir, 'waiting', { waiting: 'Needs input' }), [
+    `board "Roadmap" (${URL1}) has no column for started, so waiting does not move the card; add one, or set board.started in pipeline feature`,
+  ]);
+  assert.deepEqual(moves(gh), []);
+});
+
+const WAIT: BoardConfig = { waiting: 'Needs input' };
+
+test('moveCard saves the waiting mark before it moves', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  const set = gh.setBoardColumn.bind(gh);
+  let seen: BoardFile | undefined;
+  gh.setBoardColumn = async (repo, o) => {
+    seen = await readBoardFile(dir);
+    return set(repo, o);
+  };
+  assert.deepEqual(await move(gh, dir, 'waiting', WAIT), []);
+  assert.equal(seen?.boards['P1']?.waitingOption, 'P1:Needs input');
+  assert.equal(columnOf(gh), 'Needs input');
+  const file = await saved(dir);
+  assert.equal(file.boards['P1']!.column, 'Needs input');
+  assert.equal(file.boards['P1']!.waitingOption, 'P1:Needs input');
+});
+
+test('moveCard brings the card back on started and drops the mark', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  await move(gh, dir, 'waiting', WAIT);
+  assert.deepEqual(await move(gh, dir, 'started', WAIT), []);
+  assert.equal(columnOf(gh), 'In Progress');
+  const file = await saved(dir);
+  assert.deepEqual(file.boards['P1'], { title: 'Roadmap', url: URL1, column: 'In Progress', at: AT });
+});
+
+test('moveCard keeps the waiting mark when waiting fires again on a card it already moved', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  await move(gh, dir, 'waiting', WAIT);
+  assert.deepEqual(await move(gh, dir, 'waiting', WAIT), []);
+  assert.equal((await saved(dir)).boards['P1']!.waitingOption, 'P1:Needs input');
+  await move(gh, dir, 'started', WAIT);
+  assert.equal(columnOf(gh), 'In Progress');
+  assert.equal((await saved(dir)).boards['P1']!.waitingOption, undefined);
+});
+
+test('moveCard drops the waiting mark when the owner moved the card', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  await move(gh, dir, 'waiting', WAIT);
+  gh.boards.get(KEY)![0]!.values['P1:field'] = 'P1:Has PR';
+  gh.calls = [];
+  assert.deepEqual(await move(gh, dir, 'started', WAIT), []);
+  assert.deepEqual(moves(gh), []);
+  const rec = (await saved(dir)).boards['P1']!;
+  assert.equal(rec.column, 'Has PR');
+  assert.equal(rec.waitingOption, undefined);
+});
+
+test('moveCard after a crash before the waiting move leaves the card and drops the mark', async () => {
+  const dir = await runDir();
+  await fs.writeFile(path.join(dir, BOARD_FILE), JSON.stringify({
+    version: 1,
+    boards: { P1: { title: 'Roadmap', url: URL1, column: 'In Progress', at: AT, waitingOption: 'P1:Needs input' } },
+    warnings: {},
+  }));
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  assert.deepEqual(await move(gh, dir, 'started', WAIT), []);
+  assert.deepEqual(moves(gh), []);
+  assert.equal((await saved(dir)).boards['P1']!.waitingOption, undefined);
+});
+
+test('moveCard back move is safe to repeat', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  await move(gh, dir, 'waiting', WAIT);
+  await move(gh, dir, 'started', WAIT);
+  gh.calls = [];
+  assert.deepEqual(await move(gh, dir, 'started', WAIT), []);
+  assert.deepEqual(moves(gh), []);
+  assert.equal(columnOf(gh), 'In Progress');
+});
+
+test('moveCard keeps what another writer saved', async () => {
+  const dir = await runDir();
+  const other = { title: 'Ops', url: URL2, column: 'Done', at: AT };
+  await fs.writeFile(path.join(dir, BOARD_FILE), JSON.stringify({ version: 1, boards: { P2: other }, warnings: { merged: ['m'] } }));
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  await move(gh, dir, 'started');
+  const file = await saved(dir);
+  assert.deepEqual(file.boards['P2'], other);
+  assert.equal(file.boards['P1']!.column, 'In Progress');
+  assert.deepEqual(file.warnings, { merged: ['m'], started: [] });
+});
+
+test('moveCard treats an unreadable board.json as empty and still moves', async () => {
+  const dir = await runDir();
+  await fs.writeFile(path.join(dir, BOARD_FILE), '{ not json');
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  assert.deepEqual(await move(gh, dir, 'started'), []);
+  assert.equal(columnOf(gh), 'In Progress');
+  assert.deepEqual(await saved(dir), {
+    version: 1,
+    boards: { P1: { title: 'Roadmap', url: URL1, column: 'In Progress', at: AT } },
+    warnings: { started: [] },
+  });
+});
+
+test('readBoardFile is undefined without board.json', async () => {
+  assert.equal(await readBoardFile(await runDir()), undefined);
+});
+
+test('readBoardFile throws naming the file when it is unreadable', async () => {
+  const dir = await runDir();
+  const file = path.join(dir, BOARD_FILE);
+  await fs.writeFile(file, '{ not json');
+  await assert.rejects(readBoardFile(dir), (err: Error) => err.message.startsWith(`${file} is unreadable: `));
+  await fs.writeFile(file, JSON.stringify({ version: 2, boards: {}, warnings: {} }));
+  await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file`);
+});

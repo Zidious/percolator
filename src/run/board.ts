@@ -1,0 +1,144 @@
+import * as path from 'node:path';
+import { columnKey, planMove } from '../tracker/board.ts';
+import type { BoardConfig, BoardEvent } from '../tracker/board.ts';
+import type { BoardCard, Gh } from '../tracker/gh.ts';
+import { readJson, writeFileAtomic } from '../util/fs.ts';
+
+export const BOARD_FILE = 'board.json';
+
+export type BoardRecord = { title: string; url: string; column: string | null; at: string; waitingOption?: string };
+export type BoardFile = { version: 1; boards: Record<string, BoardRecord>; warnings: Partial<Record<BoardEvent, string[]>> };
+
+const SCOPE = /required scopes|INSUFFICIENT_SCOPES|read:project/i;
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** undefined when there is no board.json; throws (with the file named) when it is unreadable */
+export async function readBoardFile(runDir: string): Promise<BoardFile | undefined> {
+  const file = path.join(runDir, BOARD_FILE);
+  let data: unknown;
+  try {
+    data = await readJson(file);
+  } catch (err) {
+    throw new Error(`${file} is unreadable: ${(err as Error).message}`);
+  }
+  if (data === undefined) return undefined;
+  if (!isObj(data) || data['version'] !== 1 || !isObj(data['boards']) || !isObj(data['warnings'])) {
+    throw new Error(`${file} is unreadable: not a version 1 board file`);
+  }
+  return data as BoardFile;
+}
+
+/** The saved file, or an empty one when it is missing or unreadable. */
+async function readOrEmpty(runDir: string): Promise<BoardFile> {
+  try {
+    return (await readBoardFile(runDir)) ?? { version: 1, boards: {}, warnings: {} };
+  } catch {
+    return { version: 1, boards: {}, warnings: {} };
+  }
+}
+
+/** Re-read the file, change it, write it back atomically, so what another writer saved survives. */
+async function update(runDir: string, change: (f: BoardFile) => void): Promise<void> {
+  const f = await readOrEmpty(runDir);
+  change(f);
+  await writeFileAtomic(path.join(runDir, BOARD_FILE), `${JSON.stringify(f, null, 2)}\n`);
+}
+
+/** A gh error as one line of at most 200 characters, with `fix` after it, or the scope fix when the token lacks the project scope. */
+function ghText(err: unknown, fix: string): string {
+  const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim().slice(0, 200);
+  return SCOPE.test(msg) ? 'the gh token lacks the project scope; run gh auth refresh -s project' : `${msg}; ${fix}`;
+}
+
+function names(list: readonly string[]): string {
+  return list.length <= 1 ? list.join('') : `${list.slice(0, -1).join(', ')} or ${list[list.length - 1]}`;
+}
+
+/** The card's column in its Status field, else in the first single-select field that has a value. */
+function currentColumn(card: BoardCard): string | null {
+  const status = columnKey('Status');
+  const fields = [...card.fields.filter((f) => columnKey(f.name) === status), ...card.fields.filter((f) => columnKey(f.name) !== status)];
+  for (const f of fields) {
+    const v = card.values[f.id];
+    const o = v === undefined ? undefined : f.options.find((x) => x.id === v);
+    if (o !== undefined) return o.name;
+  }
+  return null;
+}
+
+/**
+ * Move run `runDir`'s ticket `ticket` (formatTicket form `<owner>/<repo>#<n>` for messages; `repo` and `issue` for gh) for event `e`
+ * on every board; save each board's column and the event's warnings. Never throws; returns the warnings.
+ */
+export async function moveCard(o: {
+  gh: Gh; runDir: string; repo: string; issue: number; ticket: string; pipeline: string;
+  board: BoardConfig; event: BoardEvent; now: () => Date;
+}): Promise<string[]> {
+  const { gh, runDir, board, event: e, pipeline } = o;
+  if (e === 'waiting' && board.waiting === undefined) return [];
+  const warnings: string[] = [];
+  try {
+    let cards: BoardCard[] | undefined;
+    try {
+      cards = await gh.issueBoards(o.repo, o.issue);
+    } catch (err) {
+      warnings.push(`could not read the project boards of ${o.ticket}: ${ghText(err, 'check gh auth status and that the issue exists')}`);
+    }
+    if (cards !== undefined && cards.length === 0) {
+      warnings.push(`${o.ticket} is on no open project board; add it to one, or remove board from pipeline ${pipeline}`);
+    }
+    for (const card of cards ?? []) {
+      const where = `board "${card.project.title}" (${card.project.url})`;
+      try {
+        const marked = (await readOrEmpty(runDir)).boards[card.project.id]?.waitingOption;
+        const plan = planMove(card, board, e, marked === undefined ? {} : { waitingOption: marked });
+        let column = currentColumn(card);
+        let waitingOption: string | undefined;
+        if (plan.kind === 'missing') {
+          warnings.push(`${where} has no column for ${e} (looked for ${names(plan.wanted)}); add one to its Status field, or set board.${e} in pipeline ${pipeline}`);
+        } else if (plan.kind === 'no-started') {
+          warnings.push(`${where} has no column for started, so waiting does not move the card; add one, or set board.started in pipeline ${pipeline}`);
+        } else if (plan.kind === 'stay') {
+          column = plan.current;
+          // waiting again on a card this run already parked keeps the mark, so started can still bring it back
+          if (e === 'waiting' && marked !== undefined && Object.values(card.values).includes(marked)) waitingOption = marked;
+        } else {
+          column = plan.current;
+          if (e === 'waiting') {
+            // saved before the move, so a crash after it still lets started bring the card back
+            const optionId = plan.to.optionId;
+            await update(runDir, (f) => {
+              f.boards[card.project.id] = { ...record(card, column), waitingOption: optionId };
+            });
+          }
+          try {
+            await gh.setBoardColumn(o.repo, { projectId: card.project.id, itemId: card.itemId, fieldId: plan.to.fieldId, optionId: plan.to.optionId });
+            column = plan.to.name;
+            if (e === 'waiting') waitingOption = plan.to.optionId;
+          } catch (err) {
+            warnings.push(`could not move the card on ${where} to "${plan.to.name}": ${ghText(err, 'move it by hand')}`);
+          }
+        }
+        await update(runDir, (f) => {
+          f.boards[card.project.id] = { ...record(card, column), ...(waitingOption === undefined ? {} : { waitingOption }) };
+        });
+      } catch (err) {
+        warnings.push(`could not save the column of ${where} for ${o.ticket}: ${(err as Error).message}`);
+      }
+    }
+  } catch (err) {
+    warnings.push(`board move ${e} of ${o.ticket} failed: ${(err as Error).message}`);
+  }
+  try {
+    await update(runDir, (f) => {
+      f.warnings[e] = [...warnings];
+    });
+  } catch (err) {
+    warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${(err as Error).message}`);
+  }
+  return warnings;
+
+  function record(card: BoardCard, column: string | null): BoardRecord {
+    return { title: card.project.title, url: card.project.url, column, at: o.now().toISOString() };
+  }
+}
