@@ -9,7 +9,7 @@ import type { Step } from '../../src/graph/build.ts';
 import { githubGate } from '../../src/tracker/gate.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
-import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, waitingRunsOn, spaceName, writeRunMeta } from '../../src/run/meta.ts';
+import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, otherRunsOn, spaceName, writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { makeRepo, git } from '../helpers/git-repo.ts';
 
@@ -381,34 +381,39 @@ test('gatesWaitingOn lists the other live runs on the ticket whose gate waits', 
   }
 });
 
-test('waitingRunsOn lists the other runs on the ticket that are paused, or wait at a gate with a live driver', async () => {
+test('otherRunsOn lists every other run on the ticket, and those that are paused or wait at a gate with a live driver', async () => {
   const { dir: home, cleanup } = await tmp();
   try {
     const dirOf = (id: string) => path.join(home, '.percolator', 'runs', id);
     const driven = async (id: string, pid: number) => fs.writeFile(path.join(dirOf(id), 'driver.json'),
       JSON.stringify({ pid, host: os.hostname(), terminal: null, startedAt: 'x' }));
     const l = { pidAlive: (pid: number) => pid === 1 };
+    const runs = async (except: string, ticket = 'o/r#7') => {
+      const r = await otherRunsOn(home, ticket, except, l);
+      return { waiting: r.waiting, all: [...r.all].sort() };
+    };
     await liveRun(home, 'a', 'running');
-    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'b', l), []);
+    assert.deepEqual(await runs('b'), { waiting: [], all: [dirOf('a')] });
     await liveRun(home, 'g', 'running', { waiting: 'approve-fix' });
     await driven('g', 1);
-    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'a', l), [dirOf('g')]);
-    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'g', l), []);
+    assert.deepEqual(await runs('a'), { waiting: [dirOf('g')], all: [dirOf('g')] });
+    assert.deepEqual(await runs('g'), { waiting: [], all: [dirOf('a')] });
     // its driver died mid-gate: status stays running and waiting.json stays, but nothing waits there any more
     await driven('g', 2);
-    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'a', l), []);
+    assert.deepEqual(await runs('a'), { waiting: [], all: [dirOf('g')] });
     await fs.rm(path.join(dirOf('g'), 'driver.json'));
-    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'a', l), []);
+    assert.deepEqual(await runs('a'), { waiting: [], all: [dirOf('g')] });
     // a paused run waits without a driver
     await liveRun(home, 'p', 'paused');
-    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'g', l), [dirOf('p')]);
-    assert.deepEqual(await waitingRunsOn(home, 'o/r#8', 'a', l), []);
+    assert.deepEqual(await runs('g'), { waiting: [dirOf('p')], all: [dirOf('a'), dirOf('p')] });
+    assert.deepEqual(await runs('a', 'o/r#8'), { waiting: [], all: [] });
+    // a finished run waits no more, but is still on the ticket
     await saveState(dirOf('p'), { ...newState({ runId: 'p', ticket: 'o/r#7', profile: 'work', groundVersions: {} }), status: 'completed' });
-    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'g', l), []);
+    assert.deepEqual(await runs('g'), { waiting: [], all: [dirOf('a'), dirOf('p')] });
     // perc delete removes the run dir: a deleted run is not listed
     await liveRun(home, 'd', 'paused');
     await fs.rm(dirOf('d'), { recursive: true });
-    assert.deepEqual(await waitingRunsOn(home, 'o/r#7', 'g', l), []);
+    assert.deepEqual(await runs('g'), { waiting: [], all: [dirOf('a'), dirOf('p')] });
   } finally {
     await cleanup();
   }

@@ -242,21 +242,25 @@ export async function gatesWaitingOn(home: string, ticket: string, except: strin
   return out;
 }
 
+/** The dirs of the other runs on a ticket: `all` of them, and those of them that wait for the owner. */
+export type OtherRuns = { waiting: string[]; all: string[] };
+
 /**
- * The dirs of the runs on `ticket` other than `except` that wait for the owner: paused, or running with a gate waiting
- * (a waiting.json) and a live driver. A run whose driver died mid-gate stays `running` with its waiting.json, but nothing
+ * The runs on `ticket` other than `except`, from one listing. `waiting`: paused, or running with a gate waiting (a
+ * waiting.json) and a live driver. A run whose driver died mid-gate stays `running` with its waiting.json, but nothing
  * waits there until it is resumed.
  */
-export async function waitingRunsOn(home: string, ticket: string, except: string, l: Liveness = {}): Promise<string[]> {
-  const out: string[] = [];
+export async function otherRunsOn(home: string, ticket: string, except: string, l: Liveness = {}): Promise<OtherRuns> {
+  const out: OtherRuns = { waiting: [], all: [] };
   for (const r of await listRuns(home)) {
     const m = r.meta;
     const status = r.state?.status;
     if (m === undefined || m.ticket !== ticket || m.runId === except) continue;
-    if (status === 'paused') out.push(r.dir);
+    out.all.push(r.dir);
+    if (status === 'paused') out.waiting.push(r.dir);
     else if (status === 'running' && (await readWaiting(r.dir).catch(() => true)) !== undefined) {
       const lock = await readDriverLock(r.dir);
-      if (lock !== undefined && lockIsLive(lock, l)) out.push(r.dir);
+      if (lock !== undefined && lockIsLive(lock, l)) out.waiting.push(r.dir);
     }
   }
   return out;

@@ -7,6 +7,7 @@ import { BOARD_FILE, BoardFileError, boardJson, boardMover, moveCard, readBoardF
 import type { BoardFile, BoardMover } from '../../src/run/board.ts';
 import type { BoardConfig, BoardEvent } from '../../src/tracker/board.ts';
 import type { BoardCard } from '../../src/tracker/gh.ts';
+import type { OtherRuns } from '../../src/run/meta.ts';
 import { boardCard, FakeGh } from '../helpers/fake-gh.ts';
 
 const REPO = 'github.com/o/r';
@@ -26,10 +27,19 @@ function card(at: string | undefined, o: { id?: string; title?: string; url?: st
   return boardCard({ id: o.id ?? 'P1', title: o.title ?? 'Roadmap', url: o.url ?? URL1, columns: o.columns ?? COLUMNS, ...(at === undefined ? {} : { at }) });
 }
 
+/** `waiting` as the other runs on the ticket: every one of them waits. */
+function waitingOnly(waiting: () => Promise<string[]>): () => Promise<OtherRuns> {
+  return async () => {
+    const w = await waiting();
+    return { waiting: w, all: w };
+  };
+}
+
+/** `others`: the other runs on the ticket that wait (see `waitingOnly`). */
 async function move(gh: FakeGh, dir: string, event: BoardEvent, board: BoardConfig = {}, others?: () => Promise<string[]>): Promise<string[]> {
   return (await moveCard({
     gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board, event, now: () => new Date(AT),
-    ...(others === undefined ? {} : { others }),
+    ...(others === undefined ? {} : { others: waitingOnly(others) }),
   })).warnings;
 }
 
@@ -528,7 +538,7 @@ test('moveCard started that leaves the card in waiting keeps what the waiting mo
     const other = await markedRun();
     const r = await moveCard({
       gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: WAIT, event: 'started', now: () => new Date(AT),
-      ...(by === 'another waiting run' ? { others: async () => [other] } : { holdOwn: true }),
+      ...(by === 'another waiting run' ? { others: waitingOnly(async () => [other]) } : { holdOwn: true }),
     });
     assert.deepEqual(r.warnings, [], by);
     assert.equal(columnOf(gh), 'Needs input', by);
@@ -587,11 +597,52 @@ test('moveCard waiting on a card another waiting run parked gives this run its o
   const other = await markedRun();
   const r = await moveCard({
     gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: WAIT, event: 'waiting', now: () => new Date(AT),
-    others: async () => [other],
+    others: waitingOnly(async () => [other]),
   });
   assert.deepEqual(r, { warnings: [], parked: true });
   assert.deepEqual(moves(gh), []);
   assert.equal((await saved(dir)).boards['P1']!.waitingOption, 'P1:Needs input');
+});
+
+test('moveCard waiting on a card a run that no longer waits parked gives this run its own mark', async () => {
+  // its driver died mid-gate, or it finished: it is on the ticket, but does not wait
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Needs input', { columns: LATE_WAIT })]);
+  const other = await markedRun();
+  const r = await moveCard({
+    gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: WAIT, event: 'waiting', now: () => new Date(AT),
+    others: async () => ({ waiting: [], all: [other] }),
+  });
+  assert.deepEqual(r, { warnings: [], parked: true });
+  assert.deepEqual(moves(gh), []);
+  assert.equal((await saved(dir)).boards['P1']!.waitingOption, 'P1:Needs input');
+});
+
+test('moveCard started moves a card on that only a run that no longer waits marks', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Needs input')]);
+  const other = await markedRun();
+  const r = await moveCard({
+    gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: WAIT, event: 'started', now: () => new Date(AT),
+    others: async () => ({ waiting: [], all: [other] }),
+  });
+  assert.deepEqual(r.warnings, []);
+  assert.equal(columnOf(gh), 'In Progress');
+});
+
+test('boardMover.gate brings back a card a run that no longer waits parked', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Needs input', { columns: LATE_WAIT })]);
+  const other = await markedRun();
+  const m = mover(gh, dir, [], { board: WAIT, otherRuns: async () => ({ waiting: [], all: [other] }) });
+  await m.gate(async () => {
+    await m.waiting();
+    return { status: 'pass', outputs: {} };
+  })(APPROVE, STEP, IO);
+  assert.equal(columnOf(gh), 'In Progress');
 });
 
 test('moveCard waiting on a card the owner put in waiting by hand leaves it unclaimed', async () => {
@@ -601,7 +652,7 @@ test('moveCard waiting on a card the owner put in waiting by hand leaves it uncl
     gh.boards.set(KEY, [card('Needs input', { columns: LATE_WAIT })]);
     const r = await moveCard({
       gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: WAIT, event: 'waiting', now: () => new Date(AT),
-      ...(others === undefined ? {} : { others }),
+      ...(others === undefined ? {} : { others: waitingOnly(others) }),
     });
     assert.deepEqual(r, { warnings: [], parked: false });
     assert.equal((await saved(dir)).boards['P1']!.waitingOption, undefined);
@@ -712,11 +763,13 @@ test('readBoardFile throws naming the file when it is unreadable', async () => {
 const META = { repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature' };
 
 function mover(
-  gh: FakeGh, dir: string, out: string[], o: { board?: BoardConfig; meta?: Partial<typeof META>; othersWaiting?: () => Promise<string[]> } = {},
+  gh: FakeGh, dir: string, out: string[],
+  o: { board?: BoardConfig; meta?: Partial<typeof META>; othersWaiting?: () => Promise<string[]>; otherRuns?: () => Promise<OtherRuns> } = {},
 ): BoardMover {
+  const otherRuns = o.otherRuns ?? (o.othersWaiting === undefined ? undefined : waitingOnly(o.othersWaiting));
   return boardMover({
     gh, out: (s) => out.push(s), meta: { ...META, ...o.meta }, board: o.board, runDir: dir, now: () => new Date(AT),
-    ...(o.othersWaiting === undefined ? {} : { othersWaiting: o.othersWaiting }),
+    ...(otherRuns === undefined ? {} : { otherRuns }),
   });
 }
 
@@ -925,7 +978,7 @@ test('boardMover.start not at a gate brings the card back from waiting', async (
   assert.equal(columnOf(gh), 'In Progress');
 });
 
-test('boardMover leaves the card in waiting while a run othersWaiting names holds a mark the card shows', async () => {
+test('boardMover leaves the card in waiting while another waiting run holds a mark the card shows', async () => {
   const board = { waiting: 'Needs input' };
   const dir = await runDir();
   const gh = new FakeGh();
