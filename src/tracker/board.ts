@@ -27,7 +27,7 @@ export function wantedColumns(board: BoardConfig, e: BoardEvent): readonly strin
 
 export type Column = { fieldId: string; fieldName: string; optionId: string; name: string; index: number };
 
-/** The field named Status first, then the other single-select fields in board order; the first with a wanted name (tried in order) wins. */
+/** The field named Status first, then the other single-select fields in board order; the first with a wanted name (tried in order) wins. When a field has two options with the same normalised name, the first in board order wins. */
 export function findColumn(card: BoardCard, wanted: readonly string[], fieldId?: string): Column | undefined {
   const status = columnKey('Status');
   const fields = fieldId === undefined
@@ -54,7 +54,12 @@ export type MovePlan =
 /** `waitingOption`: the option this run moved the card to on `waiting`, when it is marked. */
 export function planMove(card: BoardCard, board: BoardConfig, e: BoardEvent, o: { waitingOption?: string } = {}): MovePlan {
   const wanted = wantedColumns(board, e);
-  const to = findColumn(card, wanted);
+  // The back move is checked in the field the card waited in, which may not be the field the wanted names first match.
+  const markedField = e === 'started' && o.waitingOption !== undefined
+    ? card.fields.find((f) => card.values[f.id] === o.waitingOption)
+    : undefined;
+  const back = markedField === undefined ? undefined : findColumn(card, wanted, markedField.id);
+  const to = back ?? findColumn(card, wanted);
   if (to === undefined) return { kind: 'missing', wanted };
   let started: Column | undefined;
   if (e === 'waiting') {
@@ -69,7 +74,7 @@ export function planMove(card: BoardCard, board: BoardConfig, e: BoardEvent, o: 
   if (current !== null && (FINAL_COLUMNS.some((n) => columnKey(n) === columnKey(current)) || mergedCol?.optionId === currentId)) {
     return { kind: 'stay', current };
   }
-  if (e === 'started' && o.waitingOption !== undefined && currentId === o.waitingOption) return { kind: 'move', to, current };
+  if (back !== undefined && currentId === o.waitingOption) return { kind: 'move', to, current };
   if (e === 'waiting') {
     if (current !== null && currentId === to.optionId) return { kind: 'stay', current };
     return current === null || currentIndex <= started!.index ? { kind: 'move', to, current } : { kind: 'stay', current };

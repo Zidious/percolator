@@ -110,6 +110,42 @@ test('planMove started does not bring back a card the owner moved', () => {
   assert.deepEqual(planMove(card('Has PR'), {}, 'started', o), { kind: 'stay', current: 'Has PR' });
 });
 
+test('planMove started brings a marked card back in the field it waited in', () => {
+  const status = boardCard({ id: 'P1', title: 'B', columns: ['Todo', 'In Progress', 'Has PR'], at: 'Todo' });
+  const stage = boardCard({ id: 'P1', title: 'B', columns: ['WIP', 'Needs input'], field: 'Stage', at: 'Needs input' });
+  const c: BoardCard = {
+    ...status,
+    fields: [...status.fields, ...stage.fields.map((f) => ({ ...f, id: 'stage' }))],
+    values: { ...status.values, stage: 'P1:Needs input' },
+  };
+  const p = planMove(c, { waiting: 'Needs input' }, 'started', { waitingOption: 'P1:Needs input' });
+  assert.equal(p.kind, 'move');
+  assert.equal(p.kind === 'move' && p.to.fieldName, 'Stage');
+  assert.equal(p.kind === 'move' && p.to.name, 'WIP');
+  assert.equal(p.kind === 'move' && p.current, 'Needs input');
+});
+
+test('planMove keeps a card in merged\'s column in a field other than Status', () => {
+  const status = boardCard({ id: 'P1', title: 'B', columns: ['Todo', 'Review'], at: 'Todo' });
+  const stage = boardCard({ id: 'P1', title: 'B', columns: ['Todo', 'Doing', 'Shipped'], field: 'Stage', at: 'Shipped' });
+  const c: BoardCard = {
+    ...status,
+    fields: [...status.fields, ...stage.fields.map((f) => ({ ...f, id: 'stage' }))],
+    values: { ...status.values, stage: 'P1:Shipped' },
+  };
+  assert.deepEqual(planMove(c, { merged: 'Shipped' }, 'started'), { kind: 'stay', current: 'Shipped' });
+});
+
+test('planMove with the waiting column after the PR column', () => {
+  const cols = ['Todo', 'In Progress', 'Has PR', 'Needs input', 'Done'];
+  const b = { waiting: 'Needs input' };
+  const m = planMove(card('In Progress', cols), b, 'waiting');
+  assert.equal(m.kind === 'move' && m.to.name, 'Needs input');
+  assert.deepEqual(planMove(card('Has PR', cols), b, 'waiting'), { kind: 'stay', current: 'Has PR' });
+  const back = planMove(card('Needs input', cols), b, 'started', { waitingOption: 'P1:Needs input' });
+  assert.equal(back.kind === 'move' && back.to.name, 'In Progress');
+});
+
 test('boardColumns lists common names and explicit columns', () => {
   assert.deepEqual(boardColumns({}), {
     started: ['In Progress', 'Doing', 'WIP'],
