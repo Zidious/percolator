@@ -309,6 +309,70 @@ test('moveCard keeps a waiting mark another writer saved while it moved', async 
   assert.equal((await saved(dir)).boards['P1']!.waitingOption, 'P1:Needs input');
 });
 
+test('moveCard keeps a waiting mark another writer saved after the card was read, whether its own move fails or succeeds', async () => {
+  for (const fails of [true, false]) {
+    const dir = await runDir();
+    const file = path.join(dir, BOARD_FILE);
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+    gh.setBoardColumn = async () => {
+      await fs.writeFile(file, JSON.stringify({
+        version: 1, boards: { P1: { title: 'Roadmap', url: URL1, column: 'Needs input', at: AT, waitingOption: 'P1:Needs input' } }, warnings: {},
+      }));
+      if (fails) throw new Error('HTTP 502');
+    };
+    assert.equal((await move(gh, dir, 'pr_opened', WAIT)).length, fails ? 1 : 0, String(fails));
+    assert.equal((await saved(dir)).boards['P1']!.waitingOption, 'P1:Needs input', String(fails));
+  }
+});
+
+test('moveCard warns that board.json was replaced even when its last write fails', async () => {
+  const dir = await runDir();
+  const file = path.join(dir, BOARD_FILE);
+  await fs.writeFile(file, '{ not json');
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo'), card('Todo', { id: 'P2', title: 'Ops', url: URL2 })]);
+  const set = gh.setBoardColumn.bind(gh);
+  gh.setBoardColumn = async (repo, o) => {
+    // the last writes then cannot take the lock
+    if (o.projectId === 'P2') await fs.writeFile(`${file}.lock`, JSON.stringify({ pid: 4242, at: new Date().toISOString() }));
+    return set(repo, o);
+  };
+  const warnings = await moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: {}, event: 'started', now: () => new Date(AT), lockWaitMs: 100 });
+  assert.equal(warnings.filter((w) => w === `${file} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`).length, 1);
+  assert.ok(warnings.some((w) => w.startsWith(`could not save ${file}: `)), warnings.join('\n'));
+});
+
+test('moveCard does not replace a board.json it cannot read and warns that the save failed', async () => {
+  const dir = await runDir();
+  const file = path.join(dir, BOARD_FILE);
+  await fs.mkdir(file);
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  const warnings = await move(gh, dir, 'started');
+  assert.equal(columnOf(gh), 'In Progress');
+  assert.ok((await fs.stat(file)).isDirectory());
+  assert.equal(warnings.length, 2, warnings.join('\n'));
+  assert.ok(warnings[0]!.startsWith(`could not save the column of board "Roadmap" (${URL1}) for ${TICKET}: ${file} could not be read: `), warnings[0]);
+  assert.ok(warnings[0]!.endsWith(`; check that ${dir} is writable`), warnings[0]);
+  assert.ok(warnings[1]!.startsWith(`could not save ${file}: ${file} could not be read: `), warnings[1]);
+});
+
+test('moveCard gives only the lock fix when board.json.lock is held', async () => {
+  const dir = await runDir();
+  const lock = path.join(dir, `${BOARD_FILE}.lock`);
+  const since = new Date().toISOString();
+  await fs.writeFile(lock, JSON.stringify({ pid: 4242, at: since }));
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  const held = `${lock} is held by process 4242 since ${since}; if no perc process is using run ${path.basename(dir)}, delete the file and try again`;
+  const warnings = await moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: {}, event: 'started', now: () => new Date(AT), lockWaitMs: 100 });
+  assert.deepEqual(warnings, [
+    `could not save the column of board "Roadmap" (${URL1}) for ${TICKET}: ${held}`,
+    `could not save ${path.join(dir, BOARD_FILE)}: ${held}`,
+  ]);
+});
+
 test('moveCard waits for the board.json lock before it writes', async () => {
   const dir = await runDir();
   const lock = path.join(dir, `${BOARD_FILE}.lock`);
@@ -401,6 +465,14 @@ test('readBoardFile throws naming the file when a record or warning list has the
   }
   await fs.writeFile(file, JSON.stringify({ version: 1, boards: { P1: { ...rec, column: null, waitingOption: 'w' } }, warnings: { merged: ['m'] } }));
   assert.ok(await readBoardFile(dir));
+});
+
+test('readBoardFile names a read error without calling the file unreadable', async () => {
+  const dir = await runDir();
+  const file = path.join(dir, BOARD_FILE);
+  await fs.mkdir(file);
+  await assert.rejects(readBoardFile(dir), (err: Error) => err.message.startsWith(`${file} could not be read: `)
+    && !err.message.includes('delete it'));
 });
 
 test('readBoardFile is undefined without board.json', async () => {

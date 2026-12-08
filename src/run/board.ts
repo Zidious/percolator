@@ -1,8 +1,9 @@
+import fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { BOARD_EVENTS, planMove, sameColumn } from '../tracker/board.ts';
 import type { BoardConfig, BoardEvent } from '../tracker/board.ts';
 import type { BoardCard, Gh } from '../tracker/gh.ts';
-import { readJson, writeFileAtomic } from '../util/fs.ts';
+import { writeFileAtomic } from '../util/fs.ts';
 import { withFileLock } from '../util/lock-file.ts';
 
 export const BOARD_FILE = 'board.json';
@@ -14,19 +15,33 @@ const REWRITE = '; delete it, and the next board move rewrites it';
 const SCOPE =/required scopes|INSUFFICIENT_SCOPES|read:project/i;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** undefined when there is no board.json; throws (with the file named) when it is unreadable */
+/** board.json holds bad JSON or the wrong shape: replacing it is the fix. */
+class UnreadableBoardFile extends Error {}
+/** board.json.lock is held: its message already says what to do. */
+class BoardLockHeld extends Error {}
+
+/**
+ * undefined when there is no board.json; throws (with the file named) `UnreadableBoardFile` when it holds bad JSON or the
+ * wrong shape, and a plain error when reading it fails.
+ */
 export async function readBoardFile(runDir: string): Promise<BoardFile | undefined> {
   const file = path.join(runDir, BOARD_FILE);
+  let text: string;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new Error(`${file} could not be read: ${(err as Error).message}`);
+  }
   let data: unknown;
   try {
-    data = await readJson(file);
+    data = JSON.parse(text);
   } catch (err) {
-    throw new Error(`${file} is unreadable: ${(err as Error).message}${REWRITE}`);
+    throw new UnreadableBoardFile(`${file} is unreadable: ${(err as Error).message}${REWRITE}`);
   }
-  if (data === undefined) return undefined;
   if (!isObj(data) || data['version'] !== 1 || !isObj(data['boards']) || !isObj(data['warnings'])
     || !Object.values(data['boards']).every(isRecord) || !Object.entries(data['warnings']).every(isWarnings)) {
-    throw new Error(`${file} is unreadable: not a version 1 board file${REWRITE}`);
+    throw new UnreadableBoardFile(`${file} is unreadable: not a version 1 board file${REWRITE}`);
   }
   return data as BoardFile;
 }
@@ -42,11 +57,12 @@ function isWarnings([event, list]: [string, unknown]): boolean {
   return (BOARD_EVENTS as readonly string[]).includes(event) && Array.isArray(list) && list.every(isString);
 }
 
-/** The saved file, or an empty one when it is missing or unreadable (`unreadable` then true). */
+/** The saved file, or an empty one when it is missing or holds bad JSON or the wrong shape (`unreadable` then true); throws on a read error. */
 async function readOrEmpty(runDir: string): Promise<{ file: BoardFile; unreadable: boolean }> {
   try {
     return { file: (await readBoardFile(runDir)) ?? { version: 1, boards: {}, warnings: {} }, unreadable: false };
-  } catch {
+  } catch (err) {
+    if (!(err instanceof UnreadableBoardFile)) throw err;
     return { file: { version: 1, boards: {}, warnings: {} }, unreadable: true };
   }
 }
@@ -54,15 +70,22 @@ async function readOrEmpty(runDir: string): Promise<{ file: BoardFile; unreadabl
 /**
  * Under `board.json.lock` (the run's driver and perc watch both write the file): re-read the file, change it, write it back
  * atomically, so what another writer saved survives. Returns whether the file read was unreadable and so was replaced.
+ * A held lock throws `BoardLockHeld`.
  */
-async function update(runDir: string, change: (f: BoardFile, unreadable: boolean) => void): Promise<boolean> {
+async function update(runDir: string, change: (f: BoardFile, unreadable: boolean) => void, waitMs?: number): Promise<boolean> {
   const file = path.join(runDir, BOARD_FILE);
   return withFileLock(file, async () => {
     const { file: f, unreadable } = await readOrEmpty(runDir);
     change(f, unreadable);
     await writeFileAtomic(file, `${JSON.stringify(f, null, 2)}\n`);
     return unreadable;
-  }, { user: `run ${path.basename(runDir)}` });
+  }, { user: `run ${path.basename(runDir)}`, held: (text) => new BoardLockHeld(text), ...(waitMs === undefined ? {} : { waitMs }) });
+}
+
+/** A failed save's message, with the writability fix unless the lock was held (its message says what to do). */
+function saveError(err: unknown, runDir: string): string {
+  const msg = (err as Error).message;
+  return err instanceof BoardLockHeld ? msg : `${msg}; check that ${runDir} is writable`;
 }
 
 /** A gh error as one line of at most 200 characters, with `fix` after it, or the scope fix when the token lacks the project scope. */
@@ -92,26 +115,28 @@ function currentColumn(card: BoardCard, marked: string | undefined): string | nu
 /**
  * Move run `runDir`'s ticket `ticket` (formatTicket form `<host>/<owner>/<repo>#<n>` for messages; `repo` and `issue` for gh) for event `e`
  * on every board; save each board's column and the event's warnings. Never throws; returns the warnings.
+ * `lockWaitMs` (tests) is how long a held `board.json.lock` is waited for.
  */
 export async function moveCard(o: {
   gh: Gh; runDir: string; repo: string; issue: number; ticket: string; pipeline: string;
-  board: BoardConfig; event: BoardEvent; now: () => Date;
+  board: BoardConfig; event: BoardEvent; now: () => Date; lockWaitMs?: number;
 }): Promise<string[]> {
   const { gh, runDir, board, event: e, pipeline } = o;
   if (e === 'waiting' && board.waiting === undefined) return [];
   const warnings: string[] = [];
   let replaced = false;
   /**
-   * Saves `card`'s record with `column`. The waiting mark is built from the file as read under the lock, so one another writer
-   * saved meanwhile survives: `set` saves this option, `drop` removes it, and `keep` keeps the saved one while the card holds it.
+   * Saves `card`'s record with `column`. The waiting mark is built from the file as read under the lock: `set` saves this
+   * option; `drop` removes `marked` (the mark this move read) and `keep` keeps it while the card holds it. A mark another writer
+   * saved since this move read `marked` is left as it is.
    */
-  const save = async (card: BoardCard, column: string | null, mark: { set: string } | 'drop' | 'keep'): Promise<void> => {
+  const save = async (card: BoardCard, column: string | null, marked: string | undefined, mark: { set: string } | 'drop' | 'keep'): Promise<void> => {
     if (await update(runDir, (f) => {
       const prev = f.boards[card.project.id]?.waitingOption;
       const held = prev !== undefined && Object.values(card.values).includes(prev) ? prev : undefined;
-      const w = mark === 'drop' ? undefined : mark === 'keep' ? held : mark.set;
+      const w = typeof mark === 'object' ? mark.set : prev !== marked ? prev : mark === 'drop' ? undefined : held;
       f.boards[card.project.id] = { ...record(card, column), ...(w === undefined ? {} : { waitingOption: w }) };
-    })) replaced = true;
+    }, o.lockWaitMs)) replaced = true;
   };
   try {
     let cards: BoardCard[] | undefined;
@@ -126,7 +151,8 @@ export async function moveCard(o: {
     for (const card of cards ?? []) {
       const where = `board "${card.project.title}" (${card.project.url})`;
       try {
-        const marked = (await readOrEmpty(runDir)).file.boards[card.project.id]?.waitingOption;
+        // a read error counts as no mark here; the locked save below reports it
+        const marked = (await readOrEmpty(runDir).catch(() => undefined))?.file.boards[card.project.id]?.waitingOption;
         const plan = planMove(card, board, e, marked === undefined ? {} : { waitingOption: marked });
         let column = currentColumn(card, marked);
         // a card that does not move keeps a mark it still holds, so a later started can bring it back from waiting
@@ -143,9 +169,9 @@ export async function moveCard(o: {
             // saved before the move, so a crash after it still lets started bring the card back
             mark = { set: plan.to.optionId };
             try {
-              await save(card, column, mark);
+              await save(card, column, marked, mark);
             } catch (err) {
-              warnings.push(`could not save the waiting mark for ${where}, so the card was not moved: ${(err as Error).message}; check that ${runDir} is writable`);
+              warnings.push(`could not save the waiting mark for ${where}, so the card was not moved: ${saveError(err, runDir)}`);
               continue;
             }
           }
@@ -158,23 +184,24 @@ export async function moveCard(o: {
             // gh may have applied the move anyway, and a failed back move leaves the card waiting: the mark stays (set or kept)
           }
         }
-        await save(card, column, mark);
+        await save(card, column, marked, mark);
       } catch (err) {
-        warnings.push(`could not save the column of ${where} for ${o.ticket}: ${(err as Error).message}; check that ${runDir} is writable`);
+        warnings.push(`could not save the column of ${where} for ${o.ticket}: ${saveError(err, runDir)}`);
       }
     }
   } catch (err) {
     warnings.push(`board move ${e} of ${o.ticket} failed: ${(err as Error).message}; check the card's column by hand`);
   }
+  const lost = `${path.join(runDir, BOARD_FILE)} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`;
+  // pushed now, so it is not lost when the last write cannot run its callback
+  if (replaced) warnings.push(lost);
   try {
     await update(runDir, (f, unreadable) => {
-      if (replaced || unreadable) {
-        warnings.push(`${path.join(runDir, BOARD_FILE)} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`);
-      }
+      if (unreadable && !replaced) warnings.push(lost);
       f.warnings[e] = [...warnings];
-    });
+    }, o.lockWaitMs);
   } catch (err) {
-    warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${(err as Error).message}; check that ${runDir} is writable`);
+    warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${saveError(err, runDir)}`);
   }
   return warnings;
 
