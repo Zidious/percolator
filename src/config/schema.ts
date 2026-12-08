@@ -231,6 +231,12 @@ export const NodeDefSchema = z
       'Run this node only when the guard holds: { output|input: key, is|in|lt|lte|gt|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output.',
     ),
     stdout: OutputKeySchema.optional().describe('Script nodes only: write the script standard output to this output key.'),
+    layers: z
+      .enum(['each', 'top'])
+      .optional()
+      .describe(
+        'Agent and script nodes only: each runs the node once per layer of a stack, bottom up; top (default) runs it once on the whole change.',
+      ),
     escalation: z.boolean().optional().describe('Accepted but not used yet; has no effect.'),
     required: z
       .boolean()
@@ -302,6 +308,13 @@ export const NodeDefSchema = z
         code: 'custom',
         path: ['stdout'],
         message: `"stdout" only applies to script nodes (this node is kind "${kind}")`,
+      });
+    }
+    if (n.layers !== undefined && kind !== 'agent' && kind !== 'script') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['layers'],
+        message: `"layers" only applies to agent and script nodes (this node is kind "${kind}")`,
       });
     }
     if (kind === 'agent') {
@@ -457,8 +470,16 @@ export type Trigger = z.infer<typeof TriggerSchema>;
 export const STACK_EVENT_KEYS = ['merged', 'base_moved', 'updated', 'checks_failed'] as const;
 export type StackEventKey = (typeof STACK_EVENT_KEYS)[number];
 
+export const DEFAULT_MAX_PRS = 5;
+
 export const StackSchema = z
   .strictObject({
+    max_prs: z
+      .number()
+      .int()
+      .min(2)
+      .optional()
+      .describe(`The most layers a stack may have; default ${DEFAULT_MAX_PRS}.`),
     base: z
       .string()
       .optional()

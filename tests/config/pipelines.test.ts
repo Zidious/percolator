@@ -583,6 +583,15 @@ test('stack: first_pr other than ready or draft is a schema error naming first_p
   assert.equal(parsePipeline({ first_pr: 'draft', promote: 'auto', base: 'develop' }).success, true);
 });
 
+test('stack.max_prs must be an integer of at least 2', () => {
+  const r = parsePipeline({ max_prs: 1 });
+  assert.equal(r.success, false);
+  assert.ok(r.error!.issues.some((i) => i.path.join('.').endsWith('.stack.max_prs')));
+  assert.equal(parsePipeline({ max_prs: 2.5 }).success, false);
+  assert.equal(parsePipeline({ max_prs: 2 }).success, true);
+  assert.equal(parsePipeline({ max_prs: 8 }).success, true);
+});
+
 test('stack.on.closed accepts only ask', () => {
   assert.equal(parsePipeline({ on: { closed: 'ask' } }).success, true);
   const r = parsePipeline({ on: { closed: 'stack-restack' } });

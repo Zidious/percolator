@@ -255,6 +255,14 @@
                       "type": "string",
                       "pattern": "^[a-z][a-z0-9_]*$"
                     },
+                    "layers": {
+                      "description": "Agent and script nodes only: each runs the node once per layer of a stack, bottom up; top (default) runs it once on the whole change.",
+                      "type": "string",
+                      "enum": [
+                        "each",
+                        "top"
+                      ]
+                    },
                     "escalation": {
                       "description": "Accepted but not used yet; has no effect.",
                       "type": "boolean"
@@ -444,6 +452,14 @@
                         "description": "Script nodes only: write the script standard output to this output key.",
                         "type": "string",
                         "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "layers": {
+                        "description": "Agent and script nodes only: each runs the node once per layer of a stack, bottom up; top (default) runs it once on the whole change.",
+                        "type": "string",
+                        "enum": [
+                          "each",
+                          "top"
+                        ]
                       },
                       "escalation": {
                         "description": "Accepted but not used yet; has no effect.",
@@ -643,6 +659,14 @@
                   "description": "Script nodes only: write the script standard output to this output key.",
                   "type": "string",
                   "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                "layers": {
+                  "description": "Agent and script nodes only: each runs the node once per layer of a stack, bottom up; top (default) runs it once on the whole change.",
+                  "type": "string",
+                  "enum": [
+                    "each",
+                    "top"
+                  ]
                 },
                 "escalation": {
                   "description": "Accepted but not used yet; has no effect.",
@@ -1144,6 +1168,12 @@
                 "stack": {
                   "type": "object",
                   "properties": {
+                    "max_prs": {
+                      "description": "The most layers a stack may have; default 5.",
+                      "type": "integer",
+                      "minimum": 2,
+                      "maximum": 9007199254740991
+                    },
                     "base": {
                       "description": "Branch PR 1 targets and the run works from; default runtime.base, else the repo's default branch.",
                       "type": "string"
@@ -1385,6 +1415,14 @@
                             "type": "string",
                             "pattern": "^[a-z][a-z0-9_]*$"
                           },
+                          "layers": {
+                            "description": "Agent and script nodes only: each runs the node once per layer of a stack, bottom up; top (default) runs it once on the whole change.",
+                            "type": "string",
+                            "enum": [
+                              "each",
+                              "top"
+                            ]
+                          },
                           "escalation": {
                             "description": "Accepted but not used yet; has no effect.",
                             "type": "boolean"
@@ -1574,6 +1612,14 @@
                               "description": "Script nodes only: write the script standard output to this output key.",
                               "type": "string",
                               "pattern": "^[a-z][a-z0-9_]*$"
+                            },
+                            "layers": {
+                              "description": "Agent and script nodes only: each runs the node once per layer of a stack, bottom up; top (default) runs it once on the whole change.",
+                              "type": "string",
+                              "enum": [
+                                "each",
+                                "top"
+                              ]
                             },
                             "escalation": {
                               "description": "Accepted but not used yet; has no effect.",
@@ -1773,6 +1819,14 @@
                         "description": "Script nodes only: write the script standard output to this output key.",
                         "type": "string",
                         "pattern": "^[a-z][a-z0-9_]*$"
+                      },
+                      "layers": {
+                        "description": "Agent and script nodes only: each runs the node once per layer of a stack, bottom up; top (default) runs it once on the whole change.",
+                        "type": "string",
+                        "enum": [
+                          "each",
+                          "top"
+                        ]
                       },
                       "escalation": {
                         "description": "Accepted but not used yet; has no effect.",
