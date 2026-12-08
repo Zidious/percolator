@@ -226,6 +226,24 @@ test('configShow fails as validate does when one pipeline is broken', async () =
   await assert.rejects(configShow({ repoDir, configFile: broken, home, git: showGit(), profile: 'work' }), { message: expected });
 });
 
+test('config show lists board columns', async () => {
+  const withBoard = path.join(dir, 'board.yaml');
+  await fs.writeFile(withBoard, SHOW_CONFIG.replace('    pipelines:\n      bugfix:', '    pipelines:\n      feature:\n        board: { waiting: Needs input }\n      bugfix:'));
+  const j = await configShow({ repoDir, configFile: withBoard, home, git: showGit(), profile: 'work', key: 'pipelines.feature.board' });
+  assert.deepEqual(j.values.map((x) => x.value), [
+    {
+      started: ['In Progress', 'Doing', 'WIP'],
+      waiting: 'Needs input',
+      pr_opened: ['Has PR', 'In review', 'Code review'],
+      merged: ['Done', 'Closed', 'Released'],
+    },
+  ]);
+  assert.match(
+    configShowText(j),
+    /^ {4}pipelines\.feature\.board = \{"started":\["In Progress","Doing","WIP"\],"waiting":"Needs input",/m,
+  );
+});
+
 const reviewRounds = (key: string): ConfigValue =>
   v({ key, value: 3, source: GROUND, file: groundFile(), line: 4, locked: true, lockedBy: GROUND, pipeline: 'feature' });
 

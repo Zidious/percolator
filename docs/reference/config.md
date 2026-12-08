@@ -43,6 +43,11 @@ Generated from `src/config/schema.ts` by `pnpm schema`; do not edit. [Configurat
 | `outputs` | map of name → list of string | Output keys each stage must write (stage → keys); a stage left out requires none, unless it is a feature stage. |
 | `exit` | `pr` \| `comment` \| `issue` \| `none` \| `release` \| `pr_review` \| `private_fork_pr` \| `stack_promote` \| `pr_comment` | How the pipeline ends: pr, comment, issue, none, release, pr_review, private_fork_pr, stack_promote, pr_comment; runs the matching builtin on the last stage when it is unbound. |
 | `ticket` | `required` \| `optional` \| `none` | Whether a run needs a ticket (an issue): required, optional or none; default required. |
+| `board` | object | Move the ticket's card forward on every GitHub Project board the issue is on, on these run events; needs a ticket. |
+| `board.started` | string | Column the card moves to when the run starts; default the first of In Progress, Doing, WIP the board has. |
+| `board.waiting` | string | Column while the run waits on you at a gate or a pause; back to started's column when answered; no default (unset: the card stays). |
+| `board.pr_opened` | string | Column when the first PR opens (a stack's PR 1, a fan-out's first slice PR); default Has PR, In review or Code review. |
+| `board.merged` | string | Column when perc watch sees every PR of a stack merged (stacks only); default Done, Closed or Released. |
 | `inputs` | map of name → [Input](#input) | Named values a run takes (perc run --input key=value), available to prompts as {{input_&lt;name&gt;}}. |
 | `router` | boolean | This pipeline is a triage router: its last stage, route, hands the ticket to another pipeline; default false. |
 | `routes` | list of object | Router only: label rules tried in order before the choose agent; the first match wins. |

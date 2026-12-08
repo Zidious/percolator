@@ -308,6 +308,9 @@ export function checkPipelines(merged: Record<string, MergedPipeline>, specs: Re
       }
       target(spec.next, at('.next'));
     }
+    if (spec.board !== undefined && spec.ticket === 'none') {
+      throw fail(`board moves the ticket's card, but pipeline "${p}" has ticket: none; set ticket: required or optional, or remove board`, at('.board'));
+    }
     (spec.triggers ?? []).forEach((t, i) => checkTrigger(spec, t, (key) => at(`.triggers.${i}${key}`)));
     if (spec.stack !== undefined) checkStack(spec, merged[p]!, specs, profile, at);
     if (spec.router !== true) continue;

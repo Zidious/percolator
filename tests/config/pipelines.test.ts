@@ -192,6 +192,7 @@ const lines: Record<string, number> = {
   'profiles.work.pipelines.feature.stack.on.merged': 24,
   'profiles.work.pipelines.feature.stack.on.updated': 25,
   'profiles.work.pipelines.hotfix.triggers.0': 26,
+  'profiles.work.pipelines.nightly.board': 27,
 };
 const layer = (pipelines: Record<string, unknown>, withFeature = true) =>
   mergePipelines([
@@ -360,6 +361,16 @@ test('a valid trigger list passes the checks', () => {
     assert.doesNotThrow(() => check(profileWith(nightly(t, { inputs }))));
   }
   assert.doesNotThrow(() => check(profileWith(nightly({ label: 'nightly' }, { ticket: 'optional', inputs }))));
+});
+
+test('checkPipelines refuses board on a ticket: none pipeline', () => {
+  assert.throws(() => check(profileWith(nightly({ label: 'x' }, { board: { started: 'Doing' }, triggers: undefined }))), {
+    message: `c.yaml:27: profiles.work.pipelines.nightly.board: board moves the ticket's card, but pipeline "nightly" has ticket: none; set ticket: required or optional, or remove board`,
+  });
+});
+
+test('board on a ticket: optional pipeline is accepted', () => {
+  assert.doesNotThrow(() => check(profileWith(nightly({ label: 'x' }, { board: {}, ticket: 'optional', triggers: undefined }))));
 });
 
 test('a schedule trigger needs a cron that parses', () => {

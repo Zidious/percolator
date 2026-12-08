@@ -485,6 +485,31 @@ export const StackSchema = z
   .describe('Open the PRs of this pipeline as a stack: one PR per section of implement\'s stack.md, each on the one below.');
 export type StackConfig = z.infer<typeof StackSchema>;
 
+export const BoardSchema = z
+  .strictObject({
+    started: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Column the card moves to when the run starts; default the first of In Progress, Doing, WIP the board has."),
+    waiting: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Column while the run waits on you at a gate or a pause; back to started's column when answered; no default (unset: the card stays)."),
+    pr_opened: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Column when the first PR opens (a stack's PR 1, a fan-out's first slice PR); default Has PR, In review or Code review."),
+    merged: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Column when perc watch sees every PR of a stack merged (stacks only); default Done, Closed or Released.'),
+  })
+  .describe("Move the ticket's card forward on every GitHub Project board the issue is on, on these run events; needs a ticket.");
+
 export const PipelineSchema = z.strictObject({
   default: z
     .boolean()
@@ -508,6 +533,7 @@ export const PipelineSchema = z.strictObject({
     .enum(['required', 'optional', 'none'])
     .optional()
     .describe('Whether a run needs a ticket (an issue): required, optional or none; default required.'),
+  board: BoardSchema.optional(),
   inputs: namedRecord(
     PipelineInputSchema.describe('One named input: perc run --input <name>=<value>.'),
     INPUT_NAME,
