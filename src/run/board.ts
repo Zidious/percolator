@@ -217,7 +217,7 @@ export type BoardMover = {
   event(e: BoardEvent): Promise<void>;
   /** the gate is waiting: queue a waiting move; resolves once it has run (never rejects) */
   waiting(): Promise<void>;
-  /** `gate` with the card moved back to started after it decides (pass or fail) a wait that moved it */
+  /** `gate` with the card moved back to started after it decides (pass or fail) a wait that left the card waiting */
   gate(gate: StepHandler): StepHandler;
 };
 
@@ -245,9 +245,12 @@ export function boardMover(o: {
   };
   return {
     event,
-    waiting: () => {
-      waits++;
-      return event('waiting');
+    // counted only when the card holds the run's waiting mark after the move: no waiting column, or a card left where it was,
+    // has nothing to come back from, so the gate does not move it to started
+    waiting: async () => {
+      await event('waiting');
+      const file = await readBoardFile(o.runDir).catch(() => undefined);
+      if (Object.values(file?.boards ?? {}).some((r) => r.waitingOption !== undefined)) waits++;
     },
     gate: (gate) => async (step, ctx, io) => {
       const before = waits;

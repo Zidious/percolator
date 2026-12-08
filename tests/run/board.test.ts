@@ -556,6 +556,35 @@ test('boardMover.gate moves nothing when the gate did not wait', async () => {
   assert.deepEqual(gh.calls, []);
 });
 
+test('boardMover.gate moves nothing after a decided wait when no waiting column is set', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  // the owner moved the card back to Todo during review
+  gh.boards.set(KEY, [card('Todo')]);
+  const m = mover(gh, dir, [], { board: {} });
+  await m.gate(async () => {
+    await m.waiting();
+    return { status: 'pass', outputs: {} };
+  })(STEP, STEP, IO);
+  assert.deepEqual(gh.calls, []);
+  assert.equal(columnOf(gh), 'Todo');
+});
+
+test('boardMover.gate moves nothing back after a wait that left the card where it was', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  // past started: waiting never moves it back
+  gh.boards.set(KEY, [card('Has PR')]);
+  const m = mover(gh, dir, [], { board: { waiting: 'Needs input' } });
+  await m.gate(async () => {
+    await m.waiting();
+    return { status: 'pass', outputs: {} };
+  })(STEP, STEP, IO);
+  assert.deepEqual(moves(gh), []);
+  assert.equal(gh.calls.filter((c) => c.method === 'issueBoards').length, 1);
+  assert.equal(columnOf(gh), 'Has PR');
+});
+
 test('boardMover.gate passes a throw through without the back move', async () => {
   const dir = await runDir();
   const gh = new FakeGh();
