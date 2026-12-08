@@ -11,6 +11,7 @@ import type { HerdrApp } from '../herdr/app.ts';
 import type { Hc } from '../herdr/hc.ts';
 import { foreignTerminal } from '../runtime/herdr-runtime.ts';
 import type { Gh } from '../tracker/gh.ts';
+import type { GhStack } from '../tracker/gh-stack.ts';
 import { formatTicket, parseTicket } from '../tracker/ticket.ts';
 import { expandHome } from '../util/paths.ts';
 import { validate } from '../validate.ts';
@@ -28,6 +29,7 @@ export type DriverDeps = {
   hc: Hc;
   app: HerdrApp;
   gh: Gh;
+  ghStack: GhStack;
   home: string;
   /** the environment perc runs in (Claude's home, `CLAUDE_CONFIG_DIR`, is read from it); tests pass `{}` */
   env: NodeJS.ProcessEnv;

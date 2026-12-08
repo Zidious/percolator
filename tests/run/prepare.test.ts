@@ -12,6 +12,7 @@ import { launchDriver, prepareRun, worktreeIn } from '../../src/run/prepare.ts';
 import type { DriverDeps } from '../../src/run/prepare.ts';
 import { FakeHerdrApp } from '../helpers/fake-app.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
+import { FakeGhStack } from '../helpers/fake-gh-stack.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import { fakeRunDir } from '../helpers/fake-run.ts';
 import { git } from '../helpers/git-repo.ts';
@@ -251,6 +252,7 @@ describe('prepareRun', { concurrency: true }, () => {
     hc,
     app: new FakeHerdrApp(),
     gh: new FakeGh(),
+    ghStack: new FakeGhStack(),
     home: path.resolve('/home'),
     env: {},
     out: () => {},

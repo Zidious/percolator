@@ -39,6 +39,7 @@ import { deciderLogin } from './tracker/gate.ts';
 import { readItems } from './tracker/gate-items.ts';
 import { readWaiting, writeDecision } from './tracker/gate-store.ts';
 import { cliGh } from './tracker/gh.ts';
+import { cliGhStack } from './tracker/gh-stack.ts';
 import { askLine } from './util/ask.ts';
 import { isDirectRun } from './util/entry.ts';
 import { UsageError } from './util/errors.ts';
@@ -689,6 +690,7 @@ function driverDeps(io: Io, d: Partial<DriverDeps>): DriverDeps {
     hc: d.hc ?? cliHc(),
     app: d.app ?? cliHerdrApp(),
     gh: d.gh ?? cliGh(),
+    ghStack: d.ghStack ?? cliGhStack(),
     home: d.home ?? os.homedir(),
     env: d.env ?? process.env,
     ...(d.now !== undefined ? { now: d.now } : {}),
