@@ -14,7 +14,7 @@ export const BOARD_FILE = 'board.json';
 export type BoardRecord = { title: string; url: string; column: string | null; at: string; waitingOption?: string };
 export type BoardFile = { version: 1; boards: Record<string, BoardRecord>; warnings: Partial<Record<BoardEvent, string[]>> };
 
-const REWRITE = '; delete it, and the next board move rewrites it';
+const REWRITE = "; delete it, and it is rewritten at the run's next board move, if any";
 const SCOPE =/required scopes|INSUFFICIENT_SCOPES|read:project/i;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 

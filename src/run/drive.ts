@@ -82,8 +82,9 @@ async function driveHeld(
     deps.out(`${a.stepId}: working again`);
     attentionWrite = attentionWrite.then(() => fs.rm(attentionFile, { force: true })).catch(() => {});
   };
-  // the ticket's card on its boards: started here and at every drive (back from waiting after an answer or resume),
-  // waiting while the gate waits or the run pauses, pr_opened from github.open_pr
+  // the ticket's card on its boards: started here and at every drive (back from waiting after an answer or resume; a
+  // resume at an undecided gate or stack.promote ask brings it back once that decides), waiting while the gate waits or
+  // the run pauses, pr_opened from github.open_pr
   // the card is shared by every run on the ticket: started leaves it in waiting while another waiting run holds its mark
   const mover = boardMover({
     gh: deps.gh, out: deps.out, meta, board: v.pipeline.board, runDir: dir, now,

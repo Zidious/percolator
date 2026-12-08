@@ -55,7 +55,7 @@ test('readBoardFile throws a BoardFileError whose reason has no path', async () 
       await fs.writeFile(file, text);
       await assert.rejects(readBoardFile(dir), (err: unknown) => {
         assert.ok(err instanceof BoardFileError);
-        assert.equal(err.message, `${file} is unreadable: ${err.reason}; delete it, and the next board move rewrites it`);
+        assert.equal(err.message, `${file} is unreadable: ${err.reason}; delete it, and it is rewritten at the run's next board move, if any`);
         assert.ok(!err.reason.includes(file) && err.reason.length > 0, err.reason);
         return true;
       });
@@ -681,7 +681,7 @@ test('readBoardFile throws naming the file when a record or warning list has the
   ];
   for (const b of bad) {
     await fs.writeFile(file, JSON.stringify({ version: 1, ...(b as object) }));
-    await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file; delete it, and the next board move rewrites it`, JSON.stringify(b));
+    await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file; delete it, and it is rewritten at the run's next board move, if any`, JSON.stringify(b));
   }
   await fs.writeFile(file, JSON.stringify({ version: 1, boards: { P1: { ...rec, column: null, waitingOption: 'w' } }, warnings: { merged: ['m'] } }));
   assert.ok(await readBoardFile(dir));
@@ -704,9 +704,9 @@ test('readBoardFile throws naming the file when it is unreadable', async () => {
   const file = path.join(dir, BOARD_FILE);
   await fs.writeFile(file, '{ not json');
   await assert.rejects(readBoardFile(dir), (err: Error) => err.message.startsWith(`${file} is unreadable: `)
-    && err.message.endsWith('; delete it, and the next board move rewrites it'));
+    && err.message.endsWith("; delete it, and it is rewritten at the run's next board move, if any"));
   await fs.writeFile(file, JSON.stringify({ version: 2, boards: {}, warnings: {} }));
-  await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file; delete it, and the next board move rewrites it`);
+  await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file; delete it, and it is rewritten at the run's next board move, if any`);
 });
 
 const META = { repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature' };
