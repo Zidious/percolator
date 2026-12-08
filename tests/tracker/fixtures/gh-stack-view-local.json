@@ -1,0 +1,22 @@
+{
+  "trunk": "main",
+  "currentBranch": "l2",
+  "branches": [
+    {
+      "name": "l1",
+      "base": "09410134046273ac998a9b9fa86b06b07a430daf",
+      "isCurrent": false,
+      "isMerged": false,
+      "isQueued": false,
+      "needsRebase": false
+    },
+    {
+      "name": "l2",
+      "base": "09410134046273ac998a9b9fa86b06b07a430daf",
+      "isCurrent": true,
+      "isMerged": false,
+      "isQueued": false,
+      "needsRebase": false
+    }
+  ]
+}
