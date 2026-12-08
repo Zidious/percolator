@@ -265,3 +265,17 @@ test("FakeGh fail('setBoardColumn') rejects with GhError", async () => {
   await assert.rejects(gh.setBoardColumn('github.com/o/r', { projectId: 'P', itemId: 'I', fieldId: 'F', optionId: 'o' }),
     { name: 'GhError', message: 'gh setBoardColumn failed: boom' });
 });
+
+test('FakeGh setBoardColumn rejects a field the card lacks or an option of another field', async () => {
+  const R = 'github.com/o/r';
+  const gh = new FakeGh();
+  const status = boardCard({ id: 'P1', title: 'T', columns: ['Todo', 'Done'], at: 'Todo' });
+  status.fields.push({ id: 'stage', name: 'Stage', options: [{ id: 'S:Doing', name: 'Doing' }] });
+  gh.boards.set(`${R}#1`, [status]);
+  const move = (fieldId: string, optionId: string) => gh.setBoardColumn(R, { projectId: 'P1', itemId: 'P1:item', fieldId, optionId });
+  await assert.rejects(move('nope', 'P1:Done'), { name: 'GhError', message: 'gh api project move failed: no field nope on project P1' });
+  await assert.rejects(move('P1:field', 'S:Doing'), { name: 'GhError', message: 'gh api project move failed: no option S:Doing in field P1:field' });
+  assert.equal((await gh.issueBoards(R, 1))[0]!.values['P1:field'], 'P1:Todo');
+  await move('stage', 'S:Doing');
+  assert.equal((await gh.issueBoards(R, 1))[0]!.values['stage'], 'S:Doing');
+});

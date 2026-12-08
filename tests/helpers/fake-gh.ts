@@ -405,6 +405,9 @@ export class FakeGh implements Gh {
     this.enter('setBoardColumn', [repo, o]);
     const card = [...this.boards].filter(([k]) => k.startsWith(`${repo}#`)).flatMap(([, cards]) => cards).find((c) => c.project.id === o.projectId && c.itemId === o.itemId);
     if (!card) throw new GhError('api project move', `no item ${o.itemId} on project ${o.projectId}`);
+    const field = card.fields.find((f) => f.id === o.fieldId);
+    if (!field) throw new GhError('api project move', `no field ${o.fieldId} on project ${o.projectId}`);
+    if (!field.options.some((x) => x.id === o.optionId)) throw new GhError('api project move', `no option ${o.optionId} in field ${o.fieldId}`);
     card.values[o.fieldId] = o.optionId;
   }
 
