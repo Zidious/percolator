@@ -131,6 +131,10 @@ export type StackJson = {
   seenAt: string | null;
   asking: { k: number; commentUrl: string | null } | null;
 };
+/** The run's cards as it last set or read them (`board.json`; no network), and its board warnings, each as `<event>: <warning>`, in event order
+ * (started, waiting, pr_opened, merged); a clean started, or a gate deciding its wait, clears waiting's except the lost-marks one. An unreadable
+ * board.json is one warning without an event. */
+export type BoardJson = { boards: { title: string; url: string; column: string | null }[]; warnings: string[] };
 export type RunStatusJson =
   | {
       id: string;
@@ -172,6 +176,8 @@ export type RunStatusJson =
       comment: { url: string } | null;
       /** the stack of a stacking parent (its PRs, their states, what waits), else null */
       stack: StackJson | null;
+      /** the cards on the ticket's project boards and the board warnings (`board.json`), null when the run has none */
+      board: BoardJson | null;
     }
   | { id: string; status: 'unreadable'; error: string };
 /** A repo `perc watch` watches: the pipelines picked in it (null: every pipeline with triggers), and its last poll. */

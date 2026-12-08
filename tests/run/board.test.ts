@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs/promises';
+import fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { BOARD_FILE, boardMover, moveCard, readBoardFile } from '../../src/run/board.ts';
+import { BOARD_FILE, BoardFileError, boardJson, boardMover, moveCard, readBoardFile } from '../../src/run/board.ts';
 import type { BoardFile, BoardMover } from '../../src/run/board.ts';
 import type { BoardConfig, BoardEvent } from '../../src/tracker/board.ts';
 import type { BoardCard } from '../../src/tracker/gh.ts';
@@ -43,6 +43,24 @@ function columnOf(gh: FakeGh, id = 'P1'): string | undefined {
   const v = c.values[`${id}:field`];
   return v?.slice(id.length + 1);
 }
+
+test('readBoardFile throws a BoardFileError whose reason has no path', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-board-'));
+  try {
+    const file = path.join(dir, BOARD_FILE);
+    for (const text of ['{not json', '{"version": 2}']) {
+      await fs.writeFile(file, text);
+      await assert.rejects(readBoardFile(dir), (err: unknown) => {
+        assert.ok(err instanceof BoardFileError);
+        assert.equal(err.message, `${file} is unreadable: ${err.reason}; delete it, and the next board move rewrites it`);
+        assert.ok(!err.reason.includes(file) && err.reason.length > 0, err.reason);
+        return true;
+      });
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('moveCard moves the card to In Progress and saves its column', async () => {
   const dir = await runDir();
@@ -640,4 +658,130 @@ test('boardMover.gate passes a throw through without the back move', async () =>
   // queued behind the waiting move: once it ran, every earlier move has
   await m.event('pr_opened');
   assert.deepEqual(moves(gh).map((x) => (x as { optionId: string }).optionId), ['P1:Needs input', 'P1:Has PR']);
+});
+
+test('boardJson names the event of each warning, in event order', async () => {
+  const dir = await runDir();
+  await fs.writeFile(path.join(dir, BOARD_FILE), JSON.stringify({ version: 1, boards: {}, warnings: { merged: ['m1'], pr_opened: ['p1'], started: ['s1'] } }));
+  assert.deepEqual((await boardJson(dir))?.warnings, ['started: s1', 'pr_opened: p1', 'merged: m1']);
+});
+
+test('boardJson drops a failed waiting move once the back move to started works', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+  gh.fail('setBoardColumn', 'HTTP 502');
+  assert.equal((await move(gh, dir, 'waiting', WAIT)).length, 1);
+  assert.equal((await boardJson(dir))?.warnings.length, 1);
+  gh.heal('setBoardColumn');
+  assert.deepEqual(await move(gh, dir, 'started', WAIT), []);
+  assert.deepEqual((await boardJson(dir))?.warnings, []);
+});
+
+test('boardJson keeps a failed waiting move when the back move fails too', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+  await move(gh, dir, 'waiting', WAIT);
+  await fs.writeFile(path.join(dir, BOARD_FILE), JSON.stringify({ ...(await saved(dir)), warnings: { waiting: ['w1'] } }));
+  gh.fail('setBoardColumn', 'HTTP 502');
+  assert.equal((await move(gh, dir, 'started', WAIT)).length, 1);
+  const w = (await boardJson(dir))?.warnings ?? [];
+  assert.equal(w.length, 2, w.join('\n'));
+  assert.ok(w[0]!.startsWith('started: could not move the card'), w[0]);
+  assert.equal(w[1], 'waiting: w1');
+});
+
+test('boardJson leaves the path out of a read error that names it', async (t) => {
+  const dir = await runDir();
+  const file = path.join(dir, BOARD_FILE);
+  t.mock.method(fs, 'readFile', async () => {
+    throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES', errno: -13, syscall: 'open', path: file });
+  });
+  assert.deepEqual((await boardJson(dir))?.warnings, ['board.json could not be read (EACCES: permission denied); check that it is a file perc can read']);
+});
+
+function lostText(dir: string): string {
+  return `${path.join(dir, BOARD_FILE)} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`;
+}
+
+test('boardMover.gate drops a failed waiting move once the gate decides, with no back move', async () => {
+  for (const status of ['pass', 'fail'] as const) {
+    const dir = await runDir();
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+    gh.fail('setBoardColumn', 'HTTP 502');
+    const m = mover(gh, dir, [], { board: WAIT });
+    let during: string[] | undefined;
+    await m.gate(async () => {
+      await m.waiting();
+      during = (await boardJson(dir))?.warnings;
+      return { status, outputs: {} };
+    })(STEP, STEP, IO);
+    assert.equal(during?.length, 1, status);
+    assert.ok(during[0]!.startsWith('waiting: could not move the card'), during[0]);
+    assert.deepEqual((await boardJson(dir))?.warnings, [], status);
+    assert.equal(moves(gh).length, 1, status);
+    assert.equal(gh.calls.filter((c) => c.method === 'issueBoards').length, 1, status);
+  }
+});
+
+test('boardMover.gate keeps a failed waiting move when the gate does not decide', async () => {
+  for (const how of ['escalate', 'throw'] as const) {
+    const dir = await runDir();
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+    gh.fail('setBoardColumn', 'HTTP 502');
+    const m = mover(gh, dir, [], { board: WAIT });
+    const gate = m.gate(async () => {
+      await m.waiting();
+      if (how === 'throw') throw new Error('aborted');
+      return { status: 'escalate', reason: 'r', outputs: {} };
+    });
+    await (how === 'throw' ? assert.rejects(gate(STEP, STEP, IO), { message: 'aborted' }) : gate(STEP, STEP, IO));
+    await m.event('merged');
+    const w = (await boardJson(dir))?.warnings ?? [];
+    assert.ok(w.some((x) => x.startsWith('waiting: could not move the card')), `${how}: ${w.join('\n')}`);
+  }
+});
+
+test('boardMover.gate keeps the lost marks warning when it drops a failed waiting move', async () => {
+  const dir = await runDir();
+  await fs.writeFile(path.join(dir, BOARD_FILE), 'not json');
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+  gh.fail('setBoardColumn', 'HTTP 502');
+  const m = mover(gh, dir, [], { board: WAIT });
+  await m.gate(async () => {
+    await m.waiting();
+    return { status: 'pass', outputs: {} };
+  })(STEP, STEP, IO);
+  assert.deepEqual((await boardJson(dir))?.warnings, [`waiting: ${lostText(dir)}`]);
+});
+
+test('boardJson keeps the lost marks warning after a clean started', async () => {
+  const dir = await runDir();
+  const lost = lostText(dir);
+  await fs.writeFile(path.join(dir, BOARD_FILE), JSON.stringify({ version: 1, boards: {}, warnings: { waiting: [lost, 'gh blip'] } }));
+  const gh = new FakeGh();
+  // left in Needs input with its mark lost: started has nothing to move it back from
+  gh.boards.set(KEY, [card('Needs input', { columns: LATE_WAIT })]);
+  assert.deepEqual(await move(gh, dir, 'started', WAIT), []);
+  assert.deepEqual((await boardJson(dir))?.warnings, [`waiting: ${lost}`]);
+});
+
+test('boardMover.gate reports lost marks when board.json is unreadable as it drops a failed waiting move', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress', { columns: LATE_WAIT })]);
+  gh.fail('setBoardColumn', 'HTTP 502');
+  const out: string[] = [];
+  const m = mover(gh, dir, out, { board: WAIT });
+  await m.gate(async () => {
+    await m.waiting();
+    await fs.writeFile(path.join(dir, BOARD_FILE), 'not json');
+    return { status: 'pass', outputs: {} };
+  })(STEP, STEP, IO);
+  assert.deepEqual((await boardJson(dir))?.warnings, [`waiting: ${lostText(dir)}`]);
+  assert.equal(out.at(-1), `board: ${lostText(dir)}`);
 });

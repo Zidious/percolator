@@ -175,6 +175,7 @@ function expected(m: RunMeta, over: Record<string, unknown>): Record<string, unk
     trigger: null,
     comment: null,
     stack: null,
+    board: null,
     ...over,
   };
 }
@@ -1353,6 +1354,7 @@ test('statusJson is schema 4 with pipeline and inputs', async () => {
     const j = await statusJson(e.deps);
     assert.equal(j.schema, 4);
     const r = j.runs[0] as Readable;
+    assert.equal(r.board, null);
     assert.deepEqual([r.pipeline, r.inputs, r.ticket, r.parent, r.children], ['hotfix', hotfix.inputs, { ref: TICKET, number: 5 }, null, []]);
   } finally {
     await e.cleanup();
@@ -2946,6 +2948,76 @@ test('a run without a stack has stack: null, and a broken stack.json reads as st
     assert.equal(runs.find((r) => r.id === parent.runId)!.stack, null);
     assert.deepEqual(runs.find((r) => r.id === parent.runId)!.children, []);
     assert.equal(runs.find((r) => r.id === plain.runId)!.stack, null);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+const boardOf = async (e: Env, m: RunMeta) => ((await e.status(m)) as Readable).board;
+
+test('runStatusJson board is null without board.json', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    assert.equal(await boardOf(e, m), null);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('runStatusJson lists boards and warnings from board.json', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    const file = {
+      version: 1,
+      boards: {
+        P2: { title: 'Roadmap', url: 'https://github.com/orgs/o/projects/2', column: 'In Progress', at: 'x' },
+        P1: { title: 'Sprint', url: 'https://github.com/orgs/o/projects/1', column: null, at: 'x' },
+      },
+      warnings: { merged: ['m1'], started: ['s1', 's2'], pr_opened: ['p1'] },
+    };
+    await fs.writeFile(path.join(e.dir(m), 'board.json'), JSON.stringify(file));
+    assert.deepEqual(await boardOf(e, m), {
+      boards: [
+        { title: 'Roadmap', url: 'https://github.com/orgs/o/projects/2', column: 'In Progress' },
+        { title: 'Sprint', url: 'https://github.com/orgs/o/projects/1', column: null },
+      ],
+      warnings: ['started: s1', 'started: s2', 'pr_opened: p1', 'merged: m1'],
+    });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('runStatusJson reports an unreadable board.json', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await fs.writeFile(path.join(e.dir(m), 'board.json'), '{not json');
+    const b = await boardOf(e, m);
+    assert.deepEqual(b?.boards, []);
+    assert.equal(b?.warnings.length, 1);
+    const w = b!.warnings[0]!;
+    assert.ok(w.startsWith('board.json is unreadable ('), w);
+    assert.ok(w.endsWith('); the next board move rewrites it'), w);
+    assert.ok(!w.slice('board.json is unreadable ('.length).includes('unreadable'), w);
+    assert.ok(!w.includes(e.dir(m)), w);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('runStatusJson reports a board.json it cannot read without claiming the next move rewrites it', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await fs.mkdir(path.join(e.dir(m), 'board.json'));
+    const b = await boardOf(e, m);
+    assert.deepEqual(b?.boards, []);
+    assert.equal(b?.warnings.length, 1);
+    const w = b!.warnings[0]!;
+    assert.match(w, /^board\.json could not be read \(EISDIR[^)]*\); check that it is a file perc can read$/);
   } finally {
     await e.cleanup();
   }

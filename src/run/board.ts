@@ -5,6 +5,7 @@ import type { BoardConfig, BoardEvent } from '../tracker/board.ts';
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import type { BoardCard, Gh } from '../tracker/gh.ts';
 import type { RunMeta } from './meta.ts';
+import type { BoardJson } from './status-json.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { withFileLock } from '../util/lock-file.ts';
 
@@ -17,13 +18,22 @@ const REWRITE = '; delete it, and the next board move rewrites it';
 const SCOPE =/required scopes|INSUFFICIENT_SCOPES|read:project/i;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** board.json holds bad JSON or the wrong shape: replacing it is the fix. */
-class UnreadableBoardFile extends Error {}
+/**
+ * board.json holds bad JSON or the wrong shape, so replacing it is the fix: the message names the file and says so,
+ * `reason` is why, without the path.
+ */
+export class BoardFileError extends Error {
+  reason: string;
+  constructor(file: string, reason: string) {
+    super(`${file} is unreadable: ${reason}${REWRITE}`);
+    this.reason = reason;
+  }
+}
 /** board.json.lock is held: its message already says what to do. */
 class BoardLockHeld extends Error {}
 
 /**
- * undefined when there is no board.json; throws (with the file named) `UnreadableBoardFile` when it holds bad JSON or the
+ * undefined when there is no board.json; throws (with the file named) a `BoardFileError` when it holds bad JSON or the
  * wrong shape, and a plain error when reading it fails.
  */
 export async function readBoardFile(runDir: string): Promise<BoardFile | undefined> {
@@ -33,19 +43,40 @@ export async function readBoardFile(runDir: string): Promise<BoardFile | undefin
     text = await fs.readFile(file, 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw new Error(`${file} could not be read: ${(err as Error).message}`);
+    throw new Error(`${file} could not be read: ${(err as Error).message}`, { cause: err });
   }
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch (err) {
-    throw new UnreadableBoardFile(`${file} is unreadable: ${(err as Error).message}${REWRITE}`);
+    throw new BoardFileError(file, (err as Error).message);
   }
   if (!isObj(data) || data['version'] !== 1 || !isObj(data['boards']) || !isObj(data['warnings'])
     || !Object.values(data['boards']).every(isRecord) || !Object.entries(data['warnings']).every(isWarnings)) {
-    throw new UnreadableBoardFile(`${file} is unreadable: not a version 1 board file${REWRITE}`);
+    throw new BoardFileError(file, 'not a version 1 board file');
   }
   return data as BoardFile;
+}
+
+/** What `perc status` shows of the run's board.json (no network): null when there is none; an unreadable one becomes a warning. */
+export async function boardJson(runDir: string): Promise<BoardJson | null> {
+  let file: BoardFile | undefined;
+  try {
+    file = await readBoardFile(runDir);
+  } catch (err) {
+    // the error's message names the run's file; status names it itself. Only bad content is rewritten by the next move.
+    if (err instanceof BoardFileError) {
+      return { boards: [], warnings: [`${BOARD_FILE} is unreadable (${err.reason}); the next board move rewrites it`] };
+    }
+    // an errno message ends in `, <syscall> '<path>'` when it names the file (EACCES, EPERM, EBUSY on open)
+    const why = (((err as Error).cause as Error | undefined)?.message ?? (err as Error).message).replace(/, \w+ '.*'$/s, '');
+    return { boards: [], warnings: [`${BOARD_FILE} could not be read (${why}); check that it is a file perc can read`] };
+  }
+  if (file === undefined) return null;
+  return {
+    boards: Object.values(file.boards).map((b) => ({ title: b.title, url: b.url, column: b.column })),
+    warnings: BOARD_EVENTS.flatMap((e) => (file.warnings[e] ?? []).map((w) => `${e}: ${w}`)),
+  };
 }
 
 const isString = (v: unknown): v is string => typeof v === 'string';
@@ -64,7 +95,7 @@ async function readOrEmpty(runDir: string): Promise<{ file: BoardFile; unreadabl
   try {
     return { file: (await readBoardFile(runDir)) ?? { version: 1, boards: {}, warnings: {} }, unreadable: false };
   } catch (err) {
-    if (!(err instanceof UnreadableBoardFile)) throw err;
+    if (!(err instanceof BoardFileError)) throw err;
     return { file: { version: 1, boards: {}, warnings: {} }, unreadable: true };
   }
 }
@@ -199,13 +230,15 @@ export async function moveCard(o: {
   } catch (err) {
     warnings.push(`board move ${e} of ${o.ticket} failed: ${(err as Error).message}; check the card's column by hand`);
   }
-  const lost = `${path.join(runDir, BOARD_FILE)} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`;
+  const lost = lostWarning(runDir);
   // pushed now, so it is not lost when the last write cannot run its callback
   if (replaced) warnings.push(lost);
   try {
     await update(runDir, (f, unreadable) => {
       if (unreadable && !replaced) warnings.push(lost);
       f.warnings[e] = [...warnings];
+      // a clean started takes the card out of waiting, so what the waiting move reported is over
+      if (e === 'started' && warnings.length === 0) endWaiting(f, lost);
     }, o.lockWaitMs);
   } catch (err) {
     warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${saveError(err, runDir)}`);
@@ -215,6 +248,36 @@ export async function moveCard(o: {
   function record(card: BoardCard, column: string | null): BoardRecord {
     return { title: card.project.title, url: card.project.url, column, at: o.now().toISOString() };
   }
+}
+
+function lostWarning(runDir: string): string {
+  return `${path.join(runDir, BOARD_FILE)} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`;
+}
+
+/** Drops waiting's warnings, except `lost`: with the marks gone, nothing shows the card has left its waiting column. */
+function endWaiting(f: BoardFile, lost: string): void {
+  const keep = (f.warnings.waiting ?? []).filter((w) => w === lost);
+  if (keep.length === 0) delete f.warnings.waiting;
+  else f.warnings.waiting = keep;
+}
+
+/**
+ * The gate decided a wait whose waiting move did not park the card: drop what that move reported (see `endWaiting`). Never
+ * throws; returns the warnings.
+ */
+export async function waitingOver(o: { runDir: string; lockWaitMs?: number }): Promise<string[]> {
+  const lost = lostWarning(o.runDir);
+  const warnings: string[] = [];
+  try {
+    await update(o.runDir, (f, unreadable) => {
+      if (!unreadable) return endWaiting(f, lost);
+      warnings.push(lost);
+      f.warnings.waiting = [lost];
+    }, o.lockWaitMs);
+  } catch (err) {
+    warnings.push(`could not save ${path.join(o.runDir, BOARD_FILE)}: ${saveError(err, o.runDir)}`);
+  }
+  return warnings;
 }
 
 export type BoardMover = {
@@ -239,16 +302,20 @@ export function boardMover(o: {
   let chain: Promise<void> = Promise.resolve();
   // counted, not a flag: a gate call compares the count before and after, so no other call can reset what it saw
   let waits = 0;
-  /** queues move `e`; resolves with whether it left the card parked in waiting (false if it threw) */
-  const run = (e: BoardEvent): Promise<boolean> => {
+  // waiting moves that ran, parked or not: a decided gate clears what they reported
+  let tried = 0;
+  /** queues `job`, prints its warnings; resolves with whether it left the card parked in waiting (false if it threw) */
+  const queue = (job: () => Promise<{ warnings: string[]; parked: boolean }>): Promise<boolean> => {
     const link = chain.then(async () => {
-      const { warnings, parked } = await moveCard({ gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now });
+      const { warnings, parked } = await job();
       for (const w of warnings) o.out(`board: ${w}`);
       return parked;
     }).catch(() => false);
     chain = link.then(() => {});
     return link;
   };
+  const run = (e: BoardEvent): Promise<boolean> =>
+    queue(() => moveCard({ gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now }));
   return {
     event: async (e) => {
       await run(e);
@@ -256,12 +323,18 @@ export function boardMover(o: {
     // counted only when this move left the card parked: no waiting column, or a card left where it was, has nothing to come
     // back from, so the gate does not move it to started
     waiting: async () => {
-      if (await run('waiting')) waits++;
+      // no waiting column: the move does nothing and reports nothing
+      if (board.waiting === undefined) return;
+      const parked = await run('waiting');
+      tried++;
+      if (parked) waits++;
     },
     gate: (gate) => async (step, ctx, io) => {
-      const before = waits;
+      const before = { waits, tried };
       const outcome = await gate(step, ctx, io);
-      if (waits !== before && (outcome.status === 'pass' || outcome.status === 'fail')) await run('started');
+      if (outcome.status !== 'pass' && outcome.status !== 'fail') return outcome;
+      if (waits !== before.waits) await run('started');
+      else if (tried !== before.tried) await queue(async () => ({ warnings: await waitingOver({ runDir: o.runDir }), parked: false }));
       return outcome;
     },
   };

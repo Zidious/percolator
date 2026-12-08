@@ -488,6 +488,10 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
     deps.out(`  status ${state.status}`);
     deps.out(`  step ${state.currentStep ?? '-'}`);
     deps.out(`  detail ${await runDetail(dir, meta, state, deps)}`);
+    if ('board' in run && run.board !== null) {
+      for (const b of run.board.boards) deps.out(`  board ${b.column ?? '(no column)'} on "${b.title}"`);
+      for (const w of run.board.warnings) deps.out(`  board warning: ${w}`);
+    }
     if (run.status === 'unreadable') deps.out(`error: ${run.error}`);
     if ('attention' in run && run.attention !== undefined) {
       const a = run.attention;

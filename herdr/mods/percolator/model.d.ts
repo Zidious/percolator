@@ -218,6 +218,10 @@ export type SubagentBox = { label: string; log: string | null; rows: SubagentRow
 export declare function subagentBox(run: RunStatusJson, now: number, open: boolean): SubagentBox | null;
 export declare function inputRows(run: RunStatusJson): (TimelineRow & { title: string })[];
 export declare function triggerLine(run: RunStatusJson): string | null;
+/** "Board: In Progress · Roadmap" (boards joined by "; "; a null column reads "no column"), or null with no board. */
+export declare function boardLine(run: RunStatusJson): string | null;
+/** The run's board warnings, [] when none. */
+export declare function boardWarnings(run: RunStatusJson): string[];
 export declare function ownsCommands(place: unknown, inWindow: boolean): boolean;
 export declare const BOARD_RATIO: number;
 export declare function boardHeight(ratio: number, area: number, min: number): number;

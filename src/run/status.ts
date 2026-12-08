@@ -19,6 +19,7 @@ import type { RunGraphLoop, RunGraphStep } from './graph-file.ts';
 import { liveness, lockIsLive, pidAlive, readDriverLock } from './lock.ts';
 import type { DriverLock } from './lock.ts';
 import { readFanOut } from './fan-out.ts';
+import { boardJson } from './board.ts';
 import type { FanOutFile } from './fan-out.ts';
 import { listRuns } from './meta.ts';
 import type { RunListing, RunMeta } from './meta.ts';
@@ -826,6 +827,7 @@ async function readRun(l: RunListing & { meta: RunMeta }, deps: DriverDeps, list
     trigger: meta.trigger ?? null,
     comment: await commentOf(dir, state),
     stack: await stackJson(dir),
+    board: await boardJson(dir),
   };
 }
 
