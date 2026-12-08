@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { BOARD_FILE, boardMover, moveCard, readBoardFile } from '../../src/run/board.ts';
+import { BOARD_FILE, BoardFileError, boardMover, moveCard, readBoardFile } from '../../src/run/board.ts';
 import type { BoardFile, BoardMover } from '../../src/run/board.ts';
 import type { BoardConfig, BoardEvent } from '../../src/tracker/board.ts';
 import type { BoardCard } from '../../src/tracker/gh.ts';
@@ -43,6 +43,24 @@ function columnOf(gh: FakeGh, id = 'P1'): string | undefined {
   const v = c.values[`${id}:field`];
   return v?.slice(id.length + 1);
 }
+
+test('readBoardFile throws a BoardFileError whose reason has no path', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-board-'));
+  try {
+    const file = path.join(dir, BOARD_FILE);
+    for (const text of ['{not json', '{"version": 2}']) {
+      await fs.writeFile(file, text);
+      await assert.rejects(readBoardFile(dir), (err: unknown) => {
+        assert.ok(err instanceof BoardFileError);
+        assert.equal(err.message, `${file} is unreadable: ${err.reason}; delete it, and the next board move rewrites it`);
+        assert.ok(!err.reason.includes(file) && err.reason.length > 0, err.reason);
+        return true;
+      });
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('moveCard moves the card to In Progress and saves its column', async () => {
   const dir = await runDir();

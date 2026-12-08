@@ -3002,6 +3002,7 @@ test('runStatusJson reports an unreadable board.json', async () => {
     assert.ok(w.startsWith('board.json is unreadable ('), w);
     assert.ok(w.endsWith('); the next board move rewrites it'), w);
     assert.ok(!w.slice('board.json is unreadable ('.length).includes('unreadable'), w);
+    assert.ok(!w.includes(e.dir(m)), w);
   } finally {
     await e.cleanup();
   }

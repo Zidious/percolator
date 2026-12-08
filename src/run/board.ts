@@ -18,13 +18,22 @@ const REWRITE = '; delete it, and the next board move rewrites it';
 const SCOPE =/required scopes|INSUFFICIENT_SCOPES|read:project/i;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** board.json holds bad JSON or the wrong shape: replacing it is the fix. */
-class UnreadableBoardFile extends Error {}
+/**
+ * board.json holds bad JSON or the wrong shape, so replacing it is the fix: the message names the file and says so,
+ * `reason` is why, without the path.
+ */
+export class BoardFileError extends Error {
+  reason: string;
+  constructor(file: string, reason: string) {
+    super(`${file} is unreadable: ${reason}${REWRITE}`);
+    this.reason = reason;
+  }
+}
 /** board.json.lock is held: its message already says what to do. */
 class BoardLockHeld extends Error {}
 
 /**
- * undefined when there is no board.json; throws (with the file named) `UnreadableBoardFile` when it holds bad JSON or the
+ * undefined when there is no board.json; throws (with the file named) a `BoardFileError` when it holds bad JSON or the
  * wrong shape, and a plain error when reading it fails.
  */
 export async function readBoardFile(runDir: string): Promise<BoardFile | undefined> {
@@ -40,11 +49,11 @@ export async function readBoardFile(runDir: string): Promise<BoardFile | undefin
   try {
     data = JSON.parse(text);
   } catch (err) {
-    throw new UnreadableBoardFile(`${file} is unreadable: ${(err as Error).message}${REWRITE}`);
+    throw new BoardFileError(file, (err as Error).message);
   }
   if (!isObj(data) || data['version'] !== 1 || !isObj(data['boards']) || !isObj(data['warnings'])
     || !Object.values(data['boards']).every(isRecord) || !Object.entries(data['warnings']).every(isWarnings)) {
-    throw new UnreadableBoardFile(`${file} is unreadable: not a version 1 board file${REWRITE}`);
+    throw new BoardFileError(file, 'not a version 1 board file');
   }
   return data as BoardFile;
 }
@@ -55,8 +64,8 @@ export async function boardJson(runDir: string): Promise<BoardJson | null> {
   try {
     file = await readBoardFile(runDir);
   } catch (err) {
-    // readBoardFile's message names the file and says it is unreadable; status says both itself
-    const why = (err as Error).message.replace(`${path.join(runDir, BOARD_FILE)} is unreadable: `, '');
+    // the error's message names the file and says it is unreadable; status says both itself
+    const why = err instanceof BoardFileError ? err.reason : (err as Error).message;
     return { boards: [], warnings: [`${BOARD_FILE} is unreadable (${why}); the next board move rewrites it`] };
   }
   if (file === undefined) return null;
@@ -82,7 +91,7 @@ async function readOrEmpty(runDir: string): Promise<{ file: BoardFile; unreadabl
   try {
     return { file: (await readBoardFile(runDir)) ?? { version: 1, boards: {}, warnings: {} }, unreadable: false };
   } catch (err) {
-    if (!(err instanceof UnreadableBoardFile)) throw err;
+    if (!(err instanceof BoardFileError)) throw err;
     return { file: { version: 1, boards: {}, warnings: {} }, unreadable: true };
   }
 }
