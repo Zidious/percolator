@@ -5,6 +5,7 @@ import type { BoardConfig, BoardEvent } from '../tracker/board.ts';
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import type { BoardCard, Gh } from '../tracker/gh.ts';
 import type { RunMeta } from './meta.ts';
+import type { BoardJson } from './status-json.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { withFileLock } from '../util/lock-file.ts';
 
@@ -46,6 +47,23 @@ export async function readBoardFile(runDir: string): Promise<BoardFile | undefin
     throw new UnreadableBoardFile(`${file} is unreadable: not a version 1 board file${REWRITE}`);
   }
   return data as BoardFile;
+}
+
+/** What `perc status` shows of the run's board.json (no network): null when there is none; an unreadable one becomes a warning. */
+export async function boardJson(runDir: string): Promise<BoardJson | null> {
+  let file: BoardFile | undefined;
+  try {
+    file = await readBoardFile(runDir);
+  } catch (err) {
+    // readBoardFile's message names the file and says it is unreadable; status says both itself
+    const why = (err as Error).message.replace(`${path.join(runDir, BOARD_FILE)} is unreadable: `, '');
+    return { boards: [], warnings: [`${BOARD_FILE} is unreadable (${why}); the next board move rewrites it`] };
+  }
+  if (file === undefined) return null;
+  return {
+    boards: Object.values(file.boards).map((b) => ({ title: b.title, url: b.url, column: b.column })),
+    warnings: BOARD_EVENTS.flatMap((e) => file.warnings[e] ?? []),
+  };
 }
 
 const isString = (v: unknown): v is string => typeof v === 'string';

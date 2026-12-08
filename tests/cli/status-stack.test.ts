@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import { main } from '../../src/cli.ts';
 import { loadState, saveState } from '../../src/engine/state.ts';
@@ -7,6 +9,25 @@ import { writeStack } from '../../src/stack/file.ts';
 import type { StackFile } from '../../src/stack/file.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
 import { setupRunEnv } from '../helpers/run-env.ts';
+
+test('perc status <id> prints board lines', async () => {
+  const e = await setupRunEnv();
+  try {
+    const m = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+    const board = (title: string, column: string | null) => ({ title, url: `https://github.com/orgs/o/projects/${title}`, column, at: 'x' });
+    await fs.writeFile(
+      path.join(runDir(e.home, m.runId), 'board.json'),
+      JSON.stringify({ version: 1, boards: { a: board('Roadmap', 'In Progress'), b: board('Sprint', null) }, warnings: { started: ['no column for pr_opened'] } }),
+    );
+    const lines: string[] = [];
+    assert.equal(await main(['status', m.runId], { stdout: (s) => lines.push(...s.split('\n')), stderr: () => {} }, e.deps), 0);
+    assert.ok(lines.includes('  board In Progress on "Roadmap"'), lines.join('\n'));
+    assert.ok(lines.includes('  board (no column) on "Sprint"'), lines.join('\n'));
+    assert.ok(lines.includes('  board warning: no column for pr_opened'), lines.join('\n'));
+  } finally {
+    await e.cleanup();
+  }
+});
 
 test("perc status <id> lists the stack's PRs", async () => {
   const e = await setupRunEnv({
