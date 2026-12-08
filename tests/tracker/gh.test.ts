@@ -620,8 +620,27 @@ test('issueBoards rejects with GhError when the error is not on one item', async
   const noPath = new ExecRecorder();
   const top = { ...JSON.parse(boardReply([item()])), errors: [{ type: 'INSUFFICIENT_SCOPES', message: 'needs project' }] };
   noPath.respond(() => true, { code: 1, stdout: JSON.stringify(top), stderr: 'gh: needs project' });
-  await assert.rejects(cliGh({ exec: noPath.exec }).issueBoards(R, 7), GhError);
+  await assert.rejects(cliGh({ exec: noPath.exec }).issueBoards(R, 7), (e: Error) => e instanceof GhError && e.message === 'gh api project items failed: gh: needs project');
   const noData = new ExecRecorder();
   noData.respond(() => true, { code: 1, stdout: '{"errors":[{"message":"x"}]}', stderr: 'gh: x' });
-  await assert.rejects(cliGh({ exec: noData.exec }).issueBoards(R, 7), GhError);
+  await assert.rejects(cliGh({ exec: noData.exec }).issueBoards(R, 7), (e: Error) => e instanceof GhError && e.message === 'gh api project items failed: gh: x');
+});
+
+test('issueBoards skips an item with an error below it even when its project came back', async () => {
+  const rec = new ExecRecorder();
+  const done = { ...item(), fieldValues: { nodes: [{ optionId: 'o4', field: { id: 'F1' } }, null] } };
+  const nulled = { ...done, fieldValues: { nodes: [null, {}] } };
+  const errors = [{ type: 'FORBIDDEN', path: ['repository', 'issue', 'projectItems', 'nodes', 0, 'fieldValues', 'nodes', 0], message: 'no access' }];
+  const stdout = JSON.stringify({ ...JSON.parse(boardReply([nulled, item({ id: 'I2', project: 'P2' })])), errors });
+  rec.respond(() => true, { code: 1, stdout, stderr: 'gh: no access' });
+  assert.deepEqual((await cliGh({ exec: rec.exec }).issueBoards(R, 7)).map((b) => b.itemId), ['I2']);
+});
+
+test('issueBoards rejects with gh stderr when every item it was given failed to read', async () => {
+  const rec = new ExecRecorder();
+  const errors = [{ type: 'FORBIDDEN', path: ['repository', 'issue', 'projectItems', 'nodes', 0, 'project'], message: 'SAML' }];
+  const stdout = JSON.stringify({ ...JSON.parse(boardReply([{ id: 'I1', isArchived: false, project: null }])), errors });
+  rec.respond(() => true, { code: 1, stdout, stderr: 'gh: Resource protected by organization SAML enforcement.' });
+  await assert.rejects(cliGh({ exec: rec.exec }).issueBoards(R, 7),
+    (e: Error) => e instanceof GhError && e.message === 'gh api project items failed: gh: Resource protected by organization SAML enforcement.');
 });

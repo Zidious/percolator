@@ -158,8 +158,8 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
   const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
   /** The object elements of a JSON array; anything else (null, strings, nested arrays) is dropped. */
   const list = (j: unknown): Record<string, unknown>[] => (Array.isArray(j) ? j.filter(isObj) : []);
-  /** A failed board read's reply when each of its errors is on one project item (path below `projectItems.nodes.<i>`), else undefined. */
-  const itemErrorsOnly = (stdout: string): Record<string, unknown> | undefined => {
+  /** A failed board read's reply and the indexes of the items it failed on, when each error is on one project item (path below `projectItems.nodes.<i>`), else undefined. */
+  const itemErrorsOnly = (stdout: string): { reply: Record<string, unknown>; failed: Set<number> } | undefined => {
     let j: unknown;
     try {
       j = JSON.parse(stdout);
@@ -167,13 +167,16 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
       return undefined;
     }
     if (!isObj(j) || !isObj(j['data']) || !Array.isArray(j['errors']) || j['errors'].length === 0) return undefined;
-    const onItem = (e: unknown): boolean => {
+    const failed = new Set<number>();
+    for (const e of j['errors']) {
       const p = isObj(e) ? e['path'] : undefined;
-      if (!Array.isArray(p)) return false;
+      if (!Array.isArray(p)) return undefined;
       const at = p.indexOf('projectItems');
-      return at >= 0 && p[at + 1] === 'nodes' && typeof p[at + 2] === 'number';
-    };
-    return j['errors'].every(onItem) ? j : undefined;
+      const i = p[at + 2];
+      if (at < 0 || p[at + 1] !== 'nodes' || typeof i !== 'number') return undefined;
+      failed.add(i);
+    }
+    return { reply: j, failed };
   };
 
   /** `gh api` addressing: `--hostname` when the repo names a host, and the owner/repo slug. */
@@ -416,21 +419,28 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
       const [owner, name] = slug.split('/') as [string, string];
       const cards: BoardCard[] = [];
       let after: string | undefined;
+      /** gh's stderr from a page read without the items it failed on. */
+      let unreadable: string | undefined;
       for (let page = 0; page < BOARD_PAGES; page++) {
         // On a GraphQL error gh exits 1 but still prints the reply, `data` included (checked by smoke, gh 2.58).
         // GitHub nulls a board the token can't read (SAML/SSO, no access) and adds an error whose path is below
-        // that item; such a reply is read, the null node dropped. Any other error (a missing `project` scope) fails.
+        // that item; such a reply is read without every item an error is below (it may be only partly there).
+        // Any other error (a missing `project` scope) fails, and so does a read that leaves no card.
         const r = await exec(bin, [
           'api', ...host, 'graphql', '-f', `query=${ISSUE_BOARDS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`,
           ...(after === undefined ? [] : ['-f', `after=${after}`]),
         ], { env: GH_ENV });
-        const j = r.code === 0 ? parseJson('api project items', r.stdout) : itemErrorsOnly(r.stdout);
-        if (j === undefined) throw new GhError('api project items', r.stderr.trim().slice(0, 500));
+        const partial = r.code === 0 ? undefined : itemErrorsOnly(r.stdout);
+        if (r.code !== 0 && partial === undefined) throw new GhError('api project items', r.stderr.trim().slice(0, 500));
+        if (partial !== undefined) unreadable = r.stderr.trim().slice(0, 500);
+        const j = partial === undefined ? parseJson('api project items', r.stdout) : partial.reply;
         const issue = isObj(j) && isObj(j['data']) && isObj(j['data']['repository']) ? j['data']['repository']['issue'] : undefined;
         if (!isObj(issue)) throw new Error(`gh api project items returned no issue ${repo}#${n}: check that the issue exists and that the gh token can read it`);
         const items = issue['projectItems'];
         if (!isObj(items)) throw new Error(`gh api project items returned no project items for ${repo}#${n}: run gh auth refresh -s project so the token can read project boards`);
-        for (const it of list(items['nodes'])) {
+        const nodes = Array.isArray(items['nodes']) ? items['nodes'] : [];
+        for (const [i, it] of nodes.entries()) {
+          if (!isObj(it) || partial?.failed.has(i)) continue;
           const project = it['project'];
           if (it['isArchived'] === true || typeof it['id'] !== 'string' || !isObj(project) || typeof project['id'] !== 'string' || project['closed'] === true) continue;
           const fields: BoardField[] = list(isObj(project['fields']) ? project['fields']['nodes'] : undefined)
@@ -456,6 +466,7 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
         if (!isObj(info) || info['hasNextPage'] !== true || typeof info['endCursor'] !== 'string') break;
         after = info['endCursor'];
       }
+      if (cards.length === 0 && unreadable !== undefined) throw new GhError('api project items', unreadable);
       return cards;
     },
     async setBoardColumn(repo, p) {
