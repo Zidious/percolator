@@ -3,8 +3,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { BOARD_FILE, moveCard, readBoardFile } from '../../src/run/board.ts';
-import type { BoardFile } from '../../src/run/board.ts';
+import { BOARD_FILE, boardMover, moveCard, readBoardFile } from '../../src/run/board.ts';
+import type { BoardFile, BoardMover } from '../../src/run/board.ts';
 import type { BoardConfig, BoardEvent } from '../../src/tracker/board.ts';
 import type { BoardCard } from '../../src/tracker/gh.ts';
 import { boardCard, FakeGh } from '../helpers/fake-gh.ts';
@@ -26,8 +26,8 @@ function card(at: string | undefined, o: { id?: string; title?: string; url?: st
   return boardCard({ id: o.id ?? 'P1', title: o.title ?? 'Roadmap', url: o.url ?? URL1, columns: o.columns ?? COLUMNS, ...(at === undefined ? {} : { at }) });
 }
 
-function move(gh: FakeGh, dir: string, event: BoardEvent, board: BoardConfig = {}): Promise<string[]> {
-  return moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board, event, now: () => new Date(AT) });
+async function move(gh: FakeGh, dir: string, event: BoardEvent, board: BoardConfig = {}): Promise<string[]> {
+  return (await moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board, event, now: () => new Date(AT) })).warnings;
 }
 
 function moves(gh: FakeGh): unknown[] {
@@ -338,7 +338,7 @@ test('moveCard warns that board.json was replaced even when its last write fails
     if (o.projectId === 'P2') await fs.writeFile(`${file}.lock`, JSON.stringify({ pid: 4242, at: new Date().toISOString() }));
     return set(repo, o);
   };
-  const warnings = await moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: {}, event: 'started', now: () => new Date(AT), lockWaitMs: 100 });
+  const { warnings } = await moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: {}, event: 'started', now: () => new Date(AT), lockWaitMs: 100 });
   assert.equal(warnings.filter((w) => w === `${file} was unreadable and was replaced, so its waiting marks are lost; check the card's column by hand on each board where the run was waiting`).length, 1);
   assert.ok(warnings.some((w) => w.startsWith(`could not save ${file}: `)), warnings.join('\n'));
 });
@@ -366,7 +366,7 @@ test('moveCard gives only the lock fix when board.json.lock is held', async () =
   const gh = new FakeGh();
   gh.boards.set(KEY, [card('Todo')]);
   const held = `${lock} is held by process 4242 since ${since}; if no perc process is using run ${path.basename(dir)}, delete the file and try again`;
-  const warnings = await moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: {}, event: 'started', now: () => new Date(AT), lockWaitMs: 100 });
+  const { warnings } = await moveCard({ gh, runDir: dir, repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature', board: {}, event: 'started', now: () => new Date(AT), lockWaitMs: 100 });
   assert.deepEqual(warnings, [
     `could not save the column of board "Roadmap" (${URL1}) for ${TICKET}: ${held}`,
     `could not save ${path.join(dir, BOARD_FILE)}: ${held}`,
@@ -487,4 +487,157 @@ test('readBoardFile throws naming the file when it is unreadable', async () => {
     && err.message.endsWith('; delete it, and the next board move rewrites it'));
   await fs.writeFile(file, JSON.stringify({ version: 2, boards: {}, warnings: {} }));
   await assert.rejects(readBoardFile(dir), (err: Error) => err.message === `${file} is unreadable: not a version 1 board file; delete it, and the next board move rewrites it`);
+});
+
+const META = { repo: REPO, issue: 7, ticket: TICKET, pipeline: 'feature' };
+
+function mover(gh: FakeGh, dir: string, out: string[], o: { board?: BoardConfig; meta?: Partial<typeof META> } = {}): BoardMover {
+  return boardMover({ gh, out: (s) => out.push(s), meta: { ...META, ...o.meta }, board: o.board, runDir: dir, now: () => new Date(AT) });
+}
+
+const STEP = {} as never;
+const IO = { stepDir: 'sd', outputsDir: 'od' };
+
+test('boardMover without board or ticket makes no gh call', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  const out: string[] = [];
+  const noTicket = { meta: { issue: undefined, ticket: undefined }, board: { waiting: 'Needs input' } };
+  for (const m of [mover(gh, dir, out), mover(gh, dir, out, noTicket)]) {
+    await m.event('started');
+    const gate = m.gate(async () => {
+      m.waiting();
+      return { status: 'pass', outputs: {} };
+    });
+    assert.equal((await gate(STEP, STEP, IO)).status, 'pass');
+  }
+  assert.deepEqual(gh.calls, []);
+  assert.deepEqual(out, []);
+  assert.equal(await readBoardFile(dir), undefined);
+});
+
+test('boardMover prints each warning as board: <warning>', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  const out: string[] = [];
+  await mover(gh, dir, out, { board: {} }).event('started');
+  assert.deepEqual(out, [`board: ${TICKET} is on no open project board; add it to one, or remove board from pipeline feature`]);
+});
+
+test('boardMover.gate moves back after a decided wait, not after an escalation', async () => {
+  const board = { waiting: 'Needs input' };
+  for (const [status, after] of [['pass', 'In Progress'], ['fail', 'In Progress'], ['escalate', 'Needs input']] as const) {
+    const dir = await runDir();
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('In Progress')]);
+    const out: string[] = [];
+    const m = mover(gh, dir, out, { board });
+    let during: string | undefined;
+    const gate = m.gate(async () => {
+      // resolves once the waiting move has run
+      await m.waiting();
+      during = columnOf(gh);
+      return { status, outputs: {} };
+    });
+    assert.equal((await gate(STEP, STEP, IO)).status, status);
+    assert.equal(during, 'Needs input', status);
+    assert.equal(columnOf(gh), after, status);
+    assert.deepEqual(out, []);
+  }
+});
+
+test('boardMover.gate moves nothing when the gate did not wait', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Needs input')]);
+  const m = mover(gh, dir, [], { board: { waiting: 'Needs input' } });
+  await m.gate(async () => ({ status: 'pass', outputs: {} }))(STEP, STEP, IO);
+  assert.deepEqual(gh.calls, []);
+});
+
+test('boardMover.gate moves nothing after a decided wait when no waiting column is set', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  // the owner moved the card back to Todo during review
+  gh.boards.set(KEY, [card('Todo')]);
+  const m = mover(gh, dir, [], { board: {} });
+  await m.gate(async () => {
+    await m.waiting();
+    return { status: 'pass', outputs: {} };
+  })(STEP, STEP, IO);
+  assert.deepEqual(gh.calls, []);
+  assert.equal(columnOf(gh), 'Todo');
+});
+
+test('boardMover.gate moves nothing back after a wait that left the card where it was', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  // past started: waiting never moves it back
+  gh.boards.set(KEY, [card('Has PR')]);
+  const m = mover(gh, dir, [], { board: { waiting: 'Needs input' } });
+  await m.gate(async () => {
+    await m.waiting();
+    return { status: 'pass', outputs: {} };
+  })(STEP, STEP, IO);
+  assert.deepEqual(moves(gh), []);
+  assert.equal(gh.calls.filter((c) => c.method === 'issueBoards').length, 1);
+  assert.equal(columnOf(gh), 'Has PR');
+});
+
+test('boardMover.gate ignores a waiting mark left on a board the issue is no longer on', async () => {
+  const cases: { name: string; board: BoardConfig; columns?: string[]; issueBoards: number }[] = [
+    { name: 'no waiting column', board: {}, issueBoards: 0 },
+    { name: 'no started column', board: { waiting: 'Needs input' }, columns: ['Todo', 'Needs input', 'Done'], issueBoards: 1 },
+  ];
+  for (const c of cases) {
+    const dir = await runDir();
+    // the card was parked on board P9, then taken off it: its record and mark stay
+    const old: BoardFile = {
+      version: 1, warnings: {},
+      boards: { P9: { title: 'Old', url: URL2, column: 'Needs input', at: AT, waitingOption: 'P9:Needs input' } },
+    };
+    await fs.writeFile(path.join(dir, BOARD_FILE), `${JSON.stringify(old)}\n`);
+    const gh = new FakeGh();
+    gh.boards.set(KEY, [card('Todo', c.columns === undefined ? {} : { columns: c.columns })]);
+    const m = mover(gh, dir, [], { board: c.board });
+    await m.gate(async () => {
+      await m.waiting();
+      return { status: 'pass', outputs: {} };
+    })(STEP, STEP, IO);
+    assert.deepEqual(moves(gh), [], c.name);
+    assert.equal(gh.calls.filter((x) => x.method === 'issueBoards').length, c.issueBoards, c.name);
+    assert.equal(columnOf(gh), 'Todo', c.name);
+  }
+});
+
+test('boardMover.gate moves back a card an earlier wait parked and this wait found still waiting', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  const board = { waiting: 'Needs input' };
+  // a crash after the waiting move: the card and its mark are left in Needs input
+  await move(gh, dir, 'waiting', board);
+  assert.equal(columnOf(gh), 'Needs input');
+  const m = mover(gh, dir, [], { board });
+  await m.gate(async () => {
+    await m.waiting();
+    return { status: 'pass', outputs: {} };
+  })(STEP, STEP, IO);
+  assert.equal(columnOf(gh), 'In Progress');
+});
+
+test('boardMover.gate passes a throw through without the back move', async () => {
+  const dir = await runDir();
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('In Progress')]);
+  const m = mover(gh, dir, [], { board: { waiting: 'Needs input' } });
+  const gate = m.gate(async () => {
+    m.waiting();
+    throw new Error('aborted');
+  });
+  await assert.rejects(gate(STEP, STEP, IO), { message: 'aborted' });
+  // queued behind the waiting move: once it ran, every earlier move has
+  await m.event('pr_opened');
+  assert.deepEqual(moves(gh).map((x) => (x as { optionId: string }).optionId), ['P1:Needs input', 'P1:Has PR']);
 });

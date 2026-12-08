@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { PipelineSpec } from '../config/pipelines.ts';
 import type { StackEventKey } from '../config/schema.ts';
 import { loadState } from '../engine/state.ts';
+import { moveCard } from '../run/board.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { Gh } from '../tracker/gh.ts';
 import { stackClosedMarker } from '../tracker/markers.ts';
@@ -238,6 +239,14 @@ async function act(
   const who = `stack of run ${stack.parent}`;
   switch (a.kind) {
     case 'end':
+      if (a.reason === 'merged' && o.spec.board !== undefined) {
+        // a crash before the update below repeats the end next poll, and the move is then a no-op
+        const { warnings } = await moveCard({
+          gh: o.gh, runDir: dir, repo: stack.repo, issue: stack.issue, ticket: stack.ticket, pipeline: o.spec.name,
+          board: o.spec.board, event: 'merged', now: () => o.now,
+        });
+        for (const w of warnings) o.log(`${who}: board: ${w}`);
+      }
       await updateStack(dir, (s) => ({ ...s, followed: false, reason: a.reason }));
       o.log(`${who} ended: ${a.reason}`);
       return;

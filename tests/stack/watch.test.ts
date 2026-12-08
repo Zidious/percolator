@@ -12,7 +12,7 @@ import { fire } from '../../src/watch/ledger.ts';
 import type { Ledger } from '../../src/watch/ledger.ts';
 import type { Firing } from '../../src/watch/poll.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
-import { FakeGh } from '../helpers/fake-gh.ts';
+import { boardCard, FakeGh } from '../helpers/fake-gh.ts';
 import type { FakePr } from '../helpers/fake-gh.ts';
 import { fakeRunDir } from '../helpers/fake-run.ts';
 import { FakeStackGit } from '../helpers/fake-stack-git.ts';
@@ -924,6 +924,82 @@ test('a fold while a closed-PR question waits renumbers it, so onto-base drops t
   const s = (await readStack(fx.dir))!;
   assert.deepEqual(s.prs.map((p) => [p.number, p.dropped === true]), [[11, false], [13, true], [14, false]]);
   assert.equal(s.closedAsk, undefined);
+  await fx.e.cleanup();
+});
+
+const boardSpec = (): PipelineSpec => ({ ...spec(), board: {} }) as PipelineSpec;
+const onBoard = (fx: Fx, at = 'Has PR'): void => {
+  fx.gh.boards.set(`${fx.parent.repo}#5`, [boardCard({ id: 'P1', title: 'Roadmap', columns: ['Todo', 'In Progress', 'Has PR', 'Done'], at })]);
+};
+const mergeAll = (fx: Fx): void => {
+  for (const p of fx.stack.prs) fx.ghPr(p.number!).state = 'MERGED';
+};
+
+test('a merged stack moves the card to Done once', async () => {
+  const fx = await setup({ n: 2 });
+  onBoard(fx);
+  mergeAll(fx);
+  await poll(fx, { spec: boardSpec() });
+  const s = (await readStack(fx.dir))!;
+  assert.equal(s.followed, false);
+  assert.equal(s.reason, 'merged');
+  assert.equal(calls(fx, 'setBoardColumn').length, 1);
+  const saved = JSON.parse(readFileSync(path.join(fx.dir, 'board.json'), 'utf8'));
+  assert.equal(saved.boards.P1.column, 'Done');
+  await fx.e.cleanup();
+});
+
+test('a merged stack moves the card once, again a no-op', async () => {
+  const fx = await setup({ n: 2 });
+  onBoard(fx);
+  mergeAll(fx);
+  await poll(fx, { spec: boardSpec() });
+  await writeStack(fx.dir, { ...(await readStack(fx.dir))!, followed: true });
+  await poll(fx, { spec: boardSpec() });
+  assert.equal((await readStack(fx.dir))!.followed, false);
+  assert.equal(calls(fx, 'setBoardColumn').length, 1);
+  await fx.e.cleanup();
+});
+
+test('a stack that ends closed moves no card', async () => {
+  const fx = await setup({ n: 1 });
+  onBoard(fx);
+  fx.ghPr(11).state = 'CLOSED';
+  await poll(fx, { spec: boardSpec(), });
+  assert.equal(calls(fx, 'issueBoards').length, 0);
+  await fx.e.cleanup();
+});
+
+test('a stack whose ticket closed moves no card', async () => {
+  const fx = await setup();
+  onBoard(fx);
+  fx.gh.issues.get(`${fx.parent.repo}#5`)!.state = 'CLOSED';
+  await poll(fx, { spec: boardSpec() });
+  assert.equal((await readStack(fx.dir))!.reason, 'ticket closed');
+  assert.equal(calls(fx, 'issueBoards').length, 0);
+  await fx.e.cleanup();
+});
+
+test('a merged stack with a failing gh still ends and warns', async () => {
+  const fx = await setup({ n: 2 });
+  onBoard(fx);
+  mergeAll(fx);
+  fx.gh.fail('setBoardColumn', 'HTTP 502');
+  await poll(fx, { spec: boardSpec() });
+  assert.equal((await readStack(fx.dir))!.followed, false);
+  assert.ok(fx.logs.some((l) => l.startsWith(`stack of run ${fx.parent.runId}: board: could not move the card on `)), fx.logs.join('\n'));
+  const saved = JSON.parse(readFileSync(path.join(fx.dir, 'board.json'), 'utf8'));
+  assert.equal(saved.warnings.merged.length, 1);
+  await fx.e.cleanup();
+});
+
+test('a merged stack of a pipeline without board makes no board call', async () => {
+  const fx = await setup({ n: 2 });
+  onBoard(fx);
+  mergeAll(fx);
+  await poll(fx);
+  assert.equal((await readStack(fx.dir))!.reason, 'merged');
+  assert.equal(calls(fx, 'issueBoards').length, 0);
   await fx.e.cleanup();
 });
 
