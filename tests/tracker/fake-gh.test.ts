@@ -232,19 +232,22 @@ test('FakeGh prView reports seeded headSha, mergeable and state', async () => {
 test('FakeGh issueBoards returns a copy and setBoardColumn changes the value', async () => {
   const R = 'github.com/o/r';
   const gh = new FakeGh();
-  assert.deepEqual(await gh.issueBoards(R, 1), []);
+  assert.deepEqual(await gh.issueBoards(R, 1), { cards: [], complete: true, hidden: [] });
   gh.boards.set(`${R}#1`, [boardCard({ id: 'P1', title: 'Roadmap', columns: ['Todo', 'In Progress'], at: 'Todo' })]);
-  const first = await gh.issueBoards(R, 1);
+  const { cards: first } = await gh.issueBoards(R, 1);
   assert.equal(first[0]!.project.url, 'https://github.com/users/o/projects/P1');
   const f = first[0]!.fields[0]!;
   assert.equal(f.name, 'Status');
   assert.deepEqual(f.options, [{ id: 'P1:Todo', name: 'Todo' }, { id: 'P1:In Progress', name: 'In Progress' }]);
   assert.deepEqual(first[0]!.values, { [f.id]: 'P1:Todo' });
   first[0]!.values[f.id] = 'mutated';
-  assert.equal((await gh.issueBoards(R, 1))[0]!.values[f.id], 'P1:Todo');
+  assert.equal((await gh.issueBoards(R, 1)).cards[0]!.values[f.id], 'P1:Todo');
   await gh.setBoardColumn(R, { projectId: 'P1', itemId: first[0]!.itemId, fieldId: f.id, optionId: 'P1:In Progress' });
-  assert.equal((await gh.issueBoards(R, 1))[0]!.values[f.id], 'P1:In Progress');
+  assert.equal((await gh.issueBoards(R, 1)).cards[0]!.values[f.id], 'P1:In Progress');
   assert.deepEqual(gh.calls.map((c) => c.method), ['issueBoards', 'issueBoards', 'issueBoards', 'setBoardColumn', 'issueBoards']);
+  // a partial read: the cards it has, with the read marked not complete
+  gh.partialBoards = true;
+  assert.equal((await gh.issueBoards(R, 1)).complete, false);
 });
 
 test('FakeGh setBoardColumn only touches cards of issues in that repo', async () => {
@@ -253,8 +256,8 @@ test('FakeGh setBoardColumn only touches cards of issues in that repo', async ()
   gh.boards.set('github.com/o/b#1', [boardCard({ id: 'P1', title: 'T', columns: ['Todo', 'Done'], at: 'Todo' })]);
   const f = 'P1:field';
   await gh.setBoardColumn('github.com/o/b', { projectId: 'P1', itemId: 'P1:item', fieldId: f, optionId: 'P1:Done' });
-  assert.equal((await gh.issueBoards('github.com/o/a', 1))[0]!.values[f], 'P1:Todo');
-  assert.equal((await gh.issueBoards('github.com/o/b', 1))[0]!.values[f], 'P1:Done');
+  assert.equal((await gh.issueBoards('github.com/o/a', 1)).cards[0]!.values[f], 'P1:Todo');
+  assert.equal((await gh.issueBoards('github.com/o/b', 1)).cards[0]!.values[f], 'P1:Done');
   await assert.rejects(gh.setBoardColumn('github.com/o/c', { projectId: 'P1', itemId: 'P1:item', fieldId: f, optionId: 'P1:Done' }),
     { name: 'GhError' });
 });
@@ -275,7 +278,7 @@ test('FakeGh setBoardColumn rejects a field the card lacks or an option of anoth
   const move = (fieldId: string, optionId: string) => gh.setBoardColumn(R, { projectId: 'P1', itemId: 'P1:item', fieldId, optionId });
   await assert.rejects(move('nope', 'P1:Done'), { name: 'GhError', message: 'gh api project move failed: no field nope on project P1' });
   await assert.rejects(move('P1:field', 'S:Doing'), { name: 'GhError', message: 'gh api project move failed: no option S:Doing in field P1:field' });
-  assert.equal((await gh.issueBoards(R, 1))[0]!.values['P1:field'], 'P1:Todo');
+  assert.equal((await gh.issueBoards(R, 1)).cards[0]!.values['P1:field'], 'P1:Todo');
   await move('stage', 'S:Doing');
-  assert.equal((await gh.issueBoards(R, 1))[0]!.values['stage'], 'S:Doing');
+  assert.equal((await gh.issueBoards(R, 1)).cards[0]!.values['stage'], 'S:Doing');
 });

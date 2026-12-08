@@ -304,6 +304,27 @@ test('moveCard drops the boards the issue has left, and keeps them when the read
   assert.deepEqual((await saved(dir)).boards, {});
 });
 
+test('moveCard keeps the records of boards a partial read left out, waiting marks included', async () => {
+  const dir = await runDir();
+  const parked = { title: 'Ops', url: URL2, column: 'Needs input', at: AT, waitingOption: 'P2:Needs input' };
+  await fs.writeFile(path.join(dir, BOARD_FILE), JSON.stringify({ version: 1, boards: { P2: parked }, warnings: {} }));
+  const gh = new FakeGh();
+  gh.boards.set(KEY, [card('Todo')]);
+  // an item gh could not read this time (SSO), or one past the page limit
+  gh.partialBoards = true;
+  await move(gh, dir, 'started', WAIT);
+  assert.deepEqual((await saved(dir)).boards['P2'], parked);
+  // archived on that board, or the board closed: it may come back, and its mark with it
+  gh.partialBoards = false;
+  gh.hiddenBoards = ['P2'];
+  await move(gh, dir, 'started', WAIT);
+  assert.deepEqual((await saved(dir)).boards['P2'], parked);
+  // a complete read without it: the issue has left that board
+  gh.hiddenBoards = [];
+  await move(gh, dir, 'started', WAIT);
+  assert.deepEqual(Object.keys((await saved(dir)).boards), ['P1']);
+});
+
 test('moveCard treats an unreadable board.json as empty, still moves, and warns once that it was replaced', async () => {
   const dir = await runDir();
   const file = path.join(dir, BOARD_FILE);

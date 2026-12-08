@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { BOARD_EVENTS, findColumn, planMove, sameColumn } from '../tracker/board.ts';
 import type { BoardConfig, BoardEvent } from '../tracker/board.ts';
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
-import type { BoardCard, Gh } from '../tracker/gh.ts';
+import type { BoardCard, BoardRead, Gh } from '../tracker/gh.ts';
 import type { RunMeta } from './meta.ts';
 import type { BoardJson } from './status-json.ts';
 import { writeFileAtomic } from '../util/fs.ts';
@@ -168,7 +168,7 @@ export async function moveCard(o: {
   const { gh, runDir, board, event: e, pipeline } = o;
   if (e === 'waiting' && board.waiting === undefined) return { warnings: [], parked: false };
   const warnings: string[] = [];
-  let cards: BoardCard[] | undefined;
+  let read: BoardRead | undefined;
   let replaced = false;
   let parked = false;
   /**
@@ -186,10 +186,11 @@ export async function moveCard(o: {
   };
   try {
     try {
-      cards = await gh.issueBoards(o.repo, o.issue);
+      read = await gh.issueBoards(o.repo, o.issue);
     } catch (err) {
       warnings.push(`could not read the project boards of ${o.ticket}: ${ghText(err, 'check gh auth status and that the issue exists')}`);
     }
+    const cards = read?.cards;
     if (cards !== undefined && cards.length === 0) {
       warnings.push(`${o.ticket} is on no open project board; add it to one, or remove board from pipeline ${pipeline}`);
     }
@@ -259,9 +260,10 @@ export async function moveCard(o: {
       f.warnings[e] = [...warnings];
       // a clean started takes the card out of waiting, so what the waiting move reported is over
       if (e === 'started' && warnings.length === 0) endWaiting(f, lost);
-      // a successful read lists every board the issue is on: the others it has left
-      if (cards !== undefined) {
-        const on = new Set(cards.map((c) => c.project.id));
+      // a complete read lists every board the issue is on, open or hidden (archived item, closed board): it has left the
+      // others. A partial one may have left out a board the issue is on, and its waiting mark with it.
+      if (read?.complete === true) {
+        const on = new Set([...read.cards.map((c) => c.project.id), ...read.hidden]);
         for (const id of Object.keys(f.boards)) if (!on.has(id)) delete f.boards[id];
       }
     }, o.lockWaitMs);

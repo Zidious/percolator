@@ -1,6 +1,6 @@
 import { checkGhsa, GhError } from '../../src/tracker/gh.ts';
 import type {
-  AdvisoryFork, BoardCard, FailedRun, Gh, Issue, IssueComment, IssueHit, IssueRef, PrRef, PrReview, PrState, PrView,
+  AdvisoryFork, BoardCard, BoardRead, FailedRun, Gh, Issue, IssueComment, IssueHit, IssueRef, PrRef, PrReview, PrState, PrView,
 } from '../../src/tracker/gh.ts';
 
 export type FakeGhMethod =
@@ -52,6 +52,10 @@ export class FakeGh implements Gh {
   runs: FakeRun[] = [];
   /** An issue's board cards, by `repo#n`. */
   boards = new Map<string, BoardCard[]>();
+  /** issueBoards says its read left items out (an item it could not read, or the page limit). */
+  partialBoards = false;
+  /** issueBoards' `hidden`: boards whose item is archived or closed. */
+  hiddenBoards: string[] = [];
   private nextRun = 1;
   /** Login that authors comments made through `comment()` and answers `user()`. */
   userLogin: string;
@@ -396,9 +400,9 @@ export class FakeGh implements Gh {
     return this.prs.filter((p) => p.repo === repo && (p.state ?? 'OPEN') === 'OPEN').map((p) => ({ number: p.number, url: p.url, author: p.author ?? this.userLogin }));
   }
 
-  async issueBoards(repo: string, n: number): Promise<BoardCard[]> {
+  async issueBoards(repo: string, n: number): Promise<BoardRead> {
     this.enter('issueBoards', [repo, n]);
-    return structuredClone(this.boards.get(this.key(repo, n)) ?? []);
+    return { cards: structuredClone(this.boards.get(this.key(repo, n)) ?? []), complete: !this.partialBoards, hidden: [...this.hiddenBoards] };
   }
 
   async setBoardColumn(repo: string, o: { projectId: string; itemId: string; fieldId: string; optionId: string }): Promise<void> {
