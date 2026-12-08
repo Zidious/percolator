@@ -241,7 +241,7 @@ async function act(
     case 'end':
       if (a.reason === 'merged' && o.spec.board !== undefined) {
         // a crash before the update below repeats the end next poll, and the move is then a no-op
-        const warnings = await moveCard({
+        const { warnings } = await moveCard({
           gh: o.gh, runDir: dir, repo: stack.repo, issue: stack.issue, ticket: stack.ticket, pipeline: o.spec.name,
           board: o.spec.board, event: 'merged', now: () => o.now,
         });

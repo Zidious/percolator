@@ -116,17 +116,19 @@ function currentColumn(card: BoardCard, marked: string | undefined): string | nu
 
 /**
  * Move run `runDir`'s ticket `ticket` (formatTicket form `<host>/<owner>/<repo>#<n>` for messages; `repo` and `issue` for gh) for event `e`
- * on every board; save each board's column and the event's warnings. Never throws; returns the warnings.
- * `lockWaitMs` (tests) is how long a held `board.json.lock` is waited for.
+ * on every board; save each board's column and the event's warnings. Never throws; returns the warnings, and `parked`: whether
+ * this move left the card holding the run's waiting mark (set by this move, or kept on a card that still holds it) on a board
+ * the issue is on now. `lockWaitMs` (tests) is how long a held `board.json.lock` is waited for.
  */
 export async function moveCard(o: {
   gh: Gh; runDir: string; repo: string; issue: number; ticket: string; pipeline: string;
   board: BoardConfig; event: BoardEvent; now: () => Date; lockWaitMs?: number;
-}): Promise<string[]> {
+}): Promise<{ warnings: string[]; parked: boolean }> {
   const { gh, runDir, board, event: e, pipeline } = o;
-  if (e === 'waiting' && board.waiting === undefined) return [];
+  if (e === 'waiting' && board.waiting === undefined) return { warnings: [], parked: false };
   const warnings: string[] = [];
   let replaced = false;
+  let parked = false;
   /**
    * Saves `card`'s record with `column`. The waiting mark is built from the file as read under the lock: `set` saves this
    * option; `drop` removes `marked` (the mark this move read) and `keep` keeps it while the card holds it. A mark another writer
@@ -180,12 +182,15 @@ export async function moveCard(o: {
           try {
             await gh.setBoardColumn(o.repo, { projectId: card.project.id, itemId: card.itemId, fieldId: plan.to.fieldId, optionId: plan.to.optionId });
             column = plan.to.name;
-            if (e !== 'waiting') mark = 'drop';
+            if (e === 'waiting') parked = true;
+            else mark = 'drop';
           } catch (err) {
             warnings.push(`could not move the card on ${where} to "${plan.to.name}": ${ghText(err, 'move it by hand')}`);
             // gh may have applied the move anyway, and a failed back move leaves the card waiting: the mark stays (set or kept)
           }
         }
+        // a card this move did not take out of waiting still holds the mark an earlier waiting move set
+        if (mark === 'keep' && marked !== undefined && Object.values(card.values).includes(marked)) parked = true;
         await save(card, column, marked, mark);
       } catch (err) {
         warnings.push(`could not save the column of ${where} for ${o.ticket}: ${saveError(err, runDir)}`);
@@ -205,7 +210,7 @@ export async function moveCard(o: {
   } catch (err) {
     warnings.push(`could not save ${path.join(runDir, BOARD_FILE)}: ${saveError(err, runDir)}`);
   }
-  return warnings;
+  return { warnings, parked };
 
   function record(card: BoardCard, column: string | null): BoardRecord {
     return { title: card.project.title, url: card.project.url, column, at: o.now().toISOString() };
@@ -234,28 +239,29 @@ export function boardMover(o: {
   let chain: Promise<void> = Promise.resolve();
   // counted, not a flag: a gate call compares the count before and after, so no other call can reset what it saw
   let waits = 0;
-  const event = (e: BoardEvent): Promise<void> => {
-    chain = chain
-      .then(async () => {
-        const warnings = await moveCard({ gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now });
-        for (const w of warnings) o.out(`board: ${w}`);
-      })
-      .catch(() => {});
-    return chain;
+  /** queues move `e`; resolves with whether it left the card parked in waiting (false if it threw) */
+  const run = (e: BoardEvent): Promise<boolean> => {
+    const link = chain.then(async () => {
+      const { warnings, parked } = await moveCard({ gh: o.gh, runDir: o.runDir, repo: meta.repo, issue, ticket, pipeline: meta.pipeline, board, event: e, now: o.now });
+      for (const w of warnings) o.out(`board: ${w}`);
+      return parked;
+    }).catch(() => false);
+    chain = link.then(() => {});
+    return link;
   };
   return {
-    event,
-    // counted only when the card holds the run's waiting mark after the move: no waiting column, or a card left where it was,
-    // has nothing to come back from, so the gate does not move it to started
+    event: async (e) => {
+      await run(e);
+    },
+    // counted only when this move left the card parked: no waiting column, or a card left where it was, has nothing to come
+    // back from, so the gate does not move it to started
     waiting: async () => {
-      await event('waiting');
-      const file = await readBoardFile(o.runDir).catch(() => undefined);
-      if (Object.values(file?.boards ?? {}).some((r) => r.waitingOption !== undefined)) waits++;
+      if (await run('waiting')) waits++;
     },
     gate: (gate) => async (step, ctx, io) => {
       const before = waits;
       const outcome = await gate(step, ctx, io);
-      if (waits !== before && (outcome.status === 'pass' || outcome.status === 'fail')) await event('started');
+      if (waits !== before && (outcome.status === 'pass' || outcome.status === 'fail')) await run('started');
       return outcome;
     },
   };
