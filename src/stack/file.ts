@@ -17,33 +17,27 @@ export const stackFailure = (err: unknown, runId: string): string => {
   return err instanceof StackFileError ? text : `${text}; fix the cause, then perc resume ${runId}`;
 };
 
-export type StackPrState = 'pending' | 'draft' | 'ready' | 'merged' | 'closed';
+/** `local`: the layer's branch exists but has no PR yet. */
+export type StackPrState = 'local' | 'draft' | 'ready' | 'merged' | 'closed';
+/** One layer of the stack (one gh stack branch) and its PR. */
 export type StackPr = {
   k: number;
   title: string;
-  runId: string;
   branch: string;
-  /** branch the PR targets, no origin/ */
-  base: string;
-  /** the parent's commit that ends this PR (from stack.md) */
-  end: string;
+  /** the acceptance criteria the layer delivers (from layers.md); empty: groundwork, no behaviour change */
+  criteria: number[];
   number?: number;
   url?: string;
   state: StackPrState;
-  /** base commit the branch was last built on */
-  onto?: string;
   /** head Percolator last pushed */
   head?: string;
+  checks?: 'pass' | 'fail';
   promote?: 'asked' | 'approved' | 'declined';
   /** the event run that asked (promote: 'asked'); asked again when that run is deleted */
   promoteRun?: string;
-  /** closed, and the owner chose onto-base */
-  dropped?: true;
-  /** the head of the PR run's branch before its seed cherry-picked onto it: a branch ahead of it is seeded */
-  seedFrom?: string;
 };
 export type StackFile = {
-  version: 1;
+  version: 2;
   parent: string;
   pipeline: string;
   ticket: string;
@@ -62,12 +56,9 @@ export type StackFile = {
   closedAsk?: { k: number; number: number; commentUrl?: string; at: string; consumed?: number; skipped?: number[]; replan?: string };
   /** by PR number: how many times a PR's question was dropped because the PR was reopened; each round's question has its own marker */
   closedRounds?: Record<string, number>;
-  /** when the stack step cut the stack (ISO); written once, kept by every later write; absent in older files */
-  cutAt?: string;
-  /** GitHub work the watcher owes after changing this file (a fold, a PR marked closed), done on its next poll if it failed */
-  repair?: StackRepair;
+  /** when the stack's PRs were opened (ISO) */
+  openedAt?: string;
 };
-export type StackRepair = { retarget?: { number: number; base: string }[]; render?: true };
 export type PendingEvent = {
   event: 'merged' | 'promote' | 'base_moved' | 'updated' | 'checks_failed' | 'closed';
   number: number;
@@ -82,7 +73,7 @@ export type StackSeen = {
 
 const STACK_FILE = 'stack.json';
 const SEEN_FILE = 'stack-seen.json';
-const PR_STATES = new Set(['pending', 'draft', 'ready', 'merged', 'closed']);
+const PR_STATES = new Set(['local', 'draft', 'ready', 'merged', 'closed']);
 const REASONS = new Set(['merged', 'ticket closed', 'dropped', 'replanned', 'closed']);
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -92,23 +83,24 @@ const optStr = (x: unknown): boolean => x === undefined || isStr(x);
 
 function badPr(p: unknown): boolean {
   if (!isObj(p)) return true;
-  if (!isNum(p.k) || !isStr(p.title) || !isStr(p.runId) || !isStr(p.branch) || !isStr(p.base) || !isStr(p.end)) return true;
+  if (!isNum(p.k) || !isStr(p.title) || !isStr(p.branch)) return true;
+  if (!Array.isArray(p.criteria) || p.criteria.some((c) => !isNum(c))) return true;
   if (!isStr(p.state) || !PR_STATES.has(p.state)) return true;
   if (p.number !== undefined && !isNum(p.number)) return true;
-  if (!optStr(p.url) || !optStr(p.onto) || !optStr(p.head) || !optStr(p.promoteRun) || !optStr(p.seedFrom)) return true;
-  if (p.promote !== undefined && p.promote !== 'asked' && p.promote !== 'approved' && p.promote !== 'declined') return true;
-  return p.dropped !== undefined && p.dropped !== true;
+  if (!optStr(p.url) || !optStr(p.head) || !optStr(p.promoteRun)) return true;
+  if (p.checks !== undefined && p.checks !== 'pass' && p.checks !== 'fail') return true;
+  return p.promote !== undefined && p.promote !== 'asked' && p.promote !== 'approved' && p.promote !== 'declined';
 }
 
 /** The first field that does not fit a StackFile, or undefined. */
 function badField(s: unknown): string | undefined {
   if (!isObj(s)) return 'file';
-  if (s.version !== 1) return 'version';
+  if (s.version !== 2) return 'version';
   for (const f of ['parent', 'pipeline', 'ticket', 'repo', 'base']) if (!isStr(s[f])) return f;
   if (!isNum(s.issue)) return 'issue';
   if (!Array.isArray(s.prs) || s.prs.some(badPr)) return 'prs';
   if (typeof s.followed !== 'boolean') return 'followed';
-  if (!optStr(s.cutAt)) return 'cutAt';
+  if (!optStr(s.openedAt)) return 'openedAt';
   if (s.reason !== undefined && (!isStr(s.reason) || !REASONS.has(s.reason))) return 'reason';
   if (s.closedAsk !== undefined) {
     const c = s.closedAsk;
@@ -117,13 +109,6 @@ function badField(s: unknown): string | undefined {
     if (!optStr(c.replan)) return 'closedAsk';
   }
   if (s.closedRounds !== undefined && (!isObj(s.closedRounds) || Object.values(s.closedRounds).some((n) => !isNum(n)))) return 'closedRounds';
-  if (s.repair !== undefined) {
-    const r = s.repair;
-    const badRetarget = (x: unknown): boolean => !isObj(x) || !isNum(x.number) || !isStr(x.base);
-    if (!isObj(r) || (r.render !== undefined && r.render !== true) || (r.retarget !== undefined && (!Array.isArray(r.retarget) || r.retarget.some(badRetarget)))) {
-      return 'repair';
-    }
-  }
   return undefined;
 }
 
@@ -142,6 +127,9 @@ export async function readStack(runDirPath: string): Promise<StackFile | undefin
   } catch {
     // a truncated file: the PR list is what a reader misses first
     throw new StackFileError(`${file} is not a valid stack file: prs; restore it or delete the run`);
+  }
+  if (isObj(parsed) && parsed.version === 1) {
+    throw new StackFileError(`${file} is a stack from before gh stack; finish its PRs by hand, then perc delete ${isStr(parsed.parent) ? parsed.parent : path.basename(runDirPath)}`);
   }
   const bad = badField(parsed);
   if (bad !== undefined) throw new StackFileError(`${file} is not a valid stack file: ${bad}; restore it or delete the run`);
@@ -183,7 +171,7 @@ type LockOptions = {
   beforeTakeover?: () => Promise<void>;
 };
 
-/** Runs `fn` holding `<runDir>/stack.json.lock`; every writer of stack.json but the stack step's first write goes through it. */
+/** Runs `fn` holding `<runDir>/stack.json.lock`; every writer of stack.json but its first write goes through it. */
 export async function withStackLock<T>(runDirPath: string, fn: () => Promise<T>, o: LockOptions = {}): Promise<T> {
   const waitMs = o.waitMs ?? 10_000;
   const staleMs = o.staleMs ?? 60_000;

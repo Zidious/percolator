@@ -7,7 +7,8 @@ import { saveState, newState } from '../../src/engine/state.ts';
 import { writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import {
-  findStackByPr, followedStacks, readPrDescription, readStack, stackFailure, updateStack, updateStackPr, withStackLock, writePrDescription, writeStack,
+  findStackByPr, followedStacks, readPrDescription, readStack, StackFileError, stackFailure, updateStack, updateStackPr, withStackLock, writePrDescription,
+  writeStack,
 } from '../../src/stack/file.ts';
 import type { StackFile } from '../../src/stack/file.ts';
 
@@ -22,10 +23,10 @@ after(async () => {
 });
 
 const stackOf = (over: Partial<StackFile> = {}): StackFile => ({
-  version: 1, parent: 'p', pipeline: 'feature', ticket: 'github.com/o/r#5', issue: 5, repo: 'github.com/o/r', base: 'main', followed: true,
+  version: 2, parent: 'p', pipeline: 'feature', ticket: 'github.com/o/r#5', issue: 5, repo: 'github.com/o/r', base: 'main', followed: true,
   prs: [
-    { k: 1, title: 'One', runId: 'p-p1', branch: 'percolator/p-p1', base: 'main', end: 'a1', number: 11, url: 'https://github.com/o/r/pull/11', state: 'ready' },
-    { k: 2, title: 'Two', runId: 'p-p2', branch: 'percolator/p-p2', base: 'percolator/p-p1', end: 'b2', number: 12, url: 'https://github.com/o/r/pull/12', state: 'draft' },
+    { k: 1, title: 'One', branch: 'percolator/p-l1', criteria: [], number: 11, url: 'https://github.com/o/r/pull/11', state: 'ready' },
+    { k: 2, title: 'Two', branch: 'percolator/p-l2', criteria: [1, 3], number: 12, url: 'https://github.com/o/r/pull/12', state: 'draft' },
   ],
   ...over,
 });
@@ -37,21 +38,49 @@ test('writeStack and readStack round-trip; absent is undefined', async () => {
   assert.deepEqual(await readStack(d), stackOf());
 });
 
+test('a layer not pushed yet, its checks, its promote ask and openedAt round-trip', async () => {
+  const d = await tmp();
+  const s = stackOf({
+    openedAt: '2026-12-08T00:00:00.000Z',
+    prs: [
+      { k: 1, title: 'One', branch: 'percolator/p-l1', criteria: [2], state: 'ready', number: 11, head: 'abc', checks: 'fail', promote: 'asked', promoteRun: 'p-e1' },
+      { k: 2, title: 'Two', branch: 'percolator/p-l2', criteria: [], state: 'local' },
+    ],
+  });
+  await writeStack(d, s);
+  assert.deepEqual(await readStack(d), s);
+});
+
 test('a truncated stack.json is named, with what to do', async () => {
   const d = await tmp();
-  await fs.writeFile(path.join(d, 'stack.json'), '{"version":1,"parent":"p","prs":[');
+  await fs.writeFile(path.join(d, 'stack.json'), '{"version":2,"parent":"p","prs":[');
   await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: prs; restore it or delete the run` });
   await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), followed: 'yes' }));
   await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: followed; restore it or delete the run` });
 });
 
-test('a stack.json with a repair the watcher owes round-trips; a malformed one is named', async () => {
+test('a layer without its criteria, or with a state or checks it cannot have, is named', async () => {
   const d = await tmp();
-  const owed = { ...stackOf(), repair: { retarget: [{ number: 14, base: 'percolator/p-p2' }], render: true as const } };
-  await writeStack(d, owed);
-  assert.deepEqual(await readStack(d), owed);
-  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), repair: { retarget: [{ number: '14' }] } }));
-  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: repair; restore it or delete the run` });
+  const [one, two] = stackOf().prs;
+  for (const pr of [{ ...one, criteria: undefined }, { ...one, criteria: ['1'] }, { ...one, state: 'pending' }, { ...one, checks: 'red' }]) {
+    await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), prs: [pr, two] }));
+    await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: prs; restore it or delete the run` });
+  }
+  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), openedAt: 5 }));
+  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: openedAt; restore it or delete the run` });
+});
+
+test('a stack from before gh stack is refused, with what to do', async () => {
+  const d = await tmp();
+  const old = {
+    version: 1, parent: 'p', pipeline: 'feature', ticket: 'github.com/o/r#5', issue: 5, repo: 'github.com/o/r', base: 'main', followed: true,
+    prs: [{ k: 1, title: 'One', runId: 'p-p1', branch: 'percolator/p-p1', base: 'main', end: 'a1', state: 'pending' }],
+  };
+  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify(old));
+  await assert.rejects(readStack(d), {
+    message: `${path.join(d, 'stack.json')} is a stack from before gh stack; finish its PRs by hand, then perc delete p`,
+  });
+  await assert.rejects(readStack(d), StackFileError);
 });
 
 test('closedAsk.skipped lists the ids of bare answers skipped as ambiguous; another type is named', async () => {
@@ -78,14 +107,6 @@ test('closedRounds counts reopened questions by PR number; another type is named
   assert.deepEqual((await readStack(d))?.closedRounds, { '12': 1 });
   await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), closedRounds: { '12': 'x' } }));
   await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: closedRounds; restore it or delete the run` });
-});
-
-test('cutAt is optional, and a string when present', async () => {
-  const d = await tmp();
-  await writeStack(d, { ...stackOf(), cutAt: '2026-12-01T00:00:00.000Z' });
-  assert.equal((await readStack(d))?.cutAt, '2026-12-01T00:00:00.000Z');
-  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), cutAt: 5 }));
-  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: cutAt; restore it or delete the run` });
 });
 
 test('updateStackPr patches one entry', async () => {
@@ -190,7 +211,7 @@ test('followedStacks lists completed followed parents, and reports a broken file
   await addRun(home, 'p-p1', { stack: stackOf(), meta: { stack: { parent: 'p', k: 1, n: 2, title: 'One' } } });
   await addRun(home, 'off', { stack: stackOf({ followed: false }) });
   await addRun(home, 'other', { stack: stackOf(), meta: { pipeline: 'epic' } });
-  const bad = await addRun(home, 'bad', { stack: '{"version":1,' });
+  const bad = await addRun(home, 'bad', { stack: '{"version":2,' });
   const got = await followedStacks(home, 'github.com/o/r', 'feature');
   const byDir = new Map(got.map((g) => [g.runDir, g]));
   assert.equal(got.length, 2);

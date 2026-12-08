@@ -2,8 +2,6 @@ import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { stackPromote } from '../stack/promote.ts';
 import { stackPush } from '../stack/push.ts';
 import { stackRebase } from '../stack/rebase.ts';
-import { stackSeed } from '../stack/seed.ts';
-import { percolatorStack } from '../stack/step.ts';
 import { githubComment } from '../tracker/exits/comment.ts';
 import { githubOpenIssues } from '../tracker/exits/issues.ts';
 import { githubPrComment } from '../tracker/exits/pr-comment.ts';
@@ -132,7 +130,6 @@ export function builtinHandlers({
     }),
     'percolator.route': routeHandoff({ deps, meta, spec: v.pipeline, specs: v.pipelines }),
     'percolator.fan_out': fanOut({ deps, meta, spec: v.pipeline }),
-    'percolator.stack': percolatorStack({ deps, meta, spec: v.pipeline }),
     ...(v.pipeline.fan_out !== undefined
       ? { 'percolator.seed': percolatorSeed({ runDir: dir, meta, home: deps.home, output: v.pipeline.fan_out.slices.output }) }
       : {}),
@@ -148,7 +145,6 @@ export function builtinHandlers({
       runId,
       promote: (stackPipeline) => v.pipelines[stackPipeline]?.stack?.promote ?? 'ask',
     }),
-    ...(meta.stack !== undefined ? { 'percolator.stack_seed': stackSeed({ runDir: dir, meta, home: deps.home }) } : {}),
     'github.private_fork_pr': githubPrivateForkPr({
       gh: deps.gh,
       runDir: dir,
