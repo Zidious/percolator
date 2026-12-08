@@ -43,7 +43,7 @@ export async function readBoardFile(runDir: string): Promise<BoardFile | undefin
     text = await fs.readFile(file, 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw new Error(`${file} could not be read: ${(err as Error).message}`);
+    throw new Error(`${file} could not be read: ${(err as Error).message}`, { cause: err });
   }
   let data: unknown;
   try {
@@ -64,9 +64,12 @@ export async function boardJson(runDir: string): Promise<BoardJson | null> {
   try {
     file = await readBoardFile(runDir);
   } catch (err) {
-    // the error's message names the file and says it is unreadable; status says both itself
-    const why = err instanceof BoardFileError ? err.reason : (err as Error).message;
-    return { boards: [], warnings: [`${BOARD_FILE} is unreadable (${why}); the next board move rewrites it`] };
+    // the error's message names the run's file; status names it itself. Only bad content is rewritten by the next move.
+    if (err instanceof BoardFileError) {
+      return { boards: [], warnings: [`${BOARD_FILE} is unreadable (${err.reason}); the next board move rewrites it`] };
+    }
+    const why = ((err as Error).cause as Error | undefined)?.message ?? (err as Error).message;
+    return { boards: [], warnings: [`${BOARD_FILE} could not be read (${why}); check that it is a file perc can read`] };
   }
   if (file === undefined) return null;
   return {

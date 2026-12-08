@@ -3008,6 +3008,21 @@ test('runStatusJson reports an unreadable board.json', async () => {
   }
 });
 
+test('runStatusJson reports a board.json it cannot read without claiming the next move rewrites it', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await fs.mkdir(path.join(e.dir(m), 'board.json'));
+    const b = await boardOf(e, m);
+    assert.deepEqual(b?.boards, []);
+    assert.equal(b?.warnings.length, 1);
+    const w = b!.warnings[0]!;
+    assert.match(w, /^board\.json could not be read \(EISDIR[^)]*\); check that it is a file perc can read$/);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('children of a stack carry part k of n, pending until started', async () => {
   const e = await setup();
   try {
