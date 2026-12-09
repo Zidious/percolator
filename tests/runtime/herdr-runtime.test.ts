@@ -178,14 +178,19 @@ test('agent step: the stack brief is asked for at each step, so a stack set up m
   const e = await env(async (t, n) => {
     if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: '# Plan' });
   });
-  const briefs = [{ layersStage: 'plan', maxPrs: 4 }, { buildStage: 'plan', layers: [{ k: 1, title: 'A', branch: 'percolator/r-l1' }] }];
+  const briefs = [
+    { layersStage: 'plan', maxPrs: 4 },
+    { layersStage: 'plan', maxPrs: 4, build: { buildStage: 'plan', layers: [{ k: 1, title: 'A', branch: 'percolator/r-l1' }] } },
+  ];
   const rt = runtime(e, { stack: async () => briefs.shift() });
   await rt.executeStep(step(), ctx());
-  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '1', 'task.md'), 'utf8'), /at most 4 layers/);
+  const first = await fs.readFile(path.join(e.runDir, 'steps', 'plan', '1', 'task.md'), 'utf8');
+  assert.match(first, /at most 4 layers/);
+  assert.doesNotMatch(first, /percolator\/r-l1/);
   await rt.executeStep(step(), ctx({ plan: 1 }));
   const second = await fs.readFile(path.join(e.runDir, 'steps', 'plan', '2', 'task.md'), 'utf8');
   assert.match(second, /- 1 "A": percolator\/r-l1/);
-  assert.doesNotMatch(second, /at most 4 layers/);
+  assert.match(second, /The stack is set up with 1 layers/);
 });
 
 test('a claude step with model and effort launches with --model and --effort', async () => {

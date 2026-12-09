@@ -1243,7 +1243,7 @@ test('a fan-out slice asking questions is answered by its own id, and its own dr
   }
 });
 
-test('stackTask: the layers stage and its cap until stack.json exists, then the build stage and its layers; nothing without a stack', () => {
+test('stackTask: the layers stage and its cap, and once stack.json exists the build stage and its layers; nothing without a stack', () => {
   const graph = { stack: { layersStage: 'plan', buildStage: 'implement' } };
   assert.deepEqual(stackTask({ stack: { max_prs: 3 } }, graph, undefined), { layersStage: 'plan', maxPrs: 3 });
   assert.deepEqual(stackTask({ stack: {} }, graph, undefined), { layersStage: 'plan', maxPrs: 5 });
@@ -1261,12 +1261,16 @@ test('stackTask: the layers stage and its cap until stack.json exists, then the 
     ],
     followed: true,
   };
-  assert.deepEqual(stackTask({ stack: {} }, graph, stackFile), {
-    buildStage: 'implement',
-    layers: [
-      { k: 1, title: 'Schema', branch: 'percolator/r1-l1' },
-      { k: 2, title: 'Parser', branch: 'percolator/r1-l2' },
-    ],
+  assert.deepEqual(stackTask({ stack: { max_prs: 3 } }, graph, stackFile), {
+    layersStage: 'plan',
+    maxPrs: 3,
+    build: {
+      buildStage: 'implement',
+      layers: [
+        { k: 1, title: 'Schema', branch: 'percolator/r1-l1' },
+        { k: 2, title: 'Parser', branch: 'percolator/r1-l2' },
+      ],
+    },
   });
   assert.equal(stackTask({}, {}, undefined), undefined);
 });

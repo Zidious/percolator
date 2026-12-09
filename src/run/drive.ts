@@ -30,8 +30,8 @@ import { skipDecidedRoute } from './route.ts';
 import { claudeHome } from '../util/paths.ts';
 
 /**
- * What a stacking run's briefs say: the layers stage and the cap until stack.json exists, then the build stage and
- * the layers; undefined for a graph without a stack.
+ * What a stacking run's briefs say: the layers stage and the cap, and once stack.json exists the build stage and the
+ * layers; undefined for a graph without a stack.
  */
 export function stackTask(
   spec: { stack?: { max_prs?: number } },
@@ -39,8 +39,9 @@ export function stackTask(
   stackFile: StackFile | undefined,
 ): StackTask | undefined {
   if (graph.stack === undefined) return undefined;
-  if (stackFile === undefined) return { layersStage: graph.stack.layersStage, maxPrs: spec.stack?.max_prs ?? DEFAULT_MAX_PRS };
-  return { buildStage: graph.stack.buildStage, layers: stackFile.prs.map((p) => ({ k: p.k, title: p.title, branch: p.branch })) };
+  const task: StackTask = { layersStage: graph.stack.layersStage, maxPrs: spec.stack?.max_prs ?? DEFAULT_MAX_PRS };
+  if (stackFile === undefined) return task;
+  return { ...task, build: { buildStage: graph.stack.buildStage, layers: stackFile.prs.map((p) => ({ k: p.k, title: p.title, branch: p.branch })) } };
 }
 
 /**

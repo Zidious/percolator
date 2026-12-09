@@ -507,13 +507,12 @@ test("a gate's verify round makes only policy breaches the fix caused findings",
 const implementStep = () => step({ id: 'implement', stage: 'implement' });
 const planStep = () => step({ id: 'plan', stage: 'plan' });
 const LAYERS_STAGE = { layersStage: 'plan', maxPrs: 5 };
-const BUILD_STAGE = {
-  buildStage: 'implement',
-  layers: [
-    { k: 1, title: 'Schema', branch: 'percolator/r1-l1' },
-    { k: 2, title: 'Parser', branch: 'percolator/r1-l2' },
-  ],
-};
+const LAYERS = [
+  { k: 1, title: 'Schema', branch: 'percolator/r1-l1' },
+  { k: 2, title: 'Parser', branch: 'percolator/r1-l2' },
+];
+const BUILD_STAGE = { layersStage: 'plan', maxPrs: 5, build: { buildStage: 'implement', layers: LAYERS } };
+const SET_UP = 'The stack is set up with 2 layers; stack.init refuses a layers.md that lists a different number.';
 
 test('the layers stage gets the layers.md format, the cap, the size rule and the order rule', () => {
   const text = buildTask(input({ step: planStep(), stack: LAYERS_STAGE }));
@@ -525,7 +524,29 @@ test('the layers stage gets the layers.md format, the cap, the size rule and the
   assert.ok(contract.includes('"Criteria: none"'), contract);
   assert.ok(contract.includes('at most 5 layers'), contract);
   assert.ok(contract.includes('under about 600 changed lines writes one layer or none'), contract);
-  assert.ok(contract.includes('merges on its own without changing existing behaviour'), contract);
+  assert.ok(contract.endsWith('Each layer merges on its own without changing existing behaviour.\n\n'), contract);
+  assert.ok(!contract.includes('new code arrives'), contract);
+  assert.ok(!contract.includes('stack.init refuses'), contract);
+});
+
+test('a loop back to the layers stage after the stack is set up still gets the layers brief, and the layer count', () => {
+  const text = buildTask(input({ step: planStep(), stack: BUILD_STAGE }));
+  const contract = text.slice(text.indexOf('## Stage contract'), text.indexOf('## Task'));
+  assert.ok(contract.includes('layers.md'), contract);
+  assert.ok(contract.includes('at most 5 layers'), contract);
+  assert.ok(contract.includes(SET_UP), contract);
+  assert.ok(!contract.includes('gh stack'), contract);
+});
+
+test('a stage that both writes and builds the layers gets the layers text, then the build text', () => {
+  const stack = { layersStage: 'implement', maxPrs: 5, build: { buildStage: 'implement', layers: LAYERS } };
+  const text = buildTask(input({ step: implementStep(), stack }));
+  const contract = text.slice(text.indexOf('## Stage contract'), text.indexOf('## Task'));
+  const layers = contract.indexOf('at most 5 layers');
+  const build = contract.indexOf('- 1 "Schema": percolator/r1-l1');
+  assert.ok(layers > 0 && build > layers, contract);
+  assert.ok(contract.includes(SET_UP), contract);
+  assert.ok(contract.includes('Never run gh stack modify'), contract);
 });
 
 test('the layers stage\'s cap is the pipeline\'s max_prs', () => {
@@ -558,7 +579,8 @@ test('the build stage gets each layer\'s branch, bottom-up, and the gh stack com
 test('the stack text reaches only its own stage, and a verify round gets none', () => {
   assert.ok(!buildTask(input({ step: implementStep(), stack: LAYERS_STAGE })).includes('layers.md'));
   assert.ok(!buildTask(input({ step: planStep(), stack: BUILD_STAGE })).includes('gh stack'));
-  assert.ok(!buildTask(input({ stack: BUILD_STAGE })).includes('gh stack'));
+  const review = buildTask(input({ stack: BUILD_STAGE }));
+  assert.ok(!review.includes('gh stack') && !review.includes('layers.md'));
   const verifying = buildTask(input({ step: implementStep(), stack: BUILD_STAGE, ctx: ctx({ verify: { edgeId: 'review', round: 4, maxRounds: 3 } }) }));
   assert.ok(!verifying.includes('gh stack'));
 });

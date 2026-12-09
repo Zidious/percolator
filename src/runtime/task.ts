@@ -36,24 +36,34 @@ export const STAGE_BRIEFS: Readonly<Record<Exclude<FeatureStage, 'deliver'>, str
     'Write your findings to findings.md, one "## <title>" section per finding, with its detail under it; keep this format even when a skill suggests another, so Percolator can number the findings. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail.',
 });
 
-/** What a stacking run tells its stages: the stage that writes layers.md, until the stack is set up; then the stage that builds it. */
-export type StackTask =
-  | { layersStage: string; maxPrs: number }
-  | { buildStage: string; layers: { k: number; title: string; branch: string }[] };
+/** What a stacking run tells its stages: the stage that writes layers.md and the cap; once the stack is set up, the stage that builds it. */
+export type StackTask = {
+  layersStage: string;
+  maxPrs: number;
+  build?: { buildStage: string; layers: { k: number; title: string; branch: string }[] };
+};
 /** One run of a `layers: each` node. */
 export type LayerTask = { k: number; n: number; title: string; branch: string };
 
-/** The stage a stack brief is for. */
-const stackStage = (stack: StackTask): string => ('layersStage' in stack ? stack.layersStage : stack.buildStage);
+/** The stack briefs for a step of `stage`: the layers text, then the build text (#109: facts and formats only). */
+function stackBriefs(stack: StackTask, stage: string): string[] {
+  const out: string[] = [];
+  if (stage === stack.layersStage) out.push(layersBrief(stack));
+  if (stack.build !== undefined && stage === stack.build.buildStage) out.push(buildBrief(stack.build));
+  return out;
+}
 
-/** The layers.md format and the rules a stack follows, or the layer branches and the gh stack commands allowed on them (#109: facts and formats only). */
-export function stackBrief(stack: StackTask): string {
-  if ('layersStage' in stack) {
-    return `After this stage, Percolator reads layers.md, if you write one, and makes a stack of pull requests from it: one per layer, in order, each on the one before it. layers.md has one "## <title>" section per layer, in the order they merge; each section holds the layer's scope and a line "Criteria: 1, 3" naming the numbers of the acceptance criteria the layer delivers, or "Criteria: none" for groundwork that delivers none. layers.md lists at most ${stack.maxPrs} layers. A change expected under about 600 changed lines writes one layer or none, and opens as one pull request. Each layer merges on its own without changing existing behaviour: new code arrives before anything uses it, and new behaviour stays off until the layer that turns it on.`;
-  }
-  const layers = stack.layers.map((l) => `- ${l.k} "${l.title}": ${l.branch}`).join('\n');
+/** The layers.md format, the cap and the rules a stack follows; once set up, its layer count. */
+function layersBrief(stack: StackTask): string {
+  const setUp = stack.build === undefined ? '' : ` The stack is set up with ${stack.build.layers.length} layers; stack.init refuses a layers.md that lists a different number.`;
+  return `After this stage, Percolator reads layers.md, if you write one, and makes a stack of pull requests from it: one per layer, in order, each on the one before it. layers.md has one "## <title>" section per layer, in the order they merge; each section holds the layer's scope and a line "Criteria: 1, 3" naming the numbers of the acceptance criteria the layer delivers, or "Criteria: none" for groundwork that delivers none. layers.md lists at most ${stack.maxPrs} layers.${setUp} A change expected under about 600 changed lines writes one layer or none, and opens as one pull request. Each layer merges on its own without changing existing behaviour.`;
+}
+
+/** The layer branches and the gh stack commands allowed on them. */
+function buildBrief(build: NonNullable<StackTask['build']>): string {
+  const layers = build.layers.map((l) => `- ${l.k} "${l.title}": ${l.branch}`).join('\n');
   return (
-    `This change is a stack of ${stack.layers.length} layers, each on its own branch, each branch on the one before it; each layer's scope is its section of layers.md in the inputs:\n\n${layers}\n\n` +
+    `This change is a stack of ${build.layers.length} layers, each on its own branch, each branch on the one before it; each layer's scope is its section of layers.md in the inputs:\n\n${layers}\n\n` +
     'The layers are built bottom-up: each layer\'s commits go on its own branch, starting with layer 1. A change a lower layer needs is committed on that layer\'s branch, followed by gh stack rebase --upstack, which rebases the branches above it. ' +
     'The only gh stack commands allowed are gh stack rebase --upstack, GIT_EDITOR=true gh stack rebase --continue and GIT_EDITOR=true gh stack rebase --abort; moving between layers is a plain git checkout <branch> of a layer branch. Never run gh stack modify, gh stack switch or gh stack submit.'
   );
@@ -162,7 +172,7 @@ export function buildTask(t: TaskInput): string {
     const brief =
       contract ??
       (hasBrief(t.pipeline, step.stage) ? renderTemplate(STAGE_BRIEFS[step.stage], vars) : customBrief(step.stage, t.pipeline, required));
-    const stacked = t.stack !== undefined && step.stage === stackStage(t.stack) && contract === undefined ? `\n\n${stackBrief(t.stack)}` : '';
+    const stacked = t.stack !== undefined && contract === undefined ? stackBriefs(t.stack, step.stage).map((b) => `\n\n${b}`).join('') : '';
     sections.push(`## Stage contract\n\n${brief}${stacked}`);
   }
 

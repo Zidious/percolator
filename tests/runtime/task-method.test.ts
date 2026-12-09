@@ -72,7 +72,7 @@ const tasks: Array<[string, string]> = [
   ['plan (stack layers)', buildTask(input({ step: step({ id: 'plan', stage: 'plan' }), stack: { layersStage: 'plan', maxPrs: 5 } }))],
   [
     'implement (stack build)',
-    buildTask(input({ step: step({ id: 'implement', stage: 'implement' }), stack: { buildStage: 'implement', layers: [{ k: 1, title: 'A', branch: 'percolator/r1-l1' }, { k: 2, title: 'B', branch: 'percolator/r1-l2' }] } })),
+    buildTask(input({ step: step({ id: 'implement', stage: 'implement' }), stack: { layersStage: 'implement', maxPrs: 5, build: { buildStage: 'implement', layers: [{ k: 1, title: 'A', branch: 'percolator/r1-l1' }, { k: 2, title: 'B', branch: 'percolator/r1-l2' }] } } })),
   ],
   ['review (one layer)', buildTask(input({ layer: { k: 2, n: 3, title: 'B', branch: 'percolator/r1-l2' } }))],
   ['review (granted round)', buildTask(input({ ctx: ctx({ verify: { edgeId: 'e', round: 4, maxRounds: 3 } }) }))],
