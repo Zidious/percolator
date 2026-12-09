@@ -1164,25 +1164,31 @@ function fromLine(run, runs) {
   const p = runs.find((r) => r.id === run.parent && r.status !== 'unreadable');
   if (!p) return { text: `↳ from ${run.parent}`, run: null };
   const entry = (p.children ?? []).find((c) => c.id === run.id);
-  if (entry?.part) return { text: `↳ PR ${entry.part.k} of ${entry.part.n} of ${p.ticket ? `#${p.ticket.number}` : p.pipeline}: ${entry.part.title}`, run: p.id };
   const slice = entry?.slice;
   if (slice) return { text: `↳ slice ${slice.index} of ${p.ticket ? `#${p.ticket.number}` : p.pipeline}: ${slice.title}`, run: p.id };
   const own = p.ticket && run.ticket && p.ticket.ref === run.ticket.ref;
   return { text: `↳ from ${p.ticket && !own ? `#${p.ticket.number}` : p.pipeline}`, run: p.id };
 }
 
-/** What a parent started: its slices and how many started (all started: just the count), else how many runs; clicking
- *  selects the first child still listed (null when none is). Null for a run with no children. */
+/** A stacking parent's stack, counted from its PRs: `→ <n> PRs`, the PR that can merge and whether a restack is due,
+ *  or `→ <n> layers · none open` before the stack is opened; clicking selects the first live run on a PR still listed. */
+function stackLine(run, runs) {
+  const prs = run.stack.prs;
+  const live = prs.find((x) => x.run !== null && runs.some((r) => r.id === x.run && r.status !== 'unreadable'))?.run ?? null;
+  if (prs.every((x) => x.number === null)) return { text: `→ ${prs.length} layers · none open`, run: live };
+  const ready = prs.find((x) => x.ready);
+  const due = prs.some((x) => x.restackDue);
+  return { text: `→ ${prs.length} PRs${ready ? ` · #${ready.number} ready` : ''}${due ? ' · restack due' : ''}`, run: live };
+}
+
+/** What a parent started: a stack's PRs (`stackLine`), else its slices and how many started (all started: just the
+ *  count), else how many runs; clicking selects the first child still listed (null when none is). Null for a run with
+ *  neither a stack nor children. */
 function startedLine(run, runs) {
+  if (run.stack && run.stack.prs.length > 0) return stackLine(run, runs);
   const children = run.children ?? [];
   if (children.length === 0) return null;
   const first = children.find((c) => runs.some((r) => r.id === c.id && r.status !== 'unreadable'))?.id ?? null;
-  if (children.some((c) => c.part)) {
-    const prs = run.stack?.prs;
-    const n = prs ? prs.length : children.length;
-    const open = prs ? prs.filter((x) => x.state === 'draft' || x.state === 'ready').length : children.filter((c) => c.status !== 'completed' && c.status !== 'failed').length;
-    return { text: `→ ${n} PRs · ${open} open`, run: first };
-  }
   const slices = children.filter((c) => c.slice);
   if (slices.length === 0) return { text: `→ ${children.length} run${children.length === 1 ? '' : 's'}`, run: first };
   const n = slices.length;
@@ -1815,16 +1821,31 @@ export function fanOutRow(rows) {
 
 // ── stacked PRs ──
 
-/** A stacking parent's PRs, one row each (`PR <k>/<n> #<number> <title> · <state> · → <base>`, no number before the PR is
- *  opened), then one per event the watcher saw waiting (`pending: <event> #<n>`). A PR row carries its URL and its run;
- *  empty for a run without a stack. */
+/** A layer's checks result as a row shows it. */
+const checksMark = (c) => (c === 'pass' ? '✓' : c === 'fail' ? '✗' : 'not checked');
+
+/** A stacking parent's layers, one row each: once opened its PR (`PR <k>/<n> #<number> <title> · <state>`, then
+ *  ` · ready` on the PR that can merge and ` · restack due`), before that its checks (`layer <k>/<n> <title> · checks
+ *  ✓|✗|not checked`); then one per event the watcher saw waiting (`pending: <event> #<n>`). A row carries its PR's URL
+ *  and the live run on it; empty for a run without a stack. */
 export function stackRows(run) {
   if (run.status === 'unreadable' || !run.stack) return [];
   const { prs = [], pending = [] } = run.stack;
+  const text = (p) =>
+    p.number === null
+      ? `layer ${p.k}/${prs.length} ${p.title} · checks ${checksMark(p.checks)}`
+      : `PR ${p.k}/${prs.length} #${p.number} ${p.title} · ${p.state}${p.ready ? ' · ready' : ''}${p.restackDue ? ' · restack due' : ''}`;
   return [
-    ...prs.map((p) => ({ text: `PR ${p.k}/${prs.length} ${p.number === null ? '' : `#${p.number} `}${p.title} · ${p.state} · → ${p.base}`, url: p.url ?? null, run: p.run ?? null })),
+    ...prs.map((p) => ({ text: text(p), url: p.url ?? null, run: p.run ?? null })),
     ...pending.map((e) => ({ text: `pending: ${e.event} #${e.number}`, url: null, run: null })),
   ];
+}
+
+/** The pipeline row a stacking parent's layers hang under: the last row of its `anchorStage` (the stage that wrote the
+ *  layers, then the exit stage once the stack is opened), the first row when there is none; -1 without a stack. */
+export function stackAnchor(rows, run) {
+  if (run.status === 'unreadable' || !run.stack) return -1;
+  return Math.max(rows.findLastIndex((r) => r.type === 'stage' && r.step.stage === run.stack.anchorStage), 0);
 }
 
 /** A pipeline row's label: a preview's exits as alternatives (`pr_review | none`), the stage of a `<stage>.<n>` step (the router's `route.3` reads `route`), else the step id. */

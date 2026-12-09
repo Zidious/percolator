@@ -1,7 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { loadState } from '../engine/state.ts';
+import { isLive, loadState } from '../engine/state.ts';
+import { STACK_INIT_STEP, STACK_OPEN_STEP } from '../graph/core.ts';
+import type { RunGraphStep } from '../run/graph-file.ts';
 import { readRunMeta } from '../run/meta.ts';
+import type { RunListing } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { StackJson, StackPrJson } from '../run/status-json.ts';
 import type { PrView } from '../tracker/gh.ts';
@@ -11,46 +14,68 @@ import { loadLedger } from '../watch/ledger.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { handledMerges, latestOnHead, observeStack, stackActions } from './events.ts';
 import type { StackEvent } from './events.ts';
-import { readStack, readStackSeen } from './file.ts';
-import type { StackFile, StackPr, StackPrState } from './file.ts';
+import { prNumber, readStack, readStackSeen } from './file.ts';
+import type { PendingEvent, StackFile, StackPr, StackPrState } from './file.ts';
 import { cliStackGit } from './git.ts';
 import type { StackGit } from './git.ts';
 
 const stateOf = (v: PrView): StackPrState => (v.state === 'MERGED' ? 'merged' : v.state === 'CLOSED' ? 'closed' : v.isDraft ? 'draft' : 'ready');
 
+/** The events whose run restacks the PR they name. */
+const RESTACKS = new Set<PendingEvent['event']>(['merged', 'updated', 'base_moved']);
+
 /**
  * The stack of a parent run as the panel shows it: `stack.json`, with each PR's state taken from the watcher's
- * last observation when that is newer than the file. Reads files only; null when there is no stack or a file
- * can't be read (status never throws on it).
+ * last observation when that is newer than the file. `steps` (the run's graph) place the stack's own steps;
+ * `listed` holds the event runs on its PRs. Reads files only; null when there is no stack or a file can't be read
+ * (status never throws on it).
  */
-export async function stackJson(dir: string): Promise<StackJson | null> {
+export async function stackJson(dir: string, o: { steps: Pick<RunGraphStep, 'id' | 'stage'>[]; listed: RunListing[] }): Promise<StackJson | null> {
   try {
     const stack = await readStack(dir);
     if (stack === undefined) return null;
     const seen = await readStackSeen(dir);
     const written = (await fs.stat(path.join(dir, 'stack.json'))).mtimeMs;
     const fresh = seen !== undefined && Date.parse(seen.at) > written ? seen : undefined;
-    const prs: StackPrJson[] = [...stack.prs]
-      .sort((a, b) => a.k - b.k)
-      .map((p) => {
-        const v = p.number === undefined ? undefined : fresh?.prs[String(p.number)];
-        return {
-          k: p.k,
-          title: p.title,
-          run: p.runId,
-          branch: p.branch,
-          base: p.base,
-          number: p.number ?? null,
-          url: p.url ?? null,
-          state: v === undefined ? p.state : stateOf(v),
-        };
+    const pending = seen?.pending ?? [];
+    const sorted = [...stack.prs].sort((a, b) => a.k - b.k).map((p) => {
+      const v = p.number === undefined ? undefined : fresh?.prs[String(p.number)];
+      return { p, state: v === undefined ? p.state : stateOf(v) };
+    });
+    // the one PR that can merge: the lowest still open, once it is ready
+    const lowest = sorted.find((x) => x.state !== 'merged' && x.state !== 'closed');
+    // a live run on the stack's ticket whose `pr` input names the PR
+    const liveRunOn = (p: StackPr): string | null => {
+      if (p.number === undefined) return null;
+      const l = o.listed.find((x) => {
+        const m = x.meta;
+        if (m === undefined || m.ticket !== stack.ticket || x.state === undefined || !isLive(x.state.status)) return false;
+        const ref = m.inputs['pr'];
+        return ref !== undefined && (ref === p.url || prNumber(ref) === p.number);
       });
+      return l?.meta?.runId ?? null;
+    };
+    const prs: StackPrJson[] = sorted.map(({ p, state }) => ({
+      k: p.k,
+      title: p.title,
+      branch: p.branch,
+      number: p.number ?? null,
+      url: p.url ?? null,
+      state,
+      checks: p.checks ?? null,
+      ready: lowest?.p === p && state === 'ready',
+      restackDue: p.number !== undefined && pending.some((e) => e.number === p.number && RESTACKS.has(e.event)),
+      run: liveRunOn(p),
+    }));
+    const stageOf = (id: string): string | undefined => o.steps.find((s) => s.id === id)?.stage;
+    const anchorStage = (stack.openedAt !== undefined ? stageOf(STACK_OPEN_STEP) : undefined) ?? stageOf(STACK_INIT_STEP) ?? '';
     return {
       base: stack.base,
       followed: stack.followed,
       reason: stack.reason ?? null,
+      anchorStage,
       prs,
-      pending: seen?.pending ?? [],
+      pending,
       seenAt: seen?.at ?? null,
       asking: stack.closedAsk === undefined ? null : { k: stack.closedAsk.k, commentUrl: stack.closedAsk.commentUrl ?? null },
     };

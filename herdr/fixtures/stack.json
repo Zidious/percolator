@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 4,
   "runs": [
     {
       "id": "t95-20261204-042211-d6f4",
@@ -14,119 +14,173 @@
         "url": "https://github.com/o/r/issues/95"
       },
       "parent": null,
-      "children": [
-        {
-          "id": "t95-20261204-042211-d6f4-p1",
-          "pipeline": "feature",
-          "status": "completed",
-          "part": {
-            "k": 1,
-            "n": 3,
-            "title": "Add the config key"
-          }
-        },
-        {
-          "id": "t95-20261204-042211-d6f4-p2",
-          "pipeline": "feature",
-          "status": "running",
-          "part": {
-            "k": 2,
-            "n": 3,
-            "title": "Cut the stack"
-          }
-        },
-        {
-          "id": "t95-20261204-042211-d6f4-p3",
-          "pipeline": "feature",
-          "status": "pending",
-          "part": {
-            "k": 3,
-            "n": 3,
-            "title": "Watch the stack"
-          }
-        }
-      ],
+      "children": [],
       "opened": [],
       "repo": "/home/me/src/percolator",
       "branch": "percolator/t95-20261204-042211-d6f4",
       "worktree": "/home/me/src/percolator/.worktrees/t95-20261204-042211-d6f4",
       "createdAt": "2026-12-04T09:00:00.000Z",
-      "status": "running",
-      "currentStep": "implement",
+      "status": "completed",
       "driver": {
-        "alive": true,
+        "alive": false,
         "terminal": "t23_driver_a0_0878",
         "space": "w1:s14",
         "shown": false
       },
       "steps": [
-        {
-          "id": "intake",
-          "stage": "intake",
-          "role": "core",
-          "kind": "builtin",
-          "status": "pass",
-          "attempts": 1,
-          "outputs": {},
-          "startedAt": "2026-11-21T09:00:00.000Z",
-          "endedAt": "2026-11-21T09:01:00.000Z"
-        },
-        {
-          "id": "plan",
-          "stage": "plan",
-          "role": "core",
-          "kind": "agent",
-          "status": "pass",
-          "attempts": 1,
-          "outputs": {
-            "slices": "samples/groomed_ticket.md"
-          },
-          "startedAt": "2026-11-21T09:01:00.000Z",
-          "endedAt": "2026-11-21T09:06:00.000Z"
-        },
-        {
-          "id": "implement",
-          "stage": "implement",
-          "role": "core",
-          "kind": "builtin",
-          "status": "running",
-          "attempts": 0,
-          "outputs": {}
-        }
+        { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T09:00:00.000Z", "endedAt": "2026-12-04T09:01:00.000Z" },
+        { "id": "plan", "stage": "plan", "role": "core", "kind": "agent", "status": "pass", "attempts": 1, "outputs": { "layers": "samples/plan.md" }, "startedAt": "2026-12-04T09:01:00.000Z", "endedAt": "2026-12-04T09:06:00.000Z" },
+        { "id": "stack-init", "stage": "plan", "role": "node", "kind": "builtin", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T09:06:00.000Z", "endedAt": "2026-12-04T09:06:10.000Z" },
+        { "id": "implement", "stage": "implement", "role": "core", "kind": "agent", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T09:06:10.000Z", "endedAt": "2026-12-04T09:40:00.000Z" },
+        { "id": "layer-checks", "stage": "implement", "role": "node", "kind": "script", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T09:40:00.000Z", "endedAt": "2026-12-04T09:46:00.000Z" },
+        { "id": "review", "stage": "review", "role": "core", "kind": "agent", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T09:46:00.000Z", "endedAt": "2026-12-04T09:58:00.000Z" },
+        { "id": "stack-open", "stage": "deliver", "role": "node", "kind": "builtin", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T09:58:00.000Z", "endedAt": "2026-12-04T09:59:00.000Z" },
+        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin", "exit": true, "status": "skipped", "attempts": 1, "skipReason": "the stack is open", "outputs": {}, "startedAt": "2026-12-04T09:59:00.000Z", "endedAt": "2026-12-04T09:59:00.000Z" }
       ],
-      "loops": [],
+      "loops": [
+        { "id": "review", "from": "review", "to": "implement", "max": 3, "atCap": "continue", "round": 0 }
+      ],
       "timeline": [
-        {
-          "kind": "attempt",
-          "step": "intake",
-          "attempt": 1,
-          "status": "pass",
-          "startedAt": "2026-11-21T09:00:00.000Z",
-          "endedAt": "2026-11-21T09:01:00.000Z",
-          "outputs": {}
-        },
-        {
-          "kind": "attempt",
-          "step": "plan",
-          "attempt": 1,
-          "status": "pass",
-          "startedAt": "2026-11-21T09:01:00.000Z",
-          "endedAt": "2026-11-21T09:06:00.000Z",
-          "outputs": {
-            "slices": "samples/groomed_ticket.md"
-          }
-        },
-        {
-          "kind": "attempt",
-          "step": "implement",
-          "attempt": 1,
-          "status": "running",
-          "startedAt": "2026-11-21T09:06:00.000Z",
-          "outputs": {}
-        }
+        { "kind": "attempt", "step": "intake", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T09:00:00.000Z", "endedAt": "2026-12-04T09:01:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "plan", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T09:01:00.000Z", "endedAt": "2026-12-04T09:06:00.000Z", "outputs": { "layers": "samples/plan.md" } },
+        { "kind": "attempt", "step": "stack-init", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T09:06:00.000Z", "endedAt": "2026-12-04T09:06:10.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "implement", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T09:06:10.000Z", "endedAt": "2026-12-04T09:40:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "layer-checks", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T09:40:00.000Z", "endedAt": "2026-12-04T09:46:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "review", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T09:46:00.000Z", "endedAt": "2026-12-04T09:58:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "stack-open", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T09:58:00.000Z", "endedAt": "2026-12-04T09:59:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "deliver", "attempt": 1, "status": "skipped", "startedAt": "2026-12-04T09:59:00.000Z", "endedAt": "2026-12-04T09:59:00.000Z", "outputs": {} }
+      ],
+      "terminals": {},
+      "pr": null,
+      "graph": "full",
+      "trigger": null,
+      "comment": null,
+      "stack": {
+        "base": "main",
+        "followed": true,
+        "reason": null,
+        "anchorStage": "deliver",
+        "prs": [
+          { "k": 1, "title": "Add the config key", "branch": "percolator/t95-20261204-042211-d6f4-l1", "number": 11, "url": "https://github.com/o/r/pull/11", "state": "ready", "checks": "pass", "ready": true, "restackDue": false, "run": null },
+          { "k": 2, "title": "Cut the stack", "branch": "percolator/t95-20261204-042211-d6f4-l2", "number": 12, "url": "https://github.com/o/r/pull/12", "state": "draft", "checks": "pass", "ready": false, "restackDue": true, "run": "t95-20261204-101500-e7a2" },
+          { "k": 3, "title": "Watch the stack", "branch": "percolator/t95-20261204-042211-d6f4-l3", "number": 13, "url": "https://github.com/o/r/pull/13", "state": "draft", "checks": "pass", "ready": false, "restackDue": false, "run": null }
+        ],
+        "pending": [
+          { "event": "updated", "number": 12, "pipeline": "stack-restack", "command": "perc run o/r#95 --pipeline stack-restack --input pr=https://github.com/o/r/pull/12" }
+        ],
+        "seenAt": "2026-12-04T10:20:00.000Z",
+        "asking": null
+      }
+    },
+    {
+      "id": "t95-20261204-101500-e7a2",
+      "pipeline": "stack-restack",
+      "inputs": { "pr": "https://github.com/o/r/pull/12" },
+      "profile": "default",
+      "config": null,
+      "ticket": {
+        "ref": "o/r#95",
+        "number": 95,
+        "title": "Stacked PRs",
+        "url": "https://github.com/o/r/issues/95"
+      },
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/t95-20261204-101500-e7a2",
+      "worktree": "/home/me/src/percolator/.worktrees/t95-20261204-101500-e7a2",
+      "createdAt": "2026-12-04T10:15:00.000Z",
+      "status": "running",
+      "currentStep": "verify",
+      "driver": {
+        "alive": true,
+        "terminal": "t23_driver_a0_e7a2",
+        "space": "w1:s15",
+        "shown": false
+      },
+      "steps": [
+        { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T10:15:00.000Z", "endedAt": "2026-12-04T10:15:05.000Z" },
+        { "id": "rebase", "stage": "rebase", "role": "core", "kind": "builtin", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T10:15:05.000Z", "endedAt": "2026-12-04T10:15:30.000Z" },
+        { "id": "resolve", "stage": "resolve", "role": "core", "kind": "agent", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T10:15:30.000Z", "endedAt": "2026-12-04T10:16:00.000Z" },
+        { "id": "review", "stage": "review", "role": "core", "kind": "agent", "status": "skipped", "attempts": 1, "skipReason": "patch_changed is not true", "outputs": {}, "startedAt": "2026-12-04T10:16:00.000Z", "endedAt": "2026-12-04T10:16:00.000Z" },
+        { "id": "verify", "stage": "verify", "role": "core", "kind": "script", "status": "running", "attempts": 0, "outputs": {} },
+        { "id": "push", "stage": "push", "role": "core", "kind": "builtin", "status": "pending", "attempts": 0, "outputs": {} },
+        { "id": "promote", "stage": "promote", "role": "core", "kind": "builtin", "exit": true, "status": "pending", "attempts": 0, "outputs": {} }
+      ],
+      "loops": [
+        { "id": "verify", "from": "verify", "to": "resolve", "max": 3, "atCap": "escalate", "round": 0 }
+      ],
+      "timeline": [
+        { "kind": "attempt", "step": "intake", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T10:15:00.000Z", "endedAt": "2026-12-04T10:15:05.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "rebase", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T10:15:05.000Z", "endedAt": "2026-12-04T10:15:30.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "resolve", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T10:15:30.000Z", "endedAt": "2026-12-04T10:16:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "review", "attempt": 1, "status": "skipped", "startedAt": "2026-12-04T10:16:00.000Z", "endedAt": "2026-12-04T10:16:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "verify", "attempt": 1, "status": "running", "startedAt": "2026-12-04T10:16:00.000Z", "outputs": {} }
       ],
       "terminals": {
-        "driver": "t23_driver_a0_0878"
+        "driver": "t23_driver_a0_e7a2",
+        "verify": "t95_verify-l2_a1_e7a2"
+      },
+      "pr": null,
+      "graph": "full",
+      "trigger": { "kind": "stack", "detail": "updated #12" },
+      "comment": null,
+      "stack": null
+    },
+    {
+      "id": "t96-20261204-110000-b3c9",
+      "pipeline": "feature",
+      "inputs": {},
+      "profile": "default",
+      "config": null,
+      "ticket": {
+        "ref": "o/r#96",
+        "number": 96,
+        "title": "Split the watcher",
+        "url": "https://github.com/o/r/issues/96"
+      },
+      "parent": null,
+      "children": [],
+      "opened": [],
+      "repo": "/home/me/src/percolator",
+      "branch": "percolator/t96-20261204-110000-b3c9",
+      "worktree": "/home/me/src/percolator/.worktrees/t96-20261204-110000-b3c9",
+      "createdAt": "2026-12-04T11:00:00.000Z",
+      "status": "running",
+      "currentStep": "layer-checks",
+      "driver": {
+        "alive": true,
+        "terminal": "t23_driver_a0_b3c9",
+        "space": "w1:s16",
+        "shown": false
+      },
+      "steps": [
+        { "id": "intake", "stage": "intake", "role": "core", "kind": "builtin", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T11:00:00.000Z", "endedAt": "2026-12-04T11:01:00.000Z" },
+        { "id": "plan", "stage": "plan", "role": "core", "kind": "agent", "status": "pass", "attempts": 1, "outputs": { "layers": "samples/plan.md" }, "startedAt": "2026-12-04T11:01:00.000Z", "endedAt": "2026-12-04T11:07:00.000Z" },
+        { "id": "stack-init", "stage": "plan", "role": "node", "kind": "builtin", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T11:07:00.000Z", "endedAt": "2026-12-04T11:07:10.000Z" },
+        { "id": "implement", "stage": "implement", "role": "core", "kind": "agent", "status": "pass", "attempts": 2, "outputs": {}, "startedAt": "2026-12-04T11:41:00.000Z", "endedAt": "2026-12-04T11:52:00.000Z" },
+        { "id": "layer-checks", "stage": "implement", "role": "node", "kind": "script", "status": "running", "attempts": 1, "outputs": { "findings": "samples/findings.md" }, "startedAt": "2026-12-04T11:35:00.000Z", "endedAt": "2026-12-04T11:41:00.000Z" },
+        { "id": "review", "stage": "review", "role": "core", "kind": "agent", "status": "pending", "attempts": 0, "outputs": {} },
+        { "id": "stack-open", "stage": "deliver", "role": "node", "kind": "builtin", "status": "pending", "attempts": 0, "outputs": {} },
+        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin", "exit": true, "status": "pending", "attempts": 0, "outputs": {} }
+      ],
+      "loops": [
+        { "id": "layer-checks", "from": "layer-checks", "to": "implement", "max": 3, "atCap": "escalate", "round": 1 },
+        { "id": "review", "from": "review", "to": "implement", "max": 3, "atCap": "continue", "round": 0 }
+      ],
+      "timeline": [
+        { "kind": "attempt", "step": "intake", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T11:00:00.000Z", "endedAt": "2026-12-04T11:01:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "plan", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T11:01:00.000Z", "endedAt": "2026-12-04T11:07:00.000Z", "outputs": { "layers": "samples/plan.md" } },
+        { "kind": "attempt", "step": "stack-init", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T11:07:00.000Z", "endedAt": "2026-12-04T11:07:10.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "implement", "attempt": 1, "status": "pass", "startedAt": "2026-12-04T11:07:10.000Z", "endedAt": "2026-12-04T11:35:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "layer-checks", "attempt": 1, "status": "fail", "startedAt": "2026-12-04T11:35:00.000Z", "endedAt": "2026-12-04T11:41:00.000Z", "outputs": { "findings": "samples/findings.md" } },
+        { "kind": "attempt", "step": "implement", "attempt": 2, "status": "pass", "startedAt": "2026-12-04T11:41:00.000Z", "endedAt": "2026-12-04T11:52:00.000Z", "outputs": {} },
+        { "kind": "attempt", "step": "layer-checks", "attempt": 2, "status": "running", "startedAt": "2026-12-04T11:52:00.000Z", "outputs": {} }
+      ],
+      "terminals": {
+        "driver": "t23_driver_a0_b3c9",
+        "layer-checks": "t96_layer-checks-l1_a2_b3c9"
       },
       "pr": null,
       "graph": "full",
@@ -136,295 +190,16 @@
         "base": "main",
         "followed": true,
         "reason": null,
+        "anchorStage": "plan",
         "prs": [
-          {
-            "k": 1,
-            "title": "Add the config key",
-            "run": "t95-20261204-042211-d6f4-p1",
-            "branch": "percolator/t95-20261204-042211-d6f4-p1",
-            "base": "main",
-            "number": 11,
-            "url": "https://github.com/o/r/pull/11",
-            "state": "ready"
-          },
-          {
-            "k": 2,
-            "title": "Cut the stack",
-            "run": "t95-20261204-042211-d6f4-p2",
-            "branch": "percolator/t95-20261204-042211-d6f4-p2",
-            "base": "percolator/t95-20261204-042211-d6f4-p1",
-            "number": 12,
-            "url": "https://github.com/o/r/pull/12",
-            "state": "draft"
-          },
-          {
-            "k": 3,
-            "title": "Watch the stack",
-            "run": "t95-20261204-042211-d6f4-p3",
-            "branch": "percolator/t95-20261204-042211-d6f4-p3",
-            "base": "percolator/t95-20261204-042211-d6f4-p2",
-            "number": null,
-            "url": null,
-            "state": "pending"
-          }
+          { "k": 1, "title": "Read the stack file", "branch": "percolator/t96-20261204-110000-b3c9-l1", "number": null, "url": null, "state": "local", "checks": "pass", "ready": false, "restackDue": false, "run": null },
+          { "k": 2, "title": "Poll each stack", "branch": "percolator/t96-20261204-110000-b3c9-l2", "number": null, "url": null, "state": "local", "checks": "fail", "ready": false, "restackDue": false, "run": null },
+          { "k": 3, "title": "Fire the events", "branch": "percolator/t96-20261204-110000-b3c9-l3", "number": null, "url": null, "state": "local", "checks": null, "ready": false, "restackDue": false, "run": null }
         ],
-        "pending": [
-          {
-            "event": "promote",
-            "number": 11,
-            "command": "perc approve t95-20261204-042211-d6f4-p1"
-          }
-        ],
-        "seenAt": "2026-12-04T05:00:00.000Z",
+        "pending": [],
+        "seenAt": null,
         "asking": null
       }
-    },
-    {
-      "id": "t95-20261204-042211-d6f4-p1",
-      "pipeline": "feature",
-      "inputs": {},
-      "profile": "default",
-      "config": null,
-      "ticket": {
-        "ref": "o/r#95",
-        "number": 95,
-        "title": "Stacked PRs",
-        "url": "https://github.com/o/r/issues/95"
-      },
-      "parent": "t95-20261204-042211-d6f4",
-      "children": [],
-      "opened": [],
-      "repo": "/home/me/src/percolator",
-      "branch": "percolator/t95-20261204-042211-d6f4-p1",
-      "worktree": "/home/me/src/percolator/.worktrees/t95-20261204-042211-d6f4-p1",
-      "createdAt": "2026-12-04T09:06:30.000Z",
-      "status": "completed",
-      "driver": {
-        "alive": false,
-        "terminal": "t23_driver_a0_a95e",
-        "space": "w1:s15",
-        "shown": false
-      },
-      "steps": [
-        {
-          "id": "intake",
-          "stage": "intake",
-          "role": "core",
-          "kind": "builtin",
-          "status": "pass",
-          "attempts": 1,
-          "outputs": {},
-          "startedAt": "2026-11-21T09:07:00.000Z",
-          "endedAt": "2026-11-21T09:07:00.000Z"
-        },
-        {
-          "id": "implement",
-          "stage": "implement",
-          "role": "core",
-          "kind": "agent",
-          "status": "pass",
-          "attempts": 1,
-          "outputs": {},
-          "startedAt": "2026-11-21T09:07:00.000Z",
-          "endedAt": "2026-11-21T09:20:00.000Z"
-        },
-        {
-          "id": "review",
-          "stage": "review",
-          "role": "core",
-          "kind": "agent",
-          "status": "pass",
-          "attempts": 1,
-          "outputs": {},
-          "startedAt": "2026-11-21T09:20:00.000Z",
-          "endedAt": "2026-11-21T09:26:00.000Z"
-        },
-        {
-          "id": "deliver",
-          "stage": "deliver",
-          "role": "core",
-          "kind": "builtin",
-          "status": "pass",
-          "attempts": 1,
-          "outputs": {},
-          "startedAt": "2026-11-21T09:26:00.000Z",
-          "endedAt": "2026-11-21T09:27:00.000Z"
-        }
-      ],
-      "loops": [
-        {
-          "id": "review",
-          "from": "review",
-          "to": "implement",
-          "max": 3,
-          "atCap": "continue",
-          "round": 1
-        }
-      ],
-      "timeline": [
-        {
-          "kind": "attempt",
-          "step": "intake",
-          "attempt": 1,
-          "status": "pass",
-          "startedAt": "2026-11-21T09:07:00.000Z",
-          "endedAt": "2026-11-21T09:07:00.000Z",
-          "outputs": {}
-        },
-        {
-          "kind": "attempt",
-          "step": "implement",
-          "attempt": 1,
-          "status": "pass",
-          "startedAt": "2026-11-21T09:07:00.000Z",
-          "endedAt": "2026-11-21T09:20:00.000Z",
-          "outputs": {}
-        },
-        {
-          "kind": "attempt",
-          "step": "review",
-          "attempt": 1,
-          "status": "pass",
-          "startedAt": "2026-11-21T09:20:00.000Z",
-          "endedAt": "2026-11-21T09:26:00.000Z",
-          "outputs": {}
-        },
-        {
-          "kind": "attempt",
-          "step": "deliver",
-          "attempt": 1,
-          "status": "pass",
-          "startedAt": "2026-11-21T09:26:00.000Z",
-          "endedAt": "2026-11-21T09:27:00.000Z",
-          "outputs": {}
-        }
-      ],
-      "terminals": {},
-      "pr": {
-        "url": "https://github.com/o/r/pull/11"
-      },
-      "graph": "full",
-      "trigger": null,
-      "comment": null,
-      "stack": null
-    },
-    {
-      "id": "t95-20261204-042211-d6f4-p2",
-      "pipeline": "feature",
-      "inputs": {},
-      "profile": "default",
-      "config": null,
-      "ticket": {
-        "ref": "o/r#95",
-        "number": 95,
-        "title": "Stacked PRs",
-        "url": "https://github.com/o/r/issues/95"
-      },
-      "parent": "t95-20261204-042211-d6f4",
-      "children": [],
-      "opened": [],
-      "repo": "/home/me/src/percolator",
-      "branch": "percolator/t95-20261204-042211-d6f4-p2",
-      "worktree": "/home/me/src/percolator/.worktrees/t95-20261204-042211-d6f4-p2",
-      "createdAt": "2026-12-04T09:06:40.000Z",
-      "status": "running",
-      "currentStep": "review",
-      "driver": {
-        "alive": true,
-        "terminal": "t23_driver_a0_61b1",
-        "space": "w1:s16",
-        "shown": false
-      },
-      "steps": [
-        {
-          "id": "intake",
-          "stage": "intake",
-          "role": "core",
-          "kind": "builtin",
-          "status": "pass",
-          "attempts": 1,
-          "outputs": {},
-          "startedAt": "2026-11-21T09:07:00.000Z",
-          "endedAt": "2026-11-21T09:07:00.000Z"
-        },
-        {
-          "id": "implement",
-          "stage": "implement",
-          "role": "core",
-          "kind": "agent",
-          "status": "pass",
-          "attempts": 1,
-          "outputs": {},
-          "startedAt": "2026-11-21T09:07:00.000Z",
-          "endedAt": "2026-11-21T09:24:00.000Z"
-        },
-        {
-          "id": "review",
-          "stage": "review",
-          "role": "core",
-          "kind": "agent",
-          "status": "running",
-          "attempts": 0,
-          "outputs": {}
-        },
-        {
-          "id": "deliver",
-          "stage": "deliver",
-          "role": "core",
-          "kind": "builtin",
-          "status": "pending",
-          "attempts": 0,
-          "outputs": {}
-        }
-      ],
-      "loops": [
-        {
-          "id": "review",
-          "from": "review",
-          "to": "implement",
-          "max": 3,
-          "atCap": "continue",
-          "round": 0
-        }
-      ],
-      "timeline": [
-        {
-          "kind": "attempt",
-          "step": "intake",
-          "attempt": 1,
-          "status": "pass",
-          "startedAt": "2026-11-21T09:07:00.000Z",
-          "endedAt": "2026-11-21T09:07:00.000Z",
-          "outputs": {}
-        },
-        {
-          "kind": "attempt",
-          "step": "implement",
-          "attempt": 1,
-          "status": "pass",
-          "startedAt": "2026-11-21T09:07:00.000Z",
-          "endedAt": "2026-11-21T09:24:00.000Z",
-          "outputs": {}
-        },
-        {
-          "kind": "attempt",
-          "step": "review",
-          "attempt": 1,
-          "status": "running",
-          "startedAt": "2026-11-21T09:24:00.000Z",
-          "outputs": {}
-        }
-      ],
-      "terminals": {
-        "driver": "t23_driver_a0_61b1"
-      },
-      "pr": {
-        "url": "https://github.com/o/r/pull/12"
-      },
-      "graph": "full",
-      "trigger": null,
-      "comment": null,
-      "stack": null
     }
   ],
   "watcher": {
@@ -437,7 +212,7 @@
         "pipelines": [
           "feature"
         ],
-        "polledAt": "2026-12-04T05:00:00.000Z"
+        "polledAt": "2026-12-04T10:20:00.000Z"
       }
     ]
   }

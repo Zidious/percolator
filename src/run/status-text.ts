@@ -5,7 +5,7 @@ import type { RunMeta } from './meta.ts';
 import { failedText, unnamed } from './next-steps.ts';
 import { prUrl } from './outputs.ts';
 import type { DriverDeps } from './prepare.ts';
-import type { AttemptJson, StackJson, SubagentJson, TimelineJson } from './status-json.ts';
+import type { AttemptJson, StackJson, StackPrJson, SubagentJson, TimelineJson } from './status-json.ts';
 import { driverLiveness, readAttention } from './status.ts';
 
 export { itemLine };
@@ -105,11 +105,19 @@ export async function runDetail(dir: string, meta: RunMeta, state: RunState, dep
   return '';
 }
 
-/** The stack of a run as `perc status <id>` lists it: one line per PR, by part. */
+/** The stack of a run as `perc status <id>` lists it: one line per layer, its PR once opened, else its checks. */
 export function stackLines(stack: StackJson): string[] {
   const out = [`stack (base ${stack.base}${stack.followed ? '' : `, no longer followed${stack.reason === null ? '' : `: ${stack.reason}`}`}):`];
   for (const p of stack.prs) {
-    out.push(`  ${p.k}. ${p.title}: ${p.number === null ? 'not opened yet' : `#${p.number} ${p.state}`} (${p.run}, onto ${p.base})`);
+    if (p.number === null) {
+      out.push(`  ${p.k}. ${p.title}: not opened yet · checks ${checksMark(p.checks)}`);
+      continue;
+    }
+    const marks = `${p.ready ? ' · ready' : ''}${p.restackDue ? ' · restack due' : ''}`;
+    out.push(`  ${p.k}. ${p.title}: #${p.number} ${p.state}${marks}${p.run === null ? '' : ` (run ${p.run})`}`);
   }
   return out;
 }
+
+/** A layer's checks result as status shows it, as the panel does. */
+const checksMark = (c: StackPrJson['checks']): string => (c === 'pass' ? '✓' : c === 'fail' ? '✗' : 'not checked');

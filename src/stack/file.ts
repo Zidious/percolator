@@ -272,7 +272,7 @@ export async function stackOf(home: string, runId: string): Promise<StackFile | 
 }
 
 /** The pull request number a URL, `#n` or `n` names. */
-function prNumber(ref: string): number | undefined {
+export function prNumber(ref: string): number | undefined {
   const m = /\/pull\/(\d+)(?:[/?#].*)?$/.exec(ref) ?? /^#?(\d+)$/.exec(ref.trim());
   return m === null ? undefined : Number(m[1]);
 }

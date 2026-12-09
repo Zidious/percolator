@@ -4,7 +4,7 @@
 import { div, svg } from 'gpui-kit';
 import { v_flex, h_flex } from 'gpui-base';
 import { terminals } from 'herdr';
-import { ago, canPick, deleteView, driverPeek, fanOutRow, hookNote, nowTone, parentLink, pipelineChip, pipelineMarks, pipelineRows, pipelineSpans, roundView, runNextChoices, sliceRows, slotOpensAgent, stackRows, stageName, stageNote, textTone, ticketTitle, took, triggerLine } from './model.js';
+import { ago, canPick, deleteView, driverPeek, fanOutRow, hookNote, nowTone, parentLink, pipelineChip, pipelineMarks, pipelineRows, pipelineSpans, roundView, runNextChoices, sliceRows, slotOpensAgent, stackAnchor, stackRows, stageName, stageNote, textTone, ticketTitle, took, triggerLine } from './model.js';
 import { chip, inlineReader, link, own } from './ui.js';
 
 const GUTTER = 26; // loop spans
@@ -294,8 +294,8 @@ export function pipeline(p, t, r, fold, narrow, under = true) {
   const slices = sliceRows(r, p.runs ?? []);
   const fanAt = slices.length > 0 ? fanOutRow(rows) : -1;
   const stack = stackRows(r);
-  // a stacking parent's PRs hang under its implement stage, where the stack step sits
-  const stackAt = stack.length > 0 ? Math.max(rows.findLastIndex((x) => x.type === 'stage' && x.step.stage === 'implement'), 0) : -1;
+  // a stacking parent's layers hang under the stage that wrote them, then under the exit stage once the stack is open
+  const stackAt = stack.length > 0 ? stackAnchor(rows, r) : -1;
 
   const below = (i, el) =>
     h_flex()
@@ -384,8 +384,8 @@ function sliceList(p, t, slices) {
     );
 }
 
-/** One sub-row per PR of a stack (then one per pending event): its text, and a PR link; clicking a PR whose run is listed
- *  selects that run (on All when the Active tab hides it). */
+/** One sub-row per layer of a stack (then one per pending event): its text, and a PR link; clicking a row whose live run
+ *  is listed selects that run (on All when the Active tab hides it). */
 function stackList(p, t, rows) {
   return v_flex()
     .flex_none()

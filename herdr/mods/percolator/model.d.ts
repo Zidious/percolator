@@ -104,6 +104,7 @@ export declare function sliceRows(run: RunStatusJson, runs: RunStatusJson[]): Sl
 export declare function fanOutRow(rows: PipeRow[]): number;
 export type StackRow = { text: string; url: string | null; run: string | null };
 export declare function stackRows(run: RunStatusJson): StackRow[];
+export declare function stackAnchor(rows: PipeRow[], run: RunStatusJson): number;
 export type WatcherState = { state: 'watching' | 'starting' | 'stale' | 'off'; label: string; line: string; button: 'start' | 'stop' | null };
 export declare function watcherState(
   status: StatusJson,

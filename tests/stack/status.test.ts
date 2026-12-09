@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { RunMeta } from '../../src/run/meta.ts';
+import type { RunState } from '../../src/engine/state.ts';
+import type { RunListing, RunMeta } from '../../src/run/meta.ts';
 import { writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr, StackSeen } from '../../src/stack/file.ts';
 import { pendingCommand, pendingText, stackJson } from '../../src/stack/status.ts';
@@ -24,25 +25,87 @@ const stack = (o: Partial<StackFile> = {}): StackFile => ({
 });
 const tmp = (): Promise<string> => fs.mkdtemp(path.join(os.tmpdir(), 'perc-stack-status-'));
 
-test('stackJson lists each PR with its base and state', async () => {
+/** A feature graph's steps with the stack's own two, as status reads them from graph.json. */
+const STEPS = [
+  { id: 'intake', stage: 'intake' },
+  { id: 'plan', stage: 'plan' },
+  { id: 'stack-init', stage: 'plan' },
+  { id: 'implement', stage: 'implement' },
+  { id: 'layer-checks', stage: 'implement' },
+  { id: 'review', stage: 'review' },
+  { id: 'stack-open', stage: 'deliver' },
+  { id: 'deliver', stage: 'deliver' },
+];
+
+/** A listed run on the stack's ticket with input `pr` and state `status`. */
+const listing = (runId: string, pr: string | undefined, status: RunState['status'], ticket = 'github.com/o/r#5'): RunListing =>
+  ({
+    dir: path.join(os.tmpdir(), runId),
+    meta: { runId, ticket, pipeline: 'stack-restack', inputs: pr === undefined ? {} : { pr } },
+    state: { status },
+  }) as unknown as RunListing;
+
+test('stackJson of a stack not opened yet anchors at the layers stage and gives each layer its checks', async () => {
   const d = await tmp();
-  await writeStack(d, stack());
-  assert.deepEqual(await stackJson(d), {
-    base: 'main', followed: true, reason: null, seenAt: null, pending: [], asking: null,
+  const local = (k: number, checks?: 'pass' | 'fail'): StackPr => pr(k, { number: undefined, url: undefined, state: 'local', head: undefined, ...(checks ? { checks } : {}) });
+  await writeStack(d, stack({ prs: [local(1, 'pass'), local(2, 'fail'), local(3)] }));
+  assert.deepEqual(await stackJson(d, { steps: STEPS, listed: [] }), {
+    base: 'main', followed: true, reason: null, anchorStage: 'plan', seenAt: null, pending: [], asking: null,
     prs: [
-      { k: 1, title: 'Part 1', run: 'p-p1', branch: 'percolator/p-p1', base: 'main', number: 11, url: 'https://github.com/o/r/pull/11', state: 'ready' },
-      { k: 2, title: 'Part 2', run: 'p-p2', branch: 'percolator/p-p2', base: 'percolator/p-p1', number: 12, url: 'https://github.com/o/r/pull/12', state: 'draft' },
-      { k: 3, title: 'Part 3', run: 'p-p3', branch: 'percolator/p-p3', base: 'percolator/p-p2', number: null, url: null, state: 'pending' },
+      { k: 1, title: 'Part 1', branch: 'percolator/p-l1', number: null, url: null, state: 'local', checks: 'pass', ready: false, restackDue: false, run: null },
+      { k: 2, title: 'Part 2', branch: 'percolator/p-l2', number: null, url: null, state: 'local', checks: 'fail', ready: false, restackDue: false, run: null },
+      { k: 3, title: 'Part 3', branch: 'percolator/p-l3', number: null, url: null, state: 'local', checks: null, ready: false, restackDue: false, run: null },
     ],
   });
   await fs.rm(d, { recursive: true, force: true });
 });
 
+test('stackJson of an opened stack anchors at the exit stage, marks the PR that can merge, a due restack and the live run on a PR', async () => {
+  const d = await tmp();
+  await writeStack(d, stack({ openedAt: '2026-12-01T00:00:00.000Z', prs: [pr(1, { checks: 'pass' }), pr(2), pr(3)] }));
+  await writeStackSeen(d, {
+    version: 1, at: '2020-01-01T00:00:00.000Z', issueState: 'OPEN', prs: {},
+    pending: [
+      { event: 'updated', number: 12, command: 'perc run x' },
+      { event: 'checks_failed', number: 11, command: 'perc run y' },
+    ],
+  });
+  const listed = [
+    listing('ended', 'https://github.com/o/r/pull/13', 'completed'),
+    listing('other-ticket', 'https://github.com/o/r/pull/13', 'running', 'github.com/o/r#6'),
+    listing('restack', '#13', 'paused'),
+    listing('plain', undefined, 'running'),
+  ];
+  const j = (await stackJson(d, { steps: STEPS, listed }))!;
+  assert.equal(j.anchorStage, 'deliver');
+  assert.deepEqual(
+    j.prs.map((p) => [p.k, p.state, p.checks, p.ready, p.restackDue, p.run]),
+    [
+      [1, 'ready', 'pass', true, false, null],
+      [2, 'draft', null, false, true, null],
+      [3, 'draft', null, false, false, 'restack'],
+    ],
+  );
+  await fs.rm(d, { recursive: true, force: true });
+});
+
+test('stackJson marks ready only the lowest PR still open, and a merged or base_moved event as a due restack', async () => {
+  const d = await tmp();
+  await writeStack(d, stack({ openedAt: 'x', prs: [pr(1, { state: 'merged' }), pr(2, { state: 'ready' }), pr(3, { state: 'ready' })] }));
+  await writeStackSeen(d, {
+    version: 1, at: '2020-01-01T00:00:00.000Z', issueState: 'OPEN', prs: {},
+    pending: [{ event: 'merged', number: 12, command: 'a' }, { event: 'base_moved', number: 13, command: 'b' }],
+  });
+  const j = (await stackJson(d, { steps: STEPS, listed: [] }))!;
+  assert.deepEqual(j.prs.map((p) => [p.ready, p.restackDue]), [[false, false], [true, true], [false, true]]);
+  await fs.rm(d, { recursive: true, force: true });
+});
+
 test('stackJson is null without a stack and for a broken stack.json', async () => {
   const d = await tmp();
-  assert.equal(await stackJson(d), null);
+  assert.equal(await stackJson(d, { steps: STEPS, listed: [] }), null);
   await fs.writeFile(path.join(d, 'stack.json'), '{ "version": 1, "prs": [');
-  assert.equal(await stackJson(d), null);
+  assert.equal(await stackJson(d, { steps: STEPS, listed: [] }), null);
   await fs.rm(d, { recursive: true, force: true });
 });
 
@@ -55,14 +118,14 @@ test('stackJson takes a PR state, the pending events and the ask from a newer ob
     pending: [{ event: 'merged', number: 12, pipeline: 'stack-restack', command: 'perc run x' }],
   };
   await writeStackSeen(d, seen);
-  const j = (await stackJson(d))!;
+  const j = (await stackJson(d, { steps: STEPS, listed: [] }))!;
   assert.deepEqual(j.prs.map((p) => p.state), ['merged', 'draft', 'local']);
   assert.deepEqual(j.pending, seen.pending);
   assert.equal(j.seenAt, seen.at);
   assert.deepEqual(j.asking, { k: 2, commentUrl: 'https://github.com/o/r/issues/5#issuecomment-9' });
   // an observation older than stack.json does not override it
   await writeStackSeen(d, { ...seen, at: '2020-01-01T00:00:00.000Z' });
-  assert.deepEqual((await stackJson(d))!.prs.map((p) => p.state), ['ready', 'draft', 'local']);
+  assert.deepEqual((await stackJson(d, { steps: STEPS, listed: [] }))!.prs.map((p) => p.state), ['ready', 'draft', 'local']);
   await fs.rm(d, { recursive: true, force: true });
 });
 

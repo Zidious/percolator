@@ -1,5 +1,5 @@
 import type { StepRecord } from '../engine/state.ts';
-import type { PendingEvent } from '../stack/file.ts';
+import type { PendingEvent, StackPrState } from '../stack/file.ts';
 import type { RunGraphLoop, RunGraphStep } from './graph-file.ts';
 import type { RunTrigger } from './meta.ts';
 
@@ -108,24 +108,31 @@ export type ChildJson = {
   pipeline: string;
   status: RunStatusJson['status'] | 'pending';
   slice?: { index: number; title: string };
-  /** a PR's run of a stack: its 1-based part, how many parts, its stack.md title */
-  part?: { k: number; n: number; title: string };
 };
+/** One layer of a stack and its PR (`number`/`url` null before the stack is opened). */
 export type StackPrJson = {
   k: number;
   title: string;
-  run: string;
   branch: string;
-  base: string;
   number: number | null;
   url: string | null;
-  state: 'pending' | 'draft' | 'ready' | 'merged' | 'closed';
+  state: StackPrState;
+  /** the layer's last checks result, null before its checks ran */
+  checks: 'pass' | 'fail' | null;
+  /** the one PR that can merge: the lowest one still open, when it is ready */
+  ready: boolean;
+  /** the watcher saw a merge, a push or a moved base waiting to restack this PR */
+  restackDue: boolean;
+  /** the live event run on this PR, else null */
+  run: string | null;
 };
 /** A stacking parent's stack (`stack.json`, `stack-seen.json`; no network); `pending` is what the watcher saw waiting to start a run. */
 export type StackJson = {
   base: string;
   followed: boolean;
   reason: string | null;
+  /** the stage the layers hang under: the one that wrote them until the stack is opened, then the exit stage */
+  anchorStage: string;
   prs: StackPrJson[];
   pending: PendingEvent[];
   seenAt: string | null;
