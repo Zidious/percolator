@@ -529,14 +529,14 @@ test('stack needs a pr exit', () => {
   });
 });
 
-test('stack needs every exit of its tail to open the PR', () => {
+test('stack needs every exit of its tail to open the stack', () => {
   const tail = {
     exit: undefined,
     stages: ['intake', 'plan', 'implement', 'note', 'deliver'],
     bindings: { note: { when: { output: 'comment' }, builtin: 'github.comment' }, deliver: { builtin: 'github.open_pr' } },
   };
   assert.throws(() => check(profileWith(stacker(tail))), {
-    message: `c.yaml:23: ${SP}.x.stack: stack: needs a pr exit, but pipeline "x" ends in comment, pr; each PR run must open its PR, so end it only with { builtin: github.open_pr } or remove stack`,
+    message: `c.yaml:23: ${SP}.x.stack: stack: needs a pr exit, but pipeline "x" ends in comment, pr; a stacking pipeline's exit opens the stack, so end it only with { builtin: github.open_pr } or remove stack`,
   });
 });
 

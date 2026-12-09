@@ -243,10 +243,10 @@ function checkStack(spec: PipelineSpec, merged: MergedPipeline, specs: Record<st
       at('.stack'),
     );
   }
-  // A PR run whose guarded non-PR exit ran would complete without its PR, and the parent would take that as done.
+  // a stacking pipeline's exit opens the stack: a run whose guarded non-PR exit ran would complete without opening it
   if (kinds.some((k) => k !== 'pr')) {
     throw fail(
-      `stack: needs a pr exit, but pipeline "${p}" ends in ${kinds.join(', ')}; each PR run must open its PR, so end it only with { builtin: github.open_pr } or remove stack`,
+      `stack: needs a pr exit, but pipeline "${p}" ends in ${kinds.join(', ')}; a stacking pipeline's exit opens the stack, so end it only with { builtin: github.open_pr } or remove stack`,
       at('.stack'),
     );
   }
