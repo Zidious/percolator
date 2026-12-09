@@ -87,6 +87,7 @@ export function versionAtLeast(found: string, min: string): boolean {
 const KINDS: Record<number, GhStackErrorKind> = { 3: 'conflict', 5: 'exists', 6: 'ambiguous', 7: 'rebase-in-progress', 8: 'locked', 9: 'disabled' };
 
 function noDash(values: string[]): void {
+  for (const v of values) if (v === '') throw new Error('gh stack: refusing an empty branch name');
   for (const v of values) if (v.startsWith('-')) throw new Error(`gh stack: refusing "${v}", a branch name must not start with "-"`);
 }
 
@@ -110,8 +111,11 @@ export function cliGhStack(o: { exec?: Exec; bin?: string; sleep?: (ms: number) 
         }
         throw new GhStackError('locked', r.code, r.stderr, `gh stack ${sub} failed (exit ${r.code}): the stack is locked by another gh stack process; try again in a moment`);
       }
-      const first = r.stderr.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
-      throw new GhStackError(kind, r.code, r.stderr, `gh stack ${sub} failed (exit ${r.code}): ${first}`);
+      const first = r.stderr.split('\n').find((l) => l.trim() !== '')?.trim();
+      const message = first === undefined
+        ? `gh stack ${sub} failed with exit code ${r.code} and printed no error`
+        : `gh stack ${sub} failed (exit ${r.code}): ${first}`;
+      throw new GhStackError(kind, r.code, r.stderr, message);
     }
   }
 

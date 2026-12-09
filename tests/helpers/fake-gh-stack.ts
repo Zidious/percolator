@@ -17,13 +17,22 @@ export class FakeGhStack implements GhStack {
   private failures = new Map<keyof GhStack, { kind: GhStackErrorKind; times: number }>();
   private hooks = new Map<keyof GhStack, Hook>();
 
-  /** The next `times` calls of `method` throw a `GhStackError` of `kind`. */
+  /**
+   * The next `times` calls of `method` throw a `GhStackError` of `kind`. Throws while an earlier `fail` for the same
+   * method still has calls left, so a second one never silently replaces the first; once used up it can be set again.
+   */
   fail(method: keyof GhStack, kind: GhStackErrorKind, times = 1): void {
+    const left = this.failures.get(method)?.times ?? 0;
+    if (left > 0) throw new Error(`FakeGhStack: fail("${method}") is already set with ${left} calls left; register it once, or after it is used up`);
     this.failures.set(method, { kind, times });
   }
 
-  /** Runs `fn` on each call of `method`, after it is recorded and before it can fail; a test uses it to change real git. */
+  /**
+   * Runs `fn` on each call of `method` that does not fail: after the call is recorded and after any `fail` for it is
+   * checked, so a failing call skips the hook. A test uses it to change real git. One hook per method; a second throws.
+   */
   on(method: keyof GhStack, fn: Hook): void {
+    if (this.hooks.has(method)) throw new Error(`FakeGhStack: on("${method}") is already set; register one hook per method`);
     this.hooks.set(method, fn);
   }
 
@@ -39,7 +48,7 @@ export class FakeGhStack implements GhStack {
   }
 
   async version(): Promise<string | undefined> {
-    this.calls.push({ method: 'version', args: [] });
+    await this.record('version', undefined, []);
     return this.installed;
   }
 

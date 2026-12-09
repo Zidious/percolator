@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { main } from '../../src/cli.ts';
+import { FakeGhStack } from '../helpers/fake-gh-stack.ts';
 
 let tmp: string;
 before(async () => {
@@ -16,7 +17,7 @@ after(async () => {
 async function run(argv: string[]) {
   let out = '';
   let err = '';
-  const code = await main(argv, { stdout: (s) => (out += s), stderr: (s) => (err += s) });
+  const code = await main(argv, { stdout: (s) => (out += s), stderr: (s) => (err += s) }, { ghStack: new FakeGhStack() });
   return { code, out, err };
 }
 

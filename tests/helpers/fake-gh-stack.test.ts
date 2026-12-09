@@ -47,6 +47,55 @@ test('view returns the stored view for a cwd and fails without one', async () =>
   assert.equal(await s.view('/w'), v);
 });
 
+test('version honours fail and on like the other methods', async () => {
+  const s = new FakeGhStack();
+  let hooked = 0;
+  s.on('version', () => {
+    hooked++;
+  });
+  s.fail('version', 'failed');
+  await assert.rejects(s.version(), { kind: 'failed', message: 'gh stack version failed (exit 1): fake failed' });
+  assert.equal(hooked, 0);
+  assert.equal(await s.version(), '0.3.0');
+  assert.equal(hooked, 1);
+  assert.deepEqual(s.calls, [{ method: 'version', args: [] }, { method: 'version', args: [] }]);
+});
+
+test('a second fail for a method with calls left throws instead of overwriting', () => {
+  const s = new FakeGhStack();
+  s.fail('push', 'locked', 2);
+  assert.throws(() => s.fail('push', 'conflict'), {
+    message: 'FakeGhStack: fail("push") is already set with 2 calls left; register it once, or after it is used up',
+  });
+});
+
+test('a fail that is used up can be set again', async () => {
+  const s = new FakeGhStack();
+  s.fail('push', 'locked');
+  await assert.rejects(s.push('/w'), { kind: 'locked' });
+  s.fail('push', 'conflict');
+  await assert.rejects(s.push('/w'), { kind: 'conflict' });
+});
+
+test('a second hook for a method throws instead of overwriting', () => {
+  const s = new FakeGhStack();
+  s.on('push', () => {});
+  assert.throws(() => s.on('push', () => {}), { message: 'FakeGhStack: on("push") is already set; register one hook per method' });
+});
+
+test('a failing call does not run the hook', async () => {
+  const s = new FakeGhStack();
+  let hooked = 0;
+  s.on('rebase', () => {
+    hooked++;
+  });
+  s.fail('rebase', 'conflict');
+  await assert.rejects(s.rebase('/w'), { kind: 'conflict' });
+  assert.equal(hooked, 0);
+  await s.rebase('/w');
+  assert.equal(hooked, 1);
+});
+
 test('installed undefined means version is undefined', async () => {
   const s = new FakeGhStack();
   s.installed = undefined;

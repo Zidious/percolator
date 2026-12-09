@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { cliGhStack, GhStackError, parseStackView, versionAtLeast } from '../../src/tracker/gh-stack.ts';
+import type { Exec } from '../../src/util/exec.ts';
 import { ExecRecorder } from '../helpers/exec-recorder.ts';
 
 const fixture = (name: string): string => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
@@ -66,6 +67,58 @@ test('retries a locked stack, then gives up', async () => {
     (e: unknown) => e instanceof GhStackError && e.kind === 'locked' && e.message.includes('locked by another gh stack') && e.message.includes('try again'),
   );
   assert.deepEqual(waits, [7, 7, 7]);
+});
+
+test('a failure with empty stderr names the exit code without a dangling separator', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { code: 2, stderr: '\n  \n' });
+  await assert.rejects(
+    cliGhStack({ exec: rec.exec }).rebase('/w'),
+    (e: unknown) => e instanceof GhStackError && e.kind === 'failed' && e.message === 'gh stack rebase failed with exit code 2 and printed no error',
+  );
+});
+
+test('refuses an empty branch name in init and rebase', async () => {
+  const rec = new ExecRecorder();
+  const gh = cliGhStack({ exec: rec.exec });
+  const empty = { message: 'gh stack: refusing an empty branch name' };
+  await assert.rejects(gh.init('/w', '', ['a']), empty);
+  await assert.rejects(gh.init('/w', 'main', ['a', '']), empty);
+  await assert.rejects(gh.rebase('/w', { branch: '' }), empty);
+  assert.equal(rec.calls.length, 0);
+});
+
+test('refuses a base or rebase branch starting with -', async () => {
+  const rec = new ExecRecorder();
+  const gh = cliGhStack({ exec: rec.exec });
+  await assert.rejects(gh.init('/w', '-main', ['a']), { message: 'gh stack: refusing "-main", a branch name must not start with "-"' });
+  await assert.rejects(gh.rebase('/w', { branch: '--onto' }), { message: 'gh stack: refusing "--onto", a branch name must not start with "-"' });
+  assert.equal(rec.calls.length, 0);
+});
+
+test('passes --no-trunk to rebase', async () => {
+  const rec = new ExecRecorder();
+  await cliGhStack({ exec: rec.exec }).rebase('/w', { upstack: true, noTrunk: true, branch: 'x' });
+  assert.deepEqual(rec.calls[0]!.args, ['stack', 'rebase', '--upstack', '--no-trunk', '--', 'x']);
+});
+
+test('a view that is not JSON is a one-line error naming the command', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: 'not json\n' });
+  await assert.rejects(cliGhStack({ exec: rec.exec }).view('/w'), (e: Error) => {
+    assert.ok(e.message.startsWith('gh stack view --json did not print JSON'), e.message);
+    assert.ok(!e.message.includes('\n'));
+    return true;
+  });
+});
+
+test('retries a locked stack until it is free', async () => {
+  let n = 0;
+  const exec: Exec = async () => (++n <= 2 ? { code: 8, stdout: '', stderr: 'locked' } : { code: 0, stdout: 'ok', stderr: '' });
+  const waits: number[] = [];
+  await cliGhStack({ exec, lockRetries: 3, lockWaitMs: 7, sleep: async (ms) => { waits.push(ms); } }).push('/w');
+  assert.equal(n, 3);
+  assert.deepEqual(waits, [7, 7]);
 });
 
 test('reads the version', async () => {
