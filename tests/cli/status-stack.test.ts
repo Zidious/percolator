@@ -30,7 +30,7 @@ test("perc status <id> lists the stack's PRs", async () => {
     assert.equal(code, 0);
     assert.ok(lines.includes('stack (base main):'));
     assert.ok(lines.includes('  1. One: #11 closed'));
-    assert.ok(lines.includes('  2. Two: #12 ready · ready'));
+    assert.ok(lines.includes('  2. Two: #12 ready · merges next'));
     assert.ok(lines.includes(`  waiting for your answer on #5: perc stack ${parent.runId} drop|replan`));
   } finally {
     await e.cleanup();

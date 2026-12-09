@@ -174,7 +174,7 @@ test("stackLines lists an opened stack's PRs with their states, the one that can
         { ...layer, k: 2, title: 'Two', number: 12, url: 'u2', state: 'draft', restackDue: true, run: 'r2' },
       ],
     }),
-    ['stack (base main):', '  1. One: #11 ready · ready', '  2. Two: #12 draft · restack due (run r2)'],
+    ['stack (base main):', '  1. One: #11 ready · merges next', '  2. Two: #12 draft · restack due (run r2)'],
   );
   assert.equal(stackLines({ ...STACK, followed: false, reason: 'merged', prs: [] })[0], 'stack (base main, no longer followed: merged):');
 });

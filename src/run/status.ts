@@ -268,7 +268,8 @@ function questionJson(text: string): AskedItemJson {
 function findingsStepOf(gate: string, steps: RunGraphStep[], state: RunState, source: string | undefined): string | undefined {
   const key = steps.find((s) => s.id === gate)?.findings;
   const before = key === undefined ? undefined : outputBefore(steps, gate, latestOutputs(state), key)?.step;
-  return before ?? (source === undefined ? undefined : /^steps\/([^/]+)\/\d+\//.exec(toPosix(source))?.[1]);
+  // a `layers: each` step wrote its items under a layer's sub-id `<step>.l<k>`: they are that step's
+  return before ?? (source === undefined ? undefined : /^steps\/([^/]+?)(?:\.l[1-9]\d*)?\/\d+\//.exec(toPosix(source))?.[1]);
 }
 
 /** The run's live terminals by step (`driver` for the driver), and by step the `percolator.session` label of each. */

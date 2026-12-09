@@ -1178,7 +1178,7 @@ function stackLine(run, runs) {
   if (prs.every((x) => x.number === null)) return { text: `→ ${prs.length} layers · none open`, run: live };
   const ready = prs.find((x) => x.ready);
   const due = prs.some((x) => x.restackDue);
-  return { text: `→ ${prs.length} PRs${ready ? ` · #${ready.number} ready` : ''}${due ? ' · restack due' : ''}`, run: live };
+  return { text: `→ ${prs.length} PRs${ready ? ` · #${ready.number} merges next` : ''}${due ? ' · restack due' : ''}`, run: live };
 }
 
 /** What a parent started: a stack's PRs (`stackLine`), else its slices and how many started (all started: just the
@@ -1825,7 +1825,7 @@ export function fanOutRow(rows) {
 const checksMark = (c) => (c === 'pass' ? '✓' : c === 'fail' ? '✗' : 'not checked');
 
 /** A stacking parent's layers, one row each: once opened its PR (`PR <k>/<n> #<number> <title> · <state>`, then
- *  ` · ready` on the PR that can merge and ` · restack due`), before that its checks (`layer <k>/<n> <title> · checks
+ *  ` · merges next` on the PR that can merge and ` · restack due`), before that its checks (`layer <k>/<n> <title> · checks
  *  ✓|✗|not checked`); then one per event the watcher saw waiting (`pending: <event> #<n>`). A row carries its PR's URL
  *  and the live run on it; empty for a run without a stack. */
 export function stackRows(run) {
@@ -1834,7 +1834,7 @@ export function stackRows(run) {
   const text = (p) =>
     p.number === null
       ? `layer ${p.k}/${prs.length} ${p.title} · checks ${checksMark(p.checks)}`
-      : `PR ${p.k}/${prs.length} #${p.number} ${p.title} · ${p.state}${p.ready ? ' · ready' : ''}${p.restackDue ? ' · restack due' : ''}`;
+      : `PR ${p.k}/${prs.length} #${p.number} ${p.title} · ${p.state}${p.ready ? ' · merges next' : ''}${p.restackDue ? ' · restack due' : ''}`;
   return [
     ...prs.map((p) => ({ text: text(p), url: p.url ?? null, run: p.run ?? null })),
     ...pending.map((e) => ({ text: `pending: ${e.event} #${e.number}`, url: null, run: null })),

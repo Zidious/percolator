@@ -113,7 +113,7 @@ export function stackLines(stack: StackJson): string[] {
       out.push(`  ${p.k}. ${p.title}: not opened yet · checks ${checksMark(p.checks)}`);
       continue;
     }
-    const marks = `${p.ready ? ' · ready' : ''}${p.restackDue ? ' · restack due' : ''}`;
+    const marks = `${p.ready ? ' · merges next' : ''}${p.restackDue ? ' · restack due' : ''}`;
     out.push(`  ${p.k}. ${p.title}: #${p.number} ${p.state}${marks}${p.run === null ? '' : ` (run ${p.run})`}`);
   }
   return out;

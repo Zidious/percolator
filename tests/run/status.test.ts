@@ -2827,6 +2827,21 @@ test("a gate's findings and show keys resolve from steps before it, never its ow
   }
 });
 
+test("a gate without a findings key whose items came from a layers: each step's layer names that step", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { items: ['## F1 x'] });
+    // the layer's sub-id `<step>.l<k>` is where the runtime wrote them
+    const stepDir = path.join(e.dir(m), 'steps', 'approve-plan', '1');
+    await writeItems(stepDir, { source: posix(rel('plan-advice.l2', 1, 'findings')), items: [gateItem('## F1 x')] });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.equal(a.message, 'tick the findings of plan-advice to send back to plan');
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('a gate with items answered while the driver is dead asks to resume', async () => {
   const e = await setup();
   try {

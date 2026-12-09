@@ -3788,7 +3788,7 @@ const buildingParent = () => {
 
 test('stackRows of an opened stack: one row per PR with its state, the ready mark and a due restack, then one per pending event', () => {
   assert.deepEqual(stackRows(stackParent()), [
-    { text: 'PR 1/3 #11 Add the config key · ready · ready', url: 'https://github.com/o/r/pull/11', run: null },
+    { text: 'PR 1/3 #11 Add the config key · ready · merges next', url: 'https://github.com/o/r/pull/11', run: null },
     { text: 'PR 2/3 #12 Cut the stack · draft · restack due', url: 'https://github.com/o/r/pull/12', run: RESTACK },
     { text: 'PR 3/3 #13 Watch the stack · draft', url: 'https://github.com/o/r/pull/13', run: null },
     { text: 'pending: updated #12', url: null, run: null },
@@ -3821,8 +3821,8 @@ test('stackAnchor is the last row of the anchor stage, the first row when there 
 
 test('linkedLine counts a stacking parent from its stack: the ready PR and a due restack, or its layers before opening', () => {
   const parent = stackParent();
-  assert.deepEqual(linkedLine(parent, [parent, restackRun()]), { text: '→ 3 PRs · #11 ready · restack due', run: RESTACK });
-  assert.deepEqual(linkedLine(parent, [parent]), { text: '→ 3 PRs · #11 ready · restack due', run: null });
+  assert.deepEqual(linkedLine(parent, [parent, restackRun()]), { text: '→ 3 PRs · #11 merges next · restack due', run: RESTACK });
+  assert.deepEqual(linkedLine(parent, [parent]), { text: '→ 3 PRs · #11 merges next · restack due', run: null });
   const calm = stackParent();
   for (const p of (calm as any).stack.prs) p.restackDue = false;
   (calm as any).stack.prs[0].ready = false;
