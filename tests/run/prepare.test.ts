@@ -585,6 +585,20 @@ describe('prepareRun', { concurrency: true }, () => {
     }
   });
 
+  test('an event run checks out a layer branch whose worktree was deleted by hand', async () => {
+    const e = await setup();
+    try {
+      const { parent, layer } = await completedStackParent(e);
+      const gone = path.join(e.root, '.worktrees', parent);
+      await git(e.root, 'worktree', 'add', gone, layer(2));
+      await fs.rm(gone, { recursive: true, force: true });
+      const meta = await eventRun(e, 12);
+      assert.equal(await git(meta.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(2));
+    } finally {
+      await e.cleanup();
+    }
+  });
+
   test('an event run whose layer branch is not in the clone is refused before anything is created', async () => {
     const e = await setup();
     try {

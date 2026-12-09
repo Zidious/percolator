@@ -194,7 +194,9 @@ export async function prepareRun(
     // never a new branch from the base: that would drop the layer's commits
     const what = `PR #${layer.pr.number}'s branch ${branch}`;
     if (!branchExisted) throw new Error(`${what} is not in ${repoRoot}; start the run from the clone that opened the stack`);
-    // git checks a branch out in one worktree only (the parent's still has it when stack.open stopped before the detach)
+    // git checks a branch out in one worktree only (the parent's still has it when stack.open stopped before the detach);
+    // one deleted by hand holds it until pruned
+    await runGit(['worktree', 'prune'], repoRoot);
     const holder = await worktreeOn(repoRoot, branch);
     if (holder !== undefined && !samePath(holder, worktree)) {
       throw new Error(`${what} is checked out in worktree ${holder}; detach it there (git -C ${holder} checkout --detach), then start the run again`);
