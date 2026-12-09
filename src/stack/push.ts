@@ -1,17 +1,48 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { escalate } from '../tracker/exits/latest.ts';
 import { GhStackError } from '../tracker/gh-stack.ts';
+import { writeFileAtomic } from '../util/fs.ts';
 import { stackFailure, updateStackPr } from './file.ts';
+import type { StackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
+import type { StackGit } from './git.ts';
 import { lostCommits } from './guard.ts';
 import { carryPhase, headBelow, openLayers, passWith, readRebaseFile, sha7, stackOfPr } from './rebase.ts';
 import type { StackEventOptions } from './rebase.ts';
+
+/** `<event run dir>/stack-push.json`: each open layer's head on origin just before gh stack push (`before`). */
+const PUSH_FILE = 'stack-push.json';
+
+async function readPushMarker(runDir: string): Promise<{ before: Record<string, string> } | undefined> {
+  try {
+    return JSON.parse(await fs.readFile(path.join(runDir, PUSH_FILE), 'utf8')) as { before: Record<string, string> };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+}
+
+/**
+ * Whether the gh stack push the marker was written for reached origin: some layer's head there moved off `before`
+ * onto the local branch. A push that failed before pushing leaves origin as it was, or as someone else pushed it.
+ */
+async function pushLanded(git: StackGit, wt: string, layers: StackPr[], before: Record<string, string>): Promise<boolean> {
+  await git.fetch(wt);
+  for (const layer of layers) {
+    const remote = await git.remoteHead(wt, layer.branch);
+    if (remote !== undefined && remote !== before[layer.branch] && remote === (await git.revParse(wt, layer.branch))) return true;
+  }
+  return false;
+}
 
 /**
  * `stack.push`: pushes the stack of the run's PR (input `pr`) with one `gh stack push` (carrying first what someone
  * else pushed, as stack.rebase does, when the run has no stack.rebase), then checks that no open layer
  * (every one, lower ones too) lost a commit origin had before, and records each layer's head in stack.json so the event that started
- * the run stops firing. Never pushes a rebase or cherry-pick still in progress, nor a restack stack.rebase skipped.
+ * the run stops firing. A resume after its gh stack push reached origin carries nothing and checks against what origin
+ * had before that push (stack-push.json). Never pushes a rebase or cherry-pick still in progress, nor a restack stack.rebase skipped.
  */
 export function stackPush(o: StackEventOptions): StepHandler {
   const git = o.git ?? cliStackGit;
@@ -30,7 +61,10 @@ export function stackPush(o: StackEventOptions): StepHandler {
       if (file?.skip === true) return passWith(io, o.runDir, o.runId, { pushed: 'nothing to push' });
 
       const layers = openLayers(stack);
-      if (file === undefined) {
+      const marker = await readPushMarker(o.runDir);
+      // a resume after gh stack push pushed: origin has perc's own push, which a carry would take for a force-push
+      const landed = marker !== undefined && (await pushLanded(git, wt, layers, marker.before));
+      if (file === undefined && !landed) {
         // no stack.rebase in this run (stack-checks): nothing carried what someone pushed meanwhile, so carry it here
         const carry = await carryPhase({ git, wt, runDir: o.runDir, runId: o.runId, stack, pr }, layers, 'stack.push');
         if ('status' in carry) return carry;
@@ -48,11 +82,16 @@ export function stackPush(o: StackEventOptions): StepHandler {
         }
       }
       await git.fetch(wt);
-      const before: Record<string, string> = {};
-      for (const layer of layers) {
-        const head = await git.remoteHead(wt, layer.branch);
-        if (head !== undefined) before[layer.branch] = head;
+      let before: Record<string, string> = {};
+      if (landed) before = marker.before;
+      else {
+        for (const layer of layers) {
+          const head = await git.remoteHead(wt, layer.branch);
+          if (head !== undefined) before[layer.branch] = head;
+        }
       }
+      // written before the push, so a resume after it knows what origin had
+      await writeFileAtomic(path.join(o.runDir, PUSH_FILE), JSON.stringify({ before }, null, 2));
       await o.ghStack.push(wt);
       await git.fetch(wt);
       for (const layer of layers) {

@@ -358,15 +358,56 @@ async function twoLayers(t: { after(fn: () => Promise<void>): void }) {
   const s = await fx.stack();
   const heads = [head1, head2];
   await updateStack(fx.parentDir, () => ({ ...s, prs: s.prs.filter((p) => p.k < 3).map((p) => ({ ...p, head: heads[p.k - 1]! })) }));
+  let crash = false;
   fx.ghStack.on('push', async (cwd) => {
     await git(cwd, 'push', '--quiet', '--force', 'origin', l1, l2);
+    if (crash) {
+      crash = false;
+      throw new Error('perc died');
+    }
   });
+  /** the next gh stack push pushes, then perc dies before it records anything */
+  const crashAfterPush = () => {
+    crash = true;
+  };
   const restack = async (cwd: string) => {
     await git(cwd, 'rebase', '--quiet', '--onto', l1, head1, l2);
   };
   const push = () => fx.run(stackPush({ ...fx.opts(2), git: cliStackGit, worktree: root }), 'push');
-  return { fx, root, other, l1, l2, head1, head2, restack, push };
+  return { fx, root, other, l1, l2, head1, head2, restack, crashAfterPush, push };
 }
+
+test('in a run without stack.rebase, a resume after a crash between gh stack push and recording the heads passes and records them (real git)', async (t) => {
+  const { fx, root, l1, l2, crashAfterPush, push } = await twoLayers(t);
+  // the stack-checks fix stage: a fix on layer 1, and layer 2 restacked onto it
+  await git(root, 'checkout', '--quiet', l1);
+  await commitFile(root, 'fix.txt', 'fixed');
+  await git(root, 'rebase', '--quiet', l1, l2);
+  crashAfterPush();
+  const crashed = await push();
+  assert.equal(crashed.outcome.status, 'escalate');
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(fx.eventDir, 'stack-push.json'), 'utf8')), {
+    before: { [l1]: (await fx.stack()).prs[0]!.head, [l2]: (await fx.stack()).prs[1]!.head },
+  });
+
+  const r = await push();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  assert.deepEqual((await fx.stack()).prs.map((p) => p.head), [await git(root, 'rev-parse', l1), await git(root, 'rev-parse', l2)]);
+});
+
+test('a resume after a gh stack push that pushed nothing carries what was pushed by hand meanwhile (real git)', async (t) => {
+  const { fx, root, other, l1, head, push } = await oneLayer(t);
+  // gh stack push failed before it pushed anything, and someone pushed to the PR before the resume
+  await fs.writeFile(path.join(fx.eventDir, 'stack-push.json'), JSON.stringify({ before: { [l1]: head } }));
+  await pushByHand(other, l1, 'hand.txt');
+
+  const r = await push();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  await git(root, 'fetch', '--quiet', 'origin');
+  assert.equal(await git(root, 'show', `origin/${l1}:hand.txt`), 'theirs');
+});
 
 test('in a run without stack.rebase, a commit pushed by hand to a lower layer is carried and the layers above it restacked onto it (real git)', async (t) => {
   const { fx, root, other, l1, l2, restack, push } = await twoLayers(t);
