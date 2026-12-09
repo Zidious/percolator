@@ -47,14 +47,14 @@ test('view returns the stored view for a cwd and fails without one', async () =>
   assert.equal(await s.view('/w'), v);
 });
 
-test('version honours fail and on like the other methods', async () => {
+test('version honours fail and on, and a failing version is undefined, like the real client', async () => {
   const s = new FakeGhStack();
   let hooked = 0;
   s.on('version', () => {
     hooked++;
   });
   s.fail('version', 'failed');
-  await assert.rejects(s.version(), { kind: 'failed', message: 'gh stack version failed (exit 1): fake failed' });
+  assert.equal(await s.version(), undefined);
   assert.equal(hooked, 0);
   assert.equal(await s.version(), '0.3.0');
   assert.equal(hooked, 1);

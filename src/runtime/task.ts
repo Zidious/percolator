@@ -55,7 +55,8 @@ function stackBriefs(stack: StackTask, stage: string): string[] {
 
 /** The layers.md format, the cap and the rules a stack follows; once set up, its layer count. */
 function layersBrief(stack: StackTask): string {
-  const setUp = stack.build === undefined ? '' : ` The stack is set up with ${stack.build.layers.length} layers; stack.init refuses a layers.md that lists a different number.`;
+  const n = stack.build?.layers.length;
+  const setUp = n === undefined ? '' : ` The stack is set up with ${n} ${n === 1 ? 'layer' : 'layers'}; stack.init refuses a layers.md that lists a different number.`;
   return `After this stage, Percolator reads layers.md, if you write one, and makes a stack of pull requests from it: one per layer, in order, each on the one before it. layers.md has one "## <title>" section per layer, in the order they merge; each section holds the layer's scope and a line "Criteria: 1, 3" naming the numbers of the acceptance criteria the layer delivers, or "Criteria: none" for groundwork that delivers none. layers.md lists at most ${stack.maxPrs} layers.${setUp} A change expected under about 600 changed lines writes one layer or none, and opens as one pull request. Each layer merges on its own without changing existing behaviour.`;
 }
 

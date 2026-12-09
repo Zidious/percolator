@@ -176,10 +176,10 @@ async function planPhase(c: RestackCtx, layers: StackPr[]): Promise<Planned | No
 }
 
 /** The outputs of a finished restack: one range-diff section per layer of `f.before` whose own patch changed. */
-async function rangeValues(c: RestackCtx, f: Planned): Promise<Record<string, string> | NodeOutcome> {
+async function rangeValues(c: RestackCtx, f: Planned): Promise<{ values: Record<string, string> } | { stop: NodeOutcome }> {
   const { git, wt, stack } = c;
   const newBase = await git.revParse(wt, `origin/${stack.base}`);
-  if (newBase === undefined) return noTrunk(c);
+  if (newBase === undefined) return { stop: noTrunk(c) };
   const sections: string[] = [];
   for (const layer of stack.prs.filter((p) => f.before[p.branch] !== undefined).sort((a, b) => a.k - b.k)) {
     const below = stack.prs.find((p) => p.k === layer.k - 1);
@@ -187,16 +187,20 @@ async function rangeValues(c: RestackCtx, f: Planned): Promise<Record<string, st
     const newBelow = below === undefined || gone(below) ? newBase : await git.revParse(wt, below.branch);
     const after = await git.revParse(wt, layer.branch);
     if (newBelow === undefined || after === undefined) {
-      return escalate(`stack.rebase: ${wt} has no branch ${after === undefined ? layer.branch : below!.branch}; check the stack with gh stack view, then perc resume ${c.runId}`);
+      return {
+        stop: escalate(`stack.rebase: ${wt} has no branch ${after === undefined ? layer.branch : below!.branch}; check the stack with gh stack view, then perc resume ${c.runId}`),
+      };
     }
     const diff = await git.rangeDiff(wt, `${oldBelow}..${f.before[layer.branch]}`, `${newBelow}..${after}`);
     if (diff.changed) sections.push(`## PR #${layer.number}\n\n${diff.text}`);
   }
   return {
-    conflicts: 'none',
-    patch_changed: sections.length > 0 ? 'true' : 'false',
-    range_diff: sections.length > 0 ? sections.join('\n\n') : "No change to the PR's own patch.",
-    new_base: newBase,
+    values: {
+      conflicts: 'none',
+      patch_changed: sections.length > 0 ? 'true' : 'false',
+      range_diff: sections.length > 0 ? sections.join('\n\n') : "No change to the PR's own patch.",
+      new_base: newBase,
+    },
   };
 }
 
@@ -222,8 +226,8 @@ export function stackRebase(o: StackEventOptions): StepHandler {
         return pass(conflictOutputs(files, await git.revParse(wt, `origin/${stack.base}`)));
       };
       const rangeOutputs = async (f: Planned): Promise<NodeOutcome> => {
-        const values = await rangeValues(c, f);
-        return 'status' in values ? (values as NodeOutcome) : pass(values as Record<string, string>);
+        const r = await rangeValues(c, f);
+        return 'stop' in r ? r.stop : pass(r.values);
       };
 
       const busy = await git.inProgress(wt);

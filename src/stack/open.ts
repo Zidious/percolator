@@ -1,10 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { PipelineSpec } from '../config/pipelines.ts';
-import { runGit } from '../grounds/git.ts';
+import { gitWhy, runGit } from '../grounds/git.ts';
 import type { RunMeta } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
-import { gitWhy } from '../runtime/herdr-runtime.ts';
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { collectOutputs } from '../runtime/outcome.ts';
 import { escalate, latestOutput } from '../tracker/exits/latest.ts';

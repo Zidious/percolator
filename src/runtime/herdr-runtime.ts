@@ -8,14 +8,13 @@ import type { NodeOutcome, RunContext, Runtime } from '../engine/runtime.ts';
 import type { Step } from '../graph/build.ts';
 import { INPUT_PLACEHOLDER } from '../graph/guards.ts';
 import { mappingsFor, resolveInGround } from '../grounds/mappings.ts';
-import { runGit } from '../grounds/git.ts';
+import { gitWhy, runGit } from '../grounds/git.ts';
 import type { ResolvedGround } from '../grounds/resolve.ts';
 import { HcError } from '../herdr/hc.ts';
 import type { Hc, Terminal } from '../herdr/hc.ts';
 import { appendSession } from '../run/session.ts';
 import type { LayerRun } from '../stack/each.ts';
 import { updateStackPr } from '../stack/file.ts';
-import { oneLine } from '../util/errors.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
 import { buildSkillPlugins, findSkill, roundDir, stepDir } from '../workspace/run-dir.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
@@ -169,9 +168,6 @@ async function readAttempt(io: StepIo, file: string): Promise<number | undefined
 
 const gitHead = (worktree: string): Promise<string> => runGit(['rev-parse', 'HEAD'], worktree);
 
-/** Why a runGit call failed, on one line, without its `git … failed: ` prefix. */
-export const gitWhy = (err: unknown): string => oneLine((err as Error).message.replace(/^git .*? failed: /, ''));
-
 /**
  * {{reviewed_head}}: the HEAD the step's latest attempt that finished a round started from, by the run's history
  * (pass or fail; an escalation or a contract error re-runs the same round); '' when there is none (round 1, or
@@ -267,7 +263,7 @@ export class HerdrRuntime implements Runtime {
         return escalate(`git checkout ${run.restore} in ${o.worktree} failed for run ${o.runId}: ${gitWhy(err)}; check out ${run.restore} there, then perc resume ${o.runId}`);
       }
       const reason = `${outcome.reason}; then restoring ${run.restore} failed: ${gitWhy(err)}; check out ${run.restore} in ${o.worktree}, then perc resume ${o.runId}`;
-      return { status: 'escalate', outputs: outcome.outputs, reason };
+      return { ...outcome, status: 'escalate', reason };
     }
     return outcome;
   }

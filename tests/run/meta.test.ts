@@ -9,7 +9,8 @@ import type { Step } from '../../src/graph/build.ts';
 import { githubGate } from '../../src/tracker/gate.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
-import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
+import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, runEnded, spaceName, writeRunMeta } from '../../src/run/meta.ts';
+import { fakeRunDir } from '../helpers/fake-run.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { makeRepo, git } from '../helpers/git-repo.ts';
 
@@ -354,5 +355,23 @@ test('gatesWaitingOn lists the other live runs on the ticket whose gate waits', 
     assert.deepEqual(await gatesWaitingOn(home, 'o/r#8', 'a'), []);
   } finally {
     await cleanup();
+  }
+});
+
+test('runEnded: a run that exists and is not running or paused', async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-ended-'));
+  try {
+    const exists = async (id: string) => id !== 'gone';
+    await fakeRunDir(home, { runId: 'done' }, 'completed');
+    await fakeRunDir(home, { runId: 'failed' }, 'failed');
+    await fakeRunDir(home, { runId: 'live' }, 'running');
+    await fakeRunDir(home, { runId: 'waiting' }, 'paused');
+    assert.equal(await runEnded(home, 'done', exists), true);
+    assert.equal(await runEnded(home, 'failed', exists), true);
+    assert.equal(await runEnded(home, 'live', exists), false);
+    assert.equal(await runEnded(home, 'waiting', exists), false);
+    assert.equal(await runEnded(home, 'gone', exists), false);
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
   }
 });

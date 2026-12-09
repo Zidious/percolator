@@ -174,6 +174,11 @@ export async function runLive(home: string, runId: string): Promise<boolean> {
   }
 }
 
+/** Whether run `runId` still exists (`runExists`) and has ended: a merged event's run ended this way was handled. */
+export async function runEnded(home: string, runId: string, runExists: (runId: string) => Promise<boolean>): Promise<boolean> {
+  return (await runExists(runId)) && !(await runLive(home, runId));
+}
+
 /**
  * The live (`running` or `paused`) run on `ticket`, if any. With `except.parent`, that parent and its
  * other children are not counted: a linked child is exempt from its own parent and siblings.

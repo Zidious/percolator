@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { isLive, loadState } from '../engine/state.ts';
+import { isLive } from '../engine/state.ts';
 import { STACK_INIT_STEP, STACK_OPEN_STEP } from '../graph/core.ts';
 import type { RunGraphStep } from '../run/graph-file.ts';
-import { readRunMeta } from '../run/meta.ts';
+import { readRunMeta, runEnded } from '../run/meta.ts';
 import type { RunListing } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { StackJson, StackPrJson } from '../run/status-json.ts';
@@ -64,7 +64,7 @@ export async function stackJson(dir: string, o: { steps: Pick<RunGraphStep, 'id'
       state,
       checks: p.checks ?? null,
       ready: lowest?.p === p && state === 'ready',
-      restackDue: p.number !== undefined && pending.some((e) => e.number === p.number && RESTACKS.has(e.event)),
+      restackDue: stack.followed && p.number !== undefined && pending.some((e) => e.number === p.number && RESTACKS.has(e.event)),
       run: liveRunOn(p),
     }));
     const stageOf = (id: string): string | undefined => o.steps.find((s) => s.id === id)?.stage;
@@ -109,16 +109,13 @@ export async function pendingText(o: { deps: DriverDeps; runDir: string; stack: 
       const pipelineOf: Record<StackEvent, string | undefined> = {
         merged: on.merged, promote: on.merged, base_moved: on.base_moved, updated: on.updated, checks_failed: on.checks_failed,
       };
+      const runExists = (id: string): Promise<boolean> => exists(runDir(deps.home, id));
       const obs = await observeStack({
-        gh: deps.gh, git: o.git ?? cliStackGit, repoRoot: meta.repoRoot, stack, now: (deps.now ?? (() => new Date()))(),
-        runExists: (id) => exists(runDir(deps.home, id)),
+        gh: deps.gh, git: o.git ?? cliStackGit, repoRoot: meta.repoRoot, stack, now: (deps.now ?? (() => new Date()))(), runExists,
       });
       const keyPrefix = `stack:${stack.repo}:${stack.pipeline}:${stack.parent}`;
       // a merge whose run ended was handled, as the watcher reads it from its ledger
-      const ended = async (id: string): Promise<boolean> => {
-        const status = await loadState(runDir(deps.home, id)).then((s) => s.status, () => undefined);
-        return status !== undefined && status !== 'running' && status !== 'paused';
-      };
+      const ended = (id: string): Promise<boolean> => runEnded(deps.home, id, runExists);
       const handled = await handledMerges((await loadLedger(percDir(deps.home))).fired, keyPrefix, ended);
       // without the watcher's seeding, only the latest failure per workflow on each PR's current head is worth a run
       const current = new Map(Object.entries(obs.failures).map(([n, runs]) => [Number(n), latestOnHead(runs, obs.prs[Number(n)]?.headRefOid)]));

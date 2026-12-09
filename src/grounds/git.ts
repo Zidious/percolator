@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { oneLine } from '../util/errors.ts';
 
 const execFileP = promisify(execFile);
 
@@ -39,6 +40,9 @@ export async function runGit(args: string[], cwd?: string): Promise<string> {
     throw new Error(redactUrls(`git ${args.join(' ')} failed: ${stderr}`));
   }
 }
+
+/** Why a runGit call failed, on one line, without its `git … failed: ` prefix. */
+export const gitWhy = (err: unknown): string => oneLine((err as Error).message.replace(/^git .*? failed: /, ''));
 
 // `--` cannot protect rev arguments, so a value that git would read as an option is refused.
 function assertNotOption(label: string, value: string): void {

@@ -236,6 +236,29 @@ test('events come in priority order', () => {
   assert.deepEqual(kinds(got), ['merged #202', 'base_moved #202', 'updated #203', 'checks_failed #203']);
 });
 
+test('no action that is not an event ever follows an event, so the watcher may stop at a blocked event', () => {
+  const failures = { 203: [{ databaseId: 9, attempt: 1, url: 'u9', workflowName: 'CI' }] };
+  const cases: [StackFile, StackObservation][] = [];
+  for (const top of ['OPEN', 'CLOSED'] as const) {
+    for (const s of [stack([pr(1, { state: 'merged' }), pr(2), pr(3)]), stack()]) {
+      cases.push([s, obs(s, { 1: { state: 'MERGED' }, 2: { mergeable: 'CONFLICTING', headRefOid: 'head2b' }, 3: { state: top } }, { failures })]);
+      cases.push([s, obs(s, { 1: { isDraft: true }, 3: { state: top, headRefOid: 'head3b' } }, { failures })]);
+    }
+  }
+  let checked = 0;
+  for (const [s, o] of cases) {
+    const got = actions(s, o);
+    const first = got.findIndex((a) => a.kind === 'event');
+    if (first < 0) continue;
+    checked++;
+    assert.deepEqual(got.slice(first).filter((a) => a.kind !== 'event'), [], JSON.stringify(got));
+  }
+  assert.equal(checked, cases.length);
+  // a top PR closed in the same poll as events: its mark-closed comes first
+  const s = stack();
+  assert.deepEqual(kinds(actions(s, obs(s, { 3: { state: 'CLOSED' }, 2: { headRefOid: 'head2b' } }))), ['mark-closed', 'updated #202']);
+});
+
 test('PR 2 closed without merging: ask-closed; with closedAsk set: wait-closed and nothing else', () => {
   const s = stack();
   const o = obs(s, { 2: { state: 'CLOSED' }, 3: { headRefOid: 'head3b' } }, { failures: { 203: [{ databaseId: 9, attempt: 1, url: 'u9', workflowName: 'CI' }] } });

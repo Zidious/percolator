@@ -769,63 +769,50 @@ function sliceParent(g: Graph, fanStage: string): Graph {
   };
 }
 
-/** Where a child run is cut from its whole pipeline: its seed builtin and how errors name the cut. */
-type SliceCut = {
-  seed: 'percolator.seed';
-  /** the cut in an error's words, after "runs before" */
-  at: (from: string) => string;
-  /** the error for a stage that cannot start a child run */
-  badStage: (from: string, pipeline: string) => string;
-  /** the error for a stage loop crossing the cut, when it has its own wording */
-  stageLoop?: (stage: string, target: string) => string;
-};
-
-const FAN_OUT_CUT: SliceCut = {
-  seed: 'percolator.seed',
-  at: (from) => `the fan-out at ${from}`,
-  badStage: (from, pipeline) => `stage "${from}" of pipeline "${pipeline}" cannot start a fan-out slice; set fan_out.stage to a stage after intake`,
-  // a stage loop always returns to the stage before it, so only an earlier fan-out stage can hold it
-  stageLoop: (stage, target) =>
-    `${stage} loops back to ${target} every round, so it cannot start a fan-out slice; set fan_out.stage to ${target} or an earlier stage`,
-};
-
 /**
  * One child run: a seed step as its intake (the parent's outputs plus the slice), then every step from
  * `sliceFrom` on, with loop indexes moved onto the shorter step list. A loop back before `sliceFrom` is refused.
  */
-function sliceChild(g: Graph, sliceFrom: string, how: SliceCut = FAN_OUT_CUT): Graph {
-  if (!g.stages.includes(sliceFrom) || sliceFrom === 'intake') throw new GraphError(how.badStage(sliceFrom, g.pipeline));
+function sliceChild(g: Graph, sliceFrom: string): Graph {
+  if (!g.stages.includes(sliceFrom) || sliceFrom === 'intake') {
+    throw new GraphError(`stage "${sliceFrom}" of pipeline "${g.pipeline}" cannot start a fan-out slice; set fan_out.stage to a stage after intake`);
+  }
+  const at = `the fan-out at ${sliceFrom}`;
   const cut = g.regionStart[sliceFrom]!;
   for (const e of Object.values(g.backEdges)) {
     if (e.jumpAfterIndex < cut || e.toStepIndex >= cut) continue;
     const step = g.steps.find((s) => s.id === e.fromStepId)!;
     const target = g.stages.find((s) => g.regionStart[s] === e.toStepIndex)!;
     const key = step.def.on_fail !== undefined ? `${stepKey(step)}.on_fail.back_to` : stepKey(step);
-    if (step.def.on_fail === undefined && g.loopStages.includes(step.stage) && how.stageLoop !== undefined) {
-      throw new GraphError(how.stageLoop(step.stage, target), locate(step.locator, 'config', key));
+    // a stage loop always returns to the stage before it, so only an earlier fan-out stage can hold it
+    if (step.def.on_fail === undefined && g.loopStages.includes(step.stage)) {
+      throw new GraphError(
+        `${step.stage} loops back to ${target} every round, so it cannot start a fan-out slice; set fan_out.stage to ${target} or an earlier stage`,
+        locate(step.locator, 'config', key),
+      );
     }
     if (isImplicitGate(step, g.loopStages, g.steps)) {
       const followed = followedStage(step, g.stages, [], g.steps);
       if (g.regionStart[followed]! >= cut) {
         // it already follows a stage of the slice: the reject skips back past stages without an agent
         throw new GraphError(
-          `${step.id} goes back to ${target} on reject, the nearest earlier stage with an agent, because ${followed} has no agent; ${target} runs before ${how.at(sliceFrom)}, so give it on_fail with back_to ${sliceFrom} or later, or add an agent to ${followed}`,
+          `${step.id} goes back to ${target} on reject, the nearest earlier stage with an agent, because ${followed} has no agent; ${target} runs before ${at}, so give it on_fail with back_to ${sliceFrom} or later, or add an agent to ${followed}`,
           locate(step.locator, 'config', key),
         );
       }
       throw new GraphError(
-        `${step.id} goes back to ${target} on reject (a gate without on_fail returns to the stage it follows), which runs before ${how.at(sliceFrom)}; attach it after ${sliceFrom} or later, or give it on_fail with back_to ${sliceFrom} or later`,
+        `${step.id} goes back to ${target} on reject (a gate without on_fail returns to the stage it follows), which runs before ${at}; attach it after ${sliceFrom} or later, or give it on_fail with back_to ${sliceFrom} or later`,
         locate(step.locator, 'config', key),
       );
     }
     throw new GraphError(
-      `${step.id} loops back to ${target}, which runs before ${how.at(sliceFrom)}; loop back to ${sliceFrom} or later`,
+      `${step.id} loops back to ${target}, which runs before ${at}; loop back to ${sliceFrom} or later`,
       locate(step.locator, 'config', key),
     );
   }
   const after = g.steps.slice(cut);
   refuseClash(after, 'intake');
-  const steps = [builtStep('intake', 'intake', how.seed), ...after];
+  const steps = [builtStep('intake', 'intake', 'percolator.seed'), ...after];
   const stages = ['intake', ...g.stages.slice(g.stages.indexOf(sliceFrom))];
   const shift = cut - 1;
   return {

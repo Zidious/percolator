@@ -42,6 +42,18 @@ test('a Criteria: line that is neither numbers nor none is named, with what to d
   });
 });
 
+test('a criterion 0 is refused: acceptance criteria are numbered from 1', () => {
+  assert.deepEqual(parseLayersMd('## One\nCriteria: none\n\n## Two\nCriteria: 0, 2\n'), {
+    error: 'layer 2 "Two" in layers.md has "Criteria: 0, 2"; acceptance criteria are numbered from 1, so fix the numbers and resume',
+  });
+});
+
+test('a criterion listed twice in a layer is refused', () => {
+  assert.deepEqual(parseLayersMd('## One\nCriteria: 1, 3, 1\n'), {
+    error: 'layer 1 "One" in layers.md lists criterion 1 twice in "Criteria: 1, 3, 1"; list each criterion once and resume',
+  });
+});
+
 test('empty text has no layers', () => {
   assert.deepEqual(parseLayersMd(''), { layers: [] });
 });

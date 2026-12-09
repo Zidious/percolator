@@ -101,6 +101,18 @@ test('stackJson marks ready only the lowest PR still open, and a merged or base_
   await fs.rm(d, { recursive: true, force: true });
 });
 
+test('stackJson of a stack nobody follows shows no restack due, whatever the last poll left pending', async () => {
+  const d = await tmp();
+  await writeStack(d, stack({ openedAt: 'x', followed: false, reason: 'dropped', prs: [pr(1, { state: 'merged' }), pr(2, { state: 'ready' }), pr(3)] }));
+  await writeStackSeen(d, {
+    version: 1, at: '2020-01-01T00:00:00.000Z', issueState: 'OPEN', prs: {},
+    pending: [{ event: 'merged', number: 12, command: 'a' }, { event: 'updated', number: 13, command: 'b' }],
+  });
+  const j = (await stackJson(d, { steps: STEPS, listed: [] }))!;
+  assert.deepEqual(j.prs.map((p) => p.restackDue), [false, false, false]);
+  await fs.rm(d, { recursive: true, force: true });
+});
+
 test('stackJson is null without a stack and for a broken stack.json', async () => {
   const d = await tmp();
   assert.equal(await stackJson(d, { steps: STEPS, listed: [] }), null);

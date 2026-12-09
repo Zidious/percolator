@@ -29,6 +29,13 @@ export function parseLayersMd(text: string): { layers: Layer[] } | { error: stri
         error: `layer ${k} "${s.title}" in layers.md has "Criteria: ${value}"; list the acceptance criteria by number (1, 3) or write none, and resume`,
       };
     }
+    if (criteria.includes(0)) {
+      return { error: `layer ${k} "${s.title}" in layers.md has "Criteria: ${value}"; acceptance criteria are numbered from 1, so fix the numbers and resume` };
+    }
+    const twice = criteria.find((c, i) => criteria.indexOf(c) !== i);
+    if (twice !== undefined) {
+      return { error: `layer ${k} "${s.title}" in layers.md lists criterion ${twice} twice in "Criteria: ${value}"; list each criterion once and resume` };
+    }
     const body = (s.body.slice(0, m.index) + s.body.slice(m.index + m[0].length)).trim();
     layers.push({ title: s.title, criteria, body });
   }

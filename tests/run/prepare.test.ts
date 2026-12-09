@@ -529,7 +529,7 @@ describe('prepareRun', { concurrency: true }, () => {
    * A completed stacking parent (its run dir only) whose stack has three layers: layer k is PR #(10+k) on
    * `percolator/<parent>-l<k>`, a local branch checked out nowhere (stack.open detached the parent's worktree).
    */
-  async function completedStackParent(e: RunEnv): Promise<{ parent: string; layer: (k: number) => string }> {
+  async function completedStackParent(e: RunEnv, merged: number[] = []): Promise<{ parent: string; layer: (k: number) => string }> {
     await e.writeConfig(EVENTS);
     const parent = await fakeRunDir(e.home, { repoRoot: e.root, configFile: e.configFile });
     const layer = (k: number): string => `percolator/${parent.runId}-l${k}`;
@@ -538,7 +538,8 @@ describe('prepareRun', { concurrency: true }, () => {
     await writeStack(dir, {
       version: 2, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: parent.repo, base: 'main', followed: true,
       prs: [1, 2, 3].map((k) => ({
-        k, title: `Layer ${k}`, branch: layer(k), criteria: [], number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}`, state: k === 1 ? 'ready' : 'draft',
+        k, title: `Layer ${k}`, branch: layer(k), criteria: [], number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}`,
+        state: merged.includes(k) ? ('merged' as const) : k === 1 ? ('ready' as const) : ('draft' as const),
       })),
     });
     return { parent: parent.runId, layer };
@@ -572,8 +573,10 @@ describe('prepareRun', { concurrency: true }, () => {
     const e = await setup();
     try {
       const { parent, layer } = await completedStackParent(e);
-      const held = path.join(e.root, '.worktrees', 'by-hand');
-      await git(e.root, 'worktree', 'add', held, layer(2));
+      const dir = path.join(e.root, '.worktrees', 'by-hand');
+      await git(e.root, 'worktree', 'add', dir, layer(2));
+      // git names the worktree by its real path (macOS: /private/var for /var)
+      const held = await fs.realpath(dir);
       await assert.rejects(eventRun(e, 12), {
         message: `PR #12's branch ${layer(2)} is checked out in worktree ${held}; detach it there (git -C ${held} checkout --detach), then start the run again`,
       });
@@ -594,7 +597,8 @@ describe('prepareRun', { concurrency: true }, () => {
       status,
     );
     await git(e.root, 'worktree', 'add', ev.worktree, branch);
-    return ev.worktree;
+    // git names the worktree by its real path (macOS: /private/var for /var)
+    return fs.realpath(ev.worktree);
   }
 
   test("an event run detaches its layer branch from a finished event run's worktree, then checks it out", async () => {
@@ -656,6 +660,36 @@ describe('prepareRun', { concurrency: true }, () => {
         message: `PR #12's branch ${layer(2)} is checked out in worktree ${held} of finished run ${runId}, which has uncommitted changes; commit or discard them there, then start the run again`,
       });
       assert.equal(await git(held, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(2));
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test("an event run leaves a merged layer's branch where it is checked out", async () => {
+    const e = await setup();
+    try {
+      const { layer } = await completedStackParent(e, [1]);
+      const dir = path.join(e.root, '.worktrees', 'by-hand');
+      await git(e.root, 'worktree', 'add', dir, layer(1));
+      const meta = await eventRun(e, 12);
+      assert.equal(await git(meta.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(2));
+      assert.equal(await git(dir, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(1));
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('an event run is refused when its locked layer worktree is gone, and runs no git in it', async () => {
+    const e = await setup();
+    try {
+      const { layer } = await completedStackParent(e);
+      const held = await finishedEventRunOn(e, 12, layer(2));
+      // a locked worktree survives git worktree prune once its directory is gone
+      await git(e.root, 'worktree', 'lock', held);
+      await fs.rm(held, { recursive: true, force: true });
+      await assert.rejects(eventRun(e, 12), {
+        message: `PR #12's branch ${layer(2)} is checked out in worktree ${held}; detach it there (git -C ${held} checkout --detach), then start the run again`,
+      });
     } finally {
       await e.cleanup();
     }

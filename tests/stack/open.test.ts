@@ -265,6 +265,7 @@ test('a resume after a crash between submit and recording the PRs submits nothin
   try {
     const crashed = await fx.run();
     assert.equal(crashed.status, 'escalate');
+    assert.equal(crashed.reason, `stack.open: gh stack view failed (exit 1): fake failed; fix the cause, then perc resume ${fx.meta.runId}`);
     assert.equal((await readStack(fx.dir))!.prs.some((p) => p.number !== undefined), false);
     const r = await fx.run();
     assert.equal(r.status, 'pass', r.reason);

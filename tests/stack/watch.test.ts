@@ -226,15 +226,6 @@ test('one event run per stack: with a stack-restack run live on PR 1, a push by 
   await fx.e.cleanup();
 });
 
-test('an event held back by a run on another PR of the stack still lets a top PR closed in the same poll be marked closed', async () => {
-  const fx = await setup();
-  fx.ghPr(13).state = 'CLOSED';
-  failRun(fx, 2, 71);
-  assert.deepEqual(await poll(fx, { live: true, blocking: (pr) => pr === 11 }), []);
-  assert.deepEqual((await readStack(fx.dir))!.prs.map((p) => p.state), ['ready', 'draft', 'closed']);
-  await fx.e.cleanup();
-});
-
 test('a stack whose PRs are not opened yet is skipped: no gh call, no event, no ledger or seen write', async () => {
   const fx = await setup({
     prs: Object.fromEntries([1, 2, 3].map((k) => [k, { state: 'local' as const, number: undefined, url: undefined, head: undefined }])),

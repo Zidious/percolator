@@ -585,7 +585,7 @@ describe('stack acceptance', { concurrency: true }, () => {
 
       ledger.fired[firing.key] = { runId: ev.meta.runId, at: NOW.toISOString() };
       const next = await poll(e, ledger);
-      assert.deepEqual(next.filter((f) => /:updated:#20[12]:/.test(f.key)), []);
+      assert.deepEqual(next.filter((f) => f.key.includes(':updated:')), []);
     } finally {
       await e.cleanup();
     }

@@ -285,7 +285,7 @@ export async function findStackByPr(
 ): Promise<{ runDir: string; stack: StackFile; pr: StackPr } | undefined> {
   const want = prNumber(prUrl);
   for (const r of await listRuns(home)) {
-    if (r.meta === undefined ||r.meta.repo !== repo) continue;
+    if (r.meta === undefined || r.meta.repo !== repo) continue;
     let stack: StackFile | undefined;
     try {
       stack = await readStack(r.dir);
@@ -306,7 +306,7 @@ export async function followedStacks(
 ): Promise<{ runDir: string; stack?: StackFile; error?: string }[]> {
   const out: { runDir: string; stack?: StackFile; error?: string }[] = [];
   for (const r of await listRuns(home)) {
-    if (r.meta === undefined ||r.meta.repo !== repo || r.meta.pipeline !== pipeline) continue;
+    if (r.meta === undefined || r.meta.repo !== repo || r.meta.pipeline !== pipeline) continue;
     if (r.state?.status !== 'completed') continue;
     try {
       const stack = await readStack(r.dir);
@@ -326,7 +326,7 @@ export async function followedStacks(
 export async function otherClosedAsks(home: string, repo: string, issue: number, self: string): Promise<string[]> {
   const out: string[] = [];
   for (const r of await listRuns(home)) {
-    if (r.meta === undefined ||r.meta.repo !== repo || r.meta.runId === self) continue;
+    if (r.meta === undefined || r.meta.repo !== repo || r.meta.runId === self) continue;
     const stack = await readStack(r.dir).catch(() => undefined);
     if (stack !== undefined && stack.followed && stack.issue === issue && stack.closedAsk !== undefined) out.push(stack.parent);
   }

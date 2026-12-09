@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { PipelineSpec } from '../config/pipelines.ts';
 import type { StackEventKey } from '../config/schema.ts';
-import { runLive } from '../run/meta.ts';
+import { runEnded, runLive } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { Gh } from '../tracker/gh.ts';
 import { stackClosedMarker } from '../tracker/markers.ts';
@@ -88,7 +88,7 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
   const on = o.spec.stack?.on ?? {};
   stack = await recordObserved(dir, stack, obs);
   const keyPrefix = `stack:${o.repo}:${o.spec.name}:${stack.parent}`;
-  const handled = await handledMerges(o.ledger.fired, keyPrefix, async (id) => (await o.runExists(id)) && !(await runLive(o.home, id)));
+  const handled = await handledMerges(o.ledger.fired, keyPrefix, (id) => runEnded(o.home, id, o.runExists));
   const actions = stackActions({ stack, obs, keyPrefix, handled, ...(on.closed !== undefined ? { closed: on.closed } : {}) });
   const pipelineOf = (e: StackEvent): string | undefined => on[ON_KEY[e]];
   const prOf = (k: number): StackPr => stack.prs.find((p) => p.k === k)!;

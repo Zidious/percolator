@@ -193,7 +193,7 @@ test('agent step: the stack brief is asked for at each step, so a stack set up m
   await rt.executeStep(step(), ctx({ plan: 1 }));
   const second = await fs.readFile(path.join(e.runDir, 'steps', 'plan', '2', 'task.md'), 'utf8');
   assert.match(second, /- 1 "A": percolator\/r-l1/);
-  assert.match(second, /The stack is set up with 1 layers/);
+  assert.match(second, /The stack is set up with 1 layer;/);
 });
 
 test('a claude step with model and effort launches with --model and --effort', async () => {
@@ -2150,6 +2150,34 @@ test("a restore that fails escalates, after a failing layer's reason too, and ke
   await assert.rejects(runtime(thrown.e, { layers: badRestore(thrown.layers) }).executeStep(eachScript(), ctx()), {
     message: `hc run ${layerName('lint', 1)} broke`,
   });
+});
+
+test("a restore that fails after a layer agent escalated keeps the agent's questions", async () => {
+  const missing = 'percolator/missing';
+  const esc = await layeredEnv();
+  const agentHc = new LayerHc(async (t) => {
+    await finishWith(agentHc, t, { status: 'escalate', reason: 'which db?', questions: ['Which database?'] });
+    t.state = 'finished';
+  });
+  agentHc.worktree = esc.e.worktree;
+  const agent = step({ id: 'check', name: 'check', role: 'hook', slotLast: false, def: { agent: 'claude', layers: 'each' } as Step['def'] });
+  const layers = async () => ({ ...(await esc.layers()), restore: missing });
+  const out = await runtime({ ...esc.e, hc: agentHc }, { layers }).executeStep(agent, ctx());
+  assert.equal(out.status, 'escalate');
+  assert.ok(out.reason!.startsWith(`layer 1 (${LAYER(1)}): which db?; then restoring ${missing} failed: `), out.reason);
+  assert.deepEqual(out.questions, ['Which database?']);
+});
+
+test('a layers: each script whose layer branch starts with "-" never gets it as an argument', async () => {
+  const { e, hc, layers } = await layeredEnv();
+  const dashed = async () => {
+    const l = await layers();
+    return { ...l, layers: l.layers.map((x) => (x.k === 1 ? { ...x, branch: '-x' } : x)) };
+  };
+  const out = await runtime(e, { layers: dashed }).executeStep(eachScript(), ctx());
+  assert.equal(out.status, 'escalate');
+  assert.ok(out.reason!.startsWith('layer 1 (-x): git checkout -x in '), out.reason);
+  assert.deepEqual(runs(hc), []);
 });
 
 test('outside a layers: each loop {layer} is the branch checked out in the worktree', async () => {

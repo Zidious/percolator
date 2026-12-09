@@ -335,6 +335,27 @@ test('in a run without stack.rebase, a layer force-pushed on GitHub escalates an
   }
 });
 
+test('a resume after a crash between gh stack push and recording the heads passes and records them (real git)', async (t) => {
+  const { fx, root, other, l1, head, push } = await oneLayer(t);
+  // the trunk moved; stack.rebase restacked layer 1 onto it
+  const trunkBefore = await git(root, 'rev-parse', 'origin/main');
+  await fs.writeFile(path.join(other, 'trunk.txt'), 'trunk');
+  await git(other, 'add', '.');
+  await git(other, 'commit', '--quiet', '-m', 'trunk moved');
+  await git(other, 'push', '--quiet', 'origin', 'main');
+  await git(root, 'fetch', '--quiet', 'origin');
+  await git(root, 'rebase', '--quiet', 'origin/main');
+  await fx.writeRebaseFile({ number: 11, k: 1, before: { [l1]: head }, trunkBefore, state: 'rebased' });
+  // gh stack push ran, then perc died before stack.json took the new head
+  await git(root, 'push', '--quiet', '--force', 'origin', l1);
+  assert.equal((await fx.stack()).prs[0]!.head, head);
+
+  const r = await push();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  assert.equal((await fx.stack()).prs[0]!.head, await git(root, 'rev-parse', l1));
+});
+
 test('a push that drops a commit pushed by hand after the restack escalates (real git)', async (t) => {
   const { fx, other, l1, head, push } = await oneLayer(t);
   // stack.rebase ran (and carried) before the commit was pushed by hand: stack.push does not carry it
