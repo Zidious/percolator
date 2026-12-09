@@ -54,6 +54,18 @@ test('a criterion listed twice in a layer is refused', () => {
   });
 });
 
+test('a title an earlier layer already used is refused, naming both layers', () => {
+  assert.deepEqual(parseLayersMd('## One\nCriteria: 1\n\n## Two\nCriteria: none\n\n## One\nCriteria: 2\n'), {
+    error: 'layer 3 in layers.md has the title "One" that layer 1 already uses; give each layer its own title and resume',
+  });
+});
+
+test('a criterion that two layers name is refused, naming both layers', () => {
+  assert.deepEqual(parseLayersMd('## One\nCriteria: 1, 2\n\n## Two\nCriteria: 3, 2\n'), {
+    error: 'layer 2 "Two" in layers.md names criterion 2, which layer 1 already names; name each criterion in one layer only, the one where it starts to hold, and resume',
+  });
+});
+
 test('empty text has no layers', () => {
   assert.deepEqual(parseLayersMd(''), { layers: [] });
 });

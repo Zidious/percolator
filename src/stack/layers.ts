@@ -14,6 +14,10 @@ export function parseLayersMd(text: string): { layers: Layer[] } | { error: stri
   for (const [i, s] of splitSections(text).entries()) {
     const k = i + 1;
     if (s.title === '') return { error: `layer ${k} in layers.md has no title; write one after "## " and resume` };
+    const same = layers.findIndex((l) => l.title === s.title);
+    if (same !== -1) {
+      return { error: `layer ${k} in layers.md has the title "${s.title}" that layer ${same + 1} already uses; give each layer its own title and resume` };
+    }
     const m = CRITERIA.exec(s.body);
     if (m === null) {
       return {
@@ -35,6 +39,14 @@ export function parseLayersMd(text: string): { layers: Layer[] } | { error: stri
     const twice = criteria.find((c, i) => criteria.indexOf(c) !== i);
     if (twice !== undefined) {
       return { error: `layer ${k} "${s.title}" in layers.md lists criterion ${twice} twice in "Criteria: ${value}"; list each criterion once and resume` };
+    }
+    for (const c of criteria) {
+      const earlier = layers.findIndex((l) => l.criteria.includes(c));
+      if (earlier !== -1) {
+        return {
+          error: `layer ${k} "${s.title}" in layers.md names criterion ${c}, which layer ${earlier + 1} already names; name each criterion in one layer only, the one where it starts to hold, and resume`,
+        };
+      }
     }
     const body = (s.body.slice(0, m.index) + s.body.slice(m.index + m[0].length)).trim();
     layers.push({ title: s.title, criteria, body });

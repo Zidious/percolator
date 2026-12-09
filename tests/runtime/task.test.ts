@@ -522,6 +522,7 @@ test('the layers stage gets the layers.md format, the cap, the size rule and the
   assert.ok(contract.includes('"## <title>"'), contract);
   assert.ok(contract.includes('"Criteria: 1, 3"'), contract);
   assert.ok(contract.includes('"Criteria: none"'), contract);
+  assert.ok(contract.includes('each criterion is named by one layer, the one where it starts to hold'), contract);
   assert.ok(contract.includes('at most 5 layers'), contract);
   assert.ok(contract.includes('under about 600 changed lines writes one layer or none'), contract);
   assert.ok(contract.endsWith('Each layer merges on its own without changing existing behaviour.\n\n'), contract);
