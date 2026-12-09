@@ -2080,6 +2080,15 @@ test('a resume after a layer escalated does not run the layers that passed befor
   assert.deepEqual(runs(hc).map((r) => r.name), [layerName('lint', 2, 2), layerName('lint', 3, 2)]);
 });
 
+test('a retry after a fail that followed an escalation runs every layer again', async () => {
+  const { e, hc, layers } = await layeredEnv();
+  await passed(e.runDir, 'lint', 1, 1);
+  const history = [record('lint', 1, 'escalate'), record('lint', 2, 'fail')];
+  const out = await runtime(e, { layers }).executeStep(eachScript(), ctx({ lint: 2 }, history));
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(runs(hc).map((r) => r.name), [1, 2, 3].map((k) => layerName('lint', k, 3)));
+});
+
 test('a resume after a layer escalated twice does not run the layers that passed before it again (agent)', async () => {
   // attempt 1: layer 1 passed, layer 2 escalated; attempt 2 (a resume): layer 2 escalated again; attempt 3 resumes
   const { e, layers } = await layeredEnv();
@@ -2118,7 +2127,7 @@ test('a layer checkout that fails escalates naming the run and the branch, and t
   assert.equal(await head(), LAYER(3));
 });
 
-test('a restore that fails escalates after a passing loop and keeps any other outcome or error', async () => {
+test("a restore that fails escalates, after a failing layer's reason too, and keeps a thrown error", async () => {
   const missing = 'percolator/missing';
   const passing = await layeredEnv();
   const badRestore = (l: typeof passing.layers) => async () => ({ ...(await l())!, restore: missing });
@@ -2129,7 +2138,12 @@ test('a restore that fails escalates after a passing loop and keeps any other ou
 
   const failing = await layeredEnv({ 2: 1 });
   const failed = await runtime(failing.e, { layers: badRestore(failing.layers) }).executeStep(eachScript(), ctx());
-  assert.deepEqual([failed.status, failed.reason], ['fail', `layer 2 (${LAYER(2)}): exit code 1`]);
+  // left on a layer branch, a later on_fail loop would commit there: the owner is asked to restore it first
+  assert.equal(failed.status, 'escalate');
+  assert.ok(failed.reason!.startsWith(`layer 2 (${LAYER(2)}): exit code 1; then restoring ${missing} failed: `), failed.reason);
+  assert.ok(failed.reason!.endsWith(`; check out ${missing} in ${failing.e.worktree}, then perc resume ${RUN_ID}`), failed.reason);
+  assert.ok(!failed.reason!.includes('\n'), failed.reason);
+  assert.deepEqual(failed.outputs, { findings: 'steps/lint.l2/1/outputs/findings.md' });
 
   const thrown = await layeredEnv();
   thrown.hc.throwOn = layerName('lint', 1);

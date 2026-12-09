@@ -244,8 +244,10 @@ export class HerdrRuntime implements Runtime {
 
   /**
    * A `layers: each` node: once per layer, bottom up, each with its layer branch checked out and under its own sub-id
-   * `<step>.l<k>` (terminal name, step dir); a layer that passed in this attempt is not run again. The first layer
-   * that fails or escalates ends it, as the step's outcome. The worktree goes back to `run.restore` whatever happens.
+   * `<step>.l<k>` (terminal name, step dir). A layer that passed in this attempt, or in one of the attempts that
+   * escalated in a row just before it (a resume), is not run again; after a fail every layer runs again. The first layer
+   * that fails or escalates ends it, as the step's outcome. The worktree goes back to `run.restore` whatever happens;
+   * a restore that fails escalates, after the outcome's own reason.
    */
   async #eachLayer(step: Step, ctx: RunContext, run: LayerRun): Promise<NodeOutcome> {
     const o = this.#o;
@@ -260,9 +262,12 @@ export class HerdrRuntime implements Runtime {
     try {
       await this.#checkout(run.restore);
     } catch (err) {
-      // a failed or escalated layer already says what to do; a passing loop must not leave the worktree on a layer
-      if (outcome.status !== 'pass') return outcome;
-      return escalate(`git checkout ${run.restore} in ${o.worktree} failed for run ${o.runId}: ${gitWhy(err)}; check out ${run.restore} there, then perc resume ${o.runId}`);
+      // left on a layer branch, a later step (an on_fail loop) would commit there: the owner restores it first
+      if (outcome.status === 'pass') {
+        return escalate(`git checkout ${run.restore} in ${o.worktree} failed for run ${o.runId}: ${gitWhy(err)}; check out ${run.restore} there, then perc resume ${o.runId}`);
+      }
+      const reason = `${outcome.reason}; then restoring ${run.restore} failed: ${gitWhy(err)}; check out ${run.restore} in ${o.worktree}, then perc resume ${o.runId}`;
+      return { status: 'escalate', outputs: outcome.outputs, reason };
     }
     return outcome;
   }
@@ -285,7 +290,8 @@ export class HerdrRuntime implements Runtime {
       const passedIn = await this.#passedLayer(subId, [attempt, ...escalated]);
       if (passedIn !== undefined) {
         outcome = await this.#collect({ status: 'pass' }, passedIn);
-        // recorded in this attempt too, so a later resume finds it here
+        // recorded in this attempt too, so a later resume finds it here; no outputs dir is needed, since the escalated
+        // layer above it always runs again, so a skipped layer is never the last one whose outputs are the step's
         if (passedIn.stepDir !== io.stepDir) {
           await fs.mkdir(io.stepDir, { recursive: true });
           await writeFileAtomic(path.join(io.stepDir, 'done.json'), '{"status":"pass"}\n');
@@ -582,10 +588,6 @@ export class HerdrRuntime implements Runtime {
     return { prompt: await fs.readFile(r.absPath, 'utf8') };
   }
 
-  /**
-   * The script's argv with its placeholders filled; `fail` when a run input would make an element start with `-`.
-   * A script with `stdout` is wrapped in `perc capture`, which saves its standard output as that output key.
-   */
   /** {layer} of a script: its layer's branch in a `layers: each` loop, else the branch checked out in the worktree. */
   async #layerOf(step: Step, layer: LayerTask | undefined): Promise<string | undefined> {
     if (layer !== undefined) return layer.branch;
@@ -597,6 +599,10 @@ export class HerdrRuntime implements Runtime {
     }
   }
 
+  /**
+   * The script's argv with its placeholders filled; `fail` when a run input would make an element start with `-`.
+   * A script with `stdout` is wrapped in `perc capture`, which saves its standard output as that output key.
+   */
   #scriptArgv(step: Step, io: StepIo, layer: string | undefined): string[] | { fail: string } {
     const o = this.#o;
     if (layer?.startsWith('-')) return { fail: `${step.id}: the branch for {layer}, "${layer}", starts with "-"; check out a branch that does not and resume` };
