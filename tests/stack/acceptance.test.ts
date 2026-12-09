@@ -643,6 +643,26 @@ describe('stack acceptance', { concurrency: true }, () => {
     }
   });
 
+  test('a bugfix diagnose that writes no layers.md passes its contract and opens one PR', async () => {
+    const e = await setup();
+    try {
+      e.scripts.parent = {
+        // the default script writes diagnosis.md only
+        fix: async (t) => {
+          await commit(t.cwd, { 'fix.txt': 'fixed\n' }, 'Fix it');
+        },
+      };
+      const meta = await e.prepare('bugfix');
+      const state = await drive(meta.runId, e.deps);
+      assert.equal(state.status, 'completed', state.pausedReason);
+      assert.equal(statusOf(state, 'diagnose'), 'pass');
+      assert.equal(stackCalls(e, 'init').length, 0);
+      assert.deepEqual(e.deps.gh.prs.map((p) => [p.number, p.base]), [[e.deps.gh.prs[0]!.number, 'main']]);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
   test('resuming after a crash between gh stack init and stack.json finishes stack-init on the same branches', async () => {
     const e = await setup();
     try {

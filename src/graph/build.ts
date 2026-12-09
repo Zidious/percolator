@@ -87,7 +87,7 @@ export class GraphError extends ConfigError {
 /**
  * Output keys each stage of a pipeline must write. feature keeps the core contracts; other pipelines
  * take their `outputs`, falling back to the core contract of a stage named like a feature stage, and
- * each exit's own output on its exit stage (`tail`, else `exit:` on the last stage).
+ * each exit's own output on its exit stage (`tail`, else `exit:` on the last stage). `layers` is never required.
  */
 export function contractsFor(header: PipelineHeader, name: string, tail?: readonly ExitStage[]): Record<string, string[]> {
   const stages = header.stages ?? [];
@@ -100,7 +100,8 @@ export function contractsFor(header: PipelineHeader, name: string, tail?: readon
       out[stage] = [...(core ?? [])];
       return;
     }
-    const own = header.outputs?.[stage];
+    // layers.md is optional: a small change writes none and opens as one PR
+    const own = header.outputs?.[stage]?.filter((k) => k !== 'layers');
     if (stage === 'intake') out[stage] = [...new Set(['ticket', ...(own ?? [])])];
     else if (i === stages.length - 1 && header.router === true) out[stage] = [...new Set(['route', ...(own ?? [])])];
     else if (exitAt(stage, i) !== undefined) out[stage] = [...new Set([...exitOutputs(exitAt(stage, i)!), ...(own ?? [])])];
