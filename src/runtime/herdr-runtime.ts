@@ -15,6 +15,7 @@ import type { Hc, Terminal } from '../herdr/hc.ts';
 import { appendSession } from '../run/session.ts';
 import type { LayerRun } from '../stack/each.ts';
 import { updateStackPr } from '../stack/file.ts';
+import { oneLine } from '../util/errors.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
 import { buildSkillPlugins, findSkill, roundDir, stepDir } from '../workspace/run-dir.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
@@ -168,6 +169,9 @@ async function readAttempt(io: StepIo, file: string): Promise<number | undefined
 
 const gitHead = (worktree: string): Promise<string> => runGit(['rev-parse', 'HEAD'], worktree);
 
+/** Why a runGit call failed, on one line, without its `git … failed: ` prefix. */
+const gitWhy = (err: unknown): string => oneLine((err as Error).message.replace(/^git .*? failed: /, ''));
+
 /**
  * {{reviewed_head}}: the HEAD the step's latest attempt that finished a round started from, by the run's history
  * (pass or fail; an escalation or a contract error re-runs the same round); '' when there is none (round 1, or
@@ -245,32 +249,81 @@ export class HerdrRuntime implements Runtime {
    */
   async #eachLayer(step: Step, ctx: RunContext, run: LayerRun): Promise<NodeOutcome> {
     const o = this.#o;
+    let outcome: NodeOutcome;
+    try {
+      outcome = await this.#layerLoop(step, ctx, run);
+    } catch (err) {
+      // the error is what went wrong: a restore that fails as well does not hide it
+      await this.#checkout(run.restore).catch(() => {});
+      throw err;
+    }
+    try {
+      await this.#checkout(run.restore);
+    } catch (err) {
+      // a failed or escalated layer already says what to do; a passing loop must not leave the worktree on a layer
+      if (outcome.status !== 'pass') return outcome;
+      return escalate(`git checkout ${run.restore} in ${o.worktree} failed for run ${o.runId}: ${gitWhy(err)}; check out ${run.restore} there, then perc resume ${o.runId}`);
+    }
+    return outcome;
+  }
+
+  async #layerLoop(step: Step, ctx: RunContext, run: LayerRun): Promise<NodeOutcome> {
+    const o = this.#o;
     const attempt = (ctx.state.executed[step.id] ?? 0) + 1;
     const n = run.layers.at(-1)!.k;
-    try {
-      let outcome: NodeOutcome = { status: 'pass', outputs: {} };
-      for (const l of run.layers) {
-        const subId = `${step.id}.l${l.k}`;
-        const io = ioFor(o.runDir, subId, attempt);
-        const done = await readDone(path.join(io.stepDir, 'done.json'));
-        if (done.kind === 'ok' && done.status === 'pass') {
-          outcome = await this.#collect(done, io);
-        } else {
-          await runGit(['checkout', '--quiet', l.branch], o.worktree);
-          outcome = await this.#executeOne(step, ctx, subId, { k: l.k, n, title: l.title, branch: l.branch });
-          // a script leaves no done.json: its pass is recorded, so a resume skips the layer
-          const doneFile = path.join(io.stepDir, 'done.json');
-          if (outcome.status === 'pass' && !(await exists(doneFile))) await writeFileAtomic(doneFile, '{"status":"pass"}\n');
-        }
-        if (outcome.status !== 'escalate') await updateStackPr(run.stackDir, l.k, { checks: outcome.status === 'pass' ? 'pass' : 'fail' });
-        if (outcome.status !== 'pass') {
-          return { ...outcome, reason: `layer ${l.k} (${l.branch}): ${outcome.reason ?? outcome.status}` };
-        }
-      }
-      return outcome;
-    } finally {
-      await runGit(['checkout', '--quiet', run.restore], o.worktree);
+    // a resume after an escalation (the engine recorded it and bumped the attempt): the attempts that escalated in a
+    // row up to now, whose passed layers are not run again; after a fail (on_fail) every layer runs again
+    const escalated: number[] = [];
+    for (const r of ctx.state.history.filter((h) => h.stepId === step.id).reverse()) {
+      if (r.status !== 'escalate') break;
+      escalated.push(r.attempt);
     }
+    let outcome: NodeOutcome = { status: 'pass', outputs: {} };
+    for (const l of run.layers) {
+      const subId = `${step.id}.l${l.k}`;
+      const io = ioFor(o.runDir, subId, attempt);
+      const passedIn = await this.#passedLayer(subId, [attempt, ...escalated]);
+      if (passedIn !== undefined) {
+        outcome = await this.#collect({ status: 'pass' }, passedIn);
+        // recorded in this attempt too, so a later resume finds it here
+        if (passedIn.stepDir !== io.stepDir) {
+          await fs.mkdir(io.stepDir, { recursive: true });
+          await writeFileAtomic(path.join(io.stepDir, 'done.json'), '{"status":"pass"}\n');
+        }
+      } else {
+        try {
+          await this.#checkout(l.branch);
+        } catch (err) {
+          return escalate(
+            `layer ${l.k} (${l.branch}): git checkout ${l.branch} in ${o.worktree} failed for run ${o.runId}: ${gitWhy(err)}; commit or discard the changes there, then perc resume ${o.runId}`,
+          );
+        }
+        outcome = await this.#executeOne(step, ctx, subId, { k: l.k, n, title: l.title, branch: l.branch });
+        // a script leaves no done.json: its pass is recorded, so a resume skips the layer
+        const doneFile = path.join(io.stepDir, 'done.json');
+        if (outcome.status === 'pass' && !(await exists(doneFile))) await writeFileAtomic(doneFile, '{"status":"pass"}\n');
+      }
+      if (outcome.status !== 'escalate') await updateStackPr(run.stackDir, l.k, { checks: outcome.status === 'pass' ? 'pass' : 'fail' });
+      if (outcome.status !== 'pass') {
+        return { ...outcome, reason: `layer ${l.k} (${l.branch}): ${outcome.reason ?? outcome.status}` };
+      }
+    }
+    // every layer passed: the step's outputs are the top layer's
+    return outcome;
+  }
+
+  /** The step dir, of the first of `attempts`, where layer run `subId` passed; undefined when it passed in none. */
+  async #passedLayer(subId: string, attempts: number[]): Promise<StepIo | undefined> {
+    for (const a of attempts) {
+      const io = ioFor(this.#o.runDir, subId, a);
+      const done = await readDone(path.join(io.stepDir, 'done.json'));
+      if (done.kind === 'ok' && done.status === 'pass') return io;
+    }
+    return undefined;
+  }
+
+  #checkout(branch: string): Promise<string> {
+    return runGit(['checkout', '--quiet', branch, '--'], this.#o.worktree);
   }
 
   /** The step, run once as `id` (the step's own id, or a layer's sub-id): its terminal name and step dir. */
@@ -346,7 +399,7 @@ export class HerdrRuntime implements Runtime {
 
     let launch: Launch;
     try {
-      const prepared = kind === 'agent' ? await this.#prepareAgent(step, ctx, io, id, layer) : this.#scriptArgv(step, io, layer);
+      const prepared = kind === 'agent' ? await this.#prepareAgent(step, ctx, io, id, layer) : this.#scriptArgv(step, io, await this.#layerOf(step, layer));
       if ('fail' in prepared) return { status: 'fail', outputs: {}, reason: prepared.fail };
       launch = Array.isArray(prepared) ? { argv: prepared } : prepared;
     } catch (err) {
@@ -533,8 +586,20 @@ export class HerdrRuntime implements Runtime {
    * The script's argv with its placeholders filled; `fail` when a run input would make an element start with `-`.
    * A script with `stdout` is wrapped in `perc capture`, which saves its standard output as that output key.
    */
-  #scriptArgv(step: Step, io: StepIo, layer: LayerTask | undefined): string[] | { fail: string } {
+  /** {layer} of a script: its layer's branch in a `layers: each` loop, else the branch checked out in the worktree. */
+  async #layerOf(step: Step, layer: LayerTask | undefined): Promise<string | undefined> {
+    if (layer !== undefined) return layer.branch;
+    if (!step.def.command?.some((a) => a.includes('{layer}'))) return undefined;
+    try {
+      return await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], this.#o.worktree);
+    } catch (err) {
+      throw new Error(`${step.id}: git rev-parse --abbrev-ref HEAD in ${this.#o.worktree} failed: ${gitWhy(err)}; check the worktree and resume the run`);
+    }
+  }
+
+  #scriptArgv(step: Step, io: StepIo, layer: string | undefined): string[] | { fail: string } {
     const o = this.#o;
+    if (layer?.startsWith('-')) return { fail: `${step.id}: the branch for {layer}, "${layer}", starts with "-"; check out a branch that does not and resume` };
     const inputs: Record<string, string> = {
       ...Object.fromEntries((o.declaredInputs ?? []).map((k) => [k, ''])),
       ...o.inputs,
@@ -545,7 +610,7 @@ export class HerdrRuntime implements Runtime {
         .replaceAll('{run_dir}', o.runDir)
         .replaceAll('{outputs_dir}', io.outputsDir)
         .replaceAll('{worktree}', o.worktree)
-        .replaceAll('{layer}', layer?.branch ?? '{layer}')
+        .replaceAll('{layer}', layer ?? '{layer}')
         .replace(INPUT_PLACEHOLDER, (whole, name: string) => inputs[name] ?? whole);
       if (filled.startsWith('-') && !a.startsWith('-')) {
         // the input that put the `-` there: the first one in the element with a value (those before it are empty)

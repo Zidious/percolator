@@ -63,6 +63,16 @@ test("an event run on PR 2 of 3 runs layers 2 and 3 and restores its own PR's br
   });
 });
 
+test('a stack.json that lists no layers has no layers', async () => {
+  const h = await home();
+  const dir = runDir(h, 'empty-run');
+  await fs.mkdir(dir, { recursive: true });
+  await writeStack(dir, {
+    version: 2, parent: 'empty-run', pipeline: 'feature', ticket: `${REPO}#5`, issue: 5, repo: REPO, base: 'main', followed: true, prs: [],
+  });
+  assert.equal(await layersFor({ home: h, meta: meta(h, 'empty-run') }), undefined);
+});
+
 test('a run with neither a stack nor a stacked PR has no layers', async () => {
   const h = await home();
   assert.equal(await layersFor({ home: h, meta: meta(h, 'other-run') }), undefined);

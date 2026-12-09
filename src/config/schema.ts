@@ -162,7 +162,7 @@ export const NodeDefSchema = z
       .array(z.string())
       .optional()
       .describe(
-        'Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}, the layer branch, under layers: each), or the program for agent: command.',
+        'Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}: the layer branch under layers: each, else the branch checked out), or the program for agent: command.',
       ),
     before: StageOrAllSchema.optional().describe(
       'Hook point: run this node before a stage, or before all; at most one of before/after.',
