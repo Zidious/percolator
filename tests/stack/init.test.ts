@@ -213,6 +213,20 @@ test('a loop back that renames a layer escalates and keeps stack.json', async ()
   }
 });
 
+test('a loop back that only reorders a layer\'s criteria passes', async () => {
+  const md = '## One\n\nCriteria: 1, 3\n\n## Two\n\nCriteria: 2\n';
+  const fx = await setup(md);
+  try {
+    assert.equal((await fx.run()).status, 'pass');
+    await fs.writeFile(path.join(fx.dir, LAYERS_REL), md.replace('Criteria: 1, 3', 'Criteria: 3, 1'));
+    const r = await fx.run();
+    assert.equal((r as { reason?: string }).reason, undefined);
+    assert.equal(r.status, 'pass');
+  } finally {
+    await fx.cleanup();
+  }
+});
+
 test('a loop back that moves a criterion to another layer escalates and keeps stack.json', async () => {
   const fx = await setup(layersMd(3));
   try {

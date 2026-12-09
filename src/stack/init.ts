@@ -37,13 +37,11 @@ export function stackInit(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
       // a loop back to the layers stage ran it again: the stack set up before must still fit
       if (stack !== undefined) {
         const prs = stack.prs;
-        const what = !sameList(prs.map((p) => p.branch), branches)
-          ? 'count'
-          : !sameList(prs.map((p) => p.title), parsed.layers.map((l) => l.title))
-            ? 'titles'
-            : !sameList(prs.map((p) => p.criteria.join(',')), parsed.layers.map((l) => l.criteria.join(',')))
-              ? 'criteria'
-              : undefined;
+        const criteria = (c: number[]): string => [...c].sort((a, b) => a - b).join(',');
+        let what: string | undefined;
+        if (!sameList(prs.map((p) => p.branch), branches)) what = 'count';
+        else if (!sameList(prs.map((p) => p.title), parsed.layers.map((l) => l.title))) what = 'titles';
+        else if (!sameList(prs.map((p) => criteria(p.criteria)), parsed.layers.map((l) => criteria(l.criteria)))) what = 'criteria';
         if (what !== undefined) {
           return escalate(
             `stack.init: layers.md now differs from the stack set up in stack.json (${what}); finish or delete this run's stack by hand, then perc resume ${runId}`,
