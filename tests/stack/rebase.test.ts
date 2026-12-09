@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { test } from 'node:test';
-import { updateStackPr } from '../../src/stack/file.ts';
+import { updateStack, updateStackPr } from '../../src/stack/file.ts';
+import { cliStackGit } from '../../src/stack/git.ts';
 import { stackRebase } from '../../src/stack/rebase.ts';
+import { git, makeRepo } from '../helpers/git-repo.ts';
 import { EVENT, branchOf, stackFixture } from '../helpers/stack-fixture.ts';
 import type { StackFx } from '../helpers/stack-fixture.ts';
 
@@ -189,33 +193,64 @@ test('commits pushed by hand are carried, and the worktree goes back to the PR b
   try {
     fx.git.refs.set(`origin/${branchOf(3)}`, 'theirs3');
     fx.git.ancestors.add('head3..theirs3');
-    fx.git.cherries.set('head3..theirs3', ['theirs3']);
+    fx.git.cherries.set(`${branchOf(3)}..theirs3`, ['theirs3']);
     fx.ghStack.on('rebase', () => {
       assert.deepEqual(calls(fx, 'checkout').at(-1), [branchOf(2)]);
     });
     const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
     assert.equal(r.outcome.reason, undefined);
-    assert.deepEqual(calls(fx, 'cherryPick'), [['head3', 'theirs3']]);
+    assert.deepEqual(calls(fx, 'cherryPick'), [[['theirs3']]]);
     assert.deepEqual(rebases(fx), [[]]);
   } finally {
     await fx.cleanup();
   }
 });
 
-test('a conflict carrying commits pushed by hand is written as outputs, without rebasing', async () => {
+async function commitFile(cwd: string, file: string, content: string, msg: string): Promise<string> {
+  await fs.writeFile(path.join(cwd, file), content);
+  await git(cwd, 'add', '.');
+  await git(cwd, 'commit', '--quiet', '-m', msg);
+  return git(cwd, 'rev-parse', 'HEAD');
+}
+
+test('a conflict carrying commits pushed by hand escalates until the owner finishes the cherry-pick, then restacks once (real git)', async (t) => {
   const fx = await stackFixture();
-  try {
-    fx.git.refs.set(`origin/${branchOf(2)}`, 'theirs2');
-    fx.git.ancestors.add('head2..theirs2');
-    fx.git.conflicts = [['f.txt']];
-    const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
-    assert.equal(r.outcome.status, 'pass');
-    assert.deepEqual(await outputs(r), { conflicts: 'f.txt\n', patch_changed: 'true\n', range_diff: 'conflicts in 1 files\n', new_base: 'main0\n' });
-    assert.deepEqual(await fx.rebaseFile(), { number: 12, k: 2, state: 'conflicts' });
-    assert.deepEqual(rebases(fx), []);
-  } finally {
+  const env = await makeRepo();
+  t.after(async () => {
+    await env.cleanup();
     await fx.cleanup();
-  }
+  });
+  const root = env.root;
+  const l1 = branchOf(1);
+  // layer 1 alone: perc pushed `mine`; someone pushed `theirs` on top; perc committed `mine too` on the same file
+  await git(root, 'checkout', '--quiet', '-b', l1);
+  const head = await commitFile(root, 'l1.txt', 'mine', 'mine');
+  await git(root, 'push', '--quiet', 'origin', l1);
+  const other = path.join(path.dirname(root), 'other');
+  await git(path.dirname(root), 'clone', '--quiet', env.origin, other);
+  await git(other, 'checkout', '--quiet', l1);
+  await commitFile(other, 'f.txt', 'theirs', 'theirs');
+  await git(other, 'push', '--quiet', 'origin', l1);
+  await commitFile(root, 'f.txt', 'mine', 'mine too');
+  const s = await fx.stack();
+  await updateStack(fx.parentDir, () => ({ ...s, prs: s.prs.filter((p) => p.k === 1).map((p) => ({ ...p, head })) }));
+  const rebase = () => fx.run(stackRebase({ ...fx.opts(1), git: cliStackGit, worktree: root }), 'rebase');
+  const escalation = `stack.rebase: carrying the commits pushed by hand to ${l1} (PR #11) conflicts in f.txt; resolve the cherry-pick in ${root} (git cherry-pick --continue), then perc resume ${EVENT}`;
+
+  assert.deepEqual((await rebase()).outcome, { status: 'escalate', outputs: {}, reason: escalation });
+  assert.equal(await cliStackGit.inProgress(root), 'cherry-pick');
+  // a resume before the owner finished it
+  assert.deepEqual((await rebase()).outcome, { status: 'escalate', outputs: {}, reason: escalation });
+  assert.deepEqual(rebases(fx), []);
+
+  await fs.writeFile(path.join(root, 'f.txt'), 'resolved');
+  await git(root, 'add', '.');
+  await git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
+  const r = await rebase();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  assert.deepEqual(rebases(fx), [[]]);
+  assert.equal(await git(root, 'log', '--format=%s', `main..${l1}`), 'theirs\nmine too\nmine');
 });
 
 test('a gh stack rebase already in progress before the run escalates', async () => {

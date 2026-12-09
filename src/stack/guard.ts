@@ -1,9 +1,11 @@
 import type { StackGit } from './git.ts';
 
 /**
- * Before perc pushes a layer, keep what someone else pushed on top of the head perc recorded: those commits are
- * cherry-picked onto the local branch (`carried`, their shas on origin). A conflict leaves the cherry-pick in progress
- * (`conflicts`); a force-push that dropped the recorded head is not carried but returned (`rewritten`).
+ * Before perc pushes a layer, keep what someone else pushed on top of the head perc recorded: those of them the local
+ * branch does not have yet are cherry-picked onto it (`carried`, their shas on origin, oldest first). A commit counts
+ * as had when its patch is on the branch or a commit there was picked from it (a conflict resolved by hand changes the
+ * patch), so carrying again picks nothing twice. A conflict leaves the cherry-pick in progress (`conflicts`); a
+ * force-push that dropped the recorded head is not carried but returned (`rewritten`).
  */
 export async function carryForeign(
   git: StackGit,
@@ -14,9 +16,11 @@ export async function carryForeign(
   const remote = await git.remoteHead(cwd, pr.branch);
   if (pr.head === undefined || remote === undefined || remote === pr.head) return { carried: [] };
   if (!(await git.isAncestor(cwd, pr.head, remote))) return { rewritten: remote };
-  const carried = await git.cherry(cwd, pr.head, remote);
+  const picked = new Set(await git.pickedFrom(cwd, `${pr.head}..${pr.branch}`));
+  const carried = (await git.cherry(cwd, pr.branch, remote, pr.head)).filter((c) => !picked.has(c));
+  if (carried.length === 0) return { carried: [] };
   await git.checkout(cwd, pr.branch);
-  const { conflicts } = await git.cherryPick(cwd, pr.head, remote);
+  const { conflicts } = await git.cherryPick(cwd, carried);
   return conflicts.length > 0 ? { conflicts } : { carried };
 }
 

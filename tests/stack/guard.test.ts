@@ -47,6 +47,41 @@ test('keeps a commit pushed by hand', async (t) => {
   assert.equal(await fs.readFile(path.join(root, 'hand.txt'), 'utf8'), 'by hand');
 });
 
+test('carrying twice picks nothing the second time', async (t) => {
+  const { root, other } = await twoClones(t);
+  const head = await pushedLayer(root);
+  await git(other, 'fetch', '--quiet', 'origin');
+  await git(other, 'checkout', '--quiet', 'l1');
+  const c1 = await commitFile(other, 'hand.txt', 'by hand', 'by hand');
+  const c2 = await commitFile(other, 'hand2.txt', 'by hand 2', 'by hand 2');
+  await git(other, 'push', '--quiet', 'origin', 'l1');
+
+  assert.deepEqual(await carryForeign(cliStackGit, root, { branch: 'l1', head }), { carried: [c1, c2] });
+  // stack.json still records the old head: a resume carries again
+  assert.deepEqual(await carryForeign(cliStackGit, root, { branch: 'l1', head }), { carried: [] });
+  assert.equal(await git(root, 'log', '--format=%s', 'main..l1'), 'by hand 2\nby hand\nmine');
+});
+
+test('a resume after the owner resolved a conflicting carry carries nothing twice', async (t) => {
+  const { root, other } = await twoClones(t);
+  const head = await pushedLayer(root);
+  await git(other, 'fetch', '--quiet', 'origin');
+  await git(other, 'checkout', '--quiet', 'l1');
+  await commitFile(other, 'f.txt', 'theirs', 'theirs');
+  await commitFile(other, 'g.txt', 'later', 'later');
+  await git(other, 'push', '--quiet', 'origin', 'l1');
+  await commitFile(root, 'f.txt', 'mine', 'mine too');
+
+  assert.deepEqual(await carryForeign(cliStackGit, root, { branch: 'l1', head }), { conflicts: ['f.txt'] });
+  // the resolution changes the commit's patch, so patch-ids alone would carry it again
+  await fs.writeFile(path.join(root, 'f.txt'), 'resolved');
+  await git(root, 'add', '.');
+  await git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
+
+  assert.deepEqual(await carryForeign(cliStackGit, root, { branch: 'l1', head }), { carried: [] });
+  assert.equal(await git(root, 'log', '--format=%s', 'main..l1'), 'later\ntheirs\nmine too\nmine');
+});
+
 test('escalates a force-push', async (t) => {
   const { root, other } = await twoClones(t);
   const head = await pushedLayer(root);

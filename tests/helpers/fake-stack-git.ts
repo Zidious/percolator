@@ -30,9 +30,14 @@ export class FakeStackGit implements StackGit {
     this.record('isAncestor', cwd, a, b);
     return this.ancestors.has(`${a}..${b}`);
   }
-  async cherryPick(cwd: string, from: string, to: string): Promise<{ conflicts: string[] }> {
-    this.record('cherryPick', cwd, from, to);
+  async cherryPick(cwd: string, commits: string[]): Promise<{ conflicts: string[] }> {
+    this.record('cherryPick', cwd, commits);
     return { conflicts: this.conflicts.shift() ?? [] };
+  }
+  /** nothing was picked before */
+  async pickedFrom(cwd: string, range: string): Promise<string[]> {
+    this.record('pickedFrom', cwd, range);
+    return [];
   }
   async inProgress(cwd: string): Promise<'cherry-pick' | 'rebase' | undefined> {
     this.record('inProgress', cwd);

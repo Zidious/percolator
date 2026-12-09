@@ -25,8 +25,13 @@ export interface StackGit {
   /** The commit `ref` names, or undefined when it does not exist. */
   revParse(cwd: string, ref: string): Promise<string | undefined>;
   isAncestor(cwd: string, a: string, b: string): Promise<boolean>;
-  /** `git cherry-pick <from>..<to>`; on a conflict the cherry-pick stays in progress. */
-  cherryPick(cwd: string, from: string, to: string): Promise<{ conflicts: string[] }>;
+  /**
+   * `git cherry-pick -x <commits>`, in order; each picked commit names the one it came from (see pickedFrom). On a
+   * conflict the cherry-pick stays in progress.
+   */
+  cherryPick(cwd: string, commits: string[]): Promise<{ conflicts: string[] }>;
+  /** The commits that the commits of `range` were cherry-picked from (their `-x` lines), newest first. */
+  pickedFrom(cwd: string, range: string): Promise<string[]>;
   inProgress(cwd: string): Promise<'cherry-pick' | 'rebase' | undefined>;
   /** The files a stopped cherry-pick or rebase left unmerged. */
   unmerged(cwd: string): Promise<string[]>;
@@ -96,10 +101,14 @@ export const cliStackGit: StackGit = {
     if (code === 1) return false;
     throw new Error(`git merge-base --is-ancestor ${a} ${b} failed: ${oneLine(stderr)}`);
   },
-  async cherryPick(cwd, from, to) {
-    assertRef(from);
-    assertRef(to);
-    return withConflicts(cwd, ['cherry-pick', `${from}..${to}`]);
+  async cherryPick(cwd, commits) {
+    commits.forEach(assertRef);
+    return withConflicts(cwd, ['cherry-pick', '-x', ...commits]);
+  },
+  async pickedFrom(cwd, range) {
+    assertRef(range);
+    const out = await runGit(['log', '--format=%B', range], cwd);
+    return [...out.matchAll(/^\(cherry picked from commit ([0-9a-f]{40})\)$/gm)].map((m) => m[1]!);
   },
   async inProgress(cwd) {
     if ((await exists(await gitPath(cwd, 'rebase-merge'))) || (await exists(await gitPath(cwd, 'rebase-apply')))) return 'rebase';

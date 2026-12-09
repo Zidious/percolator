@@ -57,11 +57,10 @@ describe('cliStackGit', () => {
     const cwd = env.root;
     await git(cwd, 'checkout', '--quiet', '-B', 'main', 'origin/main');
     await git(cwd, 'checkout', '--quiet', '-B', 'src');
-    const base = await git(cwd, 'rev-parse', 'HEAD');
     const tip = await commitFile(cwd, 'd.txt', 'mine', 'mine');
     await git(cwd, 'checkout', '--quiet', '-B', 'dst', 'main');
     await commitFile(cwd, 'd.txt', 'theirs', 'theirs');
-    const res = await cliStackGit.cherryPick(cwd, base, tip);
+    const res = await cliStackGit.cherryPick(cwd, [tip]);
     assert.deepEqual(res, { conflicts: ['d.txt'] });
     assert.equal(await cliStackGit.inProgress(cwd), 'cherry-pick');
     await git(cwd, 'cherry-pick', '--abort');
@@ -72,13 +71,11 @@ describe('cliStackGit', () => {
     const cwd = env.root;
     await git(cwd, 'checkout', '--quiet', '-B', 'main', 'origin/main');
     await git(cwd, 'checkout', '--quiet', '-B', 'src2');
-    const base = await git(cwd, 'rev-parse', 'HEAD');
-    await commitFile(cwd, 'e.txt', 'mine', 'mine');
-    await commitFile(cwd, 'f.txt', 'f', 'later');
-    const tip = await git(cwd, 'rev-parse', 'HEAD');
+    const first = await commitFile(cwd, 'e.txt', 'mine', 'mine');
+    const tip = await commitFile(cwd, 'f.txt', 'f', 'later');
     await git(cwd, 'checkout', '--quiet', '-B', 'dst2', 'main');
     await commitFile(cwd, 'e.txt', 'theirs', 'theirs');
-    assert.deepEqual(await cliStackGit.cherryPick(cwd, base, tip), { conflicts: ['e.txt'] });
+    assert.deepEqual(await cliStackGit.cherryPick(cwd, [first, tip]), { conflicts: ['e.txt'] });
     // the first commit resolved and committed by hand: CHERRY_PICK_HEAD is gone, the sequencer still holds the second
     await fs.writeFile(path.join(cwd, 'e.txt'), 'resolved');
     await git(cwd, 'add', '.');
@@ -89,12 +86,14 @@ describe('cliStackGit', () => {
     await git(cwd, 'checkout', '--quiet', 'main');
   });
 
-  it('cherryPick applies a clean range', async () => {
+  it('cherryPick applies the commits in order, and pickedFrom names the commits they were picked from', async () => {
     const { cwd, heads } = await stack();
     await git(cwd, 'checkout', '--quiet', '-B', 'pick', 'main');
-    const res = await cliStackGit.cherryPick(cwd, heads[0]!, heads[2]!);
+    const res = await cliStackGit.cherryPick(cwd, [heads[1]!, heads[2]!]);
     assert.deepEqual(res, { conflicts: [] });
     assert.equal(await git(cwd, 'log', '--format=%s', 'main..HEAD'), 'three\ntwo');
+    assert.deepEqual(await cliStackGit.pickedFrom(cwd, 'main..HEAD'), [heads[2], heads[1]]);
+    assert.deepEqual(await cliStackGit.pickedFrom(cwd, `origin/main..${heads[2]}`), []);
   });
 
   it('rangeDiff of a pure rebase is unchanged, of an edited commit is changed', async () => {
@@ -125,7 +124,7 @@ describe('cliStackGit', () => {
 
   it('a failure that is not a conflict is rethrown by cherryPick', async () => {
     const cwd = env.root;
-    await assert.rejects(cliStackGit.cherryPick(cwd, 'no-such-ref', 'main'), /no-such-ref/);
+    await assert.rejects(cliStackGit.cherryPick(cwd, ['no-such-ref']), /no-such-ref/);
   });
 
   it('remoteHead of a missing branch is undefined', async () => {
@@ -145,6 +144,8 @@ describe('cliStackGit', () => {
     await assert.rejects(cliStackGit.remoteHead(env.root, '-b'), { message: 'git: ref must not start with "-": -b' });
     await assert.rejects(cliStackGit.cherry(env.root, 'main', 'main', '-x'), { message: 'git: ref must not start with "-": -x' });
     await assert.rejects(cliStackGit.checkout(env.root, '-b'), { message: 'git: ref must not start with "-": -b' });
+    await assert.rejects(cliStackGit.cherryPick(env.root, ['main', '-n']), { message: 'git: ref must not start with "-": -n' });
+    await assert.rejects(cliStackGit.pickedFrom(env.root, '-p'), { message: 'git: ref must not start with "-": -p' });
   });
 
   it('cherry lists the commits of limit..head not in upstream by patch-id, oldest first', async () => {

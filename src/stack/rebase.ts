@@ -137,8 +137,23 @@ export function stackRebase(o: StackEventOptions): StepHandler {
         return pass(conflictOutputs(files, await git.revParse(wt, trunkRef)));
       };
 
-      if ((file?.state === 'conflicts' || file?.state === 'planned') && (await git.inProgress(wt)) !== undefined) {
+      // a carry that conflicts goes to the owner, not to resolve (which only finishes gh stack rebase); no state is
+      // written for it, so a resume carries again, picking only what is still missing
+      const carryConflict = (layer: StackPr, files: string[]): NodeOutcome =>
+        escalate(
+          `stack.rebase: carrying the commits pushed by hand to ${layer.branch} (PR #${layer.number}) conflicts in ${files.join(', ')}; resolve the cherry-pick in ${wt} (git cherry-pick --continue), then perc resume ${o.runId}`,
+        );
+
+      const busy = await git.inProgress(wt);
+      if ((file?.state === 'conflicts' || file?.state === 'planned') && busy !== undefined) {
         return conflicted(await git.unmerged(wt), file);
+      }
+      if (busy === 'cherry-pick') {
+        // the carry the owner has not finished yet: it runs on the layer branch HEAD is on
+        const head = await git.revParse(wt, 'HEAD');
+        let carrying = pr as StackPr;
+        for (const layer of openLayersFrom(stack, pr)) if ((await git.revParse(wt, layer.branch)) === head) carrying = layer;
+        return carryConflict(carrying, await git.unmerged(wt));
       }
       const rangeOutputs = async (f: StackRebaseFile & { before: Record<string, string>; trunkBefore: string }): Promise<NodeOutcome> => {
         const newBase = await git.revParse(wt, trunkRef);
@@ -185,7 +200,7 @@ export function stackRebase(o: StackEventOptions): StepHandler {
               `stack.rebase: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${o.runId}`,
             );
           }
-          if ('conflicts' in carried) return conflicted(carried.conflicts, { number: n, k: pr.k });
+          if ('conflicts' in carried) return carryConflict(layer, carried.conflicts);
         }
         // carrying checks out each layer it carries onto: the restack and the stages after it run on the PR's branch
         await git.checkout(wt, pr.branch);
