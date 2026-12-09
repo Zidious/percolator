@@ -78,6 +78,22 @@ test('above a merged layer the PR is compared from the merged head before and th
   }
 });
 
+test('above a merged layer it no longer sits on (an earlier restack moved it onto the trunk), the PR is compared from the trunk', async () => {
+  const fx = await stackFixture();
+  try {
+    await updateStackPr(fx.parentDir, 1, { state: 'merged' });
+    await updateStackPr(fx.parentDir, 2, { head: 'onmain2' });
+    fx.gh.prs[0]!.state = 'MERGED';
+    fx.git.refs.set(branchOf(2), 'onmain2');
+    fx.git.refs.set(`origin/${branchOf(2)}`, 'onmain2');
+    rebaseMoves(fx);
+    await fx.run(stackRebase(fx.opts(2)), 'rebase');
+    assert.deepEqual(calls(fx, 'rangeDiff')[0], ['main0..onmain2', 'main1..new2']);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
 test('a changed patch writes one section per changed layer', async () => {
   const fx = await stackFixture();
   try {
@@ -328,6 +344,7 @@ test('a layer GitHub rebased by itself after the layer below was squash-merged i
   assert.equal(r.outcome.reason, undefined);
   assert.equal(r.outcome.status, 'pass');
   assert.equal(await git(root, 'rev-parse', l2), remote);
+  assert.equal(await r.read('patch_changed'), 'false\n');
 });
 
 test('a gh stack rebase already in progress before the run escalates', async () => {

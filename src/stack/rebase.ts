@@ -176,6 +176,20 @@ async function planPhase(c: RestackCtx, layers: StackPr[]): Promise<Planned | No
   return planned;
 }
 
+/**
+ * Where `layer`'s own commits started under `tip` (its head before the restack): the head the layer below had then
+ * (in `before`, else recorded in stack.json) when `tip` sits on it, else `trunk`. A layer that already sits on the
+ * trunk (an earlier restack moved it off a merged layer, or GitHub did) no longer contains the lower layer's head.
+ */
+async function baseBelow(c: RestackCtx, layer: StackPr, tip: string, before: Record<string, string>, trunk: string): Promise<string> {
+  const below = c.stack.prs.find((p) => p.k === layer.k - 1);
+  if (below === undefined) return trunk;
+  for (const head of [before[below.branch], below.head]) {
+    if (head !== undefined && (await c.git.isAncestor(c.wt, head, tip))) return head;
+  }
+  return trunk;
+}
+
 /** The outputs of a finished restack: one range-diff section per layer of `f.before` whose own patch changed. */
 async function rangeValues(c: RestackCtx, f: Planned): Promise<{ values: Record<string, string> } | { stop: NodeOutcome }> {
   const { git, wt, stack } = c;
@@ -184,7 +198,7 @@ async function rangeValues(c: RestackCtx, f: Planned): Promise<{ values: Record<
   const sections: string[] = [];
   for (const layer of stack.prs.filter((p) => f.before[p.branch] !== undefined).sort((a, b) => a.k - b.k)) {
     const below = stack.prs.find((p) => p.k === layer.k - 1);
-    const oldBelow = headBelow(stack, layer, f.before) ?? f.trunkBefore;
+    const oldBelow = await baseBelow(c, layer, f.before[layer.branch]!, f.before, f.trunkBefore);
     const newBelow = below === undefined || gone(below) ? newBase : await git.revParse(wt, below.branch);
     const after = await git.revParse(wt, layer.branch);
     if (newBelow === undefined || after === undefined) {
