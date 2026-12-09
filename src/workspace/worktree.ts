@@ -117,13 +117,16 @@ export async function worktreeDirty(dir: string): Promise<boolean | undefined> {
 
 // Idempotent, so resume can call it again. git builds and cleans up the worktree itself and
 // renaming one breaks its metadata, so this is the one exception to the atomic-dir rule.
+// `layers`: a stacked run's layer branches; its worktree may be on one of them, or detached (stack.open detaches it,
+// and a stopped rebase leaves it detached).
 export async function ensureWorktree(o: {
   repoRoot: string;
   dir: string;
   branch: string;
   base: string;
+  layers?: string[];
 }): Promise<{ created: boolean }> {
-  const { repoRoot, dir, branch, base } = o;
+  const { repoRoot, dir, branch, base, layers } = o;
   if (branch.startsWith('-') || base.startsWith('-')) {
     throw new Error(`invalid branch name "${branch.startsWith('-') ? branch : base}"`);
   }
@@ -141,8 +144,9 @@ export async function ensureWorktree(o: {
   }
   if (here) {
     if (here.branch === `refs/heads/${branch}`) return { created: false };
-    const other = here.branch?.replace(/^refs\/heads\//, '') ?? '(detached)';
-    throw new Error(`worktree ${dir} is on ${other}, expected ${branch}`);
+    const other = here.branch?.replace(/^refs\/heads\//, '');
+    if (layers !== undefined && (other === undefined || layers.includes(other))) return { created: false };
+    throw new Error(`worktree ${dir} is on ${other ?? '(detached)'}, expected ${branch}${layers !== undefined ? ' or one of its layer branches' : ''}`);
   }
   if (await exists(dir)) throw new Error(`${dir} exists and is not a worktree of ${repoRoot}`);
 

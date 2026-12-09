@@ -78,7 +78,9 @@ async function driveHeld(
   }: { dir: string; meta: RunMeta; state: RunState; v: ValidateResult; now: () => Date; inDriverTerminal: boolean },
 ): Promise<RunState> {
   await sweepLeftovers(dir, { recursive: true });
-  await ensureWorktree({ repoRoot: meta.repoRoot, dir: meta.worktree, branch: meta.branch, base: meta.base });
+  // a stacked run stops on a layer branch, or detached, and resumes there
+  const layers = (await layersFor({ home: deps.home, meta }))?.layers.map((l) => l.branch);
+  await ensureWorktree({ repoRoot: meta.repoRoot, dir: meta.worktree, branch: meta.branch, base: meta.base, ...(layers !== undefined ? { layers } : {}) });
   const mappings = await materializeGrounds(dir, v.mappings, v.grounds);
 
   const nowMs = () => now().getTime();

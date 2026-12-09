@@ -3,24 +3,23 @@ import { readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { describe, test } from 'node:test';
-import type { NodeOutcome, RunContext } from '../../src/engine/runtime.ts';
-import { loadState } from '../../src/engine/state.ts';
 import type { RunState } from '../../src/engine/state.ts';
-import { builtinHandlers } from '../../src/run/builtins.ts';
 import { drive } from '../../src/run/drive.ts';
-import { blockingRunOn, listRuns, liveRunOn, readRunMeta } from '../../src/run/meta.ts';
+import { blockingRunOn, liveRunOn } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
-import type { StepHandler } from '../../src/runtime/herdr-runtime.ts';
 import { readStack } from '../../src/stack/file.ts';
 import { cliStackGit } from '../../src/stack/git.ts';
+import { lostCommits } from '../../src/stack/guard.ts';
 import { pollStacks } from '../../src/stack/watch.ts';
 import { GATE_MARKER, gateMarker, stackMarker } from '../../src/tracker/markers.ts';
 import { validate } from '../../src/validate.ts';
 import type { Ledger } from '../../src/watch/ledger.ts';
 import type { Firing } from '../../src/watch/poll.ts';
-import { runDir, stepDir } from '../../src/workspace/run-dir.ts';
+import { runDir } from '../../src/workspace/run-dir.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
+import type { FakePr } from '../helpers/fake-gh.ts';
+import type { FakeGhStack } from '../helpers/fake-gh-stack.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import type { FakeTerminal } from '../helpers/fake-hc.ts';
 import { git } from '../helpers/git-repo.ts';
@@ -37,19 +36,38 @@ const BINDINGS = [
   '      deliver: { builtin: github.open_pr }',
 ];
 /**
- * The template's stacking feature and its stack-restack event pipeline: scripts in place of the feature's agents;
- * the restack's resolve and review stay agents (`agent: command`), so they get a brief with their inputs.
+ * The shape of the template's stacking feature (layers from plan, a `layer-checks` agent on every layer, stacked on
+ * gh stack) and its stack-restack event pipeline, plus a bugfix pipeline whose diagnose writes the layers. Scripts
+ * stand in for most agents; implement, fix, layer-checks and resolve stay agents (`agent: command`), so they get a
+ * brief.
  */
 const EXTRA = [
   '    tracker: { kind: github, approvers: [alice] }',
   '    pipelines:',
   '      feature:',
+  '        bindings:',
+  '          implement: { agent: command, command: [implement-agent] }',
+  '        nodes:',
+  '          layer-checks: { after: implement, agent: command, command: [layer-checks-agent], layers: each }',
+  '        outputs: { plan: [layers] }',
   '        stack:',
+  '          max_prs: 5',
   '          first_pr: ready',
   '          promote: ask',
   '          on: { merged: stack-restack, base_moved: stack-restack, updated: stack-restack, closed: ask }',
   '        triggers:',
   '          - { stack: true }',
+  '      bugfix:',
+  '        stages: [intake, diagnose, fix, review, deliver]',
+  '        ticket: required',
+  '        outputs: { diagnose: [diagnosis, layers] }',
+  '        bindings:',
+  '          intake: { builtin: github.intake }',
+  "          diagnose: { command: [diagnose-script, '{outputs_dir}'] }",
+  '          fix: { agent: command, command: [fix-agent] }',
+  "          review: { command: [review-script, '{outputs_dir}'] }",
+  '          deliver: { builtin: github.open_pr }',
+  '        stack: { first_pr: ready, promote: ask }',
   '      stack-restack:',
   '        inputs:',
   '          pr: { required: true }',
@@ -60,28 +78,31 @@ const EXTRA = [
   '          rebase: { builtin: stack.rebase }',
   '          resolve: { agent: command, command: [resolve-agent] }',
   "          review: { when: { output: patch_changed, is: 'true' }, agent: command, command: [restack-review-agent], max_rounds: 3 }",
-  "          verify: { command: [verify-script, '{outputs_dir}'], on_fail: { back_to: resolve, max_rounds: 3 } }",
+  "          verify: { command: [verify-script, '{layer}', '{outputs_dir}'], layers: each, on_fail: { back_to: resolve, max_rounds: 3 } }",
   '          push: { builtin: stack.push }',
   '          promote: { builtin: stack.promote }',
 ].join('\n');
 
 const TITLES = ['Add the config key', 'Cut the stack', 'Watch the stack'];
-const CONTRACT: Record<string, string> = { groom: 'groomed_ticket', plan: 'plan', implement: 'summary', review: 'findings' };
+const LAYERS_MD = TITLES.map((t, i) => `## ${t}\n\nPart ${i + 1}.\nCriteria: ${i + 1}\n`).join('\n');
+const CONTRACT: Record<string, string> = { groom: 'groomed_ticket', plan: 'plan', implement: 'summary', review: 'findings', diagnose: 'diagnosis' };
 
 /**
- * A script or agent step: what it does in its worktree (`t.cwd`) and outputs dir; returns its exit code (default 0;
- * an agent then finishes with done.json status pass, else fail).
+ * A script or agent step: what it does in its worktree (`t.cwd`) and outputs dir, given an agent's task text; returns
+ * its exit code (default 0; an agent then finishes with done.json status pass, else fail).
  */
-type Script = (t: FakeTerminal, out: string, n: number) => Promise<number | void>;
+type Script = (t: FakeTerminal, out: string, task: string) => Promise<number | void>;
 
 type Env = RunEnv & {
-  out: string[];
-  /** scripts by step id, for the run whose id matches `run` (`parent`, `p<k>` or `event`) */
-  scripts: Partial<Record<'parent' | 'p1' | 'p2' | 'p3' | 'event', Record<string, Script>>>;
-  /** each script step that ran, as `<who>:<step>`, in order */
+  ghStack: FakeGhStack;
+  /** scripts by step id, for the stacking run (`parent`) or an event run (`event`) */
+  scripts: Partial<Record<'parent' | 'event', Record<string, Script>>>;
+  /** each script or agent step that ran, as `<who>:<step>@<branch checked out>`, in order */
   ran: string[];
+  /** the agent tasks, by `<who>:<step>`, latest last */
+  tasks: Map<string, string>;
   parentId: () => string;
-  prepare(): Promise<RunMeta>;
+  prepare(pipeline?: string): Promise<RunMeta>;
 };
 
 const write = (dir: string, file: string, text: string) => fs.writeFile(path.join(dir, file), text);
@@ -94,33 +115,109 @@ async function commit(wt: string, files: Record<string, string>, message: string
   return git(wt, 'rev-parse', 'HEAD');
 }
 
+const branchOf = (e: Env, k: number) => `percolator/${e.parentId()}-l${k}`;
+const branches = (e: Env) => [1, 2, 3].map((k) => branchOf(e, k));
+
 /**
- * A repo with issue #5, the stacking config and a FakeHc whose script steps run `env.scripts` (or write their stage
- * contract and exit 0). Each sleep answers any gate comment on #5 with alice's approval and, outside a nested drive,
- * drives the parent's PR runs a stack step started (a driver terminal of our own would do it).
+ * What `gh stack rebase` does to the layers from index `from` up, with real git: each goes onto the layer below
+ * (onto `origin/main` when it is the bottom or the layer below merged), dropping the commits the layer below had
+ * before; a merged layer stays as it is. Leaves `cwd` on the branch it was on.
+ */
+async function restack(cwd: string, layers: string[], merged: ReadonlySet<string>, from = 0): Promise<void> {
+  const current = await git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD');
+  const old = new Map<string, string>();
+  for (const b of layers) old.set(b, await git(cwd, 'rev-parse', b));
+  for (let i = from; i < layers.length; i++) {
+    const b = layers[i]!;
+    if (merged.has(b)) continue;
+    const below = layers[i - 1];
+    const oldBase = await git(cwd, 'merge-base', below === undefined ? 'origin/main' : old.get(below)!, old.get(b)!);
+    const onto = below === undefined || merged.has(below) ? 'origin/main' : below;
+    await git(cwd, 'rebase', '-q', '--onto', onto, oldBase, b);
+  }
+  await git(cwd, 'checkout', '-q', current);
+}
+
+/**
+ * GitHub's side of `gh stack` for the stack its init made, with real git in the worktree it runs in: init makes the
+ * branches at HEAD; submit pushes them and opens one draft PR per layer (#201…), once; view reads the branches and
+ * their PRs; rebase restacks every open layer; push force-pushes the open layers and moves their PRs' heads.
+ */
+function emulateGhStack(e: Env): void {
+  const gh = e.deps.gh;
+  let layers: string[] = [];
+  const prOf = (b: string): FakePr | undefined => gh.prs.find((p) => p.repo === REPO && p.head === b);
+  const merged = () => new Set(layers.filter((b) => prOf(b)?.state === 'MERGED'));
+  e.ghStack.on('init', async (cwd, args) => {
+    layers = args[1] as string[];
+    for (const b of layers) await git(cwd, 'branch', b);
+    await git(cwd, 'checkout', '-q', layers.at(-1)!);
+  });
+  e.ghStack.on('submit', async (cwd) => {
+    for (const [i, b] of layers.entries()) {
+      await git(cwd, 'push', '-q', '--force', 'origin', `${b}:refs/heads/${b}`);
+      const head = await git(cwd, 'rev-parse', b);
+      const pr = prOf(b);
+      if (pr !== undefined) pr.headSha = head;
+      else gh.addPr(REPO, { number: 201 + i, base: i === 0 ? 'main' : layers[i - 1]!, head: b, title: b, draft: true, headSha: head });
+    }
+  });
+  e.ghStack.on('view', async (cwd) => {
+    const out = [];
+    for (const [i, b] of layers.entries()) {
+      const pr = prOf(b);
+      out.push({
+        name: b,
+        base: await git(cwd, 'rev-parse', i === 0 ? 'origin/main' : layers[i - 1]!),
+        head: await git(cwd, 'rev-parse', b),
+        isCurrent: false,
+        isMerged: pr?.state === 'MERGED',
+        isQueued: false,
+        needsRebase: false,
+        ...(pr !== undefined ? { pr: { number: pr.number, url: pr.url, state: pr.state ?? 'OPEN' } } : {}),
+      });
+    }
+    e.ghStack.views.set(cwd, { trunk: 'main', branches: out });
+  });
+  e.ghStack.on('rebase', async (cwd) => {
+    await git(cwd, 'fetch', '-q', 'origin');
+    await restack(cwd, layers, merged());
+  });
+  e.ghStack.on('push', async (cwd) => {
+    const done = merged();
+    for (const b of layers.filter((x) => !done.has(x))) {
+      await git(cwd, 'push', '-q', '--force', 'origin', `${b}:refs/heads/${b}`);
+      prOf(b)!.headSha = await git(cwd, 'rev-parse', b);
+    }
+  });
+}
+
+/**
+ * A repo with issue #5, the stacking config, gh stack emulated over real git, and a FakeHc whose script and agent
+ * steps run `env.scripts` (or write their stage contract and exit 0). Each sleep answers any gate comment on #5 with
+ * alice's approval.
  */
 async function setup(): Promise<Env> {
   let parent: string | undefined;
   const scripts: Env['scripts'] = {};
   const ran: string[] = [];
-  const who = (run: string): 'parent' | 'p1' | 'p2' | 'p3' | 'event' => {
-    if (run === parent) return 'parent';
-    const m = /-(p[123])$/.exec(run);
-    return m !== null ? (m[1] as 'p1' | 'p2' | 'p3') : 'event';
-  };
-  const hc = new FakeHc(async (t, n) => {
+  const tasks = new Map<string, string>();
+  const hc = new FakeHc(async (t) => {
     const step = t.labels['percolator.step']!;
-    const w = who(t.labels['percolator.run']!);
-    ran.push(`${w}:${step}`);
+    const w = t.labels['percolator.run'] === parent ? 'parent' : 'event';
     const agent = /^Your task is in /.test(t.argv.at(-1) ?? '');
     const out = agent ? path.join(path.dirname(hc.taskFileOf(t)), 'outputs') : t.argv.at(-1)!;
-    if (agent) await fs.mkdir(out, { recursive: true });
+    // an agent's terminal stays live after its done.json: a later wait finds the step done
+    if (agent && (await fs.stat(path.join(path.dirname(out), 'done.json')).then(() => true, () => false))) return;
+    ran.push(`${w}:${step}@${await git(t.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')}`);
+    const task = agent ? await fs.readFile(hc.taskFileOf(t), 'utf8') : '';
+    if (agent) tasks.set(`${w}:${step}`, task);
+    await fs.mkdir(out, { recursive: true });
     const script = scripts[w]?.[step];
     let code: number | void = 0;
-    if (script !== undefined) code = await script(t, out, n);
+    if (script !== undefined) code = await script(t, out, task);
     else if (CONTRACT[step] !== undefined) await write(out, `${CONTRACT[step]}.md`, `${step} output\n`);
     if (agent) {
-      // an agent finishes with done.json; its terminal stays live
       await write(path.dirname(out), 'done.json', JSON.stringify({ status: (code ?? 0) === 0 ? 'pass' : 'fail' }));
       return;
     }
@@ -130,15 +227,10 @@ async function setup(): Promise<Env> {
   const gh = new FakeGh({ readFile: (f) => readFileSync(f, 'utf8') });
   gh.addIssue(REPO, 5, { title: 'Stack it', body: 'A big change.' });
   const base = await setupRunEnv({ hc, gh, bindings: BINDINGS, extra: EXTRA });
-  // every push to origin leaves a reflog entry, so a test can count them
-  await git(base.bare, 'config', 'core.logAllRefUpdates', 'always');
-  const out: string[] = [];
   const answered = new Set<number>();
-  let nested = false;
   const clock = { t: NOW.getTime() };
   const deps = base.deps;
   Object.assign(deps, {
-    out: (s: string) => out.push(s),
     now: () => new Date(clock.t),
     sleep: async () => {
       clock.t += 30000;
@@ -147,110 +239,81 @@ async function setup(): Promise<Env> {
         answered.add(c.id);
         gh.addComment(REPO, 5, 'alice', '/percolator approve');
       }
-      if (nested || parent === undefined) return;
-      nested = true;
-      try {
-        for (const l of await listRuns(base.home)) {
-          if (l.meta?.parent !== parent || l.state?.status !== 'running') continue;
-          const driver = hc.terminals.get(l.meta.driver)!;
-          await drive(l.meta.runId, { ...deps, selfTerminal: driver.address });
-          driver.state = 'finished';
-        }
-      } finally {
-        nested = false;
-      }
     },
   });
-  return {
+  const e: Env = {
     ...base,
-    out,
+    ghStack: deps.ghStack as FakeGhStack,
     scripts,
     ran,
+    tasks,
     parentId: () => parent!,
-    prepare: async () => {
-      const meta = await prepareRun({ ticket: '#5', repoDir: base.root, configFile: base.configFile, profile: 'work' }, deps);
+    prepare: async (pipeline) => {
+      const meta = await prepareRun(
+        { ticket: '#5', ...(pipeline !== undefined ? { pipeline } : {}), repoDir: base.root, configFile: base.configFile, profile: 'work' },
+        deps,
+      );
       parent = meta.runId;
       return meta;
     },
   };
+  emulateGhStack(e);
+  return e;
 }
 
-/** The parent's implement: three commits (PR 2's touches shared.txt, which PR 1 creates) and stack.md naming them. */
-const implementThree = (sections = 3): Script => async (t, out) => {
-  const shas = [
-    await commit(t.cwd, { 'one.txt': 'one\n', 'shared.txt': 'base\n' }, TITLES[0]!),
-    await commit(t.cwd, { 'two.txt': 'two\n', 'shared.txt': 'two\n' }, TITLES[1]!),
-    await commit(t.cwd, { 'three.txt': 'three\n' }, TITLES[2]!),
-  ];
-  await write(out, 'summary.md', 'Three parts.\n');
-  if (sections === 0) return;
-  const md = sections === 1
-    ? `## All of it\n\nEverything.\ncommit: ${shas[2]}\n`
-    : TITLES.map((title, i) => `## ${title}\n\nPart ${i + 1}.\ncommit: ${shas[i]}\n`).join('\n');
-  await write(out, 'stack.md', md);
-};
+/**
+ * The feature's scripts: plan writes three layers; implement builds them bottom up (layer 1 in two commits, layer 2
+ * with a file layer-checks finds broken); layer-checks fixes layer 2 on its branch and rebases the layer above it.
+ */
+function featureScripts(e: Env): void {
+  e.scripts.parent = {
+    plan: async (_t, out) => {
+      await write(out, 'plan.md', 'The plan.\n');
+      await write(out, 'layers.md', LAYERS_MD);
+    },
+    implement: async (t, out) => buildLayers(e, t.cwd, out),
+    'layer-checks': async (t) => {
+      // layer 2's tests fail once; the agent fixes it on that layer and runs gh stack rebase --upstack
+      if ((await git(t.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')) !== branchOf(e, 2)) return;
+      if ((await fs.readFile(path.join(t.cwd, 'two.txt'), 'utf8')).trim() !== 'broken') return;
+      await commit(t.cwd, { 'two.txt': 'two\n' }, 'Fix the cut');
+      await restack(t.cwd, branches(e), new Set(), 2);
+    },
+  };
+}
 
-const branchOf = (e: Env, k: number) => `percolator/${e.parentId()}-p${k}`;
+/** Commits each layer on its branch, bottom up, leaving the worktree on the top one. */
+async function buildLayers(e: Env, wt: string, out: string): Promise<void> {
+  const [b1, b2, b3] = branches(e);
+  await commit(wt, { 'one.txt': 'one\n' }, `${TITLES[0]}: the key`);
+  await commit(wt, { 'one-doc.txt': 'doc\n' }, `${TITLES[0]}: its docs`);
+  await git(wt, 'checkout', '-q', b2!);
+  await git(wt, 'merge', '-q', '--ff-only', b1!);
+  await commit(wt, { 'two.txt': 'broken\n' }, TITLES[1]!);
+  await git(wt, 'checkout', '-q', b3!);
+  await git(wt, 'merge', '-q', '--ff-only', b2!);
+  await commit(wt, { 'three.txt': 'three\n' }, TITLES[2]!);
+  await write(out, 'summary.md', 'Three layers.\n');
+}
+
 const calls = (e: Env, method: string) => e.deps.gh.calls.filter((c) => c.method === method);
+const stackCalls = (e: Env, method: string) => e.ghStack.calls.filter((c) => c.method === method);
 const subjects = async (e: Env, range: string) => (await git(e.bare, 'log', '--format=%s', range)).split('\n').filter(Boolean);
-/** reflog entries of every branch of origin: one per push that moved a branch */
-async function pushes(e: Env): Promise<Record<string, number>> {
-  const refs = (await git(e.bare, 'for-each-ref', '--format=%(refname)', 'refs/heads')).split('\n').filter(Boolean);
-  const out: Record<string, number> = {};
-  for (const r of refs) out[r] = (await git(e.bare, 'reflog', 'show', '--format=%H', r)).split('\n').filter(Boolean).length;
-  return out;
-}
 const statusOf = (s: RunState, id: string) => s.history.findLast((h) => h.stepId === id)?.status;
+const prOf = (e: Env, n: number) => e.deps.gh.prs.find((p) => p.number === n)!;
+const url = (n: number) => `https://${REPO}/pull/${n}`;
 
-function expectedBody(e: Env, k: number, urls: string[]): string {
-  return [
-    `Part ${k} of 3 · ${k === 3 ? 'Closes' : 'Ref'} #5`,
-    '',
-    '**Stack**',
-    ...TITLES.map((t, i) => (i + 1 === k ? `${i + 1}. **${t} (this PR)**` : `${i + 1}. ${t} (${urls[i]})`)),
-    '',
-    stackMarker(e.parentId(), k, 3),
-    '',
-  ].join('\n');
+function expectedBody(e: Env, k: number): string {
+  const covers = k === 3 ? 'completes #5 · Closes #5' : `delivers criteria ${k} · Ref #5`;
+  return `Part ${k} of 3 · ${covers}\n\n${stackMarker(e.parentId(), k, 3)}\n`;
 }
 
-/** Drives a parent run whose implement cut three PRs to completion, each PR run driven in turn. */
-async function runStack(e: Env): Promise<{ meta: RunMeta; state: RunState }> {
-  e.scripts.parent = { implement: implementThree() };
+/** Drives a feature run that stacks three layers to completion. */
+async function runFeature(e: Env): Promise<{ meta: RunMeta; state: RunState }> {
+  featureScripts(e);
   const meta = await e.prepare();
   const state = await drive(meta.runId, e.deps);
   return { meta, state };
-}
-
-/** Re-runs builtin step `stepId` of a finished run once more, in a fresh attempt dir. */
-async function rerun(e: Env, runId: string, stepId: string): Promise<NodeOutcome> {
-  const dir = runDir(e.home, runId);
-  const meta = await readRunMeta(dir);
-  const v = await validate({
-    configFile: meta.configFile, cwd: meta.repoRoot, home: e.home, profile: meta.profile, pipeline: meta.pipeline,
-    ...(meta.stack !== undefined ? { stackChild: true } : {}),
-  });
-  const handlers: Partial<Record<string, StepHandler>> = builtinHandlers({
-    deps: e.deps, meta, v, dir, runId, now: () => NOW, gate: async () => { throw new Error('the gate must not ask again'); },
-  });
-  const step = v.graph.steps.find((s) => s.id === stepId)!;
-  const ctx: RunContext = { state: await loadState(dir), graph: v.graph, round: 1, maxRounds: 1, previousOutputs: {} };
-  const sd = stepDir(dir, stepId, 9);
-  return handlers[(step.def as { builtin: string }).builtin]!(step, ctx, { stepDir: sd, outputsDir: path.join(sd, 'outputs') });
-}
-
-/** PR 1 squash-merged on GitHub: main gets one commit with PR 1's changes; GitHub leaves PR 2 on PR 1's branch. */
-async function squashMergePr1(e: Env, edit: Record<string, string> = {}): Promise<string> {
-  await git(e.root, 'merge', '--squash', '-q', branchOf(e, 1));
-  // what the merger changed while merging
-  for (const [f, text] of Object.entries(edit)) {
-    await write(e.root, f, text);
-    await git(e.root, 'add', '--', f);
-  }
-  await git(e.root, 'commit', '-q', '-m', `${TITLES[0]} (#1)`);
-  await git(e.root, 'push', '-q', 'origin', 'main');
-  e.deps.gh.prs.find((p) => p.number === 1)!.state = 'MERGED';
-  return git(e.root, 'rev-parse', 'HEAD');
 }
 
 async function poll(e: Env, ledger: Ledger): Promise<Firing[]> {
@@ -287,283 +350,212 @@ async function driveFiring(e: Env, f: Firing): Promise<{ meta: RunMeta; state: R
 }
 
 describe('stack acceptance', { concurrency: true }, () => {
-  for (const [label, sections] of [['no stack.md', 0], ['a stack.md with one section', 1]] as const) {
-    test(`a run whose implement writes ${label} behaves exactly as today`, async () => {
-      const e = await setup();
-      try {
-        e.scripts.parent = { implement: implementThree(sections) };
-        const meta = await e.prepare();
-        const state = await drive(meta.runId, e.deps);
-        assert.equal(state.status, 'completed', state.pausedReason);
-        assert.equal(statusOf(state, 'stack'), 'pass');
-        assert.equal(statusOf(state, 'review'), 'pass');
-        assert.equal(statusOf(state, 'deliver'), 'pass');
-        assert.equal(await readStack(runDir(e.home, meta.runId)), undefined);
-        assert.equal(calls(e, 'createPr').length, 1);
-        const pr = e.deps.gh.prs[0]!;
-        assert.deepEqual({ base: pr.base, head: pr.head, draft: pr.draft ?? false }, { base: 'main', head: meta.branch, draft: false });
-        assert.equal(pr.body, 'Closes #5\n');
-        // no PR run was started
-        assert.deepEqual((await listRuns(e.home)).map((l) => l.meta?.runId), [meta.runId]);
-        assert.deepEqual(await subjects(e, `main..${meta.branch}`), [...TITLES].reverse());
-      } finally {
-        await e.cleanup();
-      }
-    });
-  }
-
-  test('a 3-PR stack: three child runs reviewed bottom first; PR 1 ready, PRs 2–3 draft and stacked; bodies Ref/Closes', async () => {
+  test('a feature run stacks three layers: checks on each, one review on the top, three PRs opened once', async () => {
     const e = await setup();
     try {
-      const { meta, state } = await runStack(e);
+      const { meta, state } = await runFeature(e);
       assert.equal(state.status, 'completed', state.pausedReason);
-      for (const id of ['review', 'deliver']) assert.equal(statusOf(state, id), 'skipped');
-      // each PR run reviewed its PR, bottom first; the parent reviewed nothing
-      assert.deepEqual(e.ran.filter((r) => r.endsWith(':review')), ['p1:review', 'p2:review', 'p3:review']);
-      for (const k of [1, 2, 3]) {
-        const s = await loadState(runDir(e.home, `${meta.runId}-p${k}`));
-        assert.equal(s.status, 'completed', s.pausedReason);
-        // implement runs in a PR run only to fix something
-        assert.equal(statusOf(s, 'implement'), 'skipped');
-      }
+      const [b1, b2, b3] = branches(e);
+
+      // stack-init made the three branches, and implement's brief names them
+      assert.equal(statusOf(state, 'stack-init'), 'pass');
+      assert.deepEqual(stackCalls(e, 'init').map((c) => c.args), [['main', [b1, b2, b3]]]);
+      const brief = e.tasks.get('parent:implement')!;
+      TITLES.forEach((t, i) => assert.ok(brief.includes(`- ${i + 1} "${t}": ${branchOf(e, i + 1)}`), brief));
+
+      // layer-checks ran once on each layer, bottom up; layer 2's fix reached layer 3 through the rebase
+      assert.deepEqual(e.ran.filter((r) => r.startsWith('parent:layer-checks')), [b1, b2, b3].map((b) => `parent:layer-checks@${b}`));
+      assert.equal(statusOf(state, 'layer-checks'), 'pass');
+      assert.match(e.tasks.get('parent:layer-checks')!, /This run checks layer 3 of 3, "Watch the stack"/);
+
+      // one review, on the top layer
+      assert.deepEqual(e.ran.filter((r) => r.includes(':review')), [`parent:review@${b3}`]);
+
+      // stack-open submitted once, set three bodies, readied #201; deliver was skipped
+      assert.equal(statusOf(state, 'stack-open'), 'pass');
+      assert.equal(statusOf(state, 'deliver'), 'skipped');
+      assert.equal(stackCalls(e, 'submit').length, 1);
+      assert.equal(calls(e, 'createPr').length, 0);
       const prs = e.deps.gh.prs;
-      assert.deepEqual(prs.map((p) => p.head), [1, 2, 3].map((k) => branchOf(e, k)));
-      assert.deepEqual(prs.map((p) => p.base), ['main', branchOf(e, 1), branchOf(e, 2)]);
-      assert.deepEqual(prs.map((p) => p.draft ?? false), [false, true, true]);
-      assert.deepEqual(prs.map((p) => p.title), TITLES.map((t, i) => `Stack it (${i + 1}/3): ${t}`));
-      const urls = prs.map((p) => p.url);
-      assert.deepEqual(prs.map((p) => p.body), [1, 2, 3].map((k) => expectedBody(e, k, urls)));
-      // each branch on origin carries its own part on top of the PR below
-      assert.deepEqual(await subjects(e, `main..${branchOf(e, 1)}`), [TITLES[0]]);
-      assert.deepEqual(await subjects(e, `${branchOf(e, 1)}..${branchOf(e, 2)}`), [TITLES[1]]);
-      assert.deepEqual(await subjects(e, `${branchOf(e, 2)}..${branchOf(e, 3)}`), [TITLES[2]]);
+      assert.deepEqual(prs.map((p) => [p.number, p.head, p.base]), [[201, b1, 'main'], [202, b2, b1], [203, b3, b2]]);
+      assert.deepEqual(calls(e, 'editPr').map((c) => [c.args[1], c.args[3]]), [[201, TITLES[0]], [202, TITLES[1]], [203, TITLES[2]]]);
+      assert.deepEqual(prs.map((p) => p.title), TITLES);
+      assert.deepEqual(prs.map((p) => p.body), [1, 2, 3].map((k) => expectedBody(e, k)));
+      assert.deepEqual(calls(e, 'readyPr').map((c) => c.args), [[REPO, 201]]);
+      assert.deepEqual(prs.map((p) => p.draft), [false, true, true]);
+
+      // each branch on origin carries its own layer on top of the one below
+      assert.deepEqual(await subjects(e, `main..${b1}`), [`${TITLES[0]}: its docs`, `${TITLES[0]}: the key`]);
+      assert.deepEqual(await subjects(e, `${b1}..${b2}`), ['Fix the cut', TITLES[1]]);
+      assert.deepEqual(await subjects(e, `${b2}..${b3}`), [TITLES[2]]);
+      assert.equal(await git(e.bare, 'show', `${b3}:two.txt`), 'two');
+
       const stack = (await readStack(runDir(e.home, meta.runId)))!;
-      assert.deepEqual(stack.prs.map((p) => [p.number, p.state, p.base]), [[1, 'ready', 'main'], [2, 'draft', branchOf(e, 1)], [3, 'draft', branchOf(e, 2)]]);
+      assert.deepEqual(
+        stack.prs.map((p) => [p.number, p.state, p.checks]),
+        [[201, 'ready', 'pass'], [202, 'draft', 'pass'], [203, 'draft', 'pass']],
+      );
+      for (const p of stack.prs) assert.equal(p.head, await git(e.bare, 'rev-parse', p.branch));
+      // no layer branch stays checked out in the parent's worktree
+      assert.equal(await git(meta.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
     } finally {
       await e.cleanup();
     }
   });
 
-  test("squash-merging PR 1: watch retargets and rebases PR 2 without PR 1's commits, then asks to promote it", async () => {
+  test("squash-merging #201 fires merged on #202: one gh stack rebase, verify on l2 and l3, push, then promote", async () => {
     const e = await setup();
     try {
-      const { meta } = await runStack(e);
-      const p1Head = await git(e.bare, 'rev-parse', branchOf(e, 1));
-      const main = await squashMergePr1(e);
+      const { meta } = await runFeature(e);
+      const [b1, b2, b3] = branches(e);
+      const l1Head = await git(e.bare, 'rev-parse', b1!);
+      // #201's two commits squash-merged into main on GitHub, which moves #202 onto main
+      await git(e.root, 'merge', '--squash', '-q', b1!);
+      await git(e.root, 'commit', '-q', '-m', `${TITLES[0]} (#201)`);
+      await git(e.root, 'push', '-q', 'origin', 'main');
+      const main = await git(e.root, 'rev-parse', 'HEAD');
+      prOf(e, 201).state = 'MERGED';
+      prOf(e, 202).base = 'main';
+
       const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
       const firings = await poll(e, ledger);
       assert.deepEqual(firings, [
         {
-          key: `stack:${REPO}:feature:${meta.runId}:merged:#2:main`,
+          key: `stack:${REPO}:feature:${meta.runId}:merged:#202:201`,
           pipeline: 'stack-restack',
           ticket: meta.ticket,
-          inputs: { pr: e.deps.gh.prs[1]!.url },
-          trigger: { kind: 'stack', detail: 'merged #2' },
+          inputs: { pr: url(202) },
+          trigger: { kind: 'stack', detail: 'merged #202' },
         },
       ]);
       const ev = await driveFiring(e, firings[0]!);
       assert.equal(ev.state.status, 'completed', ev.state.pausedReason);
-      // the patch did not change: the restack review was skipped
+      assert.equal(ev.meta.branch, b2);
+
+      // one gh stack rebase in the event run's worktree, then verify on l2 and l3, push and promote
+      assert.deepEqual(stackCalls(e, 'rebase').map((c) => c.cwd), [ev.meta.worktree]);
+      assert.deepEqual(e.ran.filter((r) => r.startsWith('event:verify')), [`event:verify@${b2}`, `event:verify@${b3}`]);
+      const order = ev.state.history.map((h) => h.stepId).filter((id) => ['rebase', 'verify', 'push', 'promote'].includes(id));
+      assert.deepEqual(order, ['rebase', 'verify', 'push', 'promote']);
+      for (const id of ['rebase', 'resolve', 'verify', 'push', 'promote']) assert.equal(statusOf(ev.state, id), 'pass', id);
+      // the restack did not change #202's own patch: review was skipped
       assert.equal(statusOf(ev.state, 'review'), 'skipped');
-      // PR 2's branch on origin: main (with PR 1 squashed into it) plus PR 2's own commit, none of PR 1's
-      const p2 = branchOf(e, 2);
-      assert.deepEqual(await subjects(e, `main..${p2}`), [TITLES[1]]);
-      assert.equal(await git(e.bare, 'merge-base', 'main', p2), main);
-      await assert.rejects(git(e.bare, 'merge-base', '--is-ancestor', p1Head, p2));
-      assert.equal(await git(e.bare, 'show', `${p2}:shared.txt`), 'two');
-      // GitHub did not retarget PR 2: stack.push did
-      assert.deepEqual(calls(e, 'retargetPr').map((c) => c.args), [[REPO, 2, 'main']]);
-      // it asked on the ticket before readying PR 2, and alice approved
+      assert.deepEqual(stackCalls(e, 'push').map((c) => c.cwd), [ev.meta.worktree]);
+
+      // #202 on origin: main (with #201 squashed into it) plus its own commits, none of #201's; #203 on top of it
+      assert.deepEqual(await subjects(e, `main..${b2}`), ['Fix the cut', TITLES[1]]);
+      assert.equal(await git(e.bare, 'merge-base', 'main', b2!), main);
+      await assert.rejects(git(e.bare, 'merge-base', '--is-ancestor', l1Head, b2!));
+      assert.deepEqual(await subjects(e, `${b2}..${b3}`), [TITLES[2]]);
+
+      // it asked on the ticket before readying #202, and alice approved
       const asks = e.deps.gh.issues.get(`${REPO}#5`)!.comments.filter((c) => c.body.includes(gateMarker(ev.meta.runId, 'promote')));
       assert.equal(asks.length, 1);
-      const pr2 = e.deps.gh.prs[1]!;
-      assert.deepEqual({ base: pr2.base, draft: pr2.draft }, { base: 'main', draft: false });
-      const rec = (await readStack(runDir(e.home, meta.runId)))!.prs.find((p) => p.number === 2)!;
+      assert.deepEqual(calls(e, 'readyPr').map((c) => c.args), [[REPO, 201], [REPO, 202]]);
+      const stack = (await readStack(runDir(e.home, meta.runId)))!;
       assert.deepEqual(
-        { base: rec.base, onto: rec.onto, head: rec.head, state: rec.state, promote: rec.promote },
-        { base: 'main', onto: main, head: await git(e.bare, 'rev-parse', p2), state: 'ready', promote: 'approved' },
+        stack.prs.map((p) => [p.number, p.state, p.head ?? '']),
+        [[201, 'merged', l1Head], [202, 'ready', await git(e.bare, 'rev-parse', b2!)], [203, 'draft', await git(e.bare, 'rev-parse', b3!)]],
       );
-      // PR 3 still sits on PR 2's branch: the next poll restacks it (PR 2 changed under it)
-      const next = await poll(e, ledger);
-      assert.deepEqual(next.map((f) => f.trigger?.detail), ['updated #3']);
+      assert.equal(stack.prs[1]!.promote, 'approved');
+      // the merge was handled and every head is the one perc pushed: nothing more to do
+      ledger.fired[firings[0]!.key] = { runId: ev.meta.runId, at: NOW.toISOString() };
+      assert.deepEqual(await poll(e, ledger), []);
     } finally {
       await e.cleanup();
     }
   });
 
-  test('a restack that conflicts is resolved, reviewed against the new base, pushed and promoted', async () => {
+  test('a hand push to l2 on origin fires updated on #202, and the restack keeps the commit', async () => {
     const e = await setup();
     try {
-      const { meta } = await runStack(e);
-      const p2 = branchOf(e, 2);
-      const from = await git(e.bare, 'rev-parse', p2);
-      // the merger changed shared.txt while squashing PR 1: PR 2's own change to it no longer applies
-      const main = await squashMergePr1(e, { 'shared.txt': 'merged\n' });
-      let resolved: string[] = [];
-      e.scripts.event = {
-        resolve: async (t, out) => {
-          resolved = (await git(t.cwd, 'diff', '--name-only', '--diff-filter=U')).split('\n').filter(Boolean);
-          await write(t.cwd, 'shared.txt', 'merged two\n');
-          await git(t.cwd, 'add', '--', 'shared.txt');
-          await git(t.cwd, '-c', 'core.editor=true', 'rebase', '--continue');
-          await write(out, 'patch_changed.md', 'true\n');
-        },
-      };
-      const ev = await driveFiring(e, (await poll(e, { version: 1, fired: {}, lastPoll: {} }))[0]!);
-      assert.equal(ev.state.status, 'completed', ev.state.pausedReason);
-      const evDir = runDir(e.home, ev.meta.runId);
-      const rebaseOut = (key: string) => fs.readFile(path.join(evDir, 'steps', 'rebase', '1', 'outputs', `${key}.md`), 'utf8');
-      assert.equal(await rebaseOut('conflicts'), 'shared.txt\n');
-      assert.equal(await rebaseOut('new_base'), `${main}\n`);
-      assert.deepEqual(resolved, ['shared.txt']);
-      // the patch changed, so review ran, briefed with the rebase's range_diff and new_base
-      assert.equal(statusOf(ev.state, 'review'), 'pass');
-      assert.ok(e.ran.includes('event:review'));
-      const brief = await fs.readFile(path.join(evDir, 'steps', 'review', '1', 'task.md'), 'utf8');
-      for (const key of ['range_diff', 'new_base']) {
-        assert.ok(brief.includes(`${key} (from rebase): ${path.join(evDir, 'steps', 'rebase', '1', 'outputs', `${key}.md`)}`), brief);
-      }
-      assert.equal(statusOf(ev.state, 'verify'), 'pass');
-      // pushed with the lease on the head it rebased from: origin has the resolved commit on the new main
-      assert.equal(await git(e.bare, 'show', `${p2}:shared.txt`), 'merged two');
-      assert.deepEqual(await subjects(e, `main..${p2}`), [TITLES[1]]);
-      assert.equal(await git(e.bare, 'merge-base', 'main', p2), main);
-      assert.equal(await git(e.bare, 'rev-parse', `${p2}@{1}`), from);
-      assert.deepEqual(calls(e, 'retargetPr').map((c) => c.args), [[REPO, 2, 'main']]);
-      const pr2 = e.deps.gh.prs[1]!;
-      assert.deepEqual({ base: pr2.base, draft: pr2.draft }, { base: 'main', draft: false });
-      const rec = (await readStack(runDir(e.home, meta.runId)))!.prs.find((p) => p.number === 2)!;
-      assert.deepEqual(
-        { onto: rec.onto, head: rec.head, promote: rec.promote },
-        { onto: main, head: await git(e.bare, 'rev-parse', p2), promote: 'approved' },
-      );
-    } finally {
-      await e.cleanup();
-    }
-  });
+      const { meta } = await runFeature(e);
+      const [, b2, b3] = branches(e);
+      const recorded = (await readStack(runDir(e.home, meta.runId)))!.prs[1]!.head!;
+      // someone pushes a commit to #202's branch from their own clone
+      const hand = path.join(e.root, '.worktrees', 'hand');
+      await git(e.root, 'fetch', '-q', 'origin');
+      await git(e.root, 'worktree', 'add', '-q', '--detach', hand, `origin/${b2}`);
+      const pushed = await commit(hand, { 'hand.txt': 'by hand\n' }, 'Fix a typo by hand');
+      await git(hand, 'push', '-q', 'origin', `HEAD:refs/heads/${b2}`);
+      await git(e.root, 'worktree', 'remove', '--force', hand);
+      prOf(e, 202).headSha = pushed;
 
-  /** PR 1's review asks for a change to shared.txt once, so PR 1's implement commits it and PR 2's commit then conflicts. */
-  function conflictScripts(e: Env, o: { continue: boolean }): void {
-    e.scripts.p1 = {
-      review: async (_t, out, n) => {
-        if (n === 1 && !e.ran.includes('p1:implement')) {
-          await write(out, 'findings.md', 'shared.txt should say fixed.\n');
-          return 1;
-        }
-        await write(out, 'findings.md', 'Looks good.\n');
-      },
-      implement: async (t, out) => {
-        await commit(t.cwd, { 'shared.txt': 'fixed\n' }, 'Fix shared.txt');
-        await write(out, 'summary.md', 'Fixed shared.txt.\n');
-      },
-    };
-    e.scripts.p2 = {
-      implement: async (t, out) => {
-        await write(t.cwd, 'shared.txt', 'fixed two\n');
-        await git(t.cwd, 'add', '--', 'shared.txt');
-        if (o.continue) await git(t.cwd, '-c', 'core.editor=true', 'cherry-pick', '--continue');
-        await write(out, 'summary.md', 'Resolved the conflict in shared.txt.\n');
-      },
-    };
-  }
-
-  test("a seed conflict is resolved by PR 2's implement, and PR 2 opens once the cherry-pick is done", async () => {
-    const e = await setup();
-    try {
-      conflictScripts(e, { continue: true });
-      const { meta, state } = await runStack(e);
-      assert.equal(state.status, 'completed', state.pausedReason);
-      const p2 = await loadState(runDir(e.home, `${meta.runId}-p2`));
-      assert.equal(statusOf(p2, 'implement'), 'pass');
-      // the seed handed the conflict to implement as findings
-      const seedFindings = await fs.readFile(path.join(runDir(e.home, `${meta.runId}-p2`), 'steps', 'intake', '1', 'outputs', 'findings.md'), 'utf8');
-      assert.match(seedFindings, /^## Cherry-pick conflict\n\nCherry-picking PR 2's commits onto percolator\/.+-p1 stopped on a conflict in shared\.txt\./);
-      assert.equal(e.deps.gh.prs.length, 3);
-      assert.deepEqual(await subjects(e, `${branchOf(e, 1)}..${branchOf(e, 2)}`), [TITLES[1]]);
-      assert.equal(await git(e.bare, 'show', `${branchOf(e, 2)}:shared.txt`), 'fixed two');
-      assert.deepEqual(await subjects(e, `main..${branchOf(e, 1)}`), ['Fix shared.txt', TITLES[0]]);
-    } finally {
-      await e.cleanup();
-    }
-  });
-
-  test('a seed conflict whose cherry-pick is left unfinished never opens PR 2', async () => {
-    const e = await setup();
-    try {
-      conflictScripts(e, { continue: false });
-      const { meta, state } = await runStack(e);
-      const p2Id = `${meta.runId}-p2`;
-      const p2Meta = await readRunMeta(runDir(e.home, p2Id));
-      const p2 = await loadState(runDir(e.home, p2Id));
-      assert.equal(p2.status, 'paused');
-      assert.equal(p2.currentStep, 'deliver');
-      assert.equal(
-        p2.pausedReason,
-        `github.open_pr: a cherry-pick is still in progress in ${p2Meta.worktree}; finish it (git cherry-pick --continue), then perc resume ${p2Id}`,
-      );
-      assert.equal(state.status, 'paused');
-      assert.equal(
-        state.pausedReason,
-        `percolator.stack: PR run ${p2Id} paused; answer it (perc status ${p2Id}), then perc resume ${meta.runId}`,
-      );
-      assert.deepEqual(e.deps.gh.prs.map((p) => p.head), [branchOf(e, 1)]);
-      await assert.rejects(git(e.bare, 'rev-parse', '--verify', `refs/heads/${branchOf(e, 2)}`));
-
-      // the owner finishes the cherry-pick and resumes PR 2's run, then the parent: PR 2 opens, then PR 3
-      await git(p2Meta.worktree, '-c', 'core.editor=true', 'cherry-pick', '--continue');
-      assert.equal((await drive(p2Id, e.deps)).status, 'completed');
-      assert.equal((await drive(meta.runId, e.deps)).status, 'completed');
-      assert.deepEqual(e.deps.gh.prs.map((p) => [p.head, p.base]), [[branchOf(e, 1), 'main'], [branchOf(e, 2), branchOf(e, 1)], [branchOf(e, 3), branchOf(e, 2)]]);
-      assert.deepEqual(await subjects(e, `${branchOf(e, 1)}..${branchOf(e, 2)}`), [TITLES[1]]);
-    } finally {
-      await e.cleanup();
-    }
-  });
-
-  test('resume at every step opens no second PR and pushes nothing twice', async () => {
-    const e = await setup();
-    try {
-      const { meta } = await runStack(e);
-      const pushed = await pushes(e);
-      for (const k of [1, 2, 3]) assert.equal(pushed[`refs/heads/${branchOf(e, k)}`], 1);
-      const edits = calls(e, 'editPr').length;
-      for (const k of [1, 2, 3]) {
-        const id = `${meta.runId}-p${k}`;
-        const wt = (await readRunMeta(runDir(e.home, id))).worktree;
-        const head = await git(wt, 'rev-parse', 'HEAD');
-        for (const step of ['intake', 'deliver']) {
-          const again = await rerun(e, id, step);
-          assert.equal(again.status, 'pass', `${id} ${step}: ${again.reason}`);
-        }
-        assert.equal(await git(wt, 'rev-parse', 'HEAD'), head);
-      }
-      const stackAgain = await rerun(e, meta.runId, 'stack');
-      assert.equal(stackAgain.status, 'pass', stackAgain.reason);
-      assert.equal(calls(e, 'createPr').length, 3);
-      assert.deepEqual(await pushes(e), pushed);
-      // the re-runs only rewrote the same bodies
-      assert.equal(calls(e, 'editPr').length, edits + 6);
-      const urls = e.deps.gh.prs.map((p) => p.url);
-      assert.deepEqual(e.deps.gh.prs.map((p) => p.body), [1, 2, 3].map((k) => expectedBody(e, k, urls)));
-
-      // the watch's restack of PR 2, each of its steps run once more
-      await squashMergePr1(e);
       const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
-      const ev = await driveFiring(e, (await poll(e, ledger))[0]!);
+      const firings = await poll(e, ledger);
+      assert.deepEqual(firings.map((f) => [f.key, f.trigger?.detail]), [
+        [`stack:${REPO}:feature:${meta.runId}:updated:#202:${pushed}`, 'updated #202'],
+      ]);
+      const ev = await driveFiring(e, firings[0]!);
       assert.equal(ev.state.status, 'completed', ev.state.pausedReason);
-      const restacked = await pushes(e);
-      // the restack pushed PR 2 once more
-      assert.equal(restacked[`refs/heads/${branchOf(e, 2)}`], 2);
-      const comments = e.deps.gh.issues.get(`${REPO}#5`)!.comments.length;
-      for (const step of ['rebase', 'push', 'promote']) {
-        const again = await rerun(e, ev.meta.runId, step);
-        assert.equal(again.status, 'pass', `${step}: ${again.reason}`);
-      }
-      assert.deepEqual(await pushes(e), restacked);
-      assert.equal(calls(e, 'retargetPr').length, 1);
-      assert.equal(calls(e, 'readyPr').length, 1);
-      assert.equal(e.deps.gh.issues.get(`${REPO}#5`)!.comments.length, comments);
-      assert.equal(calls(e, 'createPr').length, 3);
+      assert.equal(stackCalls(e, 'rebase').length, 1);
+
+      // the commit pushed by hand is on #202 and, restacked, under #203
+      assert.deepEqual(await subjects(e, `main..${b2}`), ['Fix a typo by hand', 'Fix the cut', TITLES[1], `${TITLES[0]}: its docs`, `${TITLES[0]}: the key`]);
+      assert.equal(await git(e.bare, 'show', `${b2}:hand.txt`), 'by hand');
+      assert.equal(await git(e.bare, 'show', `${b3}:hand.txt`), 'by hand');
+      await git(e.root, 'fetch', '-q', 'origin');
+      assert.deepEqual(await lostCommits(cliStackGit, e.root, { branch: b2!, before: pushed, trunk: 'main', head: recorded }), []);
+      // #202 is not at the bottom: it stays a draft
+      assert.equal(prOf(e, 202).draft, true);
+      assert.equal((await readStack(runDir(e.home, meta.runId)))!.prs[1]!.head, await git(e.bare, 'rev-parse', b2!));
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('a bugfix pipeline whose diagnose writes the layers stacks the same way', async () => {
+    const e = await setup();
+    try {
+      e.scripts.parent = {
+        diagnose: async (_t, out) => {
+          await write(out, 'diagnosis.md', 'The cause.\n');
+          await write(out, 'layers.md', LAYERS_MD);
+        },
+        fix: async (t, out) => buildLayers(e, t.cwd, out),
+      };
+      const meta = await e.prepare('bugfix');
+      const state = await drive(meta.runId, e.deps);
+      assert.equal(state.status, 'completed', state.pausedReason);
+      const [b1, b2, b3] = branches(e);
+      assert.deepEqual(
+        state.history.map((h) => h.stepId).filter((id, i, all) => all.indexOf(id) === i),
+        ['intake', 'diagnose', 'stack-init', 'fix', 'review', 'stack-open', 'deliver'],
+      );
+      assert.deepEqual(stackCalls(e, 'init').map((c) => c.args), [['main', [b1, b2, b3]]]);
+      const brief = e.tasks.get('parent:fix')!;
+      TITLES.forEach((t, i) => assert.ok(brief.includes(`- ${i + 1} "${t}": ${branchOf(e, i + 1)}`), brief));
+      assert.deepEqual(e.ran.filter((r) => r.includes(':review')), [`parent:review@${b3}`]);
+      assert.equal(statusOf(state, 'deliver'), 'skipped');
+      assert.equal(stackCalls(e, 'submit').length, 1);
+      assert.deepEqual(e.deps.gh.prs.map((p) => [p.number, p.head, p.base, p.draft]), [[201, b1, 'main', false], [202, b2, b1, true], [203, b3, b2, true]]);
+      assert.deepEqual(e.deps.gh.prs.map((p) => p.body), [1, 2, 3].map((k) => expectedBody(e, k)));
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('resuming after a crash between submit and the bodies opens no second set of PRs', async () => {
+    const e = await setup();
+    try {
+      featureScripts(e);
+      e.deps.gh.fail('editPr', 'connection reset');
+      const meta = await e.prepare();
+      const crashed = await drive(meta.runId, e.deps);
+      assert.equal(crashed.status, 'paused');
+      assert.equal(crashed.currentStep, 'stack-open');
+      assert.match(crashed.pausedReason ?? '', /^stack\.open: .*connection reset/);
+      assert.equal(stackCalls(e, 'submit').length, 1);
+      assert.equal(e.deps.gh.prs.length, 3);
+
+      e.deps.gh.heal('editPr');
+      const state = await drive(meta.runId, e.deps);
+      assert.equal(state.status, 'completed', state.pausedReason);
+      assert.equal(stackCalls(e, 'submit').length, 1);
+      assert.equal(calls(e, 'createPr').length, 0);
+      assert.deepEqual(e.deps.gh.prs.map((p) => p.number), [201, 202, 203]);
+      assert.deepEqual(e.deps.gh.prs.map((p) => p.body), [1, 2, 3].map((k) => expectedBody(e, k)));
+      assert.deepEqual(calls(e, 'readyPr').map((c) => c.args), [[REPO, 201]]);
     } finally {
       await e.cleanup();
     }
