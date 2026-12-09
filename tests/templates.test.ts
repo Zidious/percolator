@@ -281,6 +281,7 @@ test("the template's feature pipeline stacks big changes and perc watch follows 
     assert.match(review, /did not stack and the change is one pull request too big to review well, do not raise that as a finding/);
     const description = (feature.nodes as Record<string, { prompt: string }>)['pr-description']!.prompt;
     assert.match(description, /did not stack and the change is too big to review well as one pull request, note where it could be split/);
+    assert.match(description, /stacked, write one "## <layer title>" section per layer, with the exact layer titles/);
     const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
     assert.deepEqual(r.graph.stack, { layersStage: 'plan', buildStage: 'implement' });
   });
@@ -319,6 +320,14 @@ test('the template says the gh stack extension is needed and how to install it',
   assert.doesNotMatch(text, /lease|retarget/i);
 });
 
+test("the template's stack-restack comments say verify covers every open layer and what the push pauses for", async () => {
+  const text = await fs.readFile(TEMPLATE, 'utf8');
+  assert.doesNotMatch(text, /lowest changed/);
+  assert.match(text, /layers: each +# on every open layer of the stack, bottom up/);
+  assert.doesNotMatch(text, /force-push someone made to a layer pauses/);
+  assert.match(text, /push: \{ builtin: stack\.push \} +# gh stack push; .*a push that would drop a commit someone else pushed pauses the run for you/);
+});
+
 test("the template's stack-restack pipeline rebases, resolves, reviews what changed, verifies, pushes and promotes", async () => {
   await withTemplate(async (tmp, configFile) => {
     const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp, pipeline: 'stack-restack' });
@@ -355,5 +364,8 @@ test("the template's stack-checks pipeline triages a failed check, fixes it afte
     for (const id of ['investigate', 'fix', 'push']) assert.deepEqual(step(id).def.when, related, `${id} runs only on a related cause`);
     assert.deepEqual(step('fix').def.skill, 'superpowers:test-driven-development');
     assert.match(step('triage').def.prompt as string, /write cause: declined/);
+    // the layers above must sit on the fix before stack.push pushes them
+    assert.match(step('fix').def.prompt as string, /commit\. Then run gh stack rebase --upstack so the layers above sit on the fix/);
+    assert.match(step('fix').def.prompt as string, /GIT_EDITOR=true gh stack rebase --continue/);
   });
 });

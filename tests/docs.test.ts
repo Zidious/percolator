@@ -139,12 +139,23 @@ test('the release docs give a first publish that passes pnpm git checks off main
   assert.match(dev, /publishes to npm under `beta` with provenance, then tags `v<version>`/);
 });
 
+test("the Herdr recipe describes the panel's stack rows as stackRows builds them", async () => {
+  const recipe = await fs.readFile(path.join(ROOT, 'herdr', 'RECIPE.md'), 'utf8');
+  assert.match(recipe, /`PR <k>\/<n> #<number> <title> · <state>`/);
+  assert.match(recipe, /`layer <k>\/<n> <title> · checks/);
+  assert.match(recipe, /merges next/);
+  assert.match(recipe, /restack due/);
+  assert.doesNotMatch(recipe, /→ <base>|↳ PR \d of \d|PR run/);
+});
+
 test('the docs explain stacked PRs on gh stack', async () => {
   const pipelines = await fs.readFile(path.join(ROOT, 'docs', 'pipelines.md'), 'utf8');
   const stack = pipelines.split('\n## Stacked PRs')[1]?.split('\n## ')[0] ?? '';
   for (const key of ['gh extension install github/gh-stack', 'layers.md', 'layers: each', 'max_prs', 'perc watch'])
     assert.ok(stack.includes(key), `docs/pipelines.md Stacked PRs must cover ${key}`);
   assert.doesNotMatch(stack, /stack\.md/);
+  assert.doesNotMatch(stack, /lowest changed|restacks the layers above with `gh stack rebase`/);
+  assert.match(stack, /every open layer/);
   const steering = await fs.readFile(path.join(ROOT, 'docs', 'steering.md'), 'utf8');
   assert.doesNotMatch(steering, /onto-base/);
   const how = await fs.readFile(path.join(ROOT, 'docs', 'how-it-works.md'), 'utf8');

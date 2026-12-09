@@ -202,4 +202,5 @@ test('the config skill can configure stacked PRs on gh stack', async () => {
     assert.ok(stack.includes(key), `the Stacked PRs section must cover ${key}`);
   }
   assert.doesNotMatch(stack, /stack\.md|commit: <sha>|onto-base/, 'the section must not describe the old stack.md cutting');
+  assert.doesNotMatch(stack, /lowest changed/, 'a restack checks every open layer, not from the lowest changed one up');
 });

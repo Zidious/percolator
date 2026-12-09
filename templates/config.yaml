@@ -76,6 +76,7 @@ profiles:
               Write the pull request description for this run to {{outputs_dir}}/pr_body.md, in Markdown.
               Cover what changed and why, from the implement summary in the inputs and the diff (git diff {{base}}...HEAD in {{worktree}}).
               Say in one line how self-review ended (the latest review findings are in the inputs), but do not copy the findings.
+              If the run stacked, write one "## <layer title>" section per layer, with the exact layer titles: each section is that layer's pull request description.
               If the run did not stack and the change is too big to review well as one pull request, note where it could be split.
               List the grounds the run was built under, from groundVersions in {{run_dir}}/state.json.
               Do not write "Closes #…": Percolator adds it. Do not push, open the PR or comment on the issue; Percolator opens the PR with this text.
@@ -116,8 +117,8 @@ profiles:
         triggers:
           - { stack: true }                 # perc watch follows the stacks of this pipeline's runs
 
-      stack-restack:                        # restacks a stack from a PR up, with gh stack; perc watch starts it with input pr
-        description: Restack a PR of a stack onto its new base, review what changed, push and promote it
+      stack-restack:                        # restacks every open layer of a stack, with gh stack; perc watch starts it with input pr
+        description: Restack the open PRs of a stack onto their new base, review what changed, push and promote
         inputs:
           pr: { required: true, description: A PR of a stack (its URL) }
         stages: [intake, rebase, resolve, review, verify, push, promote]
@@ -145,9 +146,9 @@ profiles:
               End each question you escalate with "Recommended: <your recommendation>".
           verify:
             command: [pnpm, test]           # your repo's tests; {layer} in the argv names the layer's branch
-            layers: each                    # on every layer from the lowest changed one up
+            layers: each                    # on every open layer of the stack, bottom up
             on_fail: { back_to: resolve, max_rounds: 3 }
-          push: { builtin: stack.push }     # gh stack push; a force-push someone made to a layer pauses the run for you
+          push: { builtin: stack.push }     # gh stack push; a push that would drop a commit someone else pushed pauses the run for you
           promote: { builtin: stack.promote }   # readies a draft at the bottom of the stack, asking first
 
       stack-checks:                         # perc watch starts it when a check fails on a stacked PR
@@ -179,7 +180,7 @@ profiles:
             model: opus
             skill: superpowers:test-driven-development
             prompt: |
-              Fix the cause in the diagnosis in the inputs on the current branch, test first, and commit. Then write comment.md for the PR, saying what failed and what you changed.
+              Fix the cause in the diagnosis in the inputs on the current branch, test first, and commit. Then run gh stack rebase --upstack so the layers above sit on the fix; on a conflict, resolve it, git add the files and run GIT_EDITOR=true gh stack rebase --continue. Then write comment.md for the PR, saying what failed and what you changed.
               End each question you escalate with "Recommended: <your recommendation>".
           push: { when: { output: cause, is: related }, builtin: stack.push }
           post: { builtin: github.pr_comment }   # posts the latest comment.md on the PR
