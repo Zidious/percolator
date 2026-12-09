@@ -170,7 +170,7 @@ async function readAttempt(io: StepIo, file: string): Promise<number | undefined
 const gitHead = (worktree: string): Promise<string> => runGit(['rev-parse', 'HEAD'], worktree);
 
 /** Why a runGit call failed, on one line, without its `git … failed: ` prefix. */
-const gitWhy = (err: unknown): string => oneLine((err as Error).message.replace(/^git .*? failed: /, ''));
+export const gitWhy = (err: unknown): string => oneLine((err as Error).message.replace(/^git .*? failed: /, ''));
 
 /**
  * {{reviewed_head}}: the HEAD the step's latest attempt that finished a round started from, by the run's history

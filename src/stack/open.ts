@@ -4,9 +4,11 @@ import type { PipelineSpec } from '../config/pipelines.ts';
 import { runGit } from '../grounds/git.ts';
 import type { RunMeta } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
+import { gitWhy } from '../runtime/herdr-runtime.ts';
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { collectOutputs } from '../runtime/outcome.ts';
 import { escalate, latestOutput } from '../tracker/exits/latest.ts';
+import { noticedNotes } from '../tracker/exits/notes.ts';
 import { GhStackError } from '../tracker/gh-stack.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
@@ -37,7 +39,14 @@ export function stackOpen(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
       }
       if (!stack.prs.every((p) => p.number !== undefined)) await o.deps.ghStack.submit(wt);
       // gh stack view only works from a branch of the stack: a resume may find HEAD already detached
-      await runGit(['checkout', stack.prs.at(-1)!.branch, '--'], wt);
+      const top = stack.prs.at(-1)!.branch;
+      try {
+        await runGit(['checkout', '--quiet', top, '--'], wt);
+      } catch (err) {
+        return escalate(
+          `stack.open: git checkout ${top} in ${wt} failed for run ${runId}: ${gitWhy(err)}; commit or discard the changes there, then perc resume ${runId}`,
+        );
+      }
       const view = await o.deps.ghStack.view(wt);
       const opened: Record<string, { number: number; url: string; head?: string }> = {};
       for (const p of stack.prs) {
@@ -51,11 +60,13 @@ export function stackOpen(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
       stack = await updateStack(runDir, (s) => ({
         ...s,
         openedAt: s.openedAt ?? at,
-        prs: s.prs.map((p) => ({ ...p, ...opened[p.branch]!, state: p.state === 'ready' ? 'ready' : 'draft' })),
+        prs: s.prs.map((p) => ({ ...p, ...opened[p.branch]!, state: p.state === 'local' ? 'draft' : p.state })),
       }));
 
       const n = stack.prs.length;
       const rests = splitBodies((await latestOutput(ctx, runDir, 'pr_body')) ?? '', stack.prs.map((p) => p.title));
+      // what review noticed and did not fix is about the whole change: the top PR, which holds it, carries it
+      rests[n - 1] = [rests[n - 1], await noticedNotes(ctx, runDir)].filter(Boolean).join('\n\n');
       await fs.mkdir(io.stepDir, { recursive: true });
       for (const [i, p] of stack.prs.entries()) {
         const body = stackPrBody({ issue: stack.issue, k: p.k, n, parent: runId, criteria: p.criteria, rest: rests[i]! });
@@ -65,7 +76,8 @@ export function stackOpen(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
       }
       const first = stack.prs[0]!;
       if ((spec.stack?.first_pr ?? 'ready') !== 'draft' && first.state !== 'ready') {
-        await o.deps.gh.readyPr(stack.repo, first.number!);
+        // a crash after readyPr but before the write below: GitHub already has it ready
+        if ((await o.deps.gh.prView(stack.repo, first.number!)).isDraft) await o.deps.gh.readyPr(stack.repo, first.number!);
         stack = await updateStack(runDir, (s) => ({ ...s, prs: s.prs.map((p) => (p.k === first.k ? { ...p, state: 'ready' } : p)) }));
       }
       await runGit(['checkout', '--detach'], wt);

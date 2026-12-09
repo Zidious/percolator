@@ -4,8 +4,9 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { PipelineSpec } from '../../src/config/pipelines.ts';
 import type { RunContext } from '../../src/engine/runtime.ts';
+import type { StepRecord } from '../../src/engine/state.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
-import { readStack, writeStack } from '../../src/stack/file.ts';
+import { readStack, updateStackPr, writeStack } from '../../src/stack/file.ts';
 import type { StackFile } from '../../src/stack/file.ts';
 import { layerBranch } from '../../src/stack/layers.ts';
 import { stackOpen } from '../../src/stack/open.ts';
@@ -40,7 +41,7 @@ type Fx = {
  * A run of feature on #5 whose worktree is a real repo on the top layer of a three-layer stack; gh stack submit opens
  * #201–#203 as drafts. `stack: null`: the run did not stack; `numbered`: an earlier attempt recorded the PRs.
  */
-async function setup(o: { stack?: null; numbered?: boolean } = {}): Promise<Fx> {
+async function setup(o: { stack?: null; numbered?: boolean; notes?: string } = {}): Promise<Fx> {
   const gh = new FakeGh({ readFile: (f) => readFileSync(f, 'utf8') });
   const env = await fakeRunEnv({ gh });
   const repo = await makeRepo();
@@ -79,6 +80,14 @@ async function setup(o: { stack?: null; numbered?: boolean } = {}): Promise<Fx> 
   }
   await fs.mkdir(path.join(dir, path.dirname(PR_BODY_REL)), { recursive: true });
   await fs.writeFile(path.join(dir, PR_BODY_REL), PR_BODY);
+  // a verify round of review that wrote notes it did not fix
+  const history: StepRecord[] = [];
+  if (o.notes !== undefined) {
+    const rel = 'steps/review/1/outputs/notes.md';
+    await fs.mkdir(path.join(dir, path.dirname(rel)), { recursive: true });
+    await fs.writeFile(path.join(dir, rel), o.notes);
+    history.push({ stepId: 'review', attempt: 1, startedAt: '', endedAt: '', status: 'pass', verifyRound: 1, outputs: { notes: rel } });
+  }
   const deps = { ...env.deps, ghStack };
   return {
     meta: m,
@@ -88,7 +97,8 @@ async function setup(o: { stack?: null; numbered?: boolean } = {}): Promise<Fx> 
     run: (r = {}) => {
       const spec = { name: 'feature', ticket: 'required', inputs: {}, default: true, stack: {}, ...r.spec } as PipelineSpec;
       const ctx = {
-        graph: { steps: [{ id: 'pr-description' }, { id: 'stack-open' }] },
+        graph: { steps: [{ id: 'review', stage: 'review' }, { id: 'pr-description', stage: 'deliver' }, { id: 'stack-open', stage: 'deliver' }] },
+        state: { history },
         previousOutputs: { 'pr-description': { pr_body: PR_BODY_REL } },
         round: 1,
         maxRounds: 1,
@@ -188,7 +198,7 @@ test('a resume after PR 1 was readied does not ready it again', async () => {
     await fx.run();
     const r = await fx.run();
     assert.equal(r.status, 'pass', r.reason);
-    assert.deepEqual(stackCalls(fx, 'submit').length, 1);
+    assert.equal(stackCalls(fx, 'submit').length, 1);
     assert.deepEqual(ghCalls(fx, 'readyPr'), [[REPO, 201]]);
     assert.equal((await readStack(fx.dir))!.prs[0]!.state, 'ready');
   } finally {
@@ -239,6 +249,67 @@ test('a layer gh stack view lists without a PR escalates, naming the branch', as
       `stack.open: gh stack view lists no pull request for ${layerBranch(fx.meta.runId, 2)}; check the stack with gh stack view, then perc resume ${fx.meta.runId}`,
     );
     assert.deepEqual(ghCalls(fx, 'editPr'), []);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test("the review's unfixed notes go on the top PR only", async () => {
+  const fx = await setup({ notes: 'The cache is never cleared.\n' });
+  try {
+    assert.equal((await fx.run()).status, 'pass');
+    const id = fx.meta.runId;
+    assert.equal(
+      fx.gh.prs[2]!.body,
+      `Part 3 of 3 · completes #5 · Closes #5\n\nTurns it on.\n\n## Noticed in review, not fixed\n\nThe cache is never cleared.\n\n<!-- percolator:stack run=${id} k=3 n=3 -->\n`,
+    );
+    assert.ok(!fx.gh.prs[0]!.body.includes('Noticed in'), fx.gh.prs[0]!.body);
+    assert.ok(!fx.gh.prs[1]!.body.includes('Noticed in'), fx.gh.prs[1]!.body);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a resume after PR 1 was readied but before stack.json said so records it ready without readying it again', async () => {
+  const fx = await setup({ numbered: true });
+  try {
+    fx.gh.prs[0]!.draft = false;
+    assert.equal((await fx.run()).status, 'pass');
+    assert.deepEqual(ghCalls(fx, 'readyPr'), []);
+    assert.equal((await readStack(fx.dir))!.prs[0]!.state, 'ready');
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a resume keeps a state stack.json already holds past draft', async () => {
+  const fx = await setup({ numbered: true });
+  try {
+    await updateStackPr(fx.dir, 3, { state: 'merged' });
+    assert.equal((await fx.run()).status, 'pass');
+    assert.deepEqual((await readStack(fx.dir))!.prs.map((p) => p.state), ['ready', 'draft', 'merged']);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a top layer that cannot be checked out escalates naming the run, the branch and the worktree', async () => {
+  const fx = await setup({ numbered: true });
+  try {
+    const wt = fx.meta.worktree;
+    const top = layerBranch(fx.meta.runId, 3);
+    await fs.writeFile(path.join(wt, 'x.txt'), 'top\n');
+    await git(wt, 'add', 'x.txt');
+    await git(wt, 'commit', '-q', '-m', 'top');
+    await git(wt, 'checkout', '-q', layerBranch(fx.meta.runId, 1));
+    await fs.writeFile(path.join(wt, 'x.txt'), 'mine\n');
+    const r = await fx.run();
+    assert.equal(r.status, 'escalate');
+    assert.match(
+      r.reason!,
+      new RegExp(`^stack\\.open: git checkout ${top} in ${wt.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')} failed for run ${fx.meta.runId}: .*untracked working tree files would be overwritten.*; commit or discard the changes there, then perc resume ${fx.meta.runId}$`),
+    );
+    assert.deepEqual(fx.ghStack.calls.filter((c) => c.method === 'view'), []);
   } finally {
     await fx.cleanup();
   }
