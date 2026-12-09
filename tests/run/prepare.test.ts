@@ -641,7 +641,7 @@ describe('prepareRun', { concurrency: true }, () => {
       await fs.writeFile(path.join(dir, 'stack-promote.json'), JSON.stringify({ number: 13, stepId: 'deliver' }));
       await fs.writeFile(path.join(dir, 'waiting.json'), JSON.stringify({ stepId: 'deliver', stepDir: path.join(dir, 'steps', 'deliver', '1'), since: 'x' }));
       await assert.rejects(eventRun(e, 12), {
-        message: `PR #13's branch ${layer(3)} is checked out in worktree ${held}; detach it there (git -C ${held} checkout --detach), then start the run again`,
+        message: `PR #13's branch ${layer(3)} is checked out by live run ${path.basename(held)}; let it finish or perc delete ${path.basename(held)}, then start the run again`,
       });
       assert.equal(await git(held, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(3));
     } finally {

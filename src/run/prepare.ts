@@ -267,14 +267,17 @@ export async function prepareRun(
 
 /**
  * Detaches HEAD in `holder` when it is the worktree of a run of perc that is not live (its run dir names it, its
- * status is neither running nor paused) and clean; any other holder is refused, and never touched.
+ * status is neither running nor paused) and clean; any other holder (a live run's worktree too) is refused, and never touched.
  */
 async function letGo(home: string, holder: string, what: string): Promise<void> {
   const runId = path.basename(holder);
   const meta = await readRunMeta(runDir(home, runId)).catch(() => undefined);
-  const finished = meta !== undefined && samePath(meta.worktree, holder) && !(await runLive(home, runId));
+  const ours = meta !== undefined && samePath(meta.worktree, holder);
+  if (ours && (await runLive(home, runId))) {
+    throw new Error(`${what} is checked out by live run ${runId}; let it finish or perc delete ${runId}, then start the run again`);
+  }
   // a directory gone but still listed (a locked worktree survives prune) has nothing to detach in
-  const dirty = finished ? await worktreeDirty(holder) : undefined;
+  const dirty = ours ? await worktreeDirty(holder) : undefined;
   if (dirty === undefined) {
     throw new Error(`${what} is checked out in worktree ${holder}; detach it there (git -C ${holder} checkout --detach), then start the run again`);
   }
