@@ -143,14 +143,12 @@ const carryConflict = (c: RestackCtx, layer: StackPr, files: string[], builtin: 
 /**
  * The carry phase (of `builtin`, which names it in an escalation): what someone else pushed onto each of `layers` is
  * picked onto its local branch, then the worktree goes back to the PR's branch (carrying checks out each layer it
- * carries onto; the restack and the stages after it run on the PR's branch). The layers it carried commits onto, bottom
- * first, when it went through, else the escalation.
+ * carries onto; the restack and the stages after it run on the PR's branch). Undefined when it went through, else the
+ * escalation.
  */
-export async function carryPhase(c: RestackCtx, layers: StackPr[], builtin: string): Promise<NodeOutcome | { carriedOnto: StackPr[] }> {
-  const carriedOnto: StackPr[] = [];
+export async function carryPhase(c: RestackCtx, layers: StackPr[], builtin: string): Promise<NodeOutcome | undefined> {
   for (const layer of layers) {
     const carried = await carryForeign(c.git, c.wt, layer);
-    if ('carried' in carried && carried.carried.length > 0) carriedOnto.push(layer);
     if ('rewritten' in carried) {
       return escalate(
         `${builtin}: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${c.runId}`,
@@ -159,7 +157,7 @@ export async function carryPhase(c: RestackCtx, layers: StackPr[], builtin: stri
     if ('conflicts' in carried) return carryConflict(c, layer, carried.conflicts, builtin);
   }
   await c.git.checkout(c.wt, c.pr.branch);
-  return { carriedOnto };
+  return undefined;
 }
 
 /** The plan phase: records each layer's head and the trunk's before the restack, written as `planned` before anything is rebased. */
@@ -261,8 +259,8 @@ export function stackRebase(o: StackEventOptions): StepHandler {
           });
         }
         const layers = openLayers(stack);
-        const carry = await carryPhase(c, layers, 'stack.rebase');
-        if ('status' in carry) return carry;
+        const stopped = await carryPhase(c, layers, 'stack.rebase');
+        if (stopped !== undefined) return stopped;
         const plan = await planPhase(c, layers);
         if ('status' in plan) return plan as NodeOutcome;
         planned = plan;

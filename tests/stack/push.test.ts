@@ -417,10 +417,67 @@ test('in a run without stack.rebase, a commit pushed by hand to a lower layer is
   const r = await push();
   assert.equal(r.outcome.reason, undefined);
   assert.equal(r.outcome.status, 'pass');
-  assert.deepEqual(fx.ghStack.calls.filter((c) => c.method === 'rebase').map((c) => [c.cwd, c.args]), [[root, [{ upstack: true, branch: l1 }]]]);
+  assert.deepEqual(fx.ghStack.calls.filter((c) => c.method === 'rebase').map((c) => [c.cwd, c.args]), [[root, [{ upstack: true, branch: l1, noTrunk: true }]]]);
   await git(root, 'fetch', '--quiet', 'origin');
   assert.equal(await git(root, 'show', `origin/${l1}:hand.txt`), 'theirs');
   assert.equal(await git(root, 'rev-parse', `origin/${l2}~1`), await git(root, 'rev-parse', `origin/${l1}`));
+});
+
+test('in a run without stack.rebase, a resume after the restack of a carry was aborted restacks before the push (real git)', async (t) => {
+  const { fx, root, other, l1, l2, restack, push } = await twoLayers(t);
+  // the restack conflicts; the owner aborts it, so layer 1 keeps the carried commit and layer 2 its old base
+  fx.ghStack.fail('rebase', 'conflict');
+  fx.ghStack.on('rebase', restack);
+  await pushByHand(other, l1, 'hand.txt');
+  assert.equal((await push()).outcome.status, 'escalate');
+  assert.deepEqual(pushes(fx), []);
+
+  const r = await push();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  assert.deepEqual(
+    fx.ghStack.calls.filter((c) => c.method === 'rebase').map((c) => c.args),
+    [[{ upstack: true, branch: l1, noTrunk: true }], [{ upstack: true, branch: l1, noTrunk: true }]],
+  );
+  await git(root, 'fetch', '--quiet', 'origin');
+  assert.equal(await git(root, 'show', `origin/${l1}:hand.txt`), 'theirs');
+  assert.equal(await git(root, 'rev-parse', `origin/${l2}~1`), await git(root, 'rev-parse', `origin/${l1}`));
+});
+
+test('in a run without stack.rebase, a hand push after our push landed and before the resume is carried and kept on GitHub (real git)', async (t) => {
+  const { fx, root, other, l1, l2, crashAfterPush, push } = await twoLayers(t);
+  await git(root, 'checkout', '--quiet', l1);
+  await commitFile(root, 'fix.txt', 'fixed');
+  await git(root, 'rebase', '--quiet', l1, l2);
+  crashAfterPush();
+  assert.equal((await push()).outcome.status, 'escalate');
+  // perc died after gh stack push; someone pushes to layer 2 before the resume
+  await pushByHand(other, l2, 'hand.txt');
+
+  const r = await push();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  await git(root, 'fetch', '--quiet', 'origin');
+  assert.equal(await git(root, 'show', `origin/${l2}:hand.txt`), 'theirs');
+  assert.equal(await git(root, 'show', `origin/${l2}:fix.txt`), 'fixed');
+  assert.equal((await fx.stack()).prs[1]!.head, await git(root, 'rev-parse', `origin/${l2}`));
+});
+
+test('in a run without stack.rebase, a resume after our push landed escalates when a layer was force-pushed since (real git)', async (t) => {
+  const { fx, root, other, l1, l2, crashAfterPush, push } = await twoLayers(t);
+  await git(root, 'checkout', '--quiet', l1);
+  await commitFile(root, 'fix.txt', 'fixed');
+  await git(root, 'rebase', '--quiet', l1, l2);
+  crashAfterPush();
+  assert.equal((await push()).outcome.status, 'escalate');
+  await git(other, 'fetch', '--quiet', 'origin');
+  await git(other, 'checkout', '--quiet', '-B', l2, `origin/${l1}`);
+  await commitFile(other, 'other.txt', 'rewritten');
+  await git(other, 'push', '--quiet', '--force', 'origin', l2);
+
+  const r = await push();
+  assert.equal(r.outcome.reason, `stack.push: ${l2} (PR #12) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${EVENT}`);
+  assert.equal(pushes(fx).length, 1);
 });
 
 test('in a run without stack.rebase, nothing carried restacks nothing (real git)', async (t) => {
@@ -439,7 +496,7 @@ test('in a run without stack.rebase, a restack after a carry that conflicts esca
   const r = await push();
   assert.equal(
     r.outcome.reason,
-    `stack.push: restacking the layers above ${l1} onto the commits carried to it conflicts in ${root}; finish it with GIT_EDITOR=true gh stack rebase --continue or abort it (gh stack rebase --abort), then perc resume ${EVENT}`,
+    `stack.push: restacking the layers above ${l1} onto it conflicts in ${root}; finish it with GIT_EDITOR=true gh stack rebase --continue or abort it (gh stack rebase --abort), then perc resume ${EVENT}`,
   );
   assert.deepEqual(pushes(fx), []);
 });
