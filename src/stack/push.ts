@@ -1,5 +1,6 @@
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { escalate } from '../tracker/exits/latest.ts';
+import { GhStackError } from '../tracker/gh-stack.ts';
 import { stackFailure, updateStackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
 import { lostCommits } from './guard.ts';
@@ -31,8 +32,20 @@ export function stackPush(o: StackEventOptions): StepHandler {
       const layers = openLayers(stack);
       if (file === undefined) {
         // no stack.rebase in this run (stack-checks): nothing carried what someone pushed meanwhile, so carry it here
-        const stopped = await carryPhase({ git, wt, runDir: o.runDir, runId: o.runId, stack, pr }, layers, 'stack.push');
-        if (stopped !== undefined) return stopped;
+        const carry = await carryPhase({ git, wt, runDir: o.runDir, runId: o.runId, stack, pr }, layers, 'stack.push');
+        if ('status' in carry) return carry;
+        const lowest = carry.carriedOnto[0];
+        if (lowest !== undefined) {
+          // the layers above a layer that took carried commits are still on its old head: restack them onto it
+          try {
+            await o.ghStack.rebase(wt, { upstack: true, branch: lowest.branch });
+          } catch (err) {
+            if (!(err instanceof GhStackError) || err.kind !== 'conflict') throw err;
+            return escalate(
+              `stack.push: restacking the layers above ${lowest.branch} onto the commits carried to it conflicts in ${wt}; finish it with GIT_EDITOR=true gh stack rebase --continue or abort it (gh stack rebase --abort), then perc resume ${o.runId}`,
+            );
+          }
+        }
       }
       await git.fetch(wt);
       const before: Record<string, string> = {};
