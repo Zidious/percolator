@@ -7,6 +7,7 @@ import type { RunMeta } from '../../src/run/meta.ts';
 import { writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr, StackSeen } from '../../src/stack/file.ts';
 import { pendingCommand, pendingText, stackJson } from '../../src/stack/status.ts';
+import { saveLedger } from '../../src/watch/ledger.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
 import { FakeStackGit } from '../helpers/fake-stack-git.ts';
 import { fakeRunDir } from '../helpers/fake-run.ts';
@@ -14,13 +15,12 @@ import { fakeRunEnv } from '../helpers/run-env.ts';
 
 const PARENT = 'p';
 const pr = (k: number, o: Partial<StackPr> = {}): StackPr => ({
-  k, title: `Part ${k}`, runId: `${PARENT}-p${k}`, branch: `percolator/${PARENT}-p${k}`,
-  base: k === 1 ? 'main' : `percolator/${PARENT}-p${k - 1}`, end: `e${k}`, number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}`,
-  state: k === 1 ? 'ready' : 'draft', onto: `o${k}`, head: `h${k}`, ...o,
+  k, title: `Part ${k}`, branch: `percolator/${PARENT}-l${k}`, criteria: [], number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}`,
+  state: k === 1 ? 'ready' : 'draft', head: `h${k}`, ...o,
 });
 const stack = (o: Partial<StackFile> = {}): StackFile => ({
-  version: 1, parent: PARENT, pipeline: 'feature', ticket: 'github.com/o/r#5', issue: 5, repo: 'github.com/o/r', base: 'main',
-  prs: [pr(1), pr(2), pr(3, { number: undefined, url: undefined, state: 'pending' })], followed: true, ...o,
+  version: 2, parent: PARENT, pipeline: 'feature', ticket: 'github.com/o/r#5', issue: 5, repo: 'github.com/o/r', base: 'main',
+  prs: [pr(1), pr(2), pr(3, { number: undefined, url: undefined, state: 'local' })], followed: true, ...o,
 });
 const tmp = (): Promise<string> => fs.mkdtemp(path.join(os.tmpdir(), 'perc-stack-status-'));
 
@@ -56,13 +56,13 @@ test('stackJson takes a PR state, the pending events and the ask from a newer ob
   };
   await writeStackSeen(d, seen);
   const j = (await stackJson(d))!;
-  assert.deepEqual(j.prs.map((p) => p.state), ['merged', 'draft', 'pending']);
+  assert.deepEqual(j.prs.map((p) => p.state), ['merged', 'draft', 'local']);
   assert.deepEqual(j.pending, seen.pending);
   assert.equal(j.seenAt, seen.at);
   assert.deepEqual(j.asking, { k: 2, commentUrl: 'https://github.com/o/r/issues/5#issuecomment-9' });
   // an observation older than stack.json does not override it
   await writeStackSeen(d, { ...seen, at: '2020-01-01T00:00:00.000Z' });
-  assert.deepEqual((await stackJson(d))!.prs.map((p) => p.state), ['ready', 'draft', 'pending']);
+  assert.deepEqual((await stackJson(d))!.prs.map((p) => p.state), ['ready', 'draft', 'local']);
   await fs.rm(d, { recursive: true, force: true });
 });
 
@@ -83,14 +83,14 @@ async function setup(prs: StackPr[], o: Partial<StackFile> = {}, extra = CONFIG)
   const dir = runDir(e.home, parent.runId);
   const s = stack({
     parent: parent.runId, ticket: parent.ticket!, repo: parent.repo,
-    prs: prs.map((p) => ({ ...p, runId: p.runId.replace(PARENT, parent.runId), branch: p.branch.replace(PARENT, parent.runId), base: p.base.replace(PARENT, parent.runId) })),
+    prs: prs.map((p) => ({ ...p, branch: p.branch.replace(PARENT, parent.runId) })),
     ...o,
   });
   await writeStack(dir, s);
   e.deps.gh.addIssue(parent.repo, 5, { state: 'OPEN' });
   for (const p of s.prs) {
     if (p.number === undefined) continue;
-    e.deps.gh.prs.push({ number: p.number, url: p.url!, repo: parent.repo, base: p.base, head: p.branch, title: p.title, body: '', state: p.k === 1 ? 'MERGED' : 'OPEN', draft: p.k !== 1, headSha: p.head });
+    e.deps.gh.prs.push({ number: p.number, url: p.url!, repo: parent.repo, base: 'main', head: p.branch, title: p.title, body: '', state: p.k === 1 ? 'MERGED' : 'OPEN', draft: p.k !== 1, headSha: p.head });
   }
   return { e, parent, dir, s };
 }
@@ -102,6 +102,22 @@ test('without a watcher pendingText lists pending events and their commands', as
   const lines = await pendingText({ deps: fx.e.deps, runDir: fx.dir, stack: fx.s, watcherAlive: false, git });
   assert.deepEqual(lines, [
     `pending: merged #12 → perc run ${fx.s.ticket} --pipeline stack-restack --input pr=https://github.com/o/r/pull/12`,
+  ]);
+  await fx.e.cleanup();
+});
+
+test('without a watcher pendingText leaves out a merge whose run ended, as the watcher would', async () => {
+  const fx = await setup([pr(1), pr(2)]);
+  const restack = await fakeRunDir(fx.e.home, { runId: 't5-20260304-050607-ef01', repoRoot: fx.e.root, configFile: fx.e.configFile }, 'completed');
+  await saveLedger(path.join(fx.e.home, '.percolator'), {
+    version: 1, lastPoll: {}, fired: { [`stack:${fx.s.repo}:feature:${fx.parent.runId}:merged:#12:11`]: { runId: restack.runId, at: 'x', prepared: true } },
+  });
+  const git = new FakeStackGit();
+  git.refs.set('origin/main', 'base1');
+  const lines = await pendingText({ deps: fx.e.deps, runDir: fx.dir, stack: fx.s, watcherAlive: false, git });
+  // the merged run handled the restack; PR 2, still a draft at the bottom, is promoted next
+  assert.deepEqual(lines, [
+    `pending: promote #12 → perc run ${fx.s.ticket} --pipeline stack-restack --input pr=https://github.com/o/r/pull/12`,
   ]);
   await fx.e.cleanup();
 });
@@ -125,7 +141,7 @@ test('pendingText says who must answer a closed PR and a promote', async () => {
   await fs.mkdir(runDir(fx.e.home, promoteRun), { recursive: true });
   const lines = await pendingText({ deps: fx.e.deps, runDir: fx.dir, stack: fx.s, watcherAlive: true });
   assert.deepEqual(lines, [
-    `waiting for your answer on #5: perc stack ${fx.parent.runId} onto-base|drop|replan`,
+    `waiting for your answer on #5: perc stack ${fx.parent.runId} drop|replan`,
     `waiting for your answer on #5 (run ${promoteRun}): perc approve ${promoteRun}`,
   ]);
   await fx.e.cleanup();
@@ -157,7 +173,7 @@ test('without a watcher pendingText lists only the latest failed run per workflo
     '        exit: none',
     '        inputs: { pr: { required: true } }',
   ].join('\n');
-  const fx = await setup([pr(1), pr(2, { base: 'main' })], {}, config);
+  const fx = await setup([pr(1), pr(2)], {}, config);
   const branch = fx.s.prs[1]!.branch;
   const run = (databaseId: number, workflowName: string, headSha?: string) => fx.e.deps.gh.runs.push({
     databaseId, attempt: 1, url: `https://github.com/o/r/actions/runs/${databaseId}`, workflowName, repo: fx.s.repo, branch, ...(headSha !== undefined ? { headSha } : {}),

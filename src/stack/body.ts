@@ -24,29 +24,31 @@ export function splitBodies(prBody: string, titles: string[]): string[] {
 }
 
 /** The question posted on the ticket when PR k was closed without merging. */
-export function closedAskBody(o: { parent: string; k: number; n: number; closed: number; above: number[]; base: string; issue: number; round?: number }): string {
+export function closedAskBody(o: { parent: string; k: number; n: number; closed: number; above: number[]; issue: number; round?: number }): string {
   const all = o.above.map((x) => `#${x}`).join(', ');
   return [
     stackClosedMarker(o.parent, o.closed, o.round),
     `PR #${o.closed} (part ${o.k} of ${o.n}) was closed without merging. What should happen to the PRs above it (${all})?`,
     '',
-    `- \`/percolator stack ${o.parent} onto-base\`: move #${o.above[0]} onto ${o.base} without #${o.closed}'s commits, and carry on`,
     `- \`/percolator stack ${o.parent} drop\`: close ${all} and stop following the stack`,
     `- \`/percolator stack ${o.parent} replan\`: close ${all} and start a new run on this issue`,
     '',
-    `Or locally: \`perc stack ${o.parent} onto-base|drop|replan\`.`,
+    `Or locally: \`perc stack ${o.parent} drop|replan\`.`,
     '',
   ].join('\n');
 }
 
-export type StackAnswer = 'onto-base' | 'drop' | 'replan';
+export type StackAnswer = 'drop' | 'replan';
+
+/** The answers a closed-PR question takes. */
+export const STACK_ANSWERS: readonly StackAnswer[] = ['drop', 'replan'];
 
 /**
- * The owner's answer on the ticket: the first line of a comment, `/percolator stack [<run-id>] onto-base|drop|replan`.
+ * The owner's answer on the ticket: the first line of a comment, `/percolator stack [<run-id>] drop|replan`.
  * The question names the parent run; a bare answer (older questions, or typed by hand) names none.
  */
 export function parseStackCommand(body: string): { answer: StackAnswer; runId?: string } | undefined {
-  const m = /^\/percolator\s+stack\s+(?:(\S+)\s+)?(onto-base|drop|replan)\s*$/.exec(body.split(/\r?\n/, 1)[0] ?? '');
+  const m = /^\/percolator\s+stack\s+(?:(\S+)\s+)?(drop|replan)\s*$/.exec(body.split(/\r?\n/, 1)[0] ?? '');
   if (m === null) return undefined;
   return { answer: m[2] as StackAnswer, ...(m[1] !== undefined ? { runId: m[1] } : {}) };
 }

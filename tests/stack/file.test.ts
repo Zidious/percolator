@@ -7,8 +7,7 @@ import { saveState, newState } from '../../src/engine/state.ts';
 import { writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import {
-  findStackByPr, followedStacks, readPrDescription, readStack, StackFileError, stackFailure, updateStack, updateStackPr, withStackLock, writePrDescription,
-  writeStack,
+  findStackByPr, followedStacks, readStack, StackFileError, stackFailure, updateStack, updateStackPr, withStackLock, writeStack,
 } from '../../src/stack/file.ts';
 import type { StackFile } from '../../src/stack/file.ts';
 
@@ -92,15 +91,6 @@ test('closedAsk.skipped lists the ids of bare answers skipped as ambiguous; anot
   await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: closedAsk; restore it or delete the run` });
 });
 
-test('closedAsk.consumed is the id of a refused answer comment; another type is named', async () => {
-  const d = await tmp();
-  const ask = { k: 2, number: 12, at: '2026-12-01T00:00:00.000Z' };
-  await writeStack(d, { ...stackOf(), closedAsk: { ...ask, consumed: 7 } });
-  assert.equal((await readStack(d))?.closedAsk?.consumed, 7);
-  await fs.writeFile(path.join(d, 'stack.json'), JSON.stringify({ ...stackOf(), closedAsk: { ...ask, consumed: '7' } }));
-  await assert.rejects(readStack(d), { message: `${path.join(d, 'stack.json')} is not a valid stack file: closedAsk; restore it or delete the run` });
-});
-
 test('closedRounds counts reopened questions by PR number; another type is named', async () => {
   const d = await tmp();
   await writeStack(d, { ...stackOf(), closedRounds: { '12': 1 } });
@@ -169,13 +159,6 @@ test('the lock is removed when the function throws', async () => {
   const d = await tmp();
   await assert.rejects(withStackLock(d, async () => { throw new Error('boom'); }), { message: 'boom' });
   await assert.rejects(fs.stat(path.join(d, 'stack.json.lock')), { code: 'ENOENT' });
-});
-
-test('PR descriptions round-trip, absent is empty', async () => {
-  const d = await tmp();
-  assert.equal(await readPrDescription(d, 12), '');
-  await writePrDescription(d, 12, 'text\n');
-  assert.equal(await readPrDescription(d, 12), 'text\n');
 });
 
 async function addRun(home: string, runId: string, o: { stack?: StackFile | string; meta?: Partial<RunMeta>; status?: 'completed' | 'running' } = {}): Promise<string> {

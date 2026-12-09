@@ -10,12 +10,12 @@ import { writeFileAtomic } from '../util/fs.ts';
 import type { Ledger } from '../watch/ledger.ts';
 import type { Firing } from '../watch/poll.ts';
 import { runDir } from '../workspace/run-dir.ts';
-import { closedAskBody, parseStackCommand, stackPrBody } from './body.ts';
-import { AnswerRefused, answerClosed, replanPrepared } from './closed.ts';
-import { observeStack, stackActions } from './events.ts';
+import { closedAskBody, parseStackCommand } from './body.ts';
+import { answerClosed, replanPrepared } from './closed.ts';
+import { handledMerges, observeStack, stackActions } from './events.ts';
 import type { StackAction, StackEvent, StackObservation } from './events.ts';
-import { followedStacks, otherClosedAsks, readPrDescription, readStackSeen, updateStack, writeStackSeen } from './file.ts';
-import type { PendingEvent, StackFile, StackPr, StackPrState, StackRepair } from './file.ts';
+import { followedStacks, otherClosedAsks, readStackSeen, updateStack, writeStackSeen } from './file.ts';
+import type { PendingEvent, StackFile, StackPr, StackPrState } from './file.ts';
 import type { StackGit } from './git.ts';
 import { pendingCommand } from './status.ts';
 
@@ -37,11 +37,11 @@ export type PollStacksOptions = {
   runExists: (runId: string) => Promise<boolean>;
   deps: DriverDeps;
   log: (s: string) => void;
-  /** what was already logged, a broken stack.json or a repair's failure (keep one per watcher process); default: log it each poll */
+  /** the broken stack.json files already logged (keep one per watcher process); default: log each on every poll */
   logged?: Set<string>;
   /**
-   * When this watcher started: a stack cut before it and never polled successfully seeds its failed checks; one
-   * cut after it never does. Default: every stack counts as cut before.
+   * When this watcher started: a stack opened before it and never polled successfully seeds its failed checks; one
+   * opened after it never does. Default: every stack counts as opened before.
    */
   watchStarted?: Date;
 };
@@ -56,9 +56,9 @@ const ON_KEY: Record<StackEvent, StackEventKey> = {
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /**
- * What a `stack` trigger does on each poll: for every followed stack of `spec`, observe it, record what it is
- * waiting for (`stack-seen.json`), and act on the first of its actions nothing blocks: end it, fold a PR merged
- * into the one below, ask about a PR closed without merging (or carry out the answer), or return the firing that
+ * What a `stack` trigger does on each poll: for every followed stack of `spec` whose PRs are opened, observe it,
+ * record what it is waiting for (`stack-seen.json`), and act on the first of its actions nothing blocks: end it, ask
+ * about a PR closed without merging (or carry out the answer), mark the top PR closed, or return the firing that
  * starts the event's pipeline (at most one per stack per poll). A broken stack, or one whose poll fails, is logged
  * and left for the next poll.
  */
@@ -72,6 +72,8 @@ export async function pollStacks(o: PollStacksOptions): Promise<Firing[]> {
     }
     // readable again: a later break is logged again
     o.logged?.delete(f.runDir);
+    // set up but not opened yet (stack.open has not run): no PR to watch
+    if (f.stack.prs.every((p) => p.state === 'local')) continue;
     try {
       const firing = await pollStack(o, f.runDir, f.stack);
       if (firing !== undefined) out.push(firing);
@@ -86,15 +88,15 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
   const obs = await observeStack({ gh: o.gh, git: o.git, repoRoot: o.repoRoot, stack, now: o.now, runExists: o.runExists });
   const on = o.spec.stack?.on ?? {};
   stack = await recordObserved(dir, stack, obs);
-  const actions = stackActions({
-    stack, obs, keyPrefix: `stack:${o.repo}:${o.spec.name}:${stack.parent}`, ...(on.closed !== undefined ? { closed: on.closed } : {}),
-  });
+  const keyPrefix = `stack:${o.repo}:${o.spec.name}:${stack.parent}`;
+  const handled = await handledMerges(o.ledger.fired, keyPrefix, async (id) => (await o.runExists(id)) && !(await runLive(o.home, id)));
+  const actions = stackActions({ stack, obs, keyPrefix, handled, ...(on.closed !== undefined ? { closed: on.closed } : {}) });
   const pipelineOf = (e: StackEvent): string | undefined => on[ON_KEY[e]];
   const prOf = (k: number): StackPr => stack.prs.find((p) => p.k === k)!;
   const at = o.now.toISOString();
-  // a stack the watcher found already cut, and never polled successfully, seeds its failed checks whatever the
-  // repo's poll is; one cut while the watcher runs acts on every failure it finds
-  const first = o.first || ((await readStackSeen(dir))?.seeded !== true && (await cutBefore(dir, stack, o.watchStarted)));
+  // a stack the watcher found already opened, and never polled successfully, seeds its failed checks whatever the
+  // repo's poll is; one opened while the watcher runs acts on every failure it finds
+  const first = o.first || ((await readStackSeen(dir))?.seeded !== true && openedBefore(stack, o.watchStarted));
 
   const keys = new Map<EventAction, { key?: string; run?: string }>();
   for (const a of actions) if (a.kind === 'event') keys.set(a, await resolveKey(o, a));
@@ -132,21 +134,10 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
   // one event run per stack: a live run on any of its PRs (one waiting at a promote gate too) holds back every event
   let stackBlocked = false;
   for (const p of stack.prs) if (!stackBlocked && p.number !== undefined) stackBlocked = await blocks(p.number);
-  if (stack.repair !== undefined && !ticketBlocked) {
-    // owed since an earlier poll changed stack.json and then failed on GitHub; retargets wait for no live run, as a
-    // fold does. A failure is logged (once per message) and the stack's actions still go on
-    try {
-      await repair(o, dir, stack, obs, { retarget: !live });
-    } catch (err) {
-      const said = `stack of run ${stack.parent}: repair failed: ${messageOf(err)}`;
-      const seen = `repair:${dir}:${said}`;
-      if (o.logged?.has(seen) !== true) o.log(said);
-      o.logged?.add(seen);
-    }
-  }
   for (const a of actions) {
     if (a.kind === 'event') {
-      if (stackBlocked) return undefined;
+      // held back, but what the stack does without a run (below) still goes on
+      if (stackBlocked) continue;
       const p = prOf(a.k);
       const { key } = keys.get(a)!;
       const pipeline = pipelineOf(a.event);
@@ -159,10 +150,10 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
         trigger: { kind: 'stack', detail: `${a.event} #${p.number}` },
       };
     }
-    // a fold renumbers the PRs under every run of the stack; a replan's run prepared but not launched blocks the
-    // ticket itself, so its answer is still read (and only a replan answer is carried out)
+    // a replan's run prepared but not launched blocks the ticket itself, so its answer is still read (and only a
+    // replan answer is carried out)
     const replanning = a.kind === 'wait-closed' && (await replanPrepared(o.home, stack));
-    if (a.kind === 'fold' ? live : ticketBlocked && !replanning) return undefined;
+    if (ticketBlocked && !replanning) return undefined;
     await act(o, dir, stack, obs, a, live, ticketBlocked);
     return undefined;
   }
@@ -173,8 +164,8 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
  * Writes into stack.json each PR state GitHub shows merged or closed that the file does not say yet, and a PR
  * recorded closed that GitHub shows open again (draft or ready as it shows; a merged PR never reopens), in one write
  * and only when something changed, so `perc status`, `perc delete` and `perc stack` read them without a watcher. A
- * closed PR with no open PR above it (the top) is left to its mark-closed action, which also re-renders the bodies,
- * even on a poll that stops before that action runs (an answer awaited, a fold).
+ * closed PR with no open PR above it (the top) is left to its mark-closed action, even on a poll that stops before
+ * that action runs (an answer awaited).
  */
 async function recordObserved(dir: string, stack: StackFile, obs: StackObservation): Promise<StackFile> {
   const openAbove = (k: number): boolean => stack.prs.some((x) => x.k > k && x.number !== undefined && obs.prs[x.number]?.state === 'OPEN');
@@ -240,45 +231,9 @@ async function act(
       await updateStack(dir, (s) => ({ ...s, followed: false, reason: a.reason }));
       o.log(`${who} ended: ${a.reason}`);
       return;
-    case 'mark-closed': {
-      const next = await updateStack(dir, (s) => ({
-        ...s, prs: s.prs.map((p) => (p.k === a.k ? { ...p, state: 'closed' as const } : p)), repair: { ...s.repair, render: true },
-      }));
-      // retargets owed from before wait for no live run
-      await repair(o, dir, next, obs, { retarget: !live });
+    case 'mark-closed':
+      await updateStack(dir, (s) => ({ ...s, prs: s.prs.map((p) => (p.k === a.k ? { ...p, state: 'closed' as const } : p)) }));
       return;
-    }
-    case 'fold': {
-      const merged = stack.prs.find((p) => p.k === a.merged)!.number;
-      const into = stack.prs.find((p) => p.k === a.into)!;
-      const keptHead = obs.prs[into.number!]!.headRefOid;
-      const next = await updateStack(dir, (s) => {
-        const gone = s.prs.find((p) => p.number === merged);
-        // folded already (by an earlier poll that failed after writing)
-        if (gone === undefined) return s;
-        const retarget: { number: number; base: string }[] = [];
-        const prs = s.prs
-          .filter((p) => p !== gone)
-          .map((p) => {
-            if (p.number === into.number) return { ...p, head: keptHead };
-            if (p.k < gone.k) return p;
-            const moved = { ...p, k: p.k - 1 };
-            if (p.k !== gone.k + 1) return moved;
-            if (p.number !== undefined) retarget.push({ number: p.number, base: into.branch });
-            return { ...moved, base: into.branch };
-          });
-        // what GitHub is owed is recorded with the change, so a failure below is repaired on the next poll
-        const owed: StackRepair = { ...s.repair, render: true, ...(retarget.length > 0 ? { retarget: [...(s.repair?.retarget ?? []), ...retarget] } : {}) };
-        // a question about a closed PR above the merged one follows its PR to the new position
-        const ask = s.closedAsk;
-        const closedAsk = ask !== undefined && ask.k > gone.k ? { closedAsk: { ...ask, k: ask.k - 1 } } : {};
-        return { ...s, prs, repair: owed, ...closedAsk };
-      });
-      // gh only once the lock is released (a fold runs only with no live run)
-      await repair(o, dir, next, obs, { retarget: true });
-      o.log(`${who}: PR #${merged} was merged into PR #${into.number}; the stack has ${next.prs.length} PRs now`);
-      return;
-    }
     case 'ask-closed': {
       const closed = stack.prs.find((p) => p.k === a.k)!;
       const above = [...stack.prs]
@@ -290,7 +245,7 @@ async function act(
       let ask: { commentUrl: string; at: string };
       if (found !== undefined) ask = { commentUrl: found.url, at: found.createdAt };
       else {
-        const body = closedAskBody({ parent: stack.parent, k: a.k, n: stack.prs.length, closed: closed.number!, above, base: stack.base, issue: stack.issue, round });
+        const body = closedAskBody({ parent: stack.parent, k: a.k, n: stack.prs.length, closed: closed.number!, above, issue: stack.issue, round });
         const file = await bodyFile(dir, `closed-${closed.number}.md`, body);
         const url = await o.gh.comment(stack.repo, stack.issue, file);
         // GitHub's time, which answers are compared with
@@ -307,7 +262,7 @@ async function act(
       const since = Date.parse(ask.at);
       const skipped = new Set(ask.skipped ?? []);
       const commands = (await o.gh.issue(stack.repo, stack.issue)).comments
-        .filter((c) => Date.parse(c.createdAt) > since && (ask.consumed === undefined || c.id > ask.consumed) && approvers.has(c.author.toLowerCase()))
+        .filter((c) => Date.parse(c.createdAt) > since && approvers.has(c.author.toLowerCase()))
         .map((c) => ({ id: c.id, cmd: parseStackCommand(c.body) }))
         .filter((x) => x.cmd !== undefined && (x.cmd.runId === undefined ? !skipped.has(x.id) : x.cmd.runId === stack.parent));
       // an answer naming no run while another stack on the ticket asks too could be meant for either: skipped for
@@ -334,73 +289,18 @@ async function act(
       // prepared before (its launch failed) is live itself, and is launched rather than waited for
       if (answer === 'replan' && live && !(await replanPrepared(o.home, stack))) return;
       if (blocked && answer !== 'replan') return;
-      try {
-        const said = await answerClosed({ deps: o.deps, runDir: dir, stack, answer });
-        o.log(`${who}: ${answer}: ${said}`);
-      } catch (err) {
-        if (!(err instanceof AnswerRefused)) throw err;
-        // a retry cannot fix it: the answer is consumed, so a corrected one after it is read
-        await updateStack(dir, (s) => (s.closedAsk === undefined ? s : { ...s, closedAsk: { ...s.closedAsk, consumed: answered.id } }));
-        o.log(`${who}: ${answer}: ${err.message}; answer again with another command on #${stack.issue}`);
-      }
+      const said = await answerClosed({ deps: o.deps, runDir: dir, stack, answer });
+      o.log(`${who}: ${answer}: ${said}`);
       return;
     }
   }
 }
 
-/**
- * Does the GitHub work stack.json says is owed (retargets unless `can.retarget` is false, then every open body) and
- * records what is left. A retarget whose PR is no longer open, or no longer recorded on that base, is dropped
- * first. Each gh call is idempotent, so a failure leaves the rest owed for the next poll.
- */
-async function repair(o: PollStacksOptions, dir: string, stack: StackFile, obs: StackObservation, can: { retarget: boolean }): Promise<void> {
-  const owed = stack.repair;
-  if (owed === undefined) return;
-  const wanted = (r: { number: number; base: string }): boolean =>
-    obs.prs[r.number]?.state === 'OPEN' && stack.prs.some((p) => p.number === r.number && p.base === r.base);
-  const retarget = (owed.retarget ?? []).filter(wanted);
-  const left = (render: boolean, rest: { number: number; base: string }[]): StackRepair | undefined =>
-    render || rest.length > 0 ? { ...(rest.length > 0 ? { retarget: rest } : {}), ...(render ? { render: true as const } : {}) } : undefined;
-  const save = (r: StackRepair | undefined) =>
-    updateStack(dir, (s) => {
-      const { repair: _old, ...rest } = s;
-      return r === undefined ? rest : { ...rest, repair: r };
-    });
-  if (retarget.length !== (owed.retarget ?? []).length) await save(left(owed.render === true, retarget));
-  if (can.retarget) for (const r of retarget) await o.gh.retargetPr(stack.repo, r.number, r.base);
-  if (owed.render === true) await renderBodies(o, dir, stack, obs);
-  await save(left(false, can.retarget ? [] : retarget));
-}
-
-/**
- * Whether the stack was cut before the watcher started (no start time: yes): its `cutAt`, which no later write
- * changes; for a file written before `cutAt` existed, stack.json's birthtime (its mtime where the filesystem keeps none),
- * only an approximation since every atomic write makes a new file.
- */
-async function cutBefore(dir: string, stack: StackFile, started: Date | undefined): Promise<boolean> {
-  if (started === undefined) return true;
-  const cut = stack.cutAt !== undefined ? Date.parse(stack.cutAt) : NaN;
-  const at = Number.isNaN(cut)
-    ? await fs.stat(path.join(dir, 'stack.json')).then((st) => (st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs), () => 0)
-    : cut;
-  return at < started.getTime();
-}
-
-/** Every open PR's body with the stack as it is now and the description its run saved in the parent. */
-async function renderBodies(o: PollStacksOptions, dir: string, stack: StackFile, obs: StackObservation): Promise<void> {
-  const prs = [...stack.prs].sort((x, y) => x.k - y.k);
-  for (const pr of prs) {
-    if (pr.number === undefined || obs.prs[pr.number]?.state !== 'OPEN') continue;
-    const body = stackPrBody({
-      issue: stack.issue,
-      k: pr.k,
-      n: prs.length,
-      parent: stack.parent,
-      prs: prs.map((p) => ({ title: p.title, ...(p.url !== undefined ? { url: p.url } : {}) })),
-      rest: await readPrDescription(dir, pr.number),
-    });
-    await o.gh.editPr(stack.repo, pr.number, await bodyFile(dir, `pr-body-${pr.number}.md`, body));
-  }
+/** Whether the stack's PRs were opened before the watcher started (no start time, or no `openedAt`: yes). */
+function openedBefore(stack: StackFile, started: Date | undefined): boolean {
+  if (started === undefined || stack.openedAt === undefined) return true;
+  const at = Date.parse(stack.openedAt);
+  return Number.isNaN(at) || at < started.getTime();
 }
 
 async function bodyFile(dir: string, name: string, text: string): Promise<string> {

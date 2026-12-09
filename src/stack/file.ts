@@ -49,11 +49,10 @@ export type StackFile = {
   followed: boolean;
   reason?: 'merged' | 'ticket closed' | 'dropped' | 'replanned' | 'closed';
   /**
-   * `consumed`: id of the last answer comment refused as impossible, so only answers after it are read; `skipped`:
-   * ids of answers naming no run, given while another stack on the ticket waited too (never taken later);
+   * `skipped`: ids of answers naming no run, given while another stack on the ticket waited too (never taken later);
    * `replan`: the id of the run a replan answer starts, recorded before it is prepared
    */
-  closedAsk?: { k: number; number: number; commentUrl?: string; at: string; consumed?: number; skipped?: number[]; replan?: string };
+  closedAsk?: { k: number; number: number; commentUrl?: string; at: string; skipped?: number[]; replan?: string };
   /** by PR number: how many times a PR's question was dropped because the PR was reopened; each round's question has its own marker */
   closedRounds?: Record<string, number>;
   /** when the stack's PRs were opened (ISO) */
@@ -104,7 +103,7 @@ function badField(s: unknown): string | undefined {
   if (s.reason !== undefined && (!isStr(s.reason) || !REASONS.has(s.reason))) return 'reason';
   if (s.closedAsk !== undefined) {
     const c = s.closedAsk;
-    if (!isObj(c) || !isNum(c.k) || !isNum(c.number) || !isStr(c.at) || !optStr(c.commentUrl) || !(c.consumed === undefined || isNum(c.consumed))) return 'closedAsk';
+    if (!isObj(c) || !isNum(c.k) || !isNum(c.number) || !isStr(c.at) || !optStr(c.commentUrl)) return 'closedAsk';
     if (c.skipped !== undefined && (!Array.isArray(c.skipped) || c.skipped.some((x) => !isNum(x)))) return 'closedAsk';
     if (!optStr(c.replan)) return 'closedAsk';
   }
@@ -265,22 +264,6 @@ export async function updateStackPr(runDirPath: string, k: number, patch: Partia
     if (!s.prs.some((p) => p.k === k)) throw new StackFileError(`${path.join(runDirPath, STACK_FILE)} lists no PR ${k}; restore the file or delete the run`);
     return { ...s, prs: s.prs.map((p) => (p.k === k ? { ...p, ...patch } : p)) };
   });
-}
-
-const prFile = (runDirPath: string, number: number): string => path.join(runDirPath, 'stack-prs', `${number}.md`);
-
-export async function writePrDescription(runDirPath: string, number: number, text: string): Promise<void> {
-  await fs.mkdir(path.join(runDirPath, 'stack-prs'), { recursive: true });
-  await writeFileAtomic(prFile(runDirPath, number), text);
-}
-
-export async function readPrDescription(runDirPath: string, number: number): Promise<string> {
-  try {
-    return await fs.readFile(prFile(runDirPath, number), 'utf8');
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return '';
-    throw err;
-  }
 }
 
 /** The stack of a parent run, if it has one. */

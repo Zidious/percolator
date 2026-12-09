@@ -1,12 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { loadState } from '../engine/state.ts';
 import { readRunMeta } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { StackJson, StackPrJson } from '../run/status-json.ts';
 import type { PrView } from '../tracker/gh.ts';
 import { validate } from '../validate.ts';
+import { percDir } from '../watch/heartbeat.ts';
+import { loadLedger } from '../watch/ledger.ts';
 import { runDir } from '../workspace/run-dir.ts';
-import { latestOnHead, observeStack, stackActions } from './events.ts';
+import { handledMerges, latestOnHead, observeStack, stackActions } from './events.ts';
 import type { StackEvent } from './events.ts';
 import { readStack, readStackSeen } from './file.ts';
 import type { StackFile, StackPr, StackPrState } from './file.ts';
@@ -86,9 +89,15 @@ export async function pendingText(o: { deps: DriverDeps; runDir: string; stack: 
         runExists: (id) => exists(runDir(deps.home, id)),
       });
       const keyPrefix = `stack:${stack.repo}:${stack.pipeline}:${stack.parent}`;
-      // without the watcher's ledger, only the latest failure per workflow on each PR's current head is worth a run
+      // a merge whose run ended was handled, as the watcher reads it from its ledger
+      const ended = async (id: string): Promise<boolean> => {
+        const status = await loadState(runDir(deps.home, id)).then((s) => s.status, () => undefined);
+        return status !== undefined && status !== 'running' && status !== 'paused';
+      };
+      const handled = await handledMerges((await loadLedger(percDir(deps.home))).fired, keyPrefix, ended);
+      // without the watcher's seeding, only the latest failure per workflow on each PR's current head is worth a run
       const current = new Map(Object.entries(obs.failures).map(([n, runs]) => [Number(n), latestOnHead(runs, obs.prs[Number(n)]?.headRefOid)]));
-      for (const a of stackActions({ stack, obs: { ...obs, failures: Object.fromEntries(current) }, keyPrefix, ...(on.closed !== undefined ? { closed: on.closed } : {}) })) {
+      for (const a of stackActions({ stack, obs: { ...obs, failures: Object.fromEntries(current) }, keyPrefix, handled, ...(on.closed !== undefined ? { closed: on.closed } : {}) })) {
         if (a.kind !== 'event') continue;
         const p = stack.prs.find((x) => x.k === a.k);
         const pipeline = pipelineOf[a.event];
@@ -100,7 +109,7 @@ export async function pendingText(o: { deps: DriverDeps; runDir: string; stack: 
     }
   }
   if (stack.closedAsk !== undefined) {
-    lines.push(`waiting for your answer on #${stack.issue}: perc stack ${stack.parent} onto-base|drop|replan`);
+    lines.push(`waiting for your answer on #${stack.issue}: perc stack ${stack.parent} drop|replan`);
   }
   for (const p of stack.prs) {
     if (p.promote === 'asked' && p.promoteRun !== undefined && (await exists(runDir(deps.home, p.promoteRun)))) {

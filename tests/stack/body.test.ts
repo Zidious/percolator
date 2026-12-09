@@ -40,34 +40,39 @@ test('splitBodies gives each layer its section of pr_body.md in layer order, and
   assert.deepEqual(splitBodies('', ['A', 'B']), ['', '']);
 });
 
-test('closedAskBody is the exact question', () => {
+test('closedAskBody is the exact question, offering drop and replan only', () => {
+  const body = closedAskBody({ parent: 'run1', k: 2, n: 4, closed: 12, above: [13, 14], issue: 95 });
   assert.equal(
-    closedAskBody({ parent: 'run1', k: 2, n: 4, closed: 12, above: [13, 14], base: 'main', issue: 95 }),
+    body,
     [
       '<!-- percolator:stack-closed run=run1 pr=12 -->',
       'PR #12 (part 2 of 4) was closed without merging. What should happen to the PRs above it (#13, #14)?',
       '',
-      "- `/percolator stack run1 onto-base`: move #13 onto main without #12's commits, and carry on",
       '- `/percolator stack run1 drop`: close #13, #14 and stop following the stack',
       '- `/percolator stack run1 replan`: close #13, #14 and start a new run on this issue',
       '',
-      'Or locally: `perc stack run1 onto-base|drop|replan`.',
+      'Or locally: `perc stack run1 drop|replan`.',
       '',
     ].join('\n'),
   );
+  assert.ok(!body.includes('onto-base'));
 });
 
 test('parseStackCommand reads the first line only', () => {
   assert.deepEqual(parseStackCommand('/percolator stack drop\nthanks'), { answer: 'drop' });
-  assert.deepEqual(parseStackCommand('/percolator  stack onto-base  '), { answer: 'onto-base' });
-  assert.deepEqual(parseStackCommand('/percolator stack replan'), { answer: 'replan' });
+  assert.deepEqual(parseStackCommand('/percolator  stack replan  '), { answer: 'replan' });
   assert.equal(parseStackCommand('/percolator stack later'), undefined);
   assert.equal(parseStackCommand('thanks\n/percolator stack drop'), undefined);
 });
 
+test('parseStackCommand ignores onto-base like any other text', () => {
+  assert.equal(parseStackCommand('/percolator stack onto-base'), undefined);
+  assert.equal(parseStackCommand('/percolator stack run1 onto-base'), undefined);
+});
+
 test('parseStackCommand reads the run an answer names', () => {
   assert.deepEqual(parseStackCommand('/percolator stack t95-20261204-042211-d6f4 drop'), { answer: 'drop', runId: 't95-20261204-042211-d6f4' });
-  assert.deepEqual(parseStackCommand('/percolator stack  run1  onto-base'), { answer: 'onto-base', runId: 'run1' });
+  assert.deepEqual(parseStackCommand('/percolator stack  run1  replan'), { answer: 'replan', runId: 'run1' });
   assert.equal(parseStackCommand('/percolator stack run1 later'), undefined);
   assert.equal(parseStackCommand('/percolator stack run1 run2 drop'), undefined);
 });

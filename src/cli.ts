@@ -29,8 +29,9 @@ import { runStatusJson, statusJson } from './run/status.ts';
 import { runSubagent } from './run/subagent-view.ts';
 import { historyLines, itemLine, questionLines, runDetail, stackLines } from './run/status-text.ts';
 import { attentionNext } from './run/next-steps.ts';
+import { STACK_ANSWERS } from './stack/body.ts';
+import type { StackAnswer } from './stack/body.ts';
 import { answerClosed } from './stack/closed.ts';
-import type { ClosedAnswer } from './stack/closed.ts';
 import { readStack } from './stack/file.ts';
 import { pendingText } from './stack/status.ts';
 import { watcherStatus } from './watch/heartbeat.ts';
@@ -165,7 +166,7 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: 'stack',
-    usage: ['stack <run-id> onto-base|drop|replan', 'answer a stack whose PR was closed without merging'],
+    usage: ['stack <run-id> drop|replan', 'answer a stack whose PR was closed without merging'],
     run: (args, c) => runStack(args, c.driver()),
   },
   { name: 'reject', run: (args, c) => runDecide('reject', args, c.driver()) },
@@ -569,15 +570,14 @@ async function runDecide(decision: 'approve' | 'reject', args: string[], deps: D
 
 async function runStack(args: string[], deps: DriverDeps): Promise<number> {
   const { positionals } = parseWith(args, {});
-  const answers: readonly string[] = ['onto-base', 'drop', 'replan'];
-  if (positionals.length !== 2) throw new UsageError('stack needs <run-id> and an answer: onto-base, drop or replan');
+  if (positionals.length !== 2) throw new UsageError('stack needs <run-id> and an answer: drop or replan');
   const answer = positionals[1]!;
-  if (!answers.includes(answer)) throw new UsageError('answer must be onto-base, drop or replan');
+  if (!(STACK_ANSWERS as readonly string[]).includes(answer)) throw new UsageError('answer must be drop or replan');
   const runId = runIdArg(positionals[0]!);
   const dir = runDir(deps.home, runId);
   const stack = await readStack(dir);
   if (stack === undefined) throw new Error(`run ${runId} has no stack; perc status ${runId} shows what it opened`);
-  deps.out(await answerClosed({ deps, runDir: dir, stack, answer: answer as ClosedAnswer }));
+  deps.out(await answerClosed({ deps, runDir: dir, stack, answer: answer as StackAnswer }));
   return 0;
 }
 

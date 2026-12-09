@@ -11,6 +11,7 @@ import { pollTriggers, triggerId } from '../../src/watch/poll.ts';
 import type { Firing } from '../../src/watch/poll.ts';
 import { newState, saveState } from '../../src/engine/state.ts';
 import type { DriverDeps } from '../../src/run/prepare.ts';
+import { writeStack } from '../../src/stack/file.ts';
 import { FakeHerdrApp } from '../helpers/fake-app.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { FakeGhStack } from '../helpers/fake-gh-stack.ts';
@@ -464,7 +465,7 @@ test('a stack trigger adds the stack firings', async () => {
   const firings = await poll({ h: fx.home, runsHome: fx.home, gh: fx.gh, git: fx.git, specs, ledger: polled(specs), now: new Date('2026-11-22T10:00:00Z') });
   assert.deepEqual(firings, [
     {
-      key: `stack:${STACK_REPO}:feature:${PARENT}:merged:#12:main`,
+      key: `stack:${STACK_REPO}:feature:${PARENT}:merged:#12:11`,
       pipeline: 'stack-restack',
       ticket: `${STACK_REPO}#5`,
       inputs: { pr: urlOf(2) },
@@ -494,9 +495,10 @@ test("a stack trigger logs a broken stack.json once per watcher", async () => {
   await fx.cleanup();
 });
 
-test('a stack trigger acts on every failed check of a stack cut after the watcher started', async () => {
+test('a stack trigger acts on every failed check of a stack opened after the watcher started', async () => {
   const fx = await stackFixture();
   await saveState(fx.parentDir, { ...newState({ runId: PARENT, ticket: `${STACK_REPO}#5`, profile: 'work', groundVersions: {} }), status: 'completed' });
+  await writeStack(fx.parentDir, { ...(await fx.stack()), openedAt: new Date().toISOString() });
   fx.gh.addIssue(STACK_REPO, 5);
   fx.gh.runs.push({ databaseId: 90, attempt: 1, url: 'https://github.com/o/r/actions/runs/90', workflowName: 'CI', repo: STACK_REPO, branch: branchOf(2) });
   const specs: Record<string, PipelineSpec> = {

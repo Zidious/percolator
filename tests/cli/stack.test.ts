@@ -25,16 +25,14 @@ async function setup(withStack = true) {
   const pr = (k: number, state: StackPr['state']): StackPr => ({
     k,
     title: `Part ${k}`,
-    runId: `${parent.runId}-p${k}`,
-    branch: `percolator/${parent.runId}-p${k}`,
-    base: k === 1 ? 'main' : `percolator/${parent.runId}-p${k - 1}`,
-    end: String(k).repeat(7),
+    branch: `percolator/${parent.runId}-l${k}`,
+    criteria: [],
     number: 10 + k,
     url: `https://github.com/o/r/pull/${10 + k}`,
     state,
   });
   const stack: StackFile = {
-    version: 1,
+    version: 2,
     parent: parent.runId,
     pipeline: 'feature',
     ticket: parent.ticket!,
@@ -48,7 +46,7 @@ async function setup(withStack = true) {
   if (withStack) await writeStack(dir, stack);
   for (const p of stack.prs) {
     e.deps.gh.prs.push({
-      number: p.number!, url: p.url!, repo: parent.repo, base: p.base, head: p.branch, title: p.title, body: '',
+      number: p.number!, url: p.url!, repo: parent.repo, base: p.k === 1 ? 'main' : stack.prs[p.k - 2]!.branch, head: p.branch, title: p.title, body: '',
       state: p.state === 'closed' ? 'CLOSED' : 'OPEN',
     });
   }
@@ -66,8 +64,21 @@ test('perc stack with a bad answer is a usage error', async () => {
   try {
     const r = await fx.perc(['stack', fx.parent.runId, 'maybe']);
     assert.equal(r.code, 2);
-    assert.ok(r.err.startsWith('answer must be onto-base, drop or replan\n\nusage:'), r.err);
-    assert.ok(r.err.includes('stack <run-id> onto-base|drop|replan'), r.err);
+    assert.ok(r.err.startsWith('answer must be drop or replan\n\nusage:'), r.err);
+    assert.ok(r.err.includes('stack <run-id> drop|replan'), r.err);
+  } finally {
+    await fx.e.cleanup();
+  }
+});
+
+test('perc stack onto-base is a usage error that names drop and replan, and changes nothing', async () => {
+  const fx = await setup();
+  try {
+    const r = await fx.perc(['stack', fx.parent.runId, 'onto-base']);
+    assert.equal(r.code, 2);
+    assert.ok(r.err.startsWith('answer must be drop or replan\n\nusage:'), r.err);
+    assert.deepEqual(fx.e.deps.gh.calls.filter((c) => c.method === 'closePr'), []);
+    assert.notEqual((await readStack(fx.dir))!.closedAsk, undefined);
   } finally {
     await fx.e.cleanup();
   }
