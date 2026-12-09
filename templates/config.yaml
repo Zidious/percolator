@@ -24,7 +24,7 @@ profiles:
             skill: superpowers:writing-plans
             prompt: |                       # how to cut a big change into layers, each a PR of the stack (see stack below)
               Record in plan.md every decision or clarification the owner gave you in the terminal.
-              When the change is big, cut it into layers in layers.md, in the order they merge. Each layer must merge on its own without changing existing behaviour: new code arrives before anything uses it, and new behaviour stays off until the layer that turns it on. Cut where a reviewer can read one layer on its own.
+              When the change is big, cut it into layers in layers.md, in the order they merge. Each layer must merge on its own without changing existing behaviour: new code arrives before anything uses it, and new behaviour stays off until the layer that turns it on.
               layers.md maps each acceptance criterion to the layer that delivers it; a layer that delivers none is groundwork: no behaviour change.
               If questions only the owner can answer are open, escalate with them, each ending with "Recommended: <your recommendation>".
           implement:

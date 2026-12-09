@@ -272,6 +272,8 @@ test("the template's feature pipeline stacks big changes and perc watch follows 
     assert.match(prompt('plan'), /merge on its own without changing existing behaviour/);
     assert.match(prompt('plan'), /maps each acceptance criterion to the layer that delivers it/);
     assert.match(prompt('plan'), /groundwork: no behaviour change/);
+    // #109: prompts state facts, not coaching
+    assert.doesNotMatch(prompt('plan'), /Cut where a reviewer/);
     const review = prompt('review');
     assert.match(review, /commit the fix on the layer it belongs to, then run gh stack rebase --upstack/);
     assert.match(review, /every acceptance criterion of the ticket/);
