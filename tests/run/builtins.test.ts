@@ -17,29 +17,20 @@ function v(pipeline: object): ValidateResult {
   return { pipeline: { inputs: {}, ...pipeline }, pipelines: {}, profile: 'p' } as unknown as ValidateResult;
 }
 
-// stack_seed only in a PR run
-const STACK_BUILTINS = ['percolator.stack_seed'];
-
 test('builtinHandlers has a handler for every builtin but seed outside a fan-out pipeline', () => {
   const h = builtinHandlers({ deps, meta, v: v({}), dir: 'd', runId: 'r', now, gate });
-  assert.deepEqual(Object.keys(h).sort(), BUILTIN_NAMES.filter((n) => n !== 'percolator.seed' && !STACK_BUILTINS.includes(n)).sort());
+  assert.deepEqual(Object.keys(h).sort(), BUILTIN_NAMES.filter((n) => n !== 'percolator.seed').sort());
   for (const f of Object.values(h)) assert.equal(typeof f, 'function');
 });
 
 test('builtinHandlers adds seed in a fan-out pipeline', () => {
   const h = builtinHandlers({ deps, meta, v: v({ fan_out: { slices: { output: 'plan' } } }), dir: 'd', runId: 'r', now, gate });
-  assert.deepEqual(Object.keys(h).sort(), BUILTIN_NAMES.filter((n) => !STACK_BUILTINS.includes(n)).sort());
+  assert.deepEqual(Object.keys(h).sort(), [...BUILTIN_NAMES].sort());
 });
 
-test('builtinHandlers adds stack_seed in a PR run of a stack', () => {
-  const child = { ...meta, stack: { parent: 'p', k: 1, n: 2, title: 'One' } };
-  const h = builtinHandlers({ deps, meta: child, v: v({}), dir: 'd', runId: 'r', now, gate });
-  assert.equal(typeof h['percolator.stack_seed'], 'function');
-  assert.equal(builtinHandlers({ deps, meta, v: v({}), dir: 'd', runId: 'r', now, gate })['percolator.stack_seed'], undefined);
-});
-
-test('builtinHandlers wires stack.rebase, stack.push and stack.promote in every run', () => {
+test('builtinHandlers wires stack.init, stack.rebase, stack.push and stack.promote in every run', () => {
   const h = builtinHandlers({ deps, meta, v: v({}), dir: 'd', runId: 'r', now, gate });
+  assert.equal(typeof h['stack.init'], 'function');
   assert.equal(typeof h['stack.rebase'], 'function');
   assert.equal(typeof h['stack.push'], 'function');
   assert.equal(typeof h['stack.promote'], 'function');

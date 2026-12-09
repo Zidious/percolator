@@ -1,4 +1,5 @@
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
+import { stackInit } from '../stack/init.ts';
 import { stackPromote } from '../stack/promote.ts';
 import { stackPush } from '../stack/push.ts';
 import { stackRebase } from '../stack/rebase.ts';
@@ -15,7 +16,6 @@ import { githubOpenPr } from '../tracker/pr.ts';
 import { githubPrReply } from '../tracker/pr-reply.ts';
 import { parseTicket } from '../tracker/ticket.ts';
 import type { ValidateResult } from '../validate.ts';
-import { runDir as runDirOf } from '../workspace/run-dir.ts';
 import { startLinkedRun } from './child.ts';
 import { fanOut, percolatorSeed } from './fan-out.ts';
 import { newRunId } from './meta.ts';
@@ -24,14 +24,9 @@ import type { DriverDeps } from './prepare.ts';
 import { routeHandoff, routeRules } from './route.ts';
 
 /** Builtins that may have no handler: a step running one escalates (`no builtin "<name>" is installed`). */
-type OptionalBuiltin =
-  | 'percolator.seed'
-  | 'percolator.stack_seed';
+type OptionalBuiltin = 'percolator.seed';
 
-/**
- * A handler for every builtin; `percolator.seed` only in a fan-out pipeline, so a seed step elsewhere escalates.
- * `percolator.stack_seed` only in a PR run of a stack.
- */
+/** A handler for every builtin; `percolator.seed` only in a fan-out pipeline, so a seed step elsewhere escalates. */
 export type BuiltinHandlers = Record<Exclude<BuiltinName, OptionalBuiltin>, StepHandler> & Partial<Record<OptionalBuiltin, StepHandler>>;
 
 /** The builtin handlers of run `runId`, wired to its meta, its validated config, the driver deps and the run's gate (stack.promote asks through it). */
@@ -87,17 +82,6 @@ export function builtinHandlers({
       pipeline: meta.pipeline,
       runId,
       ...(meta.fanOut !== undefined ? { slice: { title: meta.fanOut.title } } : {}),
-      ...(meta.stack !== undefined
-        ? {
-            stack: {
-              parentDir: runDirOf(deps.home, meta.stack.parent),
-              parent: meta.stack.parent,
-              k: meta.stack.k,
-              n: meta.stack.n,
-              firstPr: v.pipeline.stack?.first_pr ?? 'ready',
-            },
-          }
-        : {}),
     }),
     'github.comment': githubComment({ gh: deps.gh, runDir: dir, runId }),
     'percolator.report': percolatorReport({ runDir: dir }),
@@ -133,6 +117,7 @@ export function builtinHandlers({
     ...(v.pipeline.fan_out !== undefined
       ? { 'percolator.seed': percolatorSeed({ runDir: dir, meta, home: deps.home, output: v.pipeline.fan_out.slices.output }) }
       : {}),
+    'stack.init': stackInit({ deps, meta, spec: v.pipeline }),
     'stack.rebase': stackRebase(stackEvent),
     'stack.push': stackPush(stackEvent),
     'stack.promote': stackPromote({
