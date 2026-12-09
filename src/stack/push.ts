@@ -15,7 +15,8 @@ import type { StackEventOptions } from './rebase.ts';
 
 /**
  * `<event run dir>/stack-push.json`, written just before gh stack push and removed once stack.json has the pushed
- * heads: each open layer's head on origin then (`before`) and in stack.json then (`heads`).
+ * heads: each open layer's head on origin before the first push of this step (`before`, kept across resumes) and in
+ * stack.json then (`heads`).
  */
 type PushMarker = { before: Record<string, string>; heads: Record<string, string> };
 
@@ -123,8 +124,10 @@ export function stackPush(o: StackEventOptions): StepHandler {
         const earlier = landedOn.has(layer.branch) ? marker?.before[layer.branch] : undefined;
         keep[layer.branch] = earlier !== undefined && earlier !== remote ? [earlier, remote] : [remote];
       }
-      // written before the push, so a resume after it knows what origin and stack.json had
-      await writeFileAtomic(path.join(o.runDir, PUSH_FILE), JSON.stringify({ before, heads } satisfies PushMarker, null, 2));
+      // written before the push, so a resume after it knows what origin and stack.json had; on a resume, origin's heads
+      // from before the first push are kept, so a later resume still checks what that push may have dropped
+      const marked: PushMarker = { before: { ...before, ...marker?.before }, heads };
+      await writeFileAtomic(path.join(o.runDir, PUSH_FILE), JSON.stringify(marked, null, 2));
       await o.ghStack.push(wt);
       await git.fetch(wt);
       for (const layer of layers) {

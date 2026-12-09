@@ -437,6 +437,32 @@ test('a resume after a push that landed checks what origin had before it too, th
   assert.equal(r.outcome.reason, `stack.push: the push to ${l1} (PR #11) dropped ${theirs.slice(0, 7)} that were on GitHub; restore them, then perc resume ${EVENT}`);
 });
 
+test('after two pushes that landed and two crashes, a commit origin had before the first push and that push dropped is still reported (real git)', async (t) => {
+  const { fx, root, other, l1, l2, crashAfterPush, push } = await twoLayers(t);
+  await git(root, 'checkout', '--quiet', l1);
+  await commitFile(root, 'fix.txt', 'fixed');
+  // someone pushes x.txt to layer 1 during the first restack, after the carry: the first push drops it, then perc dies
+  let theirs = '';
+  fx.ghStack.on('rebase', async (cwd) => {
+    await git(cwd, 'rebase', '--quiet', l1, l2);
+    if (theirs === '') theirs = await pushByHand(other, l1, 'x.txt');
+  });
+  crashAfterPush();
+  assert.equal((await push()).outcome.status, 'escalate');
+  // a hand push on top of the first push; the resume carries it, its push lands, and perc dies again
+  await git(other, 'fetch', '--quiet', 'origin');
+  await git(other, 'checkout', '--quiet', '-B', l1, `origin/${l1}`);
+  await commitFile(other, 'y.txt', 'theirs');
+  await git(other, 'push', '--quiet', 'origin', l1);
+  crashAfterPush();
+  assert.equal((await push()).outcome.status, 'escalate');
+  await git(root, 'fetch', '--quiet', 'origin');
+  assert.equal(await git(root, 'show', `origin/${l1}:y.txt`), 'theirs');
+
+  const r = await push();
+  assert.equal(r.outcome.reason, `stack.push: the push to ${l1} (PR #11) dropped ${theirs.slice(0, 7)} that were on GitHub; restore them, then perc resume ${EVENT}`);
+});
+
 test('a resume after a push that reached only layer 1 carries a hand push to layer 2 instead of taking it for a force-push (real git)', async (t) => {
   const { root, other, l1, l2, crashAfterPush, push } = await twoLayers(t);
   await git(root, 'checkout', '--quiet', l1);
