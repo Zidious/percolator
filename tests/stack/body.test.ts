@@ -40,6 +40,11 @@ test('splitBodies gives each layer its section of pr_body.md in layer order, and
   assert.deepEqual(splitBodies('', ['A', 'B']), ['', '']);
 });
 
+test('splitBodies puts the whole pr_body.md on the top layer when no section matches a layer title', () => {
+  const md = 'What changed.\n\n## Testing\n\nRan it.\n';
+  assert.deepEqual(splitBodies(md, ['A', 'B', 'C']), ['', '', 'What changed.\n\n## Testing\n\nRan it.']);
+});
+
 test('closedAskBody is the exact question, offering drop and replan only', () => {
   const body = closedAskBody({ parent: 'run1', k: 2, n: 4, closed: 12, above: [13, 14], issue: 95 });
   assert.equal(

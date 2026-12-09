@@ -17,10 +17,15 @@ export function stackPrBody(o: { issue: number; k: number; n: number; parent: st
   return `${parts.join('\n\n')}\n`;
 }
 
-/** Each layer's `## <title>` section of `pr_body.md`, in layer order; `''` for a layer without one. */
+/**
+ * Each layer's `## <title>` section of `pr_body.md`, in layer order; `''` for a layer without one. When no section
+ * matches a layer title, the whole `pr_body.md` goes on the top layer.
+ */
 export function splitBodies(prBody: string, titles: string[]): string[] {
   const sections = splitSections(prBody);
-  return titles.map((t) => sections.find((s) => s.title === t)?.body ?? '');
+  const bodies = titles.map((t) => sections.find((s) => s.title === t)?.body);
+  if (bodies.every((b) => b === undefined)) return titles.map((_, i) => (i === titles.length - 1 ? prBody.trim() : ''));
+  return bodies.map((b) => b ?? '');
 }
 
 /** The question posted on the ticket when PR k was closed without merging. */

@@ -69,6 +69,12 @@ function buildBrief(build: NonNullable<StackTask['build']>): string {
   );
 }
 
+/** stack.open puts each layer's section of pr_body.md on that layer's PR. */
+function prBodyBrief(build: NonNullable<StackTask['build']>): string {
+  const titles = build.layers.map((l) => `"${l.title}"`).join(', ');
+  return `This change opens as a stack of ${build.layers.length} pull requests; pr_body.md has one "## <title>" section per layer, in layer order, with these exact titles: ${titles}. Each section is the description of that layer's pull request.`;
+}
+
 const layerBrief = (l: LayerTask): string => `This run checks layer ${l.k} of ${l.n}, "${l.title}", on branch ${l.branch}, which is checked out.`;
 
 export type TaskInput = {
@@ -180,6 +186,10 @@ export function buildTask(t: TaskInput): string {
   if (!isSlot && contract !== undefined && gateVerify) sections.push(`## Verify\n\n${contract}`);
 
   if (t.layer !== undefined) sections.push(`## Layer\n\n${layerBrief(t.layer)}`);
+
+  // the step that writes pr_body: by its stage contract, or a hook whose prompt names it
+  const writesPrBody = required.includes('pr_body') || (t.prompt ?? '').includes('pr_body');
+  if (t.stack?.build !== undefined && contract === undefined && writesPrBody) sections.push(`## Stack\n\n${prBodyBrief(t.stack.build)}`);
 
   const fallback = isSlot ? 'Carry out the stage contract above.' : "Carry out the node's purpose.";
   sections.push(`## Task\n\n${t.prompt !== undefined ? renderTemplate(t.prompt, vars) : fallback}`);

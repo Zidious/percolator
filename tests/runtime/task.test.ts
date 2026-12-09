@@ -585,6 +585,29 @@ test('the stack text reaches only its own stage, and a verify round gets none', 
   assert.ok(!verifying.includes('gh stack'));
 });
 
+const PR_BODY_SENTENCE =
+  'This change opens as a stack of 2 pull requests; pr_body.md has one "## <title>" section per layer, in layer order, with these exact titles: "Schema", "Parser". Each section is the description of that layer\'s pull request.';
+
+test('once the stack is set up, an agent step whose prompt writes pr_body gets one section per layer, by exact title', () => {
+  const hook = step({ id: 'pr-description', stage: 'deliver', role: 'hook', slotLast: false });
+  const text = buildTask(input({ step: hook, prompt: 'Write the description to {{outputs_dir}}/pr_body.md.', stack: BUILD_STAGE }));
+  assert.ok(text.includes(`## Stack\n\n${PR_BODY_SENTENCE}\n\n## Task`), text);
+});
+
+test('a stage whose contract includes pr_body gets the pr_body sentence too', () => {
+  const describe = step({ id: 'describe', stage: 'describe' });
+  const c = ctx({ graph: { ...ctx().graph, contracts: { describe: ['pr_body'] } } as RunContext['graph'] });
+  assert.ok(buildTask(input({ step: describe, ctx: c, pipeline: 'bugfix', stack: BUILD_STAGE })).includes(PR_BODY_SENTENCE));
+});
+
+test('the pr_body sentence needs the stack set up, and a step that writes pr_body', () => {
+  const hook = step({ id: 'pr-description', stage: 'deliver', role: 'hook', slotLast: false });
+  const prompt = 'Write {{outputs_dir}}/pr_body.md.';
+  assert.ok(!buildTask(input({ step: hook, prompt, stack: LAYERS_STAGE })).includes('## Stack'));
+  assert.ok(!buildTask(input({ step: hook, prompt: 'Write notes.', stack: BUILD_STAGE })).includes('## Stack'));
+  assert.ok(!buildTask(input({ step: hook, prompt })).includes('## Stack'));
+});
+
 test('a per-layer run names its layer and branch, on any step', () => {
   const layer = { k: 2, n: 3, title: 'Parser', branch: 'percolator/r1-l2' };
   const sentence = 'This run checks layer 2 of 3, "Parser", on branch percolator/r1-l2, which is checked out.';

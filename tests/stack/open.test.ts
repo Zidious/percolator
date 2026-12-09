@@ -41,7 +41,7 @@ type Fx = {
  * A run of feature on #5 whose worktree is a real repo on the top layer of a three-layer stack; gh stack submit opens
  * #201–#203 as drafts. `stack: null`: the run did not stack; `numbered`: an earlier attempt recorded the PRs.
  */
-async function setup(o: { stack?: null; numbered?: boolean; notes?: string; crashAfterSubmit?: boolean } = {}): Promise<Fx> {
+async function setup(o: { stack?: null; numbered?: boolean; notes?: string; crashAfterSubmit?: boolean; prBody?: string } = {}): Promise<Fx> {
   const gh = new FakeGh({ readFile: (f) => readFileSync(f, 'utf8') });
   const env = await fakeRunEnv({ gh });
   const repo = await makeRepo();
@@ -84,7 +84,7 @@ async function setup(o: { stack?: null; numbered?: boolean; notes?: string; cras
     }
   }
   await fs.mkdir(path.join(dir, path.dirname(PR_BODY_REL)), { recursive: true });
-  await fs.writeFile(path.join(dir, PR_BODY_REL), PR_BODY);
+  await fs.writeFile(path.join(dir, PR_BODY_REL), o.prBody ?? PR_BODY);
   // a verify round of review that wrote notes it did not fix
   const history: StepRecord[] = [];
   if (o.notes !== undefined) {
@@ -294,6 +294,21 @@ test("each layer's head is recorded from git, not from gh stack view", async () 
     const heads = await Promise.all([b1!, b2!, b3!].map(async (b) => (await git(wt, 'rev-parse', b)).trim()));
     assert.equal(new Set(heads).size, 3);
     assert.deepEqual((await readStack(fx.dir))!.prs.map((p) => p.head), heads);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a pr_body with no section matching a layer title goes whole on the top PR', async () => {
+  const fx = await setup({ prBody: 'What changed and why.\n\n## Testing\n\nRan it.\n' });
+  try {
+    assert.equal((await fx.run()).status, 'pass');
+    const id = fx.meta.runId;
+    assert.deepEqual(fx.gh.prs.map((p) => p.body), [
+      `Part 1 of 3 · groundwork, no behaviour change · Ref #5\n\n<!-- percolator:stack run=${id} k=1 n=3 -->\n`,
+      `Part 2 of 3 · delivers criteria 1, 3 · Ref #5\n\n<!-- percolator:stack run=${id} k=2 n=3 -->\n`,
+      `Part 3 of 3 · completes #5 · Closes #5\n\nWhat changed and why.\n\n## Testing\n\nRan it.\n\n<!-- percolator:stack run=${id} k=3 n=3 -->\n`,
+    ]);
   } finally {
     await fx.cleanup();
   }
