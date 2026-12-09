@@ -130,18 +130,19 @@ profiles:
             agent: claude
             model: opus
             prompt: |
-              If the inputs list conflicts, resolve them in the worktree, git add the files, and run GIT_EDITOR=true gh stack rebase --continue. If you cannot, run GIT_EDITOR=true gh stack rebase --abort and escalate. If the inputs include review findings, fix them. Otherwise finish with status pass.
-              Findings from verify are the tests that failed after the rebase: fix them too.
+              If the inputs list conflicts, resolve them in the worktree, git add the files, and run GIT_EDITOR=true gh stack rebase --continue. If you cannot, run GIT_EDITOR=true gh stack rebase --abort and escalate. If the inputs include findings, fix them. Otherwise finish with status pass.
+              Findings from verify are the tests that failed after the rebase, each starting with "layer <k> (<branch>):". A finding from review or verify names its layer: fix it on that layer with git checkout <branch>, commit, then GIT_EDITOR=true gh stack rebase --upstack, and check out the PR's branch again.
               If you changed any code, write true to patch_changed.md in your outputs, so review looks at your change; otherwise do not write it.
               End each question you escalate with "Recommended: <your recommendation>".
           review:
-            when: { output: patch_changed, is: "true" }   # skipped when the PR's own patch did not change
+            when: { output: patch_changed, is: "true" }   # skipped when no layer's own patch changed
             agent: claude
             model: opus
             skill: deep-dive-review
             max_rounds: 3
             prompt: |
-              Review only what changed in this PR's own patch: the rebase's range_diff in the inputs, and git diff <new_base>...HEAD, where <new_base> is the commit in the rebase's new_base input. Commits that came from the base are not this PR's; do not review them.
+              Review each `## PR #<n>` section of the rebase's range_diff in the inputs: one for each open layer whose own patch changed. For each, look at git diff <branch below>...<that layer's branch>; for the bottom open layer, the branch below is origin/<trunk>, at the commit in the rebase's new_base input. Commits from the layer below are not that layer's; do not review them. Start each finding with the layer it belongs to.
+              Fix a finding on the layer it belongs to: git checkout <branch>, commit, then GIT_EDITOR=true gh stack rebase --upstack. Then check out the PR's branch again.
               In a round the owner granted at the cap, check only that each ticked finding is fixed and that its fix broke nothing nearby; what you verified goes in your final message, not in notes.md.
               End each question you escalate with "Recommended: <your recommendation>".
           verify:

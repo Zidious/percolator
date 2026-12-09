@@ -325,6 +325,7 @@ test("the template's stack-restack comments say verify covers every open layer a
   assert.doesNotMatch(text, /lowest changed/);
   assert.match(text, /layers: each +# on every open layer of the stack, bottom up/);
   assert.doesNotMatch(text, /force-push someone made to a layer pauses/);
+  assert.match(text, /when: \{ output: patch_changed, is: "true" \} +# skipped when no layer's own patch changed/);
   assert.match(text, /push: \{ builtin: stack\.push \} +# gh stack push; .*a push that would drop a commit someone else pushed pauses the run for you/);
 });
 
@@ -340,7 +341,16 @@ test("the template's stack-restack pipeline rebases, resolves, reviews what chan
     assert.equal(def('promote').builtin, 'stack.promote');
     assert.deepEqual(def('review').when, { output: 'patch_changed', is: 'true' });
     assert.equal(def('review').skill, 'deep-dive-review');
-    assert.match(def('review').prompt as string, /git diff <new_base>\.\.\.HEAD/);
+    // stack.rebase restacks every open layer: range_diff has a `## PR #<n>` section per layer whose own patch changed
+    const review = def('review').prompt as string;
+    assert.match(review, /each `## PR #<n>` section of the rebase's range_diff/);
+    assert.match(review, /git diff <branch below>\.\.\.<that layer's branch>/);
+    assert.match(review, /bottom open layer.*origin\/<trunk>/);
+    assert.match(review, /git checkout <branch>.*GIT_EDITOR=true gh stack rebase --upstack/);
+    assert.doesNotMatch(review, /this PR's own patch|git diff <new_base>\.\.\.HEAD/);
+    const resolve = def('resolve').prompt as string;
+    assert.match(resolve, /names its layer/);
+    assert.match(resolve, /git checkout <branch>.*GIT_EDITOR=true gh stack rebase --upstack.*check out the PR's branch again/);
     assert.deepEqual(def('verify').command, ['pnpm', 'test']);
     assert.deepEqual(def('verify').on_fail, { back_to: 'resolve', max_rounds: 3 });
     assert.equal(def('verify').layers, 'each');
