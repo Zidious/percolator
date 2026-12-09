@@ -10,6 +10,7 @@ import { collectOutputs } from '../runtime/outcome.ts';
 import { escalate, latestOutput } from '../tracker/exits/latest.ts';
 import { noticedNotes } from '../tracker/exits/notes.ts';
 import { GhStackError } from '../tracker/gh-stack.ts';
+import type { StackView } from '../tracker/gh-stack.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
 import { splitBodies, stackPrBody } from './body.ts';
@@ -18,8 +19,8 @@ import type { StackFile } from './file.ts';
 import { cliStackGit } from './git.ts';
 
 /**
- * The stack-open step: opens every layer of `stack.json` as a draft PR with `gh stack submit` (once: a resume with
- * every PR recorded skips it), records the PRs, sets each one's title and body, readies PR 1 unless `first_pr: draft`,
+ * The stack-open step: opens every layer of `stack.json` as a draft PR with `gh stack submit` (once: a resume whose
+ * gh stack view lists a PR for every layer skips it), records the PRs and the heads submit pushed, sets each one's title and body, readies PR 1 unless `first_pr: draft`,
  * detaches HEAD so no layer branch stays checked out in the worktree, and skips the rest of the run. No `stack.json`
  * passes with no outputs: the pipeline's exit opens the one PR.
  */
@@ -37,7 +38,6 @@ export function stackOpen(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
         const how = busy === 'rebase' ? 'gh stack rebase --continue' : 'git cherry-pick --continue';
         return escalate(`stack.open: a ${busy} is still in progress in ${wt}; finish it (${how}) or abort it, then perc resume ${runId}`);
       }
-      if (!stack.prs.every((p) => p.number !== undefined)) await o.deps.ghStack.submit(wt);
       // gh stack view only works from a branch of the stack: a resume may find HEAD already detached
       const top = stack.prs.at(-1)!.branch;
       try {
@@ -47,14 +47,21 @@ export function stackOpen(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
           `stack.open: git checkout ${top} in ${wt} failed for run ${runId}: ${gitWhy(err)}; commit or discard the changes there, then perc resume ${runId}`,
         );
       }
-      const view = await o.deps.ghStack.view(wt);
-      const opened: Record<string, { number: number; url: string; head?: string }> = {};
+      // GitHub, not stack.json, says what is open: a crash after submit but before stack.json recorded the PRs
+      const prOf = (view: StackView, branch: string) => view.branches.find((x) => x.name === branch)?.pr;
+      let view = await o.deps.ghStack.view(wt);
+      if (stack.prs.some((p) => prOf(view, p.branch) === undefined)) {
+        await o.deps.ghStack.submit(wt);
+        view = await o.deps.ghStack.view(wt);
+      }
+      const opened: Record<string, { number: number; url: string; head: string }> = {};
       for (const p of stack.prs) {
-        const b = view.branches.find((x) => x.name === p.branch);
-        if (b?.pr === undefined) {
+        const pr = prOf(view, p.branch);
+        if (pr === undefined) {
           return escalate(`stack.open: gh stack view lists no pull request for ${p.branch}; check the stack with gh stack view, then perc resume ${runId}`);
         }
-        opened[p.branch] = { number: b.pr.number, url: b.pr.url, ...(b.head !== undefined ? { head: b.head } : {}) };
+        // what submit pushed is the local branch
+        opened[p.branch] = { number: pr.number, url: pr.url, head: await runGit(['rev-parse', '--verify', `refs/heads/${p.branch}`], wt) };
       }
       const at = new Date().toISOString();
       stack = await updateStack(runDir, (s) => ({

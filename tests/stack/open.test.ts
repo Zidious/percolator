@@ -41,7 +41,7 @@ type Fx = {
  * A run of feature on #5 whose worktree is a real repo on the top layer of a three-layer stack; gh stack submit opens
  * #201–#203 as drafts. `stack: null`: the run did not stack; `numbered`: an earlier attempt recorded the PRs.
  */
-async function setup(o: { stack?: null; numbered?: boolean; notes?: string } = {}): Promise<Fx> {
+async function setup(o: { stack?: null; numbered?: boolean; notes?: string; crashAfterSubmit?: boolean } = {}): Promise<Fx> {
   const gh = new FakeGh({ readFile: (f) => readFileSync(f, 'utf8') });
   const env = await fakeRunEnv({ gh });
   const repo = await makeRepo();
@@ -60,23 +60,28 @@ async function setup(o: { stack?: null; numbered?: boolean; notes?: string } = {
       })),
     };
     await writeStack(dir, stack);
-    const openPrs = (): void => {
-      for (const [i, b] of branches.entries()) {
-        gh.prs.push({ number: 201 + i, url: `https://${REPO}/pull/${201 + i}`, repo: REPO, base: i === 0 ? 'main' : branches[i - 1]!, head: b, title: b, body: '', draft: true });
-      }
-    };
-    if (o.numbered) openPrs();
-    else ghStack.on('submit', openPrs);
     const head = (await git(repo.root, 'rev-parse', 'HEAD')).trim();
+    // gh stack view lists a branch's PR once submit opened it
     const view: StackView = {
       trunk: 'main',
       currentBranch: branches[2]!,
-      branches: branches.map((name, i) => ({
-        name, base: head, head, isCurrent: i === 2, isMerged: false, isQueued: false, needsRebase: false,
-        pr: { number: 201 + i, url: `https://${REPO}/pull/${201 + i}`, state: 'OPEN' },
-      })),
+      branches: branches.map((name, i) => ({ name, base: head, head, isCurrent: i === 2, isMerged: false, isQueued: false, needsRebase: false })),
     };
     ghStack.views.set(repo.root, view);
+    const openPrs = (): void => {
+      for (const [i, b] of branches.entries()) {
+        gh.prs.push({ number: 201 + i, url: `https://${REPO}/pull/${201 + i}`, repo: REPO, base: i === 0 ? 'main' : branches[i - 1]!, head: b, title: b, body: '', draft: true });
+        view.branches[i]!.pr = { number: 201 + i, url: `https://${REPO}/pull/${201 + i}`, state: 'OPEN' };
+      }
+    };
+    if (o.numbered) openPrs();
+    else {
+      ghStack.on('submit', () => {
+        openPrs();
+        // the process dies before stack.json records the PRs: here, the view right after submit fails
+        if (o.crashAfterSubmit) ghStack.fail('view', 'failed');
+      });
+    }
   }
   await fs.mkdir(path.join(dir, path.dirname(PR_BODY_REL)), { recursive: true });
   await fs.writeFile(path.join(dir, PR_BODY_REL), PR_BODY);
@@ -237,18 +242,58 @@ test('a rebase in progress in the worktree escalates before anything is submitte
   }
 });
 
-test('a layer gh stack view lists without a PR escalates, naming the branch', async () => {
-  const fx = await setup();
+test('a layer gh stack view still lists without a PR after submit escalates, naming the branch', async () => {
+  const fx = await setup({ numbered: true });
   try {
     const view = fx.ghStack.views.get(fx.meta.worktree)!;
     delete view.branches[1]!.pr;
     const r = await fx.run();
+    assert.equal(stackCalls(fx, 'submit').length, 1);
     assert.equal(r.status, 'escalate');
     assert.equal(
       r.reason,
       `stack.open: gh stack view lists no pull request for ${layerBranch(fx.meta.runId, 2)}; check the stack with gh stack view, then perc resume ${fx.meta.runId}`,
     );
     assert.deepEqual(ghCalls(fx, 'editPr'), []);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a resume after a crash between submit and recording the PRs submits nothing again', async () => {
+  const fx = await setup({ crashAfterSubmit: true });
+  try {
+    const crashed = await fx.run();
+    assert.equal(crashed.status, 'escalate');
+    assert.equal((await readStack(fx.dir))!.prs.some((p) => p.number !== undefined), false);
+    const r = await fx.run();
+    assert.equal(r.status, 'pass', r.reason);
+    assert.equal(stackCalls(fx, 'submit').length, 1);
+    assert.deepEqual((await readStack(fx.dir))!.prs.map((p) => p.number), [201, 202, 203]);
+    assert.equal(fx.gh.prs.length, 3);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test("each layer's head is recorded from git, not from gh stack view", async () => {
+  const fx = await setup();
+  try {
+    const wt = fx.meta.worktree;
+    const [b1, b2, b3] = [1, 2, 3].map((k) => layerBranch(fx.meta.runId, k));
+    // each layer has its own commit
+    for (const [i, b] of [b1!, b2!, b3!].entries()) {
+      await git(wt, 'checkout', '-q', b);
+      if (i > 0) await git(wt, 'merge', '-q', '--ff-only', [b1, b2][i - 1]!);
+      await fs.writeFile(path.join(wt, `l${i + 1}.txt`), `${i + 1}\n`);
+      await git(wt, 'add', '.');
+      await git(wt, 'commit', '-q', '-m', `layer ${i + 1}`);
+    }
+    for (const b of fx.ghStack.views.get(wt)!.branches) b.head = 'f'.repeat(40);
+    assert.equal((await fx.run()).status, 'pass');
+    const heads = await Promise.all([b1!, b2!, b3!].map(async (b) => (await git(wt, 'rev-parse', b)).trim()));
+    assert.equal(new Set(heads).size, 3);
+    assert.deepEqual((await readStack(fx.dir))!.prs.map((p) => p.head), heads);
   } finally {
     await fx.cleanup();
   }
