@@ -56,6 +56,9 @@ export interface StackGit {
    */
   pushLease(cwd: string, branch: string, expected: string): Promise<'pushed' | 'lease-failed' | { refused: string }>;
   remoteHead(cwd: string, branch: string): Promise<string | undefined>;
+  /** commits of `limit..head` not in `upstream` by patch-id (git cherry's "+" lines), oldest first */
+  cherry(cwd: string, upstream: string, head: string, limit?: string): Promise<string[]>;
+  checkout(cwd: string, ref: string): Promise<void>;
 }
 
 // `--` cannot protect rev arguments, so a value that git would read as an option is refused.
@@ -165,5 +168,15 @@ export const cliStackGit: StackGit = {
     assertRef(branch);
     const out = await runGit(['ls-remote', 'origin', `refs/heads/${branch}`], cwd);
     return out.split(/\s+/)[0] || undefined;
+  },
+  async cherry(cwd, upstream, head, limit) {
+    const refs = limit === undefined ? [upstream, head] : [upstream, head, limit];
+    refs.forEach(assertRef);
+    const out = await runGit(['cherry', ...refs], cwd);
+    return out.split('\n').flatMap((l) => /^\+ ([0-9a-f]+)/.exec(l.trim())?.[1] ?? []);
+  },
+  async checkout(cwd, ref) {
+    assertRef(ref);
+    await runGit(['checkout', '--quiet', ref, '--'], cwd);
   },
 };

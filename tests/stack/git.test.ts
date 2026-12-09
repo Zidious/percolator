@@ -220,6 +220,26 @@ describe('cliStackGit', () => {
     await assert.rejects(cliStackGit.revParse(env.root, '--output=x'), { message: 'git: ref must not start with "-": --output=x' });
     await assert.rejects(cliStackGit.remoteHead(env.root, '-b'), { message: 'git: ref must not start with "-": -b' });
     await assert.rejects(cliStackGit.rebaseOnto(env.root, 'main', '-x'), { message: 'git: ref must not start with "-": -x' });
+    await assert.rejects(cliStackGit.cherry(env.root, 'main', 'main', '-x'), { message: 'git: ref must not start with "-": -x' });
+    await assert.rejects(cliStackGit.checkout(env.root, '-b'), { message: 'git: ref must not start with "-": -b' });
+  });
+
+  it('cherry lists the commits of limit..head not in upstream by patch-id, oldest first', async () => {
+    const { cwd, heads, branch } = await stack();
+    // main gets a copy of the second commit's patch
+    await git(cwd, 'checkout', '--quiet', 'main');
+    await git(cwd, 'cherry-pick', heads[1]!);
+    assert.deepEqual(await cliStackGit.cherry(cwd, 'main', branch), [heads[0], heads[2]]);
+    assert.deepEqual(await cliStackGit.cherry(cwd, 'main', branch, heads[0]!), [heads[2]]);
+    await git(cwd, 'reset', '--quiet', '--hard', 'origin/main');
+  });
+
+  it('checkout switches to a branch', async () => {
+    const { cwd, branch } = await stack();
+    await git(cwd, 'checkout', '--quiet', 'main');
+    await cliStackGit.checkout(cwd, branch);
+    assert.equal(await git(cwd, 'branch', '--show-current'), branch);
+    await git(cwd, 'checkout', '--quiet', 'main');
   });
 });
 

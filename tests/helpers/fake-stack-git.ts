@@ -63,6 +63,15 @@ export class FakeStackGit implements StackGit {
     this.record('pushLease', cwd, branch, expected);
     return this.lease;
   }
+  /** what `cherry` returns, keyed `upstream..head` (limit ignored); unset = [] */
+  cherries = new Map<string, string[]>();
+  async cherry(cwd: string, upstream: string, head: string, limit?: string): Promise<string[]> {
+    this.record('cherry', cwd, upstream, head, limit);
+    return this.cherries.get(`${upstream}..${head}`) ?? [];
+  }
+  async checkout(cwd: string, ref: string): Promise<void> {
+    this.record('checkout', cwd, ref);
+  }
   async remoteHead(cwd: string, branch: string): Promise<string | undefined> {
     this.record('remoteHead', cwd, branch);
     return this.refs.get(`origin/${branch}`);
