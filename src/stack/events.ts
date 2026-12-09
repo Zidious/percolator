@@ -15,12 +15,15 @@ export type StackObservation = {
   goneRuns: string[];
 };
 
-export type StackEvent = 'merged' | 'promote' | 'base_moved' | 'updated' | 'checks_failed';
+export const STACK_EVENTS = ['merged', 'promote', 'base_moved', 'updated', 'checks_failed'] as const;
+export type StackEvent = (typeof STACK_EVENTS)[number];
 export type StackAction =
   | { kind: 'end'; reason: 'merged' | 'ticket closed' | 'closed' }
   | { kind: 'ask-closed'; k: number }
   /** the top open PR was closed with nothing open above it: record it closed and keep following the rest */
   | { kind: 'mark-closed'; k: number }
+  /** the top open PR was pushed by hand: nothing above it to restack, so its new head is only recorded */
+  | { kind: 'record-head'; k: number; head: string }
   /** closedAsk pending: no event fires */
   | { kind: 'wait-closed' }
   | { kind: 'event'; event: StackEvent; k: number; key: string; detail: string };
@@ -111,6 +114,9 @@ export function stackActions(o: {
     if (open.some((a) => a.k > p.k)) return [o.closed === 'ask' ? { kind: 'ask-closed', k: p.k } : { kind: 'end', reason: 'closed' }];
     if (p.state !== 'closed') actions.push({ kind: 'mark-closed', k: p.k });
   }
+  const top = open.at(-1)!;
+  const topHead = view(top)!.headRefOid;
+  if (top.head !== undefined && topHead !== top.head) actions.push({ kind: 'record-head', k: top.k, head: topHead });
 
   // merged: on the bottom open PR, keyed by the highest PR merged below it, until its run ended (GitHub merges stacked
   // PRs only into the base, so a PR merged above an open one starts nothing)
@@ -134,8 +140,8 @@ export function stackActions(o: {
     actions.push(event('base_moved', bottom, `:${obs.baseHead}`, `PR #${bottom.number} conflicts with ${stack.base} at ${obs.baseHead}`));
   }
 
-  // updated: an open PR whose head is not the one Percolator last pushed (a push by hand to any layer)
-  for (const p of open) {
+  // updated: an open PR below the top whose head is not the one Percolator last pushed (a push by hand to it)
+  for (const p of open.slice(0, -1)) {
     const head = view(p)!.headRefOid;
     if (p.head !== undefined && head !== p.head) actions.push(event('updated', p, `:${head}`, `PR #${p.number} changed to ${head}`));
   }

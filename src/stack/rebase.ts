@@ -12,6 +12,7 @@ import { findStackByPr, stackFailure } from './file.ts';
 import type { StackFile, StackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
 import type { StackGit } from './git.ts';
+import type { StackEvent } from './events.ts';
 import { carryForeign } from './guard.ts';
 
 /** What both event builtins of a stack are given: the event run's dir, worktree and inputs (`pr`). */
@@ -26,6 +27,11 @@ export type StackEventOptions = {
   inputs: Record<string, string>;
   /** the event run's id (what `perc resume` takes) */
   runId: string;
+  /**
+   * The stack event that started the run (run.json's trigger, so a resume reads the same); none on a run started by
+   * hand. `updated` (a hand push to the PR) restacks only the layers above the PR; any other restacks onto the trunk.
+   */
+  event?: StackEvent;
 };
 
 /**
@@ -221,7 +227,9 @@ async function rangeValues(c: RestackCtx, f: Planned): Promise<{ values: Record<
 
 /**
  * `stack.rebase`: restacks the stack of the run's PR (input `pr`) with one full `gh stack rebase`, after carrying the
- * commits someone else pushed onto each open layer. Rebase conflicts are outputs for a resolve stage, never
+ * commits someone else pushed onto each open layer; a run of an `updated` event (a hand push to the PR) instead
+ * restacks only the layers above the PR onto it (`gh stack rebase --upstack --no-trunk -- <PR branch>`), never onto
+ * the trunk. Rebase conflicts are outputs for a resolve stage, never
  * an escalation. Run again, it never rebases twice: a rebase in progress is reported as it is, a rebase that already
  * ran only has its outputs recomputed.
  */
@@ -281,8 +289,11 @@ export function stackRebase(o: StackEventOptions): StepHandler {
         planned = plan;
       }
 
+      // a hand push restacks the layers above it onto it, and nothing onto the trunk (only a merge or a moved base does)
+      const upward = o.event === 'updated';
       try {
-        await o.ghStack.rebase(wt);
+        await o.ghStack.rebase(wt, upward ? { upstack: true, noTrunk: true, branch: pr.branch } : undefined);
+        if (upward) await git.checkout(wt, pr.branch);
       } catch (err) {
         if (!(err instanceof GhStackError)) throw err;
         if (err.kind === 'rebase-in-progress' && file?.state === undefined) return rebaseInProgress(c);

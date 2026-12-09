@@ -469,7 +469,7 @@ test('a stack trigger adds the stack firings', async () => {
       pipeline: 'stack-restack',
       ticket: `${STACK_REPO}#5`,
       inputs: { pr: urlOf(2) },
-      trigger: { kind: 'stack', detail: 'PR #11 merged; PR #12 goes onto main' },
+      trigger: { kind: 'stack', detail: 'PR #11 merged; PR #12 goes onto main', event: 'merged' },
     },
   ]);
   await fx.cleanup();

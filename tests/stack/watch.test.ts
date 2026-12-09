@@ -181,7 +181,7 @@ test('squash-merging PR 1 starts stack-restack for PR 2 on the ticket', async ()
       pipeline: 'stack-restack',
       ticket: fx.parent.ticket,
       inputs: { pr: fx.url(12) },
-      trigger: { kind: 'stack', detail: 'PR #11 merged; PR #12 goes onto main' },
+      trigger: { kind: 'stack', detail: 'PR #11 merged; PR #12 goes onto main', event: 'merged' },
     },
   ]);
   const seen = (await readStackSeen(fx.dir))!;
@@ -212,17 +212,34 @@ test('one event run per stack: a stack-restack run on PR 1, even waiting at its 
   await fx.e.cleanup();
 });
 
-test('one event run per stack: with a stack-restack run live on PR 1, a push by hand to PR 3 is pending, not fired', async () => {
+test('one event run per stack: with a stack-restack run live on PR 1, a push by hand to PR 2 is pending, not fired', async () => {
   const fx = await setup();
-  fx.ghPr(13).headSha = 'head3b';
+  fx.ghPr(12).headSha = 'head2b';
   assert.deepEqual(await poll(fx, { spec: spec({ ...SPEC_ON, updated: 'stack-restack' }), live: true, blocking: (pr) => pr === 11 }), []);
   assert.deepEqual((await readStackSeen(fx.dir))!.pending, [
-    { event: 'updated', number: 13, pipeline: 'stack-restack', command: `perc run ${fx.parent.ticket} --pipeline stack-restack --input pr=${fx.url(13)}` },
+    { event: 'updated', number: 12, pipeline: 'stack-restack', command: `perc run ${fx.parent.ticket} --pipeline stack-restack --input pr=${fx.url(12)}` },
   ]);
   assert.deepEqual(fx.ledger.fired, {});
-  // once that run ends, it fires
+  // once that run ends, it fires, telling the run which event it is
   const firings = await poll(fx, { spec: spec({ ...SPEC_ON, updated: 'stack-restack' }) });
-  assert.deepEqual(firings.map((f) => [f.key, f.trigger?.detail]), [[`${fx.prefix}:updated:#13:head3b`, 'PR #13 changed to head3b']]);
+  assert.deepEqual(firings.map((f) => [f.key, f.trigger]), [
+    [`${fx.prefix}:updated:#12:head2b`, { kind: 'stack', detail: 'PR #12 changed to head2b', event: 'updated' }],
+  ]);
+  await fx.e.cleanup();
+});
+
+test('a push by hand to the top open PR starts no run: its head is recorded in stack.json, so it fires no more', async () => {
+  const fx = await setup();
+  fx.ghPr(13).headSha = 'head3b';
+  const on = spec({ ...SPEC_ON, updated: 'stack-restack' });
+  // held back while a run is live on the stack
+  assert.deepEqual(await poll(fx, { spec: on, live: true, blocking: (pr) => pr === 11 }), []);
+  assert.equal((await readStack(fx.dir))!.prs[2]!.head, 'head3');
+  assert.deepEqual(await poll(fx, { spec: on }), []);
+  assert.equal((await readStack(fx.dir))!.prs[2]!.head, 'head3b');
+  assert.deepEqual((await readStackSeen(fx.dir))!.pending, []);
+  assert.deepEqual(fx.ledger.fired, {});
+  assert.deepEqual(await poll(fx, { spec: on }), []);
   await fx.e.cleanup();
 });
 

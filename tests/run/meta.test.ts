@@ -176,10 +176,21 @@ test('trigger round-trips in run.json', async () => {
   }
 });
 
-test('readRunMeta refuses a trigger of an unknown kind or with a non-string detail', async () => {
+test("a stack trigger's event round-trips in run.json", async () => {
   const { dir, cleanup } = await tmp();
   try {
-    for (const trigger of [{ kind: 'cron' }, { kind: 'label', detail: 3 }, 'label']) {
+    const m: RunMeta = { ...meta('r1', '2026-01-01T00:00:00.000Z'), trigger: { kind: 'stack', detail: 'PR #12 changed to abc', event: 'updated' } };
+    await writeRunMeta(dir, m);
+    assert.deepEqual(await readRunMeta(dir), m);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('readRunMeta refuses a trigger of an unknown kind or event, or with a non-string detail', async () => {
+  const { dir, cleanup } = await tmp();
+  try {
+    for (const trigger of [{ kind: 'cron' }, { kind: 'label', detail: 3 }, 'label', { kind: 'stack', event: 'rebased' }, { kind: 'stack', event: 1 }]) {
       await fs.writeFile(path.join(dir, 'run.json'), JSON.stringify({ ...meta('r1', 'x'), trigger }));
       await assert.rejects(readRunMeta(dir), {
         message: `Run metadata ${path.join(dir, 'run.json')} is missing or invalid: trigger`,

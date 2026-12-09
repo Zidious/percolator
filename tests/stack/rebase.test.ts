@@ -51,6 +51,32 @@ test('a clean restack runs one full gh stack rebase and compares every open laye
   }
 });
 
+test('an updated run takes in the hand push and restacks only the layers above the pushed one, never onto the trunk', async () => {
+  const fx = await stackFixture();
+  try {
+    // someone pushed hand2 on top of PR 2; main moved too, which only a merge or base_moved restack takes in
+    fx.git.refs.set(`origin/${branchOf(2)}`, 'hand2');
+    fx.git.ancestors.add('head2..hand2');
+    fx.git.ancestors.add('head1..hand2');
+    fx.ghStack.on('rebase', () => {
+      fx.git.refs.set(branchOf(3), 'new3');
+    });
+    const r = await fx.run(stackRebase({ ...fx.opts(2), event: 'updated' }), 'rebase');
+    assert.equal(r.outcome.reason, undefined);
+    assert.deepEqual(calls(fx, 'setBranch'), [[branchOf(2), 'hand2']]);
+    assert.deepEqual(rebases(fx), [[{ upstack: true, noTrunk: true, branch: branchOf(2) }]]);
+    assert.deepEqual(calls(fx, 'checkout').at(-1), [branchOf(2)]);
+    assert.deepEqual(calls(fx, 'rangeDiff'), [
+      ['main0..head1', 'main0..head1'],
+      ['head1..hand2', 'head1..hand2'],
+      ['head2..head3', 'hand2..new3'],
+    ]);
+    assert.equal(await r.read('patch_changed'), 'false\n');
+  } finally {
+    await fx.cleanup();
+  }
+});
+
 test('the bottom layer is compared from the trunk', async () => {
   const fx = await stackFixture();
   try {

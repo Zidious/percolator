@@ -6,8 +6,8 @@ import type { DriverDeps } from '../../src/run/prepare.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { BUILTIN_NAMES } from '../../src/tracker/index.ts';
 import type { ValidateResult } from '../../src/validate.ts';
-import { makeRepo } from '../helpers/git-repo.ts';
-import { EVENT, REPO, stackFixture, urlOf } from '../helpers/stack-fixture.ts';
+import { git, makeRepo } from '../helpers/git-repo.ts';
+import { EVENT, REPO, branchOf, stackFixture, urlOf } from '../helpers/stack-fixture.ts';
 
 const meta = { runId: 'r', pipeline: 'feature', inputs: {}, worktree: 'w', branch: 'b', base: 'main', repo: 'o/r' } as unknown as RunMeta;
 const deps = { home: 'h' } as unknown as DriverDeps;
@@ -72,6 +72,28 @@ test("stack.push pushes through the driver's gh stack from the run's worktree", 
     await fx.writeRebaseFile({ number: 12, k: 2, before: {}, trunkBefore: 'main0', state: 'rebased' });
     await fx.run(h['stack.push'], 'push');
     assert.deepEqual(fx.ghStack.calls.map((c) => [c.method, c.cwd]), [['push', env.root]]);
+  } finally {
+    await env.cleanup();
+    await fx.cleanup();
+  }
+});
+
+test("stack.rebase of a run an updated stack event started restacks only above the run's PR", async () => {
+  const fx = await stackFixture();
+  const env = await makeRepo();
+  try {
+    for (const k of [1, 2, 3]) {
+      await git(env.root, 'checkout', '-q', '-b', branchOf(k));
+      await git(env.root, 'commit', '-q', '--allow-empty', '-m', `layer ${k}`);
+    }
+    const trigger = { kind: 'stack' as const, detail: 'PR #12 changed to x', event: 'updated' as const };
+    const event = { ...meta, runId: EVENT, repo: REPO, worktree: env.root, inputs: { pr: urlOf(2) }, trigger };
+    const h = builtinHandlers({
+      deps: { ...deps, gh: fx.gh, ghStack: fx.ghStack, home: fx.home }, meta: event, v: v({}), dir: fx.eventDir, runId: EVENT, now, gate,
+    });
+    const r = await fx.run(h['stack.rebase'], 'rebase');
+    assert.equal(r.outcome.reason, undefined);
+    assert.deepEqual(fx.ghStack.calls.map((c) => [c.method, c.args]), [['rebase', [{ upstack: true, noTrunk: true, branch: branchOf(2) }]]]);
   } finally {
     await env.cleanup();
     await fx.cleanup();

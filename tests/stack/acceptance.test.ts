@@ -190,7 +190,14 @@ function emulateGhStack(e: Env): void {
     }
     e.ghStack.views.set(cwd, { trunk: 'main', branches: out });
   });
-  e.ghStack.on('rebase', async (cwd) => {
+  e.ghStack.on('rebase', async (cwd, args) => {
+    const o = args[0] as { upstack?: boolean; noTrunk?: boolean; branch?: string } | undefined;
+    if (o?.upstack === true && o.branch !== undefined) {
+      // --upstack -- <b>: <b> onto its parent (skipped when that is the trunk), then every layer above; --no-trunk: no fetch
+      if (o.noTrunk !== true) await git(cwd, 'fetch', '-q', 'origin');
+      await restack(cwd, layers, merged(), Math.max(1, layers.indexOf(o.branch)));
+      return;
+    }
     await git(cwd, 'fetch', '-q', 'origin');
     await restack(cwd, layers, merged());
   });
@@ -476,7 +483,7 @@ describe('stack acceptance', { concurrency: true }, () => {
           pipeline: 'stack-restack',
           ticket: meta.ticket,
           inputs: { pr: url(202) },
-          trigger: { kind: 'stack', detail: 'PR #201 merged; PR #202 goes onto main' },
+          trigger: { kind: 'stack', detail: 'PR #201 merged; PR #202 goes onto main', event: 'merged' },
         },
       ]);
       const ev = await driveFiring(e, firings[0]!);
@@ -556,27 +563,28 @@ describe('stack acceptance', { concurrency: true }, () => {
     }
   });
 
-  test('a restack on #203 while main moved guards and records every layer, so no updated fires on #201 or #202', async () => {
+  test('a hand push to #202 while main moved restacks only #203 onto it, never onto main, and records every layer, so no updated fires after', async () => {
     const e = await setup();
     try {
       const { meta } = await runFeature(e);
       const [b1, b2, b3] = branches(e);
-      // main moves on GitHub, and someone pushes a commit to #203's branch
+      const base1 = await git(e.bare, 'merge-base', 'main', b1!);
+      // main moves on GitHub, and someone pushes a commit to #202's branch
       await commit(e.root, { 'trunk.txt': 'trunk\n' }, 'Move main');
       await git(e.root, 'push', '-q', 'origin', 'main');
-      const pushed = await handPush(e, b3!, { 'hand.txt': 'by hand\n' }, 'Fix a typo by hand');
+      const pushed = await handPush(e, b2!, { 'hand.txt': 'by hand\n' }, 'Fix a typo by hand');
 
       const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
-      const firing = (await poll(e, ledger)).find((f) => f.key === `stack:${REPO}:feature:${meta.runId}:updated:#203:${pushed}`)!;
+      const firing = (await poll(e, ledger)).find((f) => f.key === `stack:${REPO}:feature:${meta.runId}:updated:#202:${pushed}`)!;
       assert.ok(firing);
       const ev = await driveFiring(e, firing);
       assert.equal(ev.state.status, 'completed', ev.state.pausedReason);
 
-      // nothing was carried onto l1 or l2: each holds its own layer only, on the new main
-      assert.deepEqual(await subjects(e, `main..${b1}`), [`${TITLES[0]}: its docs`, `${TITLES[0]}: the key`]);
-      assert.deepEqual(await subjects(e, `${b1}..${b2}`), ['Fix the cut', TITLES[1]]);
-      assert.deepEqual(await subjects(e, `${b2}..${b3}`), ['Fix a typo by hand', TITLES[2]]);
-      assert.equal(await git(e.bare, 'merge-base', 'main', b1!), await git(e.bare, 'rev-parse', 'main'));
+      // l1 stays where it was; l2 is the hand push as it is on GitHub, and l3 sits on it
+      assert.equal(await git(e.bare, 'merge-base', 'main', b1!), base1);
+      assert.equal(await git(e.bare, 'rev-parse', b2!), pushed);
+      assert.deepEqual(await subjects(e, `${b1}..${b2}`), ['Fix a typo by hand', 'Fix the cut', TITLES[1]]);
+      assert.deepEqual(await subjects(e, `${b2}..${b3}`), [TITLES[2]]);
       // the guard checked every layer and stack.json records all three heads
       const pushedOut = await fs.readFile(path.join(runDir(e.home, ev.meta.runId), 'steps', 'push', '1', 'outputs', 'pushed.md'), 'utf8');
       for (const b of [b1, b2, b3]) assert.match(pushedOut, new RegExp(`${b} at `));
@@ -591,22 +599,26 @@ describe('stack acceptance', { concurrency: true }, () => {
     }
   });
 
-  test('an updated restack on #203 keeps a commit pushed by hand to l1 on GitHub', async () => {
+  test('a hand push to the top PR starts no run and is recorded; a later restack from #202 keeps it, and a hand push to l1, on GitHub', async () => {
     const e = await setup();
     try {
       const { meta } = await runFeature(e);
-      const [b1, , b3] = branches(e);
+      const [b1, b2, b3] = branches(e);
       const pushed3 = await handPush(e, b3!, { 'hand-3.txt': 'by hand 3\n' }, 'Hand fix on l3');
       const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
-      const firing = (await poll(e, ledger)).find((f) => f.key === `stack:${REPO}:feature:${meta.runId}:updated:#203:${pushed3}`)!;
+      assert.deepEqual(await poll(e, ledger), []);
+      assert.equal((await readStack(runDir(e.home, meta.runId)))!.prs[2]!.head, pushed3);
+      // then #202 gets a hand push, and l1 one too before the restack runs
+      const pushed2 = await handPush(e, b2!, { 'hand-2.txt': 'by hand 2\n' }, 'Hand fix on l2');
+      const firing = (await poll(e, ledger)).find((f) => f.key === `stack:${REPO}:feature:${meta.runId}:updated:#202:${pushed2}`)!;
       assert.ok(firing);
-      // l1 gets a hand push too before the restack runs
       await handPush(e, b1!, { 'hand-1.txt': 'by hand 1\n' }, 'Hand fix on l1');
       const ev = await driveFiring(e, firing);
       assert.equal(ev.state.status, 'completed', ev.state.pausedReason);
       assert.equal(await git(e.bare, 'show', `${b1}:hand-1.txt`), 'by hand 1');
-      assert.equal(await git(e.bare, 'show', `${b3}:hand-1.txt`), 'by hand 1');
-      assert.equal(await git(e.bare, 'show', `${b3}:hand-3.txt`), 'by hand 3');
+      for (const [f, text] of [['hand-1.txt', 'by hand 1'], ['hand-2.txt', 'by hand 2'], ['hand-3.txt', 'by hand 3']]) {
+        assert.equal(await git(e.bare, 'show', `${b3}:${f}`), text);
+      }
     } finally {
       await e.cleanup();
     }

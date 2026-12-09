@@ -200,9 +200,20 @@ test("#202's head differs from its recorded head: updated on #202, and none once
   assert.deepEqual(actions(after, obs(after, { 2: { headRefOid: 'head2b' } })), []);
 });
 
-test('a push by hand to any layer is updated on that layer, bottom first', () => {
+test('a push by hand to a layer below the top is updated on that layer, bottom first', () => {
   const s = stack();
-  assert.deepEqual(kinds(actions(s, obs(s, { 1: { headRefOid: 'head1b' }, 3: { headRefOid: 'head3b' } }))), ['updated #201', 'updated #203']);
+  assert.deepEqual(kinds(actions(s, obs(s, { 1: { headRefOid: 'head1b' }, 2: { headRefOid: 'head2b' } }))), ['updated #201', 'updated #202']);
+});
+
+test('a push by hand to the top open PR starts nothing: its new head is only recorded, before any event', () => {
+  const s = stack();
+  assert.deepEqual(actions(s, obs(s, { 1: { headRefOid: 'head1b' }, 3: { headRefOid: 'head3b' } })), [
+    { kind: 'record-head', k: 3, head: 'head3b' },
+    { kind: 'event', event: 'updated', k: 1, key: `${PREFIX}:updated:#201:head1b`, detail: 'PR #201 changed to head1b' },
+  ]);
+  // with PR 3 closed, PR 2 is the top open PR
+  const closed = stack([pr(1), pr(2), pr(3, { state: 'closed' })]);
+  assert.deepEqual(kinds(actions(closed, obs(closed, { 2: { headRefOid: 'head2b' }, 3: { state: 'CLOSED' } }))), ['record-head']);
 });
 
 test('a PR with no recorded head is never updated', () => {
@@ -230,10 +241,10 @@ test('checks fail on an older head: nothing fires, and only the newest run of a 
 
 test('events come in priority order', () => {
   const s = stack([pr(1, { state: 'merged' }), pr(2), pr(3)]);
-  const got = actions(s, obs(s, { 1: { state: 'MERGED' }, 2: { mergeable: 'CONFLICTING' }, 3: { headRefOid: 'head3b' } }, {
+  const got = actions(s, obs(s, { 1: { state: 'MERGED' }, 2: { mergeable: 'CONFLICTING', headRefOid: 'head2b' } }, {
     failures: { 203: [{ databaseId: 9, attempt: 1, url: 'u9', workflowName: 'CI' }] },
   }));
-  assert.deepEqual(kinds(got), ['merged #202', 'base_moved #202', 'updated #203', 'checks_failed #203']);
+  assert.deepEqual(kinds(got), ['merged #202', 'base_moved #202', 'updated #202', 'checks_failed #203']);
 });
 
 test('no action that is not an event ever follows an event, so the watcher may stop at a blocked event', () => {
@@ -256,7 +267,7 @@ test('no action that is not an event ever follows an event, so the watcher may s
   assert.equal(checked, cases.length);
   // a top PR closed in the same poll as events: its mark-closed comes first
   const s = stack();
-  assert.deepEqual(kinds(actions(s, obs(s, { 3: { state: 'CLOSED' }, 2: { headRefOid: 'head2b' } }))), ['mark-closed', 'updated #202']);
+  assert.deepEqual(kinds(actions(s, obs(s, { 3: { state: 'CLOSED' }, 1: { headRefOid: 'head1b' } }))), ['mark-closed', 'updated #201']);
 });
 
 test('PR 2 closed without merging: ask-closed; with closedAsk set: wait-closed and nothing else', () => {

@@ -7,6 +7,8 @@ import { loadState } from '../engine/state.ts';
 import type { RunState } from '../engine/state.ts';
 import { runGit } from '../grounds/git.ts';
 import { terminalName } from '../runtime/herdr-runtime.ts';
+import { STACK_EVENTS } from '../stack/events.ts';
+import type { StackEvent } from '../stack/events.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
@@ -58,7 +60,12 @@ export type FanOutMeta = { parent: string; slice: number; from: string; title: s
  * The trigger that started a run; `detail` is ready to show: the cron (and time zone) of a schedule, the
  * label, `#<n>` of a PR, the branch of a failed check.
  */
-export type RunTrigger = { kind: TriggerKind; detail?: string };
+export type RunTrigger = {
+  kind: TriggerKind;
+  detail?: string;
+  /** a stack trigger's event: what the run's stack builtins do depends on it (an `updated` run restacks only upward) */
+  event?: StackEvent;
+};
 
 /**
  * The Herdr space name: repo, issue (or the pipeline of a ticketless run), and the run id's suffix,
@@ -94,7 +101,11 @@ function isFanOut(v: unknown): boolean {
 function isTrigger(v: unknown): boolean {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
   const t = v as Record<string, unknown>;
-  return (TRIGGER_KINDS as readonly unknown[]).includes(t.kind) && (t.detail === undefined || typeof t.detail === 'string');
+  return (
+    (TRIGGER_KINDS as readonly unknown[]).includes(t.kind) &&
+    (t.detail === undefined || typeof t.detail === 'string') &&
+    (t.event === undefined || (STACK_EVENTS as readonly unknown[]).includes(t.event))
+  );
 }
 
 function invalidField(r: Record<string, unknown>): string | undefined {

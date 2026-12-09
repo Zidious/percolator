@@ -13,7 +13,7 @@ import { closedAskBody, parseStackCommand } from './body.ts';
 import { answerClosed, replanPrepared } from './closed.ts';
 import { handledMerges, observeStack, stackActions } from './events.ts';
 import type { StackAction, StackEvent, StackObservation } from './events.ts';
-import { followedStacks, otherClosedAsks, readStackSeen, updateStack, writeStackSeen } from './file.ts';
+import { followedStacks, otherClosedAsks, readStackSeen, updateStack, updateStackPr, writeStackSeen } from './file.ts';
 import type { PendingEvent, StackFile, StackPr, StackPrState } from './file.ts';
 import type { StackGit } from './git.ts';
 import { pendingCommand } from './status.ts';
@@ -146,8 +146,13 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
         pipeline,
         ticket: stack.ticket,
         inputs: { pr: p.url ?? obs.prs[p.number!]!.url },
-        trigger: { kind: 'stack', detail: a.detail },
+        trigger: { kind: 'stack', detail: a.detail, event: a.event },
       };
+    }
+    if (a.kind === 'record-head') {
+      // a run on the stack pushes and records every layer itself: the head is left to it
+      if (!stackBlocked) await updateStackPr(dir, a.k, { head: a.head });
+      continue;
     }
     // a replan's run prepared but not launched blocks the ticket itself, so its answer is still read (and only a
     // replan answer is carried out)
