@@ -2,14 +2,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { PipelineSpec } from '../config/pipelines.ts';
 import type { StackEventKey } from '../config/schema.ts';
-import { loadState } from '../engine/state.ts';
+import { runLive } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { Gh } from '../tracker/gh.ts';
 import { stackClosedMarker } from '../tracker/markers.ts';
 import { writeFileAtomic } from '../util/fs.ts';
 import type { Ledger } from '../watch/ledger.ts';
 import type { Firing } from '../watch/poll.ts';
-import { runDir } from '../workspace/run-dir.ts';
 import { closedAskBody, parseStackCommand } from './body.ts';
 import { answerClosed, replanPrepared } from './closed.ts';
 import { handledMerges, observeStack, stackActions } from './events.ts';
@@ -209,16 +208,6 @@ async function resolveKey(o: PollStacksOptions, a: EventAction): Promise<{ key?:
   if (!gone) return { run: f.runId };
   delete o.ledger.fired[a.key];
   return { key: a.key };
-}
-
-async function runLive(home: string, runId: string): Promise<boolean> {
-  if (runId === '') return false;
-  try {
-    const { status } = await loadState(runDir(home, runId));
-    return status === 'running' || status === 'paused';
-  } catch {
-    return false;
-  }
 }
 
 async function act(

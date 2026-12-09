@@ -361,7 +361,46 @@ async function driveFiring(e: Env, f: Firing): Promise<{ meta: RunMeta; state: R
   return { meta, state: await drive(meta.runId, e.deps) };
 }
 
+/** Someone pushes a commit with `files` to `branch` on origin from their own clone; returns its sha (now the PR's head). */
+async function handPush(e: Env, branch: string, files: Record<string, string>, message: string): Promise<string> {
+  const hand = path.join(e.root, '.worktrees', 'hand');
+  await git(e.root, 'fetch', '-q', 'origin');
+  await git(e.root, 'worktree', 'add', '-q', '--detach', hand, `origin/${branch}`);
+  const pushed = await commit(hand, files, message);
+  await git(hand, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
+  await git(e.root, 'worktree', 'remove', '--force', hand);
+  e.deps.gh.prs.find((p) => p.repo === REPO && p.head === branch)!.headSha = pushed;
+  return pushed;
+}
+
 describe('stack acceptance', { concurrency: true }, () => {
+  test('a second event run on the same PR runs after the first finished, though its worktree still holds the layer branch', async () => {
+    const e = await setup();
+    try {
+      const { meta } = await runFeature(e);
+      const [, b2] = branches(e);
+      const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
+      const runs: RunMeta[] = [];
+      for (const n of [1, 2]) {
+        const pushed = await handPush(e, b2!, { [`hand-${n}.txt`]: `by hand ${n}\n` }, `Hand fix ${n}`);
+        const firings = await poll(e, ledger);
+        assert.deepEqual(firings.map((f) => f.key), [`stack:${REPO}:feature:${meta.runId}:updated:#202:${pushed}`]);
+        const ev = await driveFiring(e, firings[0]!);
+        assert.equal(ev.state.status, 'completed', ev.state.pausedReason);
+        ledger.fired[firings[0]!.key] = { runId: ev.meta.runId, at: NOW.toISOString() };
+        runs.push(ev.meta);
+      }
+      assert.notEqual(runs[0]!.runId, runs[1]!.runId);
+      // the first run's worktree let go of l2 for the second
+      assert.equal(await git(runs[0]!.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+      assert.equal(await git(runs[1]!.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), b2);
+      assert.equal(await git(e.bare, 'show', `${b2}:hand-1.txt`), 'by hand 1');
+      assert.equal(await git(e.bare, 'show', `${b2}:hand-2.txt`), 'by hand 2');
+    } finally {
+      await e.cleanup();
+    }
+  });
+
   test('a feature run stacks three layers: checks on each, one review on the top, three PRs opened once', async () => {
     const e = await setup();
     try {

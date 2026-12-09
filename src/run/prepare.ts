@@ -17,12 +17,12 @@ import { expandHome, samePath } from '../util/paths.ts';
 import { validate } from '../validate.ts';
 import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { requireGhStack } from '../stack/require.ts';
-import { defaultWorktreeDir, ensureWorktree, excludeWorktreesDir, removeWorktree, worktreeOn } from '../workspace/worktree.ts';
+import { defaultWorktreeDir, ensureWorktree, excludeWorktreesDir, removeWorktree, worktreeDirty, worktreeOn } from '../workspace/worktree.ts';
 import { writeRunGraph } from './graph-file.ts';
 import { findStackByPr } from '../stack/file.ts';
 import { stackPipelines } from '../config/pipelines.ts';
 import { checkRequest } from './request.ts';
-import { blockingRunOn, detectBase, driverName, liveRunOn, newRunId, spaceName, writeRunMeta } from './meta.ts';
+import { blockingRunOn, detectBase, driverName, liveRunOn, newRunId, readRunMeta, runLive, spaceName, writeRunMeta } from './meta.ts';
 import { pipelineFor } from './pick-pipeline.ts';
 import type { FanOutMeta, RunMeta, RunTrigger } from './meta.ts';
 
@@ -194,12 +194,15 @@ export async function prepareRun(
     // never a new branch from the base: that would drop the layer's commits
     const what = `PR #${layer.pr.number}'s branch ${branch}`;
     if (!branchExisted) throw new Error(`${what} is not in ${repoRoot}; start the run from the clone that opened the stack`);
-    // git checks a branch out in one worktree only (the parent's still has it when stack.open stopped before the detach);
-    // one deleted by hand holds it until pruned
+    // git checks a branch out in one worktree only, and gh stack rebase rebases each layer in whatever worktree holds
+    // it: a finished run of perc (an earlier event run, a parent stopped before its detach) lets go of every layer
+    // branch; one deleted by hand holds it until pruned
     await runGit(['worktree', 'prune'], repoRoot);
-    const holder = await worktreeOn(repoRoot, branch);
-    if (holder !== undefined && !samePath(holder, worktree)) {
-      throw new Error(`${what} is checked out in worktree ${holder}; detach it there (git -C ${holder} checkout --detach), then start the run again`);
+    for (const p of layer.stack.prs) {
+      const holder = await worktreeOn(repoRoot, p.branch);
+      if (holder !== undefined && !samePath(holder, worktree)) {
+        await letGo(deps.home, holder, p.number === undefined ? `branch ${p.branch}` : `PR #${p.number}'s branch ${p.branch}`);
+      }
     }
   }
   if (rootDir === undefined) await excludeWorktreesDir(repoRoot);
@@ -257,6 +260,23 @@ export async function prepareRun(
   // run.json last: it marks a complete run dir; a dir without it is prepared again
   await writeRunMeta(dir, meta);
   return meta;
+}
+
+/**
+ * Detaches HEAD in `holder` when it is the worktree of a run of perc that is not live (its run dir names it, its
+ * status is neither running nor paused) and clean; any other holder is refused, and never touched.
+ */
+async function letGo(home: string, holder: string, what: string): Promise<void> {
+  const runId = path.basename(holder);
+  const meta = await readRunMeta(runDir(home, runId)).catch(() => undefined);
+  const finished = meta !== undefined && samePath(meta.worktree, holder) && !(await runLive(home, runId));
+  if (!finished) {
+    throw new Error(`${what} is checked out in worktree ${holder}; detach it there (git -C ${holder} checkout --detach), then start the run again`);
+  }
+  if (await worktreeDirty(holder)) {
+    throw new Error(`${what} is checked out in worktree ${holder} of finished run ${runId}, which has uncommitted changes; commit or discard them there, then start the run again`);
+  }
+  await runGit(['checkout', '--quiet', '--detach'], holder);
 }
 
 /**

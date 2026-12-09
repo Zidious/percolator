@@ -568,18 +568,94 @@ describe('prepareRun', { concurrency: true }, () => {
     }
   });
 
-  test('an event run whose layer branch is checked out in another worktree is refused before anything is created', async () => {
+  test('an event run whose layer branch is checked out in a worktree that is not a run of perc is refused before anything is created', async () => {
     const e = await setup();
     try {
       const { parent, layer } = await completedStackParent(e);
-      // the parent never reached the detach (stack.open crashed partway)
-      const held = path.join(e.root, '.worktrees', parent);
+      const held = path.join(e.root, '.worktrees', 'by-hand');
       await git(e.root, 'worktree', 'add', held, layer(2));
       await assert.rejects(eventRun(e, 12), {
         message: `PR #12's branch ${layer(2)} is checked out in worktree ${held}; detach it there (git -C ${held} checkout --detach), then start the run again`,
       });
       assert.deepEqual(await fs.readdir(path.join(e.home, '.percolator', 'runs')), [parent]);
-      assert.deepEqual(await fs.readdir(path.join(e.root, '.worktrees')), [parent]);
+      assert.deepEqual(await fs.readdir(path.join(e.root, '.worktrees')), ['by-hand']);
+      assert.equal(await git(held, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(2));
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  /** A finished event run on PR `pr` whose worktree, at `<repo>/.worktrees/<run-id>`, still has `branch` checked out. */
+  async function finishedEventRunOn(e: RunEnv, pr: number, branch: string, status: 'completed' | 'failed' | 'running' | 'paused' = 'completed'): Promise<string> {
+    const runId = `t5-stack-restack-20260304-05060${pr % 10}-ab${pr}`;
+    const ev = await fakeRunDir(
+      e.home,
+      { runId, pipeline: 'stack-restack', inputs: { pr: `https://github.com/o/r/pull/${pr}` }, repoRoot: e.root, configFile: e.configFile, branch },
+      status,
+    );
+    await git(e.root, 'worktree', 'add', ev.worktree, branch);
+    return ev.worktree;
+  }
+
+  test("an event run detaches its layer branch from a finished event run's worktree, then checks it out", async () => {
+    const e = await setup();
+    try {
+      const { layer } = await completedStackParent(e);
+      const held = await finishedEventRunOn(e, 12, layer(2));
+      const meta = await eventRun(e, 12);
+      assert.equal(await git(meta.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(2));
+      assert.equal(await git(held, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test("an event run detaches every other layer branch of the stack from a finished perc run's worktree", async () => {
+    const e = await setup();
+    try {
+      const { parent, layer } = await completedStackParent(e);
+      // gh stack rebase rebases each branch in whatever worktree holds it
+      const below = await finishedEventRunOn(e, 11, layer(1), 'failed');
+      const above = path.join(e.root, '.worktrees', parent);
+      await git(e.root, 'worktree', 'add', above, layer(3));
+      const meta = await eventRun(e, 12);
+      assert.equal(await git(meta.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(2));
+      assert.equal(await git(below, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+      assert.equal(await git(above, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('an event run is refused when a live run of perc holds another layer branch of the stack', async () => {
+    const e = await setup();
+    try {
+      const { layer } = await completedStackParent(e);
+      // a run waiting at #13's promote gate is live, but blocks only #13
+      const held = await finishedEventRunOn(e, 13, layer(3), 'running');
+      const dir = path.join(e.home, '.percolator', 'runs', path.basename(held));
+      await fs.writeFile(path.join(dir, 'stack-promote.json'), JSON.stringify({ number: 13, stepId: 'deliver' }));
+      await fs.writeFile(path.join(dir, 'waiting.json'), JSON.stringify({ stepId: 'deliver', stepDir: path.join(dir, 'steps', 'deliver', '1'), since: 'x' }));
+      await assert.rejects(eventRun(e, 12), {
+        message: `PR #13's branch ${layer(3)} is checked out in worktree ${held}; detach it there (git -C ${held} checkout --detach), then start the run again`,
+      });
+      assert.equal(await git(held, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(3));
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test("an event run is refused when a finished run's worktree that holds a layer branch has uncommitted changes", async () => {
+    const e = await setup();
+    try {
+      const { layer } = await completedStackParent(e);
+      const held = await finishedEventRunOn(e, 12, layer(2));
+      await fs.writeFile(path.join(held, 'wip.txt'), 'x');
+      const runId = path.basename(held);
+      await assert.rejects(eventRun(e, 12), {
+        message: `PR #12's branch ${layer(2)} is checked out in worktree ${held} of finished run ${runId}, which has uncommitted changes; commit or discard them there, then start the run again`,
+      });
+      assert.equal(await git(held, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(2));
     } finally {
       await e.cleanup();
     }

@@ -10,6 +10,7 @@ import { terminalName } from '../runtime/herdr-runtime.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
+import { runDir } from '../workspace/run-dir.ts';
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
@@ -161,6 +162,17 @@ export function driverName(runId: string, ticket: string): string {
 }
 
 type LiveRun = { runId: string; pipeline: string; status: 'running' | 'paused' };
+
+/** Whether run `runId` is live (`running` or `paused`); false for no id, or a run dir without a readable state.json. */
+export async function runLive(home: string, runId: string): Promise<boolean> {
+  if (runId === '') return false;
+  try {
+    const { status } = await loadState(runDir(home, runId));
+    return status === 'running' || status === 'paused';
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The live (`running` or `paused`) run on `ticket`, if any. With `except.parent`, that parent and its
