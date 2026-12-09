@@ -13,13 +13,15 @@ import type { ResolvedGround } from '../grounds/resolve.ts';
 import { HcError } from '../herdr/hc.ts';
 import type { Hc, Terminal } from '../herdr/hc.ts';
 import { appendSession } from '../run/session.ts';
+import type { LayerRun } from '../stack/each.ts';
+import { updateStackPr } from '../stack/file.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
 import { buildSkillPlugins, findSkill, roundDir, stepDir } from '../workspace/run-dir.ts';
 import type { MaterializedMapping } from '../workspace/run-dir.ts';
 import { collectOutputs, readDone } from './outcome.ts';
 import type { DoneResult } from './outcome.ts';
 import { buildTask } from './task.ts';
-import type { StackTask } from './task.ts';
+import type { LayerTask, StackTask } from './task.ts';
 
 export type Attention = { stepId: string; terminal: string; kind: 'blocked' | 'error' | 'idle' };
 export type StepIo = { stepDir: string; outputsDir: string };
@@ -46,6 +48,8 @@ export type HerdrRuntimeOptions = {
   declaredInputs?: readonly string[];
   /** a stacking pipeline's run: the stack brief, asked for at each agent step since the stack is set up mid-run */
   stack?: () => Promise<StackTask | undefined>;
+  /** the stack layers a `layers: each` node runs on, asked for at each such step since the stack is set up mid-run */
+  layers?: () => Promise<LayerRun | undefined>;
   /** absolute path of the perc CLI entry: a script with `stdout` runs through `perc capture`; default none */
   entry?: string;
   keepTerminals?: boolean;
@@ -170,10 +174,10 @@ const gitHead = (worktree: string): Promise<string> => runGit(['rev-parse', 'HEA
  * only unfinished attempts) or it recorded none. A round finished by an adopted terminal ran in an earlier attempt's
  * dir: its outputs point there; without outputs, the nearest earlier attempt dir that recorded a HEAD is it.
  */
-async function reviewedHead(runDir: string, ctx: RunContext, stepId: string): Promise<string> {
+async function reviewedHead(runDir: string, ctx: RunContext, stepId: string, dirId = stepId): Promise<string> {
   const finished = ctx.state.history.findLast((r) => r.stepId === stepId && (r.status === 'pass' || r.status === 'fail'));
   if (finished === undefined) return '';
-  const dir = await roundDir(runDir, stepId, finished.attempt, finished.outputs, (d) => exists(path.join(d, HEAD_FILE)));
+  const dir = await roundDir(runDir, dirId, finished.attempt, finished.outputs, (d) => exists(path.join(d, HEAD_FILE)));
   if (dir === undefined) return '';
   try {
     return (await fs.readFile(path.join(dir, HEAD_FILE), 'utf8')).trim();
@@ -226,6 +230,51 @@ export class HerdrRuntime implements Runtime {
   }
 
   async executeStep(step: Step, ctx: RunContext): Promise<NodeOutcome> {
+    const kind = effectiveKind(step.def);
+    if ((kind === 'agent' || kind === 'script') && step.def.layers === 'each') {
+      const run = await this.#o.layers?.();
+      if (run !== undefined && run.layers.length >= 2) return this.#eachLayer(step, ctx, run);
+    }
+    return this.#executeOne(step, ctx, step.id);
+  }
+
+  /**
+   * A `layers: each` node: once per layer, bottom up, each with its layer branch checked out and under its own sub-id
+   * `<step>.l<k>` (terminal name, step dir); a layer that passed in this attempt is not run again. The first layer
+   * that fails or escalates ends it, as the step's outcome. The worktree goes back to `run.restore` whatever happens.
+   */
+  async #eachLayer(step: Step, ctx: RunContext, run: LayerRun): Promise<NodeOutcome> {
+    const o = this.#o;
+    const attempt = (ctx.state.executed[step.id] ?? 0) + 1;
+    const n = run.layers.at(-1)!.k;
+    try {
+      let outcome: NodeOutcome = { status: 'pass', outputs: {} };
+      for (const l of run.layers) {
+        const subId = `${step.id}.l${l.k}`;
+        const io = ioFor(o.runDir, subId, attempt);
+        const done = await readDone(path.join(io.stepDir, 'done.json'));
+        if (done.kind === 'ok' && done.status === 'pass') {
+          outcome = await this.#collect(done, io);
+        } else {
+          await runGit(['checkout', '--quiet', l.branch], o.worktree);
+          outcome = await this.#executeOne(step, ctx, subId, { k: l.k, n, title: l.title, branch: l.branch });
+          // a script leaves no done.json: its pass is recorded, so a resume skips the layer
+          const doneFile = path.join(io.stepDir, 'done.json');
+          if (outcome.status === 'pass' && !(await exists(doneFile))) await writeFileAtomic(doneFile, '{"status":"pass"}\n');
+        }
+        if (outcome.status !== 'escalate') await updateStackPr(run.stackDir, l.k, { checks: outcome.status === 'pass' ? 'pass' : 'fail' });
+        if (outcome.status !== 'pass') {
+          return { ...outcome, reason: `layer ${l.k} (${l.branch}): ${outcome.reason ?? outcome.status}` };
+        }
+      }
+      return outcome;
+    } finally {
+      await runGit(['checkout', '--quiet', run.restore], o.worktree);
+    }
+  }
+
+  /** The step, run once as `id` (the step's own id, or a layer's sub-id): its terminal name and step dir. */
+  async #executeOne(step: Step, ctx: RunContext, id: string, layer?: LayerTask): Promise<NodeOutcome> {
     const o = this.#o;
     const attempt = (ctx.state.executed[step.id] ?? 0) + 1;
     const kind = effectiveKind(step.def);
@@ -240,8 +289,8 @@ export class HerdrRuntime implements Runtime {
       const last = ctx.state.history.findLast((r) => r.stepId === step.id);
       const escalation = kind === 'agent' && last?.status === 'escalate' ? last.attempt : undefined;
       for (let prev = attempt - 1; prev >= 1; prev--) {
-        const prevIo = ioFor(o.runDir, step.id, prev);
-        const prevName = terminalName(o.runId, o.ticket, step.id, prev);
+        const prevIo = ioFor(o.runDir, id, prev);
+        const prevName = terminalName(o.runId, o.ticket, id, prev);
         const t = await o.hc.get(prevName);
         // attempt `escalation` ran in this terminal: launched by it, or adopted by it then or since
         const ranEscalation = escalation !== undefined && (prev === escalation || ((await readAttempt(prevIo, RAN_ATTEMPT_FILE)) ?? 0) >= escalation);
@@ -283,11 +332,11 @@ export class HerdrRuntime implements Runtime {
         if (foreign) return foreign;
         // from here the terminal runs `attempt`: should it escalate, the next resume finds it by this
         if (kind === 'agent') await writeAttempt(prevIo, RAN_ATTEMPT_FILE, attempt);
-        return this.#await(step, kind === 'agent', prevIo, prevName, attempt);
+        return this.#await(step, kind === 'agent', prevIo, prevName, attempt, id);
       }
     }
 
-    const io = ioFor(o.runDir, step.id, attempt);
+    const io = ioFor(o.runDir, id, attempt);
     await fs.mkdir(io.outputsDir, { recursive: true });
     if (kind === 'builtin') {
       const handler = o.builtins?.[step.def.builtin!];
@@ -297,13 +346,13 @@ export class HerdrRuntime implements Runtime {
 
     let launch: Launch;
     try {
-      const prepared = kind === 'agent' ? await this.#prepareAgent(step, ctx, io) : this.#scriptArgv(step, io);
+      const prepared = kind === 'agent' ? await this.#prepareAgent(step, ctx, io, id, layer) : this.#scriptArgv(step, io, layer);
       if ('fail' in prepared) return { status: 'fail', outputs: {}, reason: prepared.fail };
       launch = Array.isArray(prepared) ? { argv: prepared } : prepared;
     } catch (err) {
       return escalate((err as Error).message);
     }
-    return this.#runTerminal(step, kind === 'agent', launch, io, terminalName(o.runId, o.ticket, step.id, attempt), attempt);
+    return this.#runTerminal(step, kind === 'agent', launch, io, terminalName(o.runId, o.ticket, id, attempt), attempt, id);
   }
 
   /**
@@ -388,7 +437,7 @@ export class HerdrRuntime implements Runtime {
     return outcome;
   }
 
-  async #prepareAgent(step: Step, ctx: RunContext, io: StepIo): Promise<Launch> {
+  async #prepareAgent(step: Step, ctx: RunContext, io: StepIo, id: string, layer: LayerTask | undefined): Promise<Launch> {
     const o = this.#o;
     const def = step.def;
     const adapter = ADAPTERS[def.agent as keyof typeof ADAPTERS];
@@ -450,7 +499,8 @@ export class HerdrRuntime implements Runtime {
         inputs: o.inputs ?? {},
         ...(o.declaredInputs !== undefined ? { declaredInputs: o.declaredInputs } : {}),
         ...(stack !== undefined ? { stack } : {}),
-        reviewedHead: await reviewedHead(o.runDir, ctx, step.id),
+        ...(layer !== undefined ? { layer } : {}),
+        reviewedHead: await reviewedHead(o.runDir, ctx, step.id, id),
       });
       await writeFileAtomic(taskFile, text);
     }
@@ -483,7 +533,7 @@ export class HerdrRuntime implements Runtime {
    * The script's argv with its placeholders filled; `fail` when a run input would make an element start with `-`.
    * A script with `stdout` is wrapped in `perc capture`, which saves its standard output as that output key.
    */
-  #scriptArgv(step: Step, io: StepIo): string[] | { fail: string } {
+  #scriptArgv(step: Step, io: StepIo, layer: LayerTask | undefined): string[] | { fail: string } {
     const o = this.#o;
     const inputs: Record<string, string> = {
       ...Object.fromEntries((o.declaredInputs ?? []).map((k) => [k, ''])),
@@ -495,6 +545,7 @@ export class HerdrRuntime implements Runtime {
         .replaceAll('{run_dir}', o.runDir)
         .replaceAll('{outputs_dir}', io.outputsDir)
         .replaceAll('{worktree}', o.worktree)
+        .replaceAll('{layer}', layer?.branch ?? '{layer}')
         .replace(INPUT_PLACEHOLDER, (whole, name: string) => inputs[name] ?? whole);
       if (filled.startsWith('-') && !a.startsWith('-')) {
         // the input that put the `-` there: the first one in the element with a value (those before it are empty)
@@ -509,7 +560,15 @@ export class HerdrRuntime implements Runtime {
     return [process.execPath, o.entry, 'capture', path.join(io.outputsDir, `${key}.md`), '--', ...argv];
   }
 
-  async #runTerminal(step: Step, isAgent: boolean, { argv, sessionId }: Launch, io: StepIo, n: string, attempt: number): Promise<NodeOutcome> {
+  async #runTerminal(
+    step: Step,
+    isAgent: boolean,
+    { argv, sessionId }: Launch,
+    io: StepIo,
+    n: string,
+    attempt: number,
+    id: string,
+  ): Promise<NodeOutcome> {
     const o = this.#o;
     const hc = o.hc;
     const doneFile = path.join(io.stepDir, 'done.json');
@@ -550,15 +609,15 @@ export class HerdrRuntime implements Runtime {
       }
     }
 
-    return this.#await(step, isAgent, io, n, attempt);
+    return this.#await(step, isAgent, io, n, attempt, id);
   }
 
   /**
    * Wait for terminal `n` to complete the step, then collect its outcome and clean up. An agent that escalates, whose
    * outputs collect and whose terminal is still live keeps that terminal for the owner's reply, its escalation marked
-   * as collected for `attempt`, the attempt the engine records for it.
+   * as collected for `attempt`, the attempt the engine records for it. `id` names the run in a failed script's findings.
    */
-  async #await(step: Step, isAgent: boolean, io: StepIo, n: string, attempt: number): Promise<NodeOutcome> {
+  async #await(step: Step, isAgent: boolean, io: StepIo, n: string, attempt: number, id = step.id): Promise<NodeOutcome> {
     const o = this.#o;
     const hc = o.hc;
     const doneFile = path.join(io.stepDir, 'done.json');
@@ -622,7 +681,7 @@ export class HerdrRuntime implements Runtime {
     }
 
     const transcript = await this.#saveTranscript(n, io);
-    if (!isAgent && result.status === 'fail') await failureFindings(step.id, result.reason, transcript, io.outputsDir);
+    if (!isAgent && result.status === 'fail') await failureFindings(id, result.reason, transcript, io.outputsDir);
     const collected = await collectOutputs(io.outputsDir, o.runDir);
     const outcome = this.#outcomeOf(result, collected);
     // the agent's own escalation is shown to the owner: marked, so no later resume shows it again, and its terminal is

@@ -771,6 +771,26 @@ test("a script step with stdout runs through the driver's perc entry", async () 
   }
 });
 
+test('a layers: each node runs once per layer of the run stack', async () => {
+  const e = await setup();
+  try {
+    await e.writeConfig(TRACKER, BINDINGS.map((b) => b.replace("review: { command: [review-script, '{outputs_dir}'] }", "review: { command: [review-script, '{outputs_dir}'], layers: each }")));
+    const meta = await e.prepare();
+    const branches = [1, 2].map((k) => `percolator/${meta.runId}-l${k}`);
+    for (const b of branches) await git(e.root, 'branch', b);
+    const stack: StackFile = {
+      version: 2, parent: meta.runId, pipeline: 'feature', ticket: `${REPO}#5`, issue: 5, repo: REPO, base: 'main', followed: true,
+      prs: branches.map((branch, i) => ({ k: i + 1, title: `Part ${i + 1}`, branch, criteria: [], state: 'local' as const })),
+    };
+    await fs.writeFile(path.join(e.runDir(meta), 'stack.json'), JSON.stringify(stack));
+    e.decisions.push('/percolator approve');
+    await drive(meta.runId, e.deps);
+    assert.deepEqual(runs(e, 'review').map((c) => (c[1] as { name: string }).name), [name(meta, 'review.l1'), name(meta, 'review.l2')]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("an agent prompt naming a declared optional input the run was not given renders it empty", async () => {
   const e = await setup(
     DD_ALERT.replace('          alert_url: { required: true }', '          alert_url: { required: true }\n          note: { required: false }').replace(

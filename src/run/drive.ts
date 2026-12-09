@@ -9,6 +9,7 @@ import type { Attention } from '../runtime/herdr-runtime.ts';
 import type { StackTask } from '../runtime/task.ts';
 import { DEFAULT_MAX_PRS } from '../config/schema.ts';
 import type { Graph } from '../graph/build.ts';
+import { layersFor } from '../stack/each.ts';
 import { readStack } from '../stack/file.ts';
 import type { StackFile } from '../stack/file.ts';
 import { githubGate } from '../tracker/gate.ts';
@@ -115,6 +116,7 @@ async function driveHeld(
     inputs: meta.inputs,
     declaredInputs: Object.keys(v.pipeline.inputs),
     ...(v.graph.stack !== undefined ? { stack: async () => stackTask(v.pipeline, v.graph, await readStack(dir)) } : {}),
+    layers: () => layersFor({ home: deps.home, meta }),
     entry: deps.entry,
     runDir: dir,
     worktree: meta.worktree,

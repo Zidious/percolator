@@ -152,7 +152,7 @@
                       "type": "string"
                     },
                     "command": {
-                      "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                      "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}, the layer branch, under layers: each), or the program for agent: command.",
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -350,7 +350,7 @@
                         "type": "string"
                       },
                       "command": {
-                        "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                        "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}, the layer branch, under layers: each), or the program for agent: command.",
                         "type": "array",
                         "items": {
                           "type": "string"
@@ -557,7 +557,7 @@
                   "type": "string"
                 },
                 "command": {
-                  "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                  "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}, the layer branch, under layers: each), or the program for agent: command.",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -1312,7 +1312,7 @@
                             "type": "string"
                           },
                           "command": {
-                            "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                            "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}, the layer branch, under layers: each), or the program for agent: command.",
                             "type": "array",
                             "items": {
                               "type": "string"
@@ -1510,7 +1510,7 @@
                               "type": "string"
                             },
                             "command": {
-                              "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                              "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}, the layer branch, under layers: each), or the program for agent: command.",
                               "type": "array",
                               "items": {
                                 "type": "string"
@@ -1717,7 +1717,7 @@
                         "type": "string"
                       },
                       "command": {
-                        "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                        "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}, the layer branch, under layers: each), or the program for agent: command.",
                         "type": "array",
                         "items": {
                           "type": "string"
