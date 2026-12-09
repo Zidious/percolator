@@ -12,6 +12,7 @@ import { readStack } from '../../src/stack/file.ts';
 import { cliStackGit } from '../../src/stack/git.ts';
 import { lostCommits } from '../../src/stack/guard.ts';
 import { pollStacks } from '../../src/stack/watch.ts';
+import { GhStackError } from '../../src/tracker/gh-stack.ts';
 import { GATE_MARKER, gateMarker, stackMarker } from '../../src/tracker/markers.ts';
 import { validate } from '../../src/validate.ts';
 import type { Ledger } from '../../src/watch/ledger.ts';
@@ -95,6 +96,8 @@ type Script = (t: FakeTerminal, out: string, task: string) => Promise<number | v
 
 type Env = RunEnv & {
   ghStack: FakeGhStack;
+  /** the next gh stack init dies once it has made the branches */
+  crashInit: boolean;
   /** scripts by step id, for the stacking run (`parent`) or an event run (`event`) */
   scripts: Partial<Record<'parent' | 'event', Record<string, Script>>>;
   /** each script or agent step that ran, as `<who>:<step>@<branch checked out>`, in order */
@@ -149,9 +152,17 @@ function emulateGhStack(e: Env): void {
   const prOf = (b: string): FakePr | undefined => gh.prs.find((p) => p.repo === REPO && p.head === b);
   const merged = () => new Set(layers.filter((b) => prOf(b)?.state === 'MERGED'));
   e.ghStack.on('init', async (cwd, args) => {
-    layers = args[1] as string[];
+    const asked = args[1] as string[];
+    if ((await git(cwd, 'branch', '--list', asked[0]!)) !== '') {
+      throw new GhStackError('exists', 5, '', `gh stack init failed (exit 5): current branch "${asked[0]}" is already part of a stack`);
+    }
+    layers = asked;
     for (const b of layers) await git(cwd, 'branch', b);
     await git(cwd, 'checkout', '-q', layers.at(-1)!);
+    if (e.crashInit) {
+      e.crashInit = false;
+      throw new Error('the process died');
+    }
   });
   e.ghStack.on('submit', async (cwd) => {
     for (const [i, b] of layers.entries()) {
@@ -244,6 +255,7 @@ async function setup(): Promise<Env> {
   const e: Env = {
     ...base,
     ghStack: deps.ghStack as FakeGhStack,
+    crashInit: false,
     scripts,
     ran,
     tasks,
@@ -494,6 +506,7 @@ describe('stack acceptance', { concurrency: true }, () => {
       assert.deepEqual(await subjects(e, `main..${b2}`), ['Fix a typo by hand', 'Fix the cut', TITLES[1], `${TITLES[0]}: its docs`, `${TITLES[0]}: the key`]);
       assert.equal(await git(e.bare, 'show', `${b2}:hand.txt`), 'by hand');
       assert.equal(await git(e.bare, 'show', `${b3}:hand.txt`), 'by hand');
+      // the run completing (its push guard did not escalate) is the real proof; this restates the guard's answer
       await git(e.root, 'fetch', '-q', 'origin');
       assert.deepEqual(await lostCommits(cliStackGit, e.root, { branch: b2!, before: pushed, trunk: 'main', head: recorded }), []);
       // #202 is not at the bottom: it stays a draft
@@ -530,6 +543,33 @@ describe('stack acceptance', { concurrency: true }, () => {
       assert.equal(stackCalls(e, 'submit').length, 1);
       assert.deepEqual(e.deps.gh.prs.map((p) => [p.number, p.head, p.base, p.draft]), [[201, b1, 'main', false], [202, b2, b1, true], [203, b3, b2, true]]);
       assert.deepEqual(e.deps.gh.prs.map((p) => p.body), [1, 2, 3].map((k) => expectedBody(e, k)));
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('resuming after a crash between gh stack init and stack.json finishes stack-init on the same branches', async () => {
+    const e = await setup();
+    try {
+      featureScripts(e);
+      e.crashInit = true;
+      const meta = await e.prepare();
+      const crashed = await drive(meta.runId, e.deps);
+      assert.equal(crashed.status, 'paused');
+      assert.equal(crashed.currentStep, 'stack-init');
+      assert.equal(await readStack(runDir(e.home, meta.runId)), undefined);
+      // gh stack init left the worktree on the top layer
+      assert.equal(await git(meta.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), branchOf(e, 3));
+
+      const state = await drive(meta.runId, e.deps);
+      assert.equal(state.status, 'completed', state.pausedReason);
+      // the second init found the stack already there (exit 5) and went on with it
+      assert.deepEqual(stackCalls(e, 'init').map((c) => c.args), [['main', branches(e)], ['main', branches(e)]]);
+      const stack = (await readStack(runDir(e.home, meta.runId)))!;
+      assert.deepEqual(stack.prs.map((p) => p.branch), branches(e));
+      const local = (await git(e.root, 'branch', '--list', '--format=%(refname:short)', `percolator/${meta.runId}-*`)).split('\n');
+      assert.deepEqual(local, branches(e));
+      assert.deepEqual(e.deps.gh.prs.map((p) => [p.number, p.head]), branches(e).map((b, i) => [201 + i, b]));
     } finally {
       await e.cleanup();
     }

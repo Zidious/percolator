@@ -791,6 +791,34 @@ test('a layers: each node runs once per layer of the run stack', async () => {
   }
 });
 
+const STACKING = [TRACKER, '    pipelines:', '      feature:', '        outputs: { plan: [layers] }', '        stack: {}'].join('\n');
+
+test('a stacking run with no stack.json yet resumes on one of its layer branches, as gh stack init leaves it', async () => {
+  const e = await setup(STACKING);
+  try {
+    const meta = await e.prepare();
+    // gh stack init made the branches and left the worktree on the top one; the run stopped before stack.json
+    await git(meta.worktree, 'checkout', '--quiet', '-b', `percolator/${meta.runId}-l3`);
+    e.decisions.push('/percolator approve');
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed', state.pausedReason);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a run whose graph does not stack still refuses a worktree on a layer branch of its own', async () => {
+  const e = await setup();
+  try {
+    const meta = await e.prepare();
+    const layer = `percolator/${meta.runId}-l3`;
+    await git(meta.worktree, 'checkout', '--quiet', '-b', layer);
+    await assert.rejects(drive(meta.runId, e.deps), (err: Error) => err.message === `worktree ${meta.worktree} is on ${layer}, expected ${meta.branch}`);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("an agent prompt naming a declared optional input the run was not given renders it empty", async () => {
   const e = await setup(
     DD_ALERT.replace('          alert_url: { required: true }', '          alert_url: { required: true }\n          note: { required: false }').replace(

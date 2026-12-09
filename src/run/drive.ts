@@ -11,6 +11,8 @@ import { DEFAULT_MAX_PRS } from '../config/schema.ts';
 import type { Graph } from '../graph/build.ts';
 import { layersFor } from '../stack/each.ts';
 import { readStack } from '../stack/file.ts';
+import { layerBranch } from '../stack/layers.ts';
+import { runGit } from '../grounds/git.ts';
 import type { StackFile } from '../stack/file.ts';
 import { githubGate } from '../tracker/gate.ts';
 import { sweepLeftovers, writeFileAtomic } from '../util/fs.ts';
@@ -65,6 +67,16 @@ export async function drive(runId: string, deps: DriverDeps, { inDriverTerminal 
   }
 }
 
+/**
+ * The local layer branches of a stacking run with no stack.json yet (`percolator/<run>-l<k>`): gh stack init made them
+ * and left the worktree on the top one before stack-init could record them.
+ */
+async function ownLayerBranches(meta: RunMeta): Promise<string[]> {
+  const prefix = layerBranch(meta.runId, 0).slice(0, -1);
+  const out = await runGit(['for-each-ref', '--format=%(refname:short)', `refs/heads/${prefix}*`], meta.repoRoot);
+  return out.split('\n').map((b) => b.trim()).filter((b) => b.startsWith(prefix) && /^\d+$/.test(b.slice(prefix.length)));
+}
+
 async function driveHeld(
   runId: string,
   deps: DriverDeps,
@@ -79,7 +91,8 @@ async function driveHeld(
 ): Promise<RunState> {
   await sweepLeftovers(dir, { recursive: true });
   // a stacked run stops on a layer branch, or detached, and resumes there
-  const layers = (await layersFor({ home: deps.home, meta }))?.layers.map((l) => l.branch);
+  const layers = (await layersFor({ home: deps.home, meta }))?.layers.map((l) => l.branch) ??
+    (v.graph.stack !== undefined ? await ownLayerBranches(meta) : undefined);
   await ensureWorktree({ repoRoot: meta.repoRoot, dir: meta.worktree, branch: meta.branch, base: meta.base, ...(layers !== undefined ? { layers } : {}) });
   const mappings = await materializeGrounds(dir, v.mappings, v.grounds);
 
