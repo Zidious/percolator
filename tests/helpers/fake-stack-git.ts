@@ -61,6 +61,15 @@ export class FakeStackGit implements StackGit {
   async checkout(cwd: string, ref: string): Promise<void> {
     this.record('checkout', cwd, ref);
   }
+  /** moves the branch in `refs`, as git checkout -B does */
+  async setBranch(cwd: string, branch: string, sha: string): Promise<void> {
+    this.record('setBranch', cwd, branch, sha);
+    this.refs.set(branch, sha);
+  }
+  async describe(cwd: string, commits: string[]): Promise<string[]> {
+    this.record('describe', cwd, commits);
+    return commits.map((c) => `${c.slice(0, 7)} subject of ${c}`);
+  }
   async remoteHead(cwd: string, branch: string): Promise<string | undefined> {
     this.record('remoteHead', cwd, branch);
     return this.refs.get(`origin/${branch}`);

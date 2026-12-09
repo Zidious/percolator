@@ -78,6 +78,8 @@ export async function stackFixture(): Promise<StackFx> {
   for (const p of stack.prs) {
     git.refs.set(`origin/${p.branch}`, p.head!);
     git.refs.set(p.branch, p.head!);
+    // each layer sits on the one below it
+    if (p.k > 1) git.ancestors.add(`head${p.k - 1}..${p.head}`);
   }
   const ghStack = new FakeGhStack();
   const worktree = path.join(home, 'wt-event');

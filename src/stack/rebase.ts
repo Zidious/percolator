@@ -148,10 +148,11 @@ const carryConflict = (c: RestackCtx, layer: StackPr, files: string[], builtin: 
  */
 export async function carryPhase(c: RestackCtx, layers: StackPr[], builtin: string): Promise<NodeOutcome | undefined> {
   for (const layer of layers) {
-    const carried = await carryForeign(c.git, c.wt, layer);
+    const below = headBelow(c.stack, layer);
+    const carried = await carryForeign(c.git, c.wt, layer, { trunk: c.stack.base, ...(below !== undefined ? { below } : {}) });
     if ('rewritten' in carried) {
       return escalate(
-        `${builtin}: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${c.runId}`,
+        `${builtin}: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub without ${carried.lost.join(', ')}; restore them there, then perc resume ${c.runId}`,
       );
     }
     if ('conflicts' in carried) return carryConflict(c, layer, carried.conflicts, builtin);

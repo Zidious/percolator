@@ -162,6 +162,7 @@ test('a re-run after the rebase finished recomputes the outputs without rebasing
   const fx = await stackFixture();
   try {
     await fx.writeRebaseFile({ number: 12, k: 2, before: { [branchOf(2)]: 'old2' }, trunkBefore: 'main0', state: 'rebased' });
+    fx.git.ancestors.add('head1..old2');
     fx.git.changed = true;
     fx.git.rangeText = 'changed';
     const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
@@ -173,15 +174,22 @@ test('a re-run after the rebase finished recomputes the outputs without rebasing
   }
 });
 
-test('a layer force-pushed on GitHub escalates before anything is rebased', async () => {
+/** origin's layer k was force-pushed to `theirs<k>` without the recorded head's commit `lost<k>`. */
+function forcePushed(fx: StackFx, k: number): void {
+  fx.git.refs.set(`origin/${branchOf(k)}`, `theirs${k}`);
+  fx.git.cherries.set(`origin/${branchOf(k)}..head${k}`, [`lost${k}`]);
+  fx.git.cherries.set(`origin/main..head${k}`, [`lost${k}`]);
+}
+
+test('a layer force-pushed on GitHub without a commit of its own escalates before anything is rebased, naming it', async () => {
   const fx = await stackFixture();
   try {
-    fx.git.refs.set(`origin/${branchOf(3)}`, 'theirs3');
+    forcePushed(fx, 3);
     const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
     assert.deepEqual(r.outcome, {
       status: 'escalate',
       outputs: {},
-      reason: `stack.rebase: ${branchOf(3)} (PR #13) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${EVENT}`,
+      reason: `stack.rebase: ${branchOf(3)} (PR #13) was force-pushed on GitHub without lost3 subject of lost3; restore them there, then perc resume ${EVENT}`,
     });
     assert.deepEqual(rebases(fx), []);
   } finally {
@@ -192,29 +200,43 @@ test('a layer force-pushed on GitHub escalates before anything is rebased', asyn
 test('a lower layer force-pushed on GitHub escalates too, whichever PR the event fired on', async () => {
   const fx = await stackFixture();
   try {
-    fx.git.refs.set(`origin/${branchOf(1)}`, 'theirs1');
+    forcePushed(fx, 1);
     const r = await fx.run(stackRebase(fx.opts(3)), 'rebase');
-    assert.equal(r.outcome.reason, `stack.rebase: ${branchOf(1)} (PR #11) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${EVENT}`);
+    assert.equal(r.outcome.reason, `stack.rebase: ${branchOf(1)} (PR #11) was force-pushed on GitHub without lost1 subject of lost1; restore them there, then perc resume ${EVENT}`);
     assert.deepEqual(rebases(fx), []);
   } finally {
     await fx.cleanup();
   }
 });
 
-test('commits pushed by hand are carried onto every layer, lower ones too, and the worktree goes back to the PR branch before the rebase', async () => {
+test('a layer rewritten on GitHub that kept every commit is taken as origin has it', async () => {
+  const fx = await stackFixture();
+  try {
+    fx.git.refs.set(`origin/${branchOf(3)}`, 'theirs3');
+    const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
+    assert.equal(r.outcome.reason, undefined);
+    assert.deepEqual(calls(fx, 'setBranch'), [[branchOf(3), 'theirs3']]);
+    assert.deepEqual(rebases(fx), [[]]);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('commits pushed by hand are taken onto every layer, lower ones too, and the worktree goes back to the PR branch before the rebase', async () => {
   const fx = await stackFixture();
   try {
     for (const k of [1, 3]) {
       fx.git.refs.set(`origin/${branchOf(k)}`, `theirs${k}`);
       fx.git.ancestors.add(`head${k}..theirs${k}`);
-      fx.git.cherries.set(`${branchOf(k)}..theirs${k}`, [`theirs${k}`]);
     }
     fx.ghStack.on('rebase', () => {
       assert.deepEqual(calls(fx, 'checkout').at(-1), [branchOf(2)]);
     });
     const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
     assert.equal(r.outcome.reason, undefined);
-    assert.deepEqual(calls(fx, 'cherryPick'), [[['theirs1']], [['theirs3']]]);
+    // origin is ahead of each local branch: fast-forwarded, so the pushers' shas stay
+    assert.deepEqual(calls(fx, 'setBranch'), [[branchOf(1), 'theirs1'], [branchOf(3), 'theirs3']]);
+    assert.deepEqual(calls(fx, 'cherryPick'), []);
     assert.deepEqual(rebases(fx), [[]]);
   } finally {
     await fx.cleanup();
@@ -266,6 +288,46 @@ test('a conflict carrying commits pushed by hand escalates until the owner finis
   assert.equal(r.outcome.status, 'pass');
   assert.deepEqual(rebases(fx), [[]]);
   assert.equal(await git(root, 'log', '--format=%s', `main..${l1}`), 'theirs\nmine too\nmine');
+});
+
+test('a layer GitHub rebased by itself after the layer below was squash-merged is taken as origin has it, unchanged (real git)', async (t) => {
+  const fx = await stackFixture();
+  const env = await makeRepo();
+  t.after(async () => {
+    await env.cleanup();
+    await fx.cleanup();
+  });
+  const root = env.root;
+  const [l1, l2] = [branchOf(1), branchOf(2)];
+  // l1 (a1, a2) and l2 (b, then a commit pushed by hand that perc carried and recorded)
+  await git(root, 'checkout', '--quiet', '-b', l1);
+  await commitFile(root, 'a1.txt', 'a1', 'a1');
+  const head1 = await commitFile(root, 'a2.txt', 'a2', 'a2');
+  await git(root, 'checkout', '--quiet', '-b', l2);
+  await commitFile(root, 'b.txt', 'b', 'b');
+  const head2 = await commitFile(root, 'hand.txt', 'by hand', 'by hand');
+  await git(root, 'push', '--quiet', 'origin', l1, l2);
+  // GitHub squash-merges l1 and rebases l2 onto main by itself: same patches, new shas
+  const other = path.join(path.dirname(root), 'other');
+  await git(path.dirname(root), 'clone', '--quiet', env.origin, other);
+  await git(other, 'merge', '--squash', `origin/${l1}`);
+  await git(other, 'commit', '--quiet', '-m', 'l1 (squashed)');
+  await git(other, 'push', '--quiet', 'origin', 'main');
+  await git(other, 'checkout', '--quiet', '-b', l2, `origin/${l2}`);
+  await git(other, 'rebase', '--quiet', '--onto', 'main', `origin/${l1}`, l2);
+  await git(other, 'push', '--quiet', '--force', 'origin', l2);
+  const remote = await git(other, 'rev-parse', l2);
+  const s = await fx.stack();
+  await updateStack(fx.parentDir, () => ({
+    ...s,
+    prs: s.prs.filter((p) => p.k < 3).map((p) => (p.k === 1 ? { ...p, state: 'merged' as const, head: head1 } : { ...p, head: head2 })),
+  }));
+  fx.gh.prs[0]!.state = 'MERGED';
+
+  const r = await fx.run(stackRebase({ ...fx.opts(2), git: cliStackGit, worktree: root }), 'rebase');
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  assert.equal(await git(root, 'rev-parse', l2), remote);
 });
 
 test('a gh stack rebase already in progress before the run escalates', async () => {

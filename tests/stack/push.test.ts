@@ -287,7 +287,7 @@ test('a push of a commit pushed by hand and carried with a conflict resolved by 
   const { root, other, l1, head, push } = await oneLayer(t);
   await pushByHand(other, l1, 'f.txt');
   await commitFile(root, 'f.txt', 'mine too');
-  assert.deepEqual(await carryForeign(cliStackGit, root, { branch: l1, head }), { conflicts: ['f.txt'] });
+  assert.deepEqual(await carryForeign(cliStackGit, root, { branch: l1, head }, { trunk: 'main' }), { conflicts: ['f.txt'] });
   await fs.writeFile(path.join(root, 'f.txt'), 'resolved');
   await git(root, 'add', '.');
   await git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
@@ -327,8 +327,10 @@ test('in a run without stack.rebase, a layer force-pushed on GitHub escalates an
   const fx = await stackFixture();
   try {
     fx.git.refs.set(`origin/${branchOf(1)}`, 'theirs1');
+    fx.git.cherries.set(`origin/${branchOf(1)}..head1`, ['lost1']);
+    fx.git.cherries.set('origin/main..head1', ['lost1']);
     const r = await fx.run(stackPush(fx.opts(2)), 'push');
-    assert.equal(r.outcome.reason, `stack.push: ${branchOf(1)} (PR #11) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${EVENT}`);
+    assert.equal(r.outcome.reason, `stack.push: ${branchOf(1)} (PR #11) was force-pushed on GitHub without lost1 subject of lost1; restore them there, then perc resume ${EVENT}`);
     assert.deepEqual(pushes(fx), []);
   } finally {
     await fx.cleanup();
@@ -592,7 +594,7 @@ test('in a run without stack.rebase, a resume after our push landed escalates wh
   await git(other, 'push', '--quiet', '--force', 'origin', l2);
 
   const r = await push();
-  assert.equal(r.outcome.reason, `stack.push: ${l2} (PR #12) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${EVENT}`);
+  assert.match(r.outcome.reason ?? '', new RegExp(`^stack\\.push: ${l2} \\(PR #12\\) was force-pushed on GitHub without [0-9a-f]{7} l2\\.txt; restore them there, then perc resume ${EVENT}$`));
   assert.equal(pushes(fx).length, 1);
 });
 

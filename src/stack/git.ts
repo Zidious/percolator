@@ -40,6 +40,10 @@ export interface StackGit {
   /** commits of `limit..head` not in `upstream` by patch-id (git cherry's "+" lines), oldest first */
   cherry(cwd: string, upstream: string, head: string, limit?: string): Promise<string[]>;
   checkout(cwd: string, ref: string): Promise<void>;
+  /** Checks out `branch`, moved to `sha` (created there if missing); refuses to overwrite uncommitted changes. */
+  setBranch(cwd: string, branch: string, sha: string): Promise<void>;
+  /** Each commit as `<sha7> <subject>`, in the order given. */
+  describe(cwd: string, commits: string[]): Promise<string[]>;
 }
 
 // `--` cannot protect rev arguments, so a value that git would read as an option is refused.
@@ -140,5 +144,17 @@ export const cliStackGit: StackGit = {
   async checkout(cwd, ref) {
     assertRef(ref);
     await runGit(['checkout', '--quiet', ref, '--'], cwd);
+  },
+  async setBranch(cwd, branch, sha) {
+    assertRef(branch);
+    assertRef(sha);
+    await runGit(['checkout', '--quiet', '-B', branch, sha, '--'], cwd);
+  },
+  async describe(cwd, commits) {
+    commits.forEach(assertRef);
+    if (commits.length === 0) return [];
+    const out = await runGit(['log', '--no-walk=unsorted', '--format=%H %s', ...commits, '--'], cwd);
+    const subjects = new Map(out.split('\n').filter(Boolean).map((l) => [l.slice(0, 40), l.slice(41)] as const));
+    return commits.map((c) => `${c.slice(0, 7)} ${subjects.get(c) ?? ''}`.trimEnd());
   },
 };

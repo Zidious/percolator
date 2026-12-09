@@ -1,23 +1,50 @@
 import type { StackGit } from './git.ts';
 
 /**
- * Before perc pushes a layer, keep what someone else pushed on top of the head perc recorded: those of them the local
- * branch does not have yet are cherry-picked onto it (`carried`, their shas on origin, oldest first). A commit counts
- * as had when its patch is on the branch or a commit there was picked from it (a conflict resolved by hand changes the
- * patch), so carrying again picks nothing twice. A conflict leaves the cherry-pick in progress (`conflicts`); a
- * force-push that dropped the recorded head is not carried but returned (`rewritten`).
+ * Before perc pushes a layer (recorded at `pr.head`, the layer below it at `o.below`), take in what someone else
+ * pushed to it on origin, keeping their shas where it can:
+ * - origin descends from the local branch: the local branch is fast-forwarded to it;
+ * - origin was rewritten (GitHub rebases a layer by itself once the layer below is squash-merged) and still has every
+ *   commit of the recorded layer, by patch, by a `-x` pick, or on the trunk: the local branch, if it is still at the
+ *   recorded head, becomes origin's;
+ * - otherwise the commits of origin whose patch the local branch does not have yet are cherry-picked onto it.
+ * `carried` lists the commits taken in, their shas on origin, oldest first (none when origin's branch was taken
+ * whole). A commit counts as had when its patch is on the branch or a commit there was picked from it (a conflict
+ * resolved by hand changes the patch), so carrying again picks nothing twice. A conflict leaves the cherry-pick in
+ * progress (`conflicts`); origin rewritten without commits of the recorded layer is not carried but returned
+ * (`rewritten`, with what it `lost` as `<sha7> <subject>`).
  */
 export async function carryForeign(
   git: StackGit,
   cwd: string,
   pr: { branch: string; head?: string },
-): Promise<{ carried: string[] } | { conflicts: string[] } | { rewritten: string }> {
+  o: { trunk: string; below?: string },
+): Promise<{ carried: string[] } | { conflicts: string[] } | { rewritten: string; lost: string[] }> {
   await git.fetch(cwd);
   const remote = await git.remoteHead(cwd, pr.branch);
-  if (pr.head === undefined || remote === undefined || remote === pr.head) return { carried: [] };
-  if (!(await git.isAncestor(cwd, pr.head, remote))) return { rewritten: remote };
-  const picked = new Set(await git.pickedFrom(cwd, `${pr.head}..${pr.branch}`));
-  const carried = (await git.cherry(cwd, pr.branch, remote, pr.head)).filter((c) => !picked.has(c));
+  if (pr.head === undefined || remote === undefined) return { carried: [] };
+  const local = await git.revParse(cwd, pr.branch);
+  if (local === undefined || local === remote) return { carried: [] };
+  if (await git.isAncestor(cwd, local, remote)) {
+    const carried = await git.cherry(cwd, pr.branch, remote, local);
+    await git.setBranch(cwd, pr.branch, remote);
+    return { carried };
+  }
+  if (remote === pr.head) return { carried: [] };
+  // what origin added: on top of the recorded head, or, rewritten, on top of the trunk
+  let limit = pr.head;
+  if (!(await git.isAncestor(cwd, pr.head, remote))) {
+    const below = o.below !== undefined && (await git.isAncestor(cwd, o.below, pr.head)) ? o.below : undefined;
+    const lost = await lostCommits(git, cwd, { branch: pr.branch, before: pr.head, trunk: o.trunk, head: below ?? `origin/${o.trunk}`, ...(below !== undefined ? { since: below } : {}) });
+    if (lost.length > 0) return { rewritten: remote, lost: await git.describe(cwd, lost) };
+    if (local === pr.head) {
+      await git.setBranch(cwd, pr.branch, remote);
+      return { carried: [] };
+    }
+    limit = `origin/${o.trunk}`;
+  }
+  const picked = new Set(await git.pickedFrom(cwd, `${limit}..${pr.branch}`));
+  const carried = (await git.cherry(cwd, pr.branch, remote, limit)).filter((c) => !picked.has(c));
   if (carried.length === 0) return { carried: [] };
   await git.checkout(cwd, pr.branch);
   const { conflicts } = await git.cherryPick(cwd, carried);
