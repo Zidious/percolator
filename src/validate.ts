@@ -35,8 +35,6 @@ export type ValidateOptions = {
   pipeline?: string;
   /** Build one fan-out slice's graph, from this stage on (a fan-out child run); default the whole (or parent) graph. */
   sliceFrom?: string;
-  /** Build one PR's run of a stacking pipeline (a stack child run); default the whole graph with its stack step. */
-  stackChild?: boolean;
   update?: boolean;
   home?: string;
   git?: Git;
@@ -51,8 +49,6 @@ export type ValidateResult = {
   graph: Graph;
   /** A fan-out pipeline's slice-run graph (from fan_out.stage on), beside the parent's `graph`; else undefined. */
   slice?: Graph;
-  /** A stacking pipeline's PR-run graph (from implement on), beside the parent's `graph`; else undefined. */
-  stackChild?: Graph;
   mappings: ResolvedMapping[];
   grounds: Record<string, ResolvedGround>;
   groundVersions: Record<string, string>;
@@ -72,7 +68,7 @@ export type ValidateResult = {
 /** Validates one pipeline of the selected profile: `opts.pipeline`, or the profile's default. */
 export async function validate(opts: ValidateOptions): Promise<ValidateResult> {
   const l = await load(opts);
-  const part = opts.sliceFrom !== undefined ? { sliceFrom: opts.sliceFrom } : opts.stackChild === true ? { stackChild: true as const } : undefined;
+  const part = opts.sliceFrom !== undefined ? { sliceFrom: opts.sliceFrom } : undefined;
   return validatePipeline(l, pickPipeline(l.specs, opts.pipeline, l.name, l.pipelinesWhere).name, part);
 }
 
@@ -193,7 +189,7 @@ function mergeOf(l: Loaded, pipelineName: string): Promise<PipelineMerge> {
   return merge;
 }
 
-async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceFrom: string } | { stackChild: true }): Promise<ValidateResult> {
+async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceFrom: string }): Promise<ValidateResult> {
   const { layers, mappings, merged, pipelines } = await mergeOf(l, pipelineName);
   const pipeline = pickPipeline(pipelines, pipelineName, l.name, l.pipelinesWhere);
   const selected = merged[pipelineName]!;
@@ -230,12 +226,10 @@ async function validatePipeline(l: Loaded, pipelineName: string, part?: { sliceF
   await checkAgents(graph, mappings, l.configFile);
   const fan = pipeline.fan_out;
   const slice = fan !== undefined && part === undefined ? buildGraph(selected, home, { descriptions, part: { sliceFrom: fan.stage } }) : undefined;
-  const stackChild = pipeline.stack !== undefined && part === undefined ? buildGraph(selected, home, { descriptions, part: { stackChild: true } }) : undefined;
   return {
     profile: l.name,
     graph,
     ...(slice !== undefined ? { slice } : {}),
-    ...(stackChild !== undefined ? { stackChild } : {}),
     mappings,
     grounds: l.grounds,
     groundVersions: Object.fromEntries(Object.values(l.grounds).map((g) => [g.name, groundVersion(g)])),
@@ -253,13 +247,9 @@ function declaredAt(m: ResolvedMapping): string {
   return JSON.stringify([m.source, m.locator?.file, m.locator?.prefix, m.path]);
 }
 
-/** What an applies_to entry may name across every run of a pipeline: its whole graph, and its slice or stack child runs. */
+/** What an applies_to entry may name across every run of a pipeline: its whole graph, and its slice runs. */
 function pipelineNames(p: MergedPipeline, spec: PipelineSpec, home: { profile: string; locator: Locator }, descriptions: Record<string, string | undefined>): Set<string> {
-  const parts: ({ sliceFrom: string } | { stackChild: true } | undefined)[] = [
-    undefined,
-    ...(spec.fan_out !== undefined ? [{ sliceFrom: spec.fan_out.stage }] : []),
-    ...(spec.stack !== undefined ? [{ stackChild: true as const }] : []),
-  ];
+  const parts: ({ sliceFrom: string } | undefined)[] = [undefined, ...(spec.fan_out !== undefined ? [{ sliceFrom: spec.fan_out.stage }] : [])];
   return new Set(parts.flatMap((part) => [...appliesToNames(buildGraph(p, home, { descriptions, ...(part !== undefined ? { part } : {}) }))]));
 }
 

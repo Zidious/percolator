@@ -10,6 +10,7 @@ import { fakeRunEnv } from '../helpers/run-env.ts';
 const STACKING = [
   '    pipelines:',
   '      feature:',
+  '        outputs: { plan: [layers] }',
   '        stack: { on: { merged: stack-restack } }',
   '      stack-restack:',
   '        stages: [intake, deliver]',

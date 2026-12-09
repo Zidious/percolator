@@ -197,7 +197,7 @@ async function stackingConfig(stack: boolean): Promise<string> {
       '      implement: { agent: claude }',
       '      review: { agent: claude }',
       '      deliver: { builtin: github.open_pr }',
-      ...(stack ? ['    pipelines:', '      feature:', '        stack: { base: main }'] : []),
+      ...(stack ? ['    pipelines:', '      feature:', '        outputs: { plan: [layers] }', '        stack: { base: main }'] : []),
       '',
     ].join('\n'),
   );

@@ -468,7 +468,7 @@ describe('prepareRun', { concurrency: true }, () => {
     }
   });
 
-  const STACKING = ['    pipelines:', '      feature:', '        stack: { base: develop }'].join('\n');
+  const STACKING = ['    pipelines:', '      feature:', '        outputs: { plan: [layers] }', '        stack: { base: develop }'].join('\n');
 
   test('stack.base is the base a stacking run works from', async () => {
     const e = await setup();
@@ -501,33 +501,14 @@ describe('prepareRun', { concurrency: true }, () => {
     }
   });
 
-  test('a stack child records meta.stack and builds the child graph', async () => {
+  test('a stacking run records its graph with stack-init after plan and stack-open before deliver', async () => {
     const e = await setup();
     try {
       await e.writeConfig(STACKING);
       await git(e.root, 'branch', 'develop');
-      const parent = await prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
-      const parentDir = path.join(e.home, '.percolator', 'runs', parent.runId);
-      assert.ok((await readRunGraph(parentDir))!.steps.some((s) => s.id === 'stack'));
-      const stack = { parent: parent.runId, k: 1, n: 2, title: 'First' };
-      const child = await prepareRun(
-        { ticket: '#5', runId: `${parent.runId}-p1`, parent: parent.runId, stack, base: parent.base, repoDir: e.root, configFile: e.configFile, profile: 'work' },
-        e.deps,
-      );
-      assert.deepEqual(child.stack, stack);
-      const dir = path.join(e.home, '.percolator', 'runs', child.runId);
-      assert.deepEqual((await readRunMeta(dir)).stack, stack);
-      const v = await validate({ configFile: e.configFile, cwd: e.root, home: e.home, profile: 'work', stackChild: true });
-      assert.deepEqual(v.graph.steps[0]!.def, { builtin: 'percolator.stack_seed' });
-      const graph = (await readRunGraph(dir))!;
-      assert.deepEqual(graph, toRunGraph(v.graph));
-      assert.deepEqual(graph.steps.map((s) => s.id), ['intake', 'implement', 'review', 'deliver']);
-      assert.equal(graph.steps[1]!.when, 'output findings');
-      // validating the parent's pipeline builds the PR-run graph beside it
-      const whole = await validate({ configFile: e.configFile, cwd: e.root, home: e.home, profile: 'work' });
-      assert.ok(whole.graph.steps.some((s) => s.id === 'stack'));
-      assert.deepEqual(whole.stackChild, v.graph);
-      assert.equal(v.stackChild, undefined);
+      const meta = await prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+      const ids = (await readRunGraph(path.join(e.home, '.percolator', 'runs', meta.runId)))!.steps.map((s) => s.id);
+      assert.deepEqual([ids[ids.indexOf('plan') + 1], ids[ids.indexOf('deliver') - 1]], ['stack-init', 'stack-open']);
     } finally {
       await e.cleanup();
     }
@@ -536,6 +517,7 @@ describe('prepareRun', { concurrency: true }, () => {
   const EVENTS = [
     '    pipelines:',
     '      feature:',
+    '        outputs: { plan: [layers] }',
     '        stack: { on: { merged: stack-restack } }',
     '      stack-restack:',
     '        stages: [intake, deliver]',
@@ -549,8 +531,8 @@ describe('prepareRun', { concurrency: true }, () => {
     const parent = await fakeRunDir(e.home, { repoRoot: e.root, configFile: e.configFile });
     const dir = path.join(e.home, '.percolator', 'runs', parent.runId);
     await writeStack(dir, {
-      version: 1, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: parent.repo, base: 'main', followed: true,
-      prs: [{ k: 1, title: 'One', runId: `${parent.runId}-p1`, branch, base: 'main', end: 'abc1234', number: 12, url: 'https://github.com/o/r/pull/12', state: 'ready' }],
+      version: 2, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: parent.repo, base: 'main', followed: true,
+      prs: [{ k: 1, title: 'One', branch, criteria: [], number: 12, url: 'https://github.com/o/r/pull/12', state: 'ready' }],
     });
     return parent.runId;
   }
@@ -596,7 +578,7 @@ describe('prepareRun', { concurrency: true }, () => {
     const parent = await completedStackParent(e, 'percolator/x-p2');
     const parentDir = path.join(e.home, '.percolator', 'runs', parent);
     const stack = JSON.parse(await fs.readFile(path.join(parentDir, 'stack.json'), 'utf8'));
-    stack.prs.push({ ...stack.prs[0], k: 2, title: 'Two', runId: `${parent}-p2`, branch: 'percolator/x-p3', end: 'def5678', number: 13, url: 'https://github.com/o/r/pull/13', state: 'draft' });
+    stack.prs.push({ ...stack.prs[0], k: 2, title: 'Two', branch: 'percolator/x-p3', number: 13, url: 'https://github.com/o/r/pull/13', state: 'draft' });
     await writeStack(parentDir, stack);
     // a gate waits inside its step, so the run stays running
     const ev = await fakeRunDir(

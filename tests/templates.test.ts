@@ -43,11 +43,12 @@ test("the template's feature pipeline validates as the default", async () => {
   });
 });
 
-test('perc validate prints the stack step after implement', async () => {
+test('perc validate prints stack-init after plan and stack-open before deliver', async () => {
   await withTemplate(async (tmp, configFile) => {
     const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
     const text = validateText([r]);
-    assert.ok(text.includes('\n6. stack (after implement): builtin percolator.stack\n'), text);
+    assert.ok(text.includes('\n4. plan: claude, model opus, skills superpowers:writing-plans\n5. stack-init (after plan): builtin stack.init\n'), text);
+    assert.ok(text.includes('\n9. stack-open (before deliver): builtin stack.open\n10. deliver: builtin github.open_pr\n'), text);
   });
 });
 
@@ -99,8 +100,10 @@ test('template adds a pr-description agent hook before deliver', async () => {
     const steps = r.graph.steps;
     const deliver = steps.findIndex((s) => s.role === 'slot' && s.stage === 'deliver');
     assert.ok(deliver > 0);
-    assert.equal(steps[deliver - 1]!.id, 'pr-description');
-    assert.equal(steps[deliver - 1]!.role, 'hook');
+    // stack-open runs between the PR description and deliver
+    assert.equal(steps[deliver - 1]!.id, 'stack-open');
+    assert.equal(steps[deliver - 2]!.id, 'pr-description');
+    assert.equal(steps[deliver - 2]!.role, 'hook');
   });
 });
 
@@ -267,8 +270,7 @@ test("the template's feature pipeline stacks big changes and perc watch follows 
     assert.match(implement.prompt as string, /Aim for about 500 net changed lines per pull request\./);
     assert.match(implement.prompt as string, /Every PR must merge cleanly on the one below it\. Small work stays one PR\./);
     const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
-    assert.ok(r.graph.steps.some((s) => s.def.builtin === 'percolator.stack'), 'the feature graph has the stack step');
-    assert.deepEqual(r.stackChild?.steps[0]!.def, { builtin: 'percolator.stack_seed' });
+    assert.deepEqual(r.graph.stack, { layersStage: 'plan', buildStage: 'implement' });
   });
 });
 

@@ -231,30 +231,6 @@ test('detectBase gives origin/main, else the current branch', async () => {
   }
 });
 
-test('stack round-trips in run.json', async () => {
-  const { dir, cleanup } = await tmp();
-  try {
-    const m: RunMeta = { ...meta('p1-p2', '2026-01-01T00:00:00.000Z'), parent: 'p1', stack: { parent: 'p1', k: 2, n: 3, title: 'Cut the stack' } };
-    await writeRunMeta(dir, m);
-    assert.deepEqual(await readRunMeta(dir), m);
-  } finally {
-    await cleanup();
-  }
-});
-
-test('run.json with a bad stack is invalid', async () => {
-  const { dir, cleanup } = await tmp();
-  try {
-    const bad = { ...meta('p1-p1', 'x'), parent: 'p', stack: { parent: 'p', k: '1' } };
-    await fs.writeFile(path.join(dir, 'run.json'), JSON.stringify(bad));
-    await assert.rejects(readRunMeta(dir), {
-      message: `Run metadata ${path.join(dir, 'run.json')} is missing or invalid: stack`,
-    });
-  } finally {
-    await cleanup();
-  }
-});
-
 /** A run on o/r#7 in `status`; `promote` writes its stack-promote.json, `waiting` its waiting.json. */
 async function liveRun(
   home: string,

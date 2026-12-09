@@ -192,6 +192,7 @@ const lines: Record<string, number> = {
   'profiles.work.pipelines.feature.stack.on.merged': 24,
   'profiles.work.pipelines.feature.stack.on.updated': 25,
   'profiles.work.pipelines.hotfix.triggers.0': 26,
+  'profiles.work.pipelines.x.outputs': 27,
 };
 const layer = (pipelines: Record<string, unknown>, withFeature = true) =>
   mergePipelines([
@@ -466,9 +467,11 @@ test('next cannot form a cycle', () => {
   });
 });
 
-// stack: PRs stacked on each other, one linked run per PR
+// stack: one run's layers opened as stacked PRs
+/** plan writes layers.md: what feature's stack needs */
+const LAYERED = { outputs: { plan: ['layers'] } };
 const stacker = (over: Record<string, unknown> = {}) => ({
-  x: { stages: ['intake', 'implement', 'deliver'], exit: 'pr', stack: {}, ...over },
+  x: { stages: ['intake', 'plan', 'implement', 'deliver'], exit: 'pr', ...LAYERED, stack: {}, ...over },
 });
 const restack = (over: Record<string, unknown> = {}) => ({
   'stack-restack': { stages: ['intake', 'deliver'], exit: 'none', inputs: { pr: { required: true } }, ...over },
@@ -489,13 +492,35 @@ test('stack with fan_out is refused', () => {
   });
 });
 
-test('stack without an implement stage followed by another is refused', () => {
-  const docs = (stages: string[]) => ({ docs: { stages, exit: 'pr', stack: {} } });
-  for (const stages of [['intake', 'plan', 'deliver'], ['intake', 'implement']]) {
-    assert.throws(() => check(profileWith(docs(stages))), {
-      message: `c.yaml:22: ${SP}.docs.stack: stack: pipeline "docs" needs an implement stage with a stage after it; add implement before its exit`,
+test('stack with no stage that writes layers is refused at stack', () => {
+  assert.throws(() => check(profileWith(stacker({ outputs: { plan: ['plan'] } }))), {
+    message: `c.yaml:23: ${SP}.x.stack: stack: pipeline "x" has no stage that writes layers; add layers to one stage's outputs (for example outputs: { plan: [layers] })`,
+  });
+});
+
+test('stack with two stages that write layers is refused at outputs', () => {
+  assert.throws(() => check(profileWith(stacker({ outputs: { plan: ['layers'], implement: ['summary', 'layers'] } }))), {
+    message: `c.yaml:27: ${SP}.x.outputs: stack: pipeline "x" lists layers in both plan and implement; keep it in one`,
+  });
+});
+
+test('stack with no stage between the layers stage and the exit is refused at stack', () => {
+  const tail = {
+    exit: undefined,
+    stages: ['intake', 'plan', 'implement', 'note', 'deliver'],
+    outputs: { implement: ['layers'] },
+    bindings: { note: { builtin: 'github.open_pr' }, deliver: { builtin: 'github.open_pr' } },
+  };
+  for (const over of [{ outputs: { implement: ['layers'] } }, tail]) {
+    assert.throws(() => check(profileWith(stacker(over))), {
+      message: `c.yaml:23: ${SP}.x.stack: stack: pipeline "x" needs a stage after implement to build the layers; add one before the exit`,
     });
   }
+});
+
+test('a bugfix pipeline stacks from the stage that writes layers', () => {
+  const bugfix = { bugfix: { stages: ['intake', 'diagnose', 'fix', 'review', 'deliver'], exit: 'pr', outputs: { diagnose: ['diagnosis', 'layers'] }, stack: {} } };
+  assert.doesNotThrow(() => check(profileWith(bugfix)));
 });
 
 test('stack needs a pr exit', () => {
@@ -507,7 +532,7 @@ test('stack needs a pr exit', () => {
 test('stack needs every exit of its tail to open the PR', () => {
   const tail = {
     exit: undefined,
-    stages: ['intake', 'implement', 'note', 'deliver'],
+    stages: ['intake', 'plan', 'implement', 'note', 'deliver'],
     bindings: { note: { when: { output: 'comment' }, builtin: 'github.comment' }, deliver: { builtin: 'github.open_pr' } },
   };
   assert.throws(() => check(profileWith(stacker(tail))), {
@@ -524,14 +549,14 @@ test('stack on a pipeline without ticket: required is refused', () => {
 });
 
 test('stack.on names an unknown pipeline', () => {
-  const feature = { feature: { stack: { on: { merged: 'nope' } } } };
+  const feature = { feature: { ...LAYERED, stack: { on: { merged: 'nope' } } } };
   assert.throws(() => check(profileWith({ ...feature, ...restack() })), {
     message: `c.yaml:24: ${SP}.feature.stack.on.merged: stack.on.merged names no pipeline in profile "work" (pipelines: feature, hotfix, alert, stack-restack); use one of those`,
   });
 });
 
 test('a stack.on pipeline without input pr is refused', () => {
-  const feature = { feature: { stack: { on: { merged: 'stack-restack' } } } };
+  const feature = { feature: { ...LAYERED, stack: { on: { merged: 'stack-restack' } } } };
   const text = 'stack.on.merged: pipeline "stack-restack" must take input pr (the stacked pull request); declare pr with required: true under pipelines.stack-restack.inputs';
   for (const inputs of [{}, { pr: {} }]) {
     assert.throws(() => check(profileWith({ ...feature, ...restack({ inputs }) })), {
@@ -541,7 +566,7 @@ test('a stack.on pipeline without input pr is refused', () => {
 });
 
 test('a stack.on pipeline that needs an input other than pr is refused', () => {
-  const feature = { feature: { stack: { on: { merged: 'stack-restack' } } } };
+  const feature = { feature: { ...LAYERED, stack: { on: { merged: 'stack-restack' } } } };
   const inputs = { pr: { required: true }, scope: { required: true } };
   assert.throws(() => check(profileWith({ ...feature, ...restack({ inputs }) })), {
     message: `c.yaml:24: ${SP}.feature.stack.on.merged: stack.on.merged: a stack event passes only input pr, but pipeline "stack-restack" needs input scope; make it optional or name another pipeline`,
@@ -549,7 +574,7 @@ test('a stack.on pipeline that needs an input other than pr is refused', () => {
 });
 
 test('a stack.on pipeline with ticket: none is refused', () => {
-  const feature = { feature: { stack: { on: { updated: 'stack-restack' } } } };
+  const feature = { feature: { ...LAYERED, stack: { on: { updated: 'stack-restack' } } } };
   assert.throws(() => check(profileWith({ ...feature, ...restack({ ticket: 'none' }) })), {
     message: `c.yaml:25: ${SP}.feature.stack.on.updated: stack.on.updated: pipeline "stack-restack" has ticket: none, but a stack's runs carry its ticket; set ticket: required or remove ticket`,
   });
@@ -562,12 +587,12 @@ test('a stack trigger needs stack:', () => {
 });
 
 test('a valid stack config passes', () => {
-  const feature = { feature: { stack: { base: 'develop', on: { merged: 'stack-restack' } }, triggers: [{ stack: true }] } };
+  const feature = { feature: { ...LAYERED, stack: { base: 'develop', on: { merged: 'stack-restack' } }, triggers: [{ stack: true }] } };
   assert.doesNotThrow(() => check(profileWith({ ...feature, ...restack() })));
 });
 
 test('stackPipelines lists every pipeline a stack.on names', () => {
-  const feature = { feature: { stack: { on: { merged: 'stack-restack', updated: 'stack-restack', checks_failed: 'stack-checks' } } } };
+  const feature = { feature: { ...LAYERED, stack: { on: { merged: 'stack-restack', updated: 'stack-restack', checks_failed: 'stack-checks' } } } };
   const merged = profileWith({ ...feature, ...restack(), 'stack-checks': { stages: ['intake', 'deliver'], exit: 'none', inputs: { pr: { required: true } } } });
   assert.deepEqual([...stackPipelines(pipelineSpecs(merged, 'work', where))].sort(), ['stack-checks', 'stack-restack']);
   assert.deepEqual([...stackPipelines(pipelineSpecs(profileWith({}), 'work', where))], []);

@@ -10,7 +10,7 @@ import { setupRunEnv } from '../helpers/run-env.ts';
 
 test("perc status <id> lists the stack's PRs", async () => {
   const e = await setupRunEnv({
-    extra: ['    pipelines:', '      feature:', '        stack: { on: { merged: stack-restack } }', '      stack-restack:', '        stages: [intake, deliver]', '        exit: none', '        inputs: { pr: { required: true } }'].join('\n'),
+    extra: ['    pipelines:', '      feature:', '        outputs: { plan: [layers] }', '        stack: { on: { merged: stack-restack } }', '      stack-restack:', '        stages: [intake, deliver]', '        exit: none', '        inputs: { pr: { required: true } }'].join('\n'),
   });
   try {
     const parent = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);

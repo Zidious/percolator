@@ -17,6 +17,7 @@ const { test, end } = concurrentTests('a closed stack PR');
 const STACKING = [
   '    pipelines:',
   '      feature:',
+  '        outputs: { plan: [layers] }',
   '        stack: { on: { merged: stack-restack } }',
   '      stack-restack:',
   '        stages: [intake, deliver]',
@@ -189,7 +190,7 @@ test('onto-base that cannot read its config leaves the ask in place', async () =
 
 test('onto-base without stack.on.merged names no command', async () => {
   const fx = await setup();
-  await fx.e.writeConfig(['    pipelines:', '      feature:', '        stack: {}'].join('\n'));
+  await fx.e.writeConfig(['    pipelines:', '      feature:', '        outputs: { plan: [layers] }', '        stack: {}'].join('\n'));
   const msg = await answerClosed({ deps: fx.e.deps, runDir: fx.dir, stack: fx.stack, answer: 'onto-base' });
   assert.equal(msg, "PR #13 goes onto main on perc watch's next poll");
   await fx.e.cleanup();

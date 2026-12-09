@@ -1371,21 +1371,3 @@ test('a guarded step is decided again in a later round', async () => {
   assert.equal(rt.calls.filter((id) => id === 'implement').length, 1);
 });
 
-test('in a stack child, a failing after-implement hook that loops back to implement runs the guarded implement next round', async () => {
-  const p: Pipeline = {
-    stages: ['intake', 'plan', 'implement', 'review', 'deliver'],
-    outputs: { plan: ['plan'] },
-    exit: 'pr',
-    stack: {},
-    bindings: { plan: { agent: 'claude' }, implement: { agent: 'claude' }, review: { agent: 'claude' } },
-    nodes: { lint: { kind: 'script', command: ['lint'], after: 'implement', on_fail: { back_to: 'implement', max_rounds: 2 } } },
-  };
-  const g = buildGraph(mergePipelines([{ source: 'test', fragment: { pipelines: { x: p } } }]).x!, undefined, { part: { stackChild: true } });
-  assert.equal(g.backEdges.lint!.toStepIndex, g.steps.findIndex((s) => s.id === 'implement'));
-  const rt = new FakeRuntime({ lint: [fail('lint: 2 errors'), pass()] });
-  const s = await runGraph(g, newState(init), { runtime: rt, save: saver().save });
-  assert.equal(s.status, 'completed');
-  // round 1: no findings yet, so implement is skipped; lint's findings make it run in round 2
-  assert.deepEqual(rt.calls, ['intake', 'lint', 'implement', 'lint', 'review', 'deliver']);
-  assert.equal(s.history.find((h) => h.stepId === 'implement')!.status, 'skipped');
-});

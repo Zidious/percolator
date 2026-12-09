@@ -99,6 +99,7 @@ test("a stack trigger answers its stack's question with the approver's command",
     await e.writeConfig([
       '    pipelines:',
       '      feature:',
+      '        outputs: { plan: [layers] }',
       '        stack: { on: { merged: stack-restack } }',
       '        triggers: [{ stack: true }]',
       '      stack-restack:',

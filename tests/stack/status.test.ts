@@ -69,6 +69,7 @@ test('stackJson takes a PR state, the pending events and the ask from a newer ob
 const CONFIG = [
   '    pipelines:',
   '      feature:',
+  '        outputs: { plan: [layers] }',
   '        stack: { on: { merged: stack-restack } }',
   '      stack-restack:',
   '        stages: [intake, deliver]',

@@ -208,7 +208,6 @@ test('followedStacks lists completed followed parents, and reports a broken file
   const home = await tmp();
   const good = await addRun(home, 'p', { stack: stackOf() });
   await addRun(home, 'running', { stack: stackOf(), status: 'running' });
-  await addRun(home, 'p-p1', { stack: stackOf(), meta: { stack: { parent: 'p', k: 1, n: 2, title: 'One' } } });
   await addRun(home, 'off', { stack: stackOf({ followed: false }) });
   await addRun(home, 'other', { stack: stackOf(), meta: { pipeline: 'epic' } });
   const bad = await addRun(home, 'bad', { stack: '{"version":2,' });

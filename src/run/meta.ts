@@ -36,8 +36,6 @@ export type RunMeta = {
   parent?: string;
   /** a fan-out slice: the parent run, the slice's 1-based index, the stage it starts from and its title */
   fanOut?: FanOutMeta;
-  /** one PR's run of a stack: the parent run, the PR's 1-based part, how many parts, and its stack.md title */
-  stack?: StackMeta;
   /** the `perc watch` trigger that started the run; absent on a manual run */
   trigger?: RunTrigger;
   /** local clone the run was started from (status JSON's `repo`) */
@@ -54,8 +52,6 @@ export type RunMeta = {
 };
 
 export type FanOutMeta = { parent: string; slice: number; from: string; title: string };
-
-export type StackMeta = { parent: string; k: number; n: number; title: string };
 
 /**
  * The trigger that started a run; `detail` is ready to show: the cron (and time zone) of a schedule, the
@@ -94,12 +90,6 @@ function isFanOut(v: unknown): boolean {
   return typeof f.parent === 'string' && isInt(f.slice) && typeof f.from === 'string' && typeof f.title === 'string';
 }
 
-function isStack(v: unknown): boolean {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
-  const s = v as Record<string, unknown>;
-  return typeof s.parent === 'string' && isInt(s.k) && isInt(s.n) && typeof s.title === 'string';
-}
-
 function isTrigger(v: unknown): boolean {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
   const t = v as Record<string, unknown>;
@@ -121,7 +111,6 @@ function invalidField(r: Record<string, unknown>): string | undefined {
     if ((r.ticket === undefined) !== (r.issue === undefined)) return r.ticket === undefined ? 'ticket' : 'issue';
     if (r.parent !== undefined && typeof r.parent !== 'string') return 'parent';
     if (r.fanOut !== undefined && !isFanOut(r.fanOut)) return 'fanOut';
-    if (r.stack !== undefined && !isStack(r.stack)) return 'stack';
     if (r.trigger !== undefined && !isTrigger(r.trigger)) return 'trigger';
   }
   if (typeof r.keepTerminals !== 'boolean') return 'keepTerminals';
