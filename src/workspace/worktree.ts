@@ -75,6 +75,13 @@ async function findListed(repoRoot: string, dir: string): Promise<Listed | undef
   return undefined;
 }
 
+/** The worktree (the main one included) that has `branch` checked out, if any. */
+export async function worktreeOn(repoRoot: string, branch: string): Promise<string | undefined> {
+  const listed = parseWorktrees(await runGit(['worktree', 'list', '--porcelain'], repoRoot));
+  const dir = listed.find((w) => w.branch === `refs/heads/${branch}`)?.dir;
+  return dir === undefined ? undefined : path.resolve(dir);
+}
+
 /** Removes a listed worktree; false when `dir` is not one. A dirty worktree needs `force`. */
 export async function removeWorktree(o: { repoRoot: string; dir: string; force: boolean }): Promise<boolean> {
   const { repoRoot, dir, force } = o;

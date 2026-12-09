@@ -525,31 +525,75 @@ describe('prepareRun', { concurrency: true }, () => {
     '        inputs: { pr: { required: true } }',
   ].join('\n');
 
-  /** A completed stacking parent (its run dir only) whose stack lists PR #12 on `branch`. */
-  async function completedStackParent(e: RunEnv, branch: string): Promise<string> {
+  /**
+   * A completed stacking parent (its run dir only) whose stack has three layers: layer k is PR #(10+k) on
+   * `percolator/<parent>-l<k>`, a local branch checked out nowhere (stack.open detached the parent's worktree).
+   */
+  async function completedStackParent(e: RunEnv): Promise<{ parent: string; layer: (k: number) => string }> {
     await e.writeConfig(EVENTS);
     const parent = await fakeRunDir(e.home, { repoRoot: e.root, configFile: e.configFile });
+    const layer = (k: number): string => `percolator/${parent.runId}-l${k}`;
+    for (const k of [1, 2, 3]) await git(e.root, 'branch', layer(k));
     const dir = path.join(e.home, '.percolator', 'runs', parent.runId);
     await writeStack(dir, {
       version: 2, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: parent.repo, base: 'main', followed: true,
-      prs: [{ k: 1, title: 'One', branch, criteria: [], number: 12, url: 'https://github.com/o/r/pull/12', state: 'ready' }],
+      prs: [1, 2, 3].map((k) => ({
+        k, title: `Layer ${k}`, branch: layer(k), criteria: [], number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}`, state: k === 1 ? 'ready' : 'draft',
+      })),
     });
-    return parent.runId;
+    return { parent: parent.runId, layer };
   }
 
-  test('an event pipeline run starts on its PR\'s branch, fetched first', async () => {
+  const eventRun = (e: RunEnv, pr: number) =>
+    prepareRun(
+      { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: `https://github.com/o/r/pull/${pr}` }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+      e.deps,
+    );
+
+  test("an event pipeline run checks out its PR's layer branch, on the stack's base fetched first", async () => {
     const e = await setup();
     try {
-      await git(e.root, 'branch', 'percolator/x-p2');
-      await git(e.root, 'push', 'origin', 'percolator/x-p2');
-      // only a fetch can bring the branch back
-      await git(e.root, 'update-ref', '-d', 'refs/remotes/origin/percolator/x-p2');
-      await completedStackParent(e, 'percolator/x-p2');
-      const meta = await prepareRun(
-        { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/12' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
-        e.deps,
-      );
-      assert.equal(meta.base, 'origin/percolator/x-p2');
+      const { layer } = await completedStackParent(e);
+      // only a fetch can bring origin/main back
+      await git(e.root, 'update-ref', '-d', 'refs/remotes/origin/main');
+      const meta = await eventRun(e, 12);
+      assert.equal(meta.branch, layer(2));
+      assert.equal(meta.base, 'origin/main');
+      assert.equal(await git(meta.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), layer(2));
+      assert.equal(meta.worktree, path.join(e.root, '.worktrees', meta.runId));
+      // no percolator/<run> branch of its own
+      await assert.rejects(git(e.root, 'rev-parse', '--verify', `refs/heads/percolator/${meta.runId}`));
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('an event run whose layer branch is checked out in another worktree is refused before anything is created', async () => {
+    const e = await setup();
+    try {
+      const { parent, layer } = await completedStackParent(e);
+      // the parent never reached the detach (stack.open crashed partway)
+      const held = path.join(e.root, '.worktrees', parent);
+      await git(e.root, 'worktree', 'add', held, layer(2));
+      await assert.rejects(eventRun(e, 12), {
+        message: `PR #12's branch ${layer(2)} is checked out in worktree ${held}; detach it there (git -C ${held} checkout --detach), then start the run again`,
+      });
+      assert.deepEqual(await fs.readdir(path.join(e.home, '.percolator', 'runs')), [parent]);
+      assert.deepEqual(await fs.readdir(path.join(e.root, '.worktrees')), [parent]);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('an event run whose layer branch is not in the clone is refused before anything is created', async () => {
+    const e = await setup();
+    try {
+      const { parent, layer } = await completedStackParent(e);
+      await git(e.root, 'branch', '-D', layer(2));
+      await assert.rejects(eventRun(e, 12), {
+        message: `PR #12's branch ${layer(2)} is not in ${e.root}; start the run from the clone that opened the stack`,
+      });
+      assert.deepEqual(await fs.readdir(path.join(e.home, '.percolator', 'runs')), [parent]);
     } finally {
       await e.cleanup();
     }
@@ -558,7 +602,7 @@ describe('prepareRun', { concurrency: true }, () => {
   test('an event pipeline run for a PR no stack lists falls back to the usual base', async () => {
     const e = await setup();
     try {
-      await completedStackParent(e, 'percolator/x-p2');
+      await completedStackParent(e);
       const meta = await prepareRun(
         { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/99' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
         e.deps,
@@ -569,17 +613,9 @@ describe('prepareRun', { concurrency: true }, () => {
     }
   });
 
-  /** A completed stacking parent with PRs #12 and #13 (both on origin), and an event run for #12 waiting at its promote gate. */
-  async function waitingAtPromote(e: RunEnv): Promise<string> {
-    for (const b of ['percolator/x-p2', 'percolator/x-p3']) {
-      await git(e.root, 'branch', b);
-      await git(e.root, 'push', 'origin', b);
-    }
-    const parent = await completedStackParent(e, 'percolator/x-p2');
-    const parentDir = path.join(e.home, '.percolator', 'runs', parent);
-    const stack = JSON.parse(await fs.readFile(path.join(parentDir, 'stack.json'), 'utf8'));
-    stack.prs.push({ ...stack.prs[0], k: 2, title: 'Two', branch: 'percolator/x-p3', number: 13, url: 'https://github.com/o/r/pull/13', state: 'draft' });
-    await writeStack(parentDir, stack);
+  /** A completed stacking parent (completedStackParent), and an event run for #12 waiting at its promote gate. */
+  async function waitingAtPromote(e: RunEnv): Promise<{ waiting: string; layer: (k: number) => string }> {
+    const { layer } = await completedStackParent(e);
     // a gate waits inside its step, so the run stays running
     const ev = await fakeRunDir(
       e.home,
@@ -589,18 +625,15 @@ describe('prepareRun', { concurrency: true }, () => {
     const dir = path.join(e.home, '.percolator', 'runs', ev.runId);
     await fs.writeFile(path.join(dir, 'stack-promote.json'), JSON.stringify({ number: 12, stepId: 'deliver' }));
     await fs.writeFile(path.join(dir, 'waiting.json'), JSON.stringify({ stepId: 'deliver', stepDir: path.join(dir, 'steps', 'deliver', '1'), since: 'x' }));
-    return ev.runId;
+    return { waiting: ev.runId, layer };
   }
 
   test('an event run for another PR starts beside a run waiting at a promote gate', async () => {
     const e = await setup();
     try {
-      await waitingAtPromote(e);
-      const meta = await prepareRun(
-        { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/13' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
-        e.deps,
-      );
-      assert.equal(meta.base, 'origin/percolator/x-p3');
+      const { layer } = await waitingAtPromote(e);
+      const meta = await eventRun(e, 13);
+      assert.equal(meta.branch, layer(3));
     } finally {
       await e.cleanup();
     }
@@ -609,12 +642,9 @@ describe('prepareRun', { concurrency: true }, () => {
   test('an event run for the same PR is refused with the live-run text', async () => {
     const e = await setup();
     try {
-      const waiting = await waitingAtPromote(e);
+      const { waiting } = await waitingAtPromote(e);
       await assert.rejects(
-        prepareRun(
-          { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/12' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
-          e.deps,
-        ),
+        eventRun(e, 12),
         { message: `ticket github.com/o/r#5 already has a live run ${waiting} (pipeline stack-restack, running); finish or delete it first (perc delete ${waiting})` },
       );
     } finally {
@@ -625,7 +655,7 @@ describe('prepareRun', { concurrency: true }, () => {
   test('a run of a pipeline that is not a stack event is still blocked by a run waiting at a promote gate', async () => {
     const e = await setup();
     try {
-      const waiting = await waitingAtPromote(e);
+      const { waiting } = await waitingAtPromote(e);
       await assert.rejects(prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps), {
         message: `ticket github.com/o/r#5 already has a live run ${waiting} (pipeline stack-restack, running); finish or delete it first (perc delete ${waiting})`,
       });

@@ -673,11 +673,44 @@ test('deleteIds reports each unknown id on stderr, deletes the rest, and returns
   }
 });
 
+test("deleteRun of an event run removes its worktree and keeps its PR's layer branch", async () => {
+  const e = await setup();
+  try {
+    await e.writeConfig([
+      '    pipelines:',
+      '      feature:',
+      '        outputs: { plan: [layers] }',
+      '        stack: { on: { merged: stack-restack } }',
+      '      stack-restack:',
+      '        stages: [intake, deliver]',
+      '        exit: none',
+      '        inputs: { pr: { required: true } }',
+    ].join('\n'));
+    const parent = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+    await e.edit(parent, (s) => (s.status = 'completed'));
+    const layer = `percolator/${parent.runId}-l1`;
+    await git(e.root, 'branch', layer);
+    await fs.writeFile(path.join(e.dir(parent), 'stack.json'), JSON.stringify({
+      version: 2, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: parent.repo, base: 'main', followed: true,
+      prs: [{ k: 1, title: 'T1', branch: layer, criteria: [], number: 11, url: 'https://github.com/o/r/pull/11', state: 'ready' }],
+    } satisfies StackFile));
+    const m = await prepareRun(
+      { ticket: '#5', pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/11' }, repoDir: e.root, configFile: e.configFile, profile: 'work' },
+      e.deps,
+    );
+    assert.equal(await del(e, m), `deleted run ${m.runId}: 0 terminal(s), worktree ${m.worktree}; kept branch ${layer}`);
+    await assertDeleted(e, m);
+    assert.match(await git(e.root, 'show-ref', '--verify', `refs/heads/${layer}`), new RegExp(`refs/heads/${layer}$`));
+  } finally {
+    await e.cleanup();
+  }
+});
+
 describe('deleting a stack parent', { concurrency: true }, () => {
   const stackFile = (m: RunMeta, states: ('draft' | 'ready' | 'merged' | 'closed')[]): StackFile => ({
-    version: 1, parent: m.runId, pipeline: 'feature', ticket: m.ticket ?? '#5', issue: 5, repo: m.repo, base: 'main', followed: true,
+    version: 2, parent: m.runId, pipeline: 'feature', ticket: m.ticket ?? '#5', issue: 5, repo: m.repo, base: 'main', followed: true,
     prs: states.map((state, i) => ({
-      k: i + 1, title: `T${i + 1}`, runId: `${m.runId}-p${i + 1}`, branch: `percolator/${m.runId}-p${i + 1}`, base: 'main', end: 'abc1234',
+      k: i + 1, title: `T${i + 1}`, branch: `percolator/${m.runId}-l${i + 1}`, criteria: [],
       number: 11 + i, url: `https://github.com/o/r/pull/${11 + i}`, state,
     })),
   });
@@ -755,7 +788,7 @@ describe('deleting a stack parent', { concurrency: true }, () => {
     }
   });
 
-  nodeTest('deleting the finished child runs of a kept stack leaves its descriptions', async () => {
+  nodeTest('deleteFinished leaves the PR descriptions of a kept stack', async () => {
     const e = await setup();
     try {
       const m = await finishedStack(e, ['draft']);

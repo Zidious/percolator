@@ -13,11 +13,11 @@ import { foreignTerminal } from '../runtime/herdr-runtime.ts';
 import type { Gh } from '../tracker/gh.ts';
 import type { GhStack } from '../tracker/gh-stack.ts';
 import { formatTicket, parseTicket } from '../tracker/ticket.ts';
-import { expandHome } from '../util/paths.ts';
+import { expandHome, samePath } from '../util/paths.ts';
 import { validate } from '../validate.ts';
 import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { requireGhStack } from '../stack/require.ts';
-import { defaultWorktreeDir, ensureWorktree, excludeWorktreesDir, removeWorktree } from '../workspace/worktree.ts';
+import { defaultWorktreeDir, ensureWorktree, excludeWorktreesDir, removeWorktree, worktreeOn } from '../workspace/worktree.ts';
 import { writeRunGraph } from './graph-file.ts';
 import { findStackByPr } from '../stack/file.ts';
 import { stackPipelines } from '../config/pipelines.ts';
@@ -168,12 +168,13 @@ export async function prepareRun(
 
   const now = (deps.now ?? (() => new Date()))();
   const runId = o.runId ?? newRunId({ ...(ref !== undefined ? { issue: ref.number } : {}), pipeline }, now);
-  const branch = `percolator/${runId}`;
-  // the fetch below brings origin/<PR branch> up to date
-  const eventBase = o.base === undefined ? stackPr : undefined;
+  // an event run works on its PR's layer branch (gh stack finds the stack from it), built on the stack's base; the
+  // fetch below brings origin/<stack base> up to date
+  const layer = o.base === undefined ? stackPr : undefined;
+  const branch = layer?.pr.branch ?? `percolator/${runId}`;
   const base =
     o.base ??
-    (eventBase !== undefined ? `origin/${eventBase.pr.branch}` : undefined) ??
+    (layer !== undefined ? `origin/${layer.stack.base}` : undefined) ??
     v.pipeline.stack?.base ??
     v.runtime?.base ??
     (await detectBase(repoRoot));
@@ -185,13 +186,23 @@ export async function prepareRun(
   const rootDir =
     root === undefined ? undefined : root.startsWith('~') ? expandHome(root, deps.home) : path.resolve(path.dirname(configFile), root);
   const worktree = rootDir !== undefined ? worktreeIn(rootDir, repoName, runId) : defaultWorktreeDir(repoRoot, runId);
-  if (rootDir === undefined) await excludeWorktreesDir(repoRoot);
-
-  if (base.startsWith('origin/')) await runGit(['fetch', '--quiet', 'origin'], repoRoot);
   const branchExisted = await runGit(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], repoRoot).then(
     () => true,
     () => false,
   );
+  if (layer !== undefined) {
+    // never a new branch from the base: that would drop the layer's commits
+    const what = `PR #${layer.pr.number}'s branch ${branch}`;
+    if (!branchExisted) throw new Error(`${what} is not in ${repoRoot}; start the run from the clone that opened the stack`);
+    // git checks a branch out in one worktree only (the parent's still has it when stack.open stopped before the detach)
+    const holder = await worktreeOn(repoRoot, branch);
+    if (holder !== undefined && !samePath(holder, worktree)) {
+      throw new Error(`${what} is checked out in worktree ${holder}; detach it there (git -C ${holder} checkout --detach), then start the run again`);
+    }
+  }
+  if (rootDir === undefined) await excludeWorktreesDir(repoRoot);
+
+  if (base.startsWith('origin/')) await runGit(['fetch', '--quiet', 'origin'], repoRoot);
   const { created } = await ensureWorktree({ repoRoot, dir: worktree, branch, base });
 
   let space: string | undefined;

@@ -129,6 +129,9 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
   const live = await o.liveRunOn(stack.ticket);
   const blocks = async (pr: number): Promise<boolean> => live && (await o.blockingRunOn(stack.ticket, pr));
   const ticketBlocked = await blocks(0);
+  // one event run per stack: a live run on any of its PRs (one waiting at a promote gate too) holds back every event
+  let stackBlocked = false;
+  for (const p of stack.prs) if (!stackBlocked && p.number !== undefined) stackBlocked = await blocks(p.number);
   if (stack.repair !== undefined && !ticketBlocked) {
     // owed since an earlier poll changed stack.json and then failed on GitHub; retargets wait for no live run, as a
     // fold does. A failure is logged (once per message) and the stack's actions still go on
@@ -143,12 +146,8 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
   }
   for (const a of actions) {
     if (a.kind === 'event') {
+      if (stackBlocked) return undefined;
       const p = prOf(a.k);
-      if (await blocks(p.number!)) {
-        // only runs waiting at a promote gate are live, one of them this PR's: the stack's other PRs go on
-        if (ticketBlocked) return undefined;
-        continue;
-      }
       const { key } = keys.get(a)!;
       const pipeline = pipelineOf(a.event);
       if (key === undefined || pipeline === undefined) continue;

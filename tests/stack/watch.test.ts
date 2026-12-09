@@ -197,19 +197,16 @@ test('a running run on the ticket starts nothing', async () => {
   await fx.e.cleanup();
 });
 
-test("a run waiting at PR 2's promote gate does not stop an event for PR 3", async () => {
-  const fx = await promoteWaiting();
+test('one event run per stack: a stack-restack run on PR 1, even waiting at its promote gate, holds back an event for PR 3', async () => {
+  const fx = await setup();
+  await writeStack(fx.dir, {
+    version: 2, parent: fx.stack.parent, pipeline: 'feature', ticket: fx.stack.ticket, issue: 5, repo: fx.stack.repo, base: 'main', followed: true,
+    prs: fx.stack.prs.map((p) => ({ k: p.k, title: p.title, branch: p.branch, criteria: [], number: p.number!, url: p.url!, state: p.state, head: p.head! })),
+  });
   failRun(fx, 3, 70);
-  const firings = await poll(fx, { live: true, blocking: (pr) => pr === 12 });
-  assert.deepEqual(firings, [
-    {
-      key: `${fx.prefix}:checks_failed:#13:70`,
-      pipeline: 'stack-checks',
-      ticket: fx.parent.ticket,
-      inputs: { pr: fx.url(13) },
-      trigger: { kind: 'stack', detail: 'checks_failed #13' },
-    },
-  ]);
+  // blockingRunOn exempts a run at a promote gate for every PR but its own
+  assert.deepEqual(await poll(fx, { live: true, blocking: (pr) => pr === 11 }), []);
+  assert.deepEqual((await readStackSeen(fx.dir))!.pending.map((p) => `${p.event} #${p.number}`), ['checks_failed #13']);
   await fx.e.cleanup();
 });
 
