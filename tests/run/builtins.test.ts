@@ -68,6 +68,8 @@ test("stack.push pushes through the driver's gh stack from the run's worktree", 
     const h = builtinHandlers({
       deps: { ...deps, gh: fx.gh, ghStack: fx.ghStack, home: fx.home }, meta: event, v: v({}), dir: fx.eventDir, runId: EVENT, now, gate,
     });
+    // stack.rebase ran in this run, so stack.push carries nothing (the repo has no layer branches to check out)
+    await fx.writeRebaseFile({ number: 12, k: 2, before: {}, trunkBefore: 'main0', state: 'rebased' });
     await fx.run(h['stack.push'], 'push');
     assert.deepEqual(fx.ghStack.calls.map((c) => [c.method, c.cwd]), [['push', env.root]]);
   } finally {

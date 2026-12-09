@@ -3,11 +3,12 @@ import { escalate } from '../tracker/exits/latest.ts';
 import { stackFailure, updateStackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
 import { lostCommits } from './guard.ts';
-import { headBelow, openLayers, passWith, readRebaseFile, sha7, stackOfPr } from './rebase.ts';
+import { carryPhase, headBelow, openLayers, passWith, readRebaseFile, sha7, stackOfPr } from './rebase.ts';
 import type { StackEventOptions } from './rebase.ts';
 
 /**
- * `stack.push`: pushes the stack of the run's PR (input `pr`) with one `gh stack push`, then checks that no open layer
+ * `stack.push`: pushes the stack of the run's PR (input `pr`) with one `gh stack push` (carrying first what someone
+ * else pushed, as stack.rebase does, when the run has no stack.rebase), then checks that no open layer
  * (every one, lower ones too) lost a commit origin had before, and records each layer's head in stack.json so the event that started
  * the run stops firing. Never pushes a rebase or cherry-pick still in progress, nor a restack stack.rebase skipped.
  */
@@ -28,6 +29,11 @@ export function stackPush(o: StackEventOptions): StepHandler {
       if (file?.skip === true) return passWith(io, o.runDir, o.runId, { pushed: 'nothing to push' });
 
       const layers = openLayers(stack);
+      if (file === undefined) {
+        // no stack.rebase in this run (stack-checks): nothing carried what someone pushed meanwhile, so carry it here
+        const stopped = await carryPhase({ git, wt, runDir: o.runDir, runId: o.runId, stack, pr }, layers, 'stack.push');
+        if (stopped !== undefined) return stopped;
+      }
       await git.fetch(wt);
       const before: Record<string, string> = {};
       for (const layer of layers) {

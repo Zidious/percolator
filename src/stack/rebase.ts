@@ -120,8 +120,8 @@ const conflictOutputs = (files: string[], newBase: string | undefined): Record<s
 /** A rebase file whose plan was recorded: the heads before the restack. */
 type Planned = StackRebaseFile & { before: Record<string, string>; trunkBefore: string };
 
-/** What every phase of one stack.rebase works on. */
-type RestackCtx = { git: StackGit; wt: string; runDir: string; runId: string; stack: StackFile; pr: StackPr & { number: number } };
+/** What every phase of one stack.rebase works on (the carry phase, stack.push's too). */
+export type RestackCtx = { git: StackGit; wt: string; runDir: string; runId: string; stack: StackFile; pr: StackPr & { number: number } };
 
 const rebaseInProgress = (c: RestackCtx): NodeOutcome =>
   escalate(
@@ -135,25 +135,26 @@ const noTrunk = (c: RestackCtx): NodeOutcome =>
  * A carry that conflicts goes to the owner, not to resolve (which only finishes gh stack rebase). No state is written
  * for it, so a resume carries again, picking only what is still missing.
  */
-const carryConflict = (c: RestackCtx, layer: StackPr, files: string[]): NodeOutcome =>
+const carryConflict = (c: RestackCtx, layer: StackPr, files: string[], builtin: string): NodeOutcome =>
   escalate(
-    `stack.rebase: carrying the commits pushed by hand to ${layer.branch} (PR #${layer.number}) conflicts in ${files.join(', ')}; resolve the cherry-pick in ${c.wt} (git cherry-pick --continue), then perc resume ${c.runId}`,
+    `${builtin}: carrying the commits pushed by hand to ${layer.branch} (PR #${layer.number}) conflicts in ${files.join(', ')}; resolve the cherry-pick in ${c.wt} (git cherry-pick --continue), then perc resume ${c.runId}`,
   );
 
 /**
- * The carry phase: what someone else pushed onto each of `layers` is picked onto its local branch, then the worktree
- * goes back to the PR's branch (carrying checks out each layer it carries onto; the restack and the stages after it
- * run on the PR's branch). Undefined when it went through, else the escalation.
+ * The carry phase (of `builtin`, which names it in an escalation): what someone else pushed onto each of `layers` is
+ * picked onto its local branch, then the worktree goes back to the PR's branch (carrying checks out each layer it
+ * carries onto; the restack and the stages after it run on the PR's branch). Undefined when it went through, else the
+ * escalation.
  */
-async function carryPhase(c: RestackCtx, layers: StackPr[]): Promise<NodeOutcome | undefined> {
+export async function carryPhase(c: RestackCtx, layers: StackPr[], builtin: string): Promise<NodeOutcome | undefined> {
   for (const layer of layers) {
     const carried = await carryForeign(c.git, c.wt, layer);
     if ('rewritten' in carried) {
       return escalate(
-        `stack.rebase: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${c.runId}`,
+        `${builtin}: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${c.runId}`,
       );
     }
-    if ('conflicts' in carried) return carryConflict(c, layer, carried.conflicts);
+    if ('conflicts' in carried) return carryConflict(c, layer, carried.conflicts, builtin);
   }
   await c.git.checkout(c.wt, c.pr.branch);
   return undefined;
@@ -236,7 +237,7 @@ export function stackRebase(o: StackEventOptions): StepHandler {
         const head = await git.revParse(wt, 'HEAD');
         let carrying = pr as StackPr;
         for (const layer of openLayers(stack)) if ((await git.revParse(wt, layer.branch)) === head) carrying = layer;
-        return carryConflict(c, carrying, await git.unmerged(wt));
+        return carryConflict(c, carrying, await git.unmerged(wt), 'stack.rebase');
       }
       const recorded = file?.before !== undefined && file.trunkBefore !== undefined ? { ...file, before: file.before, trunkBefore: file.trunkBefore } : undefined;
       if ((file?.state === 'rebased' || file?.state === 'conflicts') && recorded !== undefined) return rangeOutputs(recorded);
@@ -254,7 +255,7 @@ export function stackRebase(o: StackEventOptions): StepHandler {
           });
         }
         const layers = openLayers(stack);
-        const stopped = await carryPhase(c, layers);
+        const stopped = await carryPhase(c, layers, 'stack.rebase');
         if (stopped !== undefined) return stopped;
         const plan = await planPhase(c, layers);
         if ('status' in plan) return plan as NodeOutcome;

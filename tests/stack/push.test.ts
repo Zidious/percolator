@@ -23,6 +23,9 @@ function pushMoves(fx: StackFx): void {
   });
 }
 
+/** stack.rebase ran in this run (it carries; stack.push then only guards), recording no heads. */
+const restacked = (fx: StackFx, k: number) => fx.writeRebaseFile({ number: 10 + k, k, before: {}, trunkBefore: 'main0', state: 'rebased' });
+
 test('pushes the stack once and records the head of every open layer, lower ones too', async () => {
   const fx = await stackFixture();
   try {
@@ -46,6 +49,7 @@ test('a push that dropped commits on a layer below the PR escalates and records 
     fx.git.refs.set(`origin/${branchOf(1)}`, 'theirs1');
     fx.git.cherries.set(`origin/${branchOf(1)}..theirs1`, ['c1aaaaaaaa']);
     fx.git.cherries.set('origin/main..theirs1', ['c1aaaaaaaa']);
+    await restacked(fx, 3);
     const before = await fx.stack();
     const r = await fx.run(stackPush(fx.opts(3)), 'push');
     assert.equal(r.outcome.reason, `stack.push: the push to ${branchOf(1)} (PR #11) dropped c1aaaaa that were on GitHub; restore them, then perc resume ${EVENT}`);
@@ -94,6 +98,7 @@ test('the bottom layer is checked from the trunk', async () => {
     fx.git.cherries.set(`origin/${b1}..theirs1`, ['theirs1']);
     fx.git.cherries.set('origin/main..theirs1', ['theirs1']);
     fx.git.picked.set(`origin/main..origin/${b1}`, ['theirs1']);
+    await restacked(fx, 1);
     const r = await fx.run(stackPush(fx.opts(1)), 'push');
     assert.equal(r.outcome.reason, undefined);
     assert.deepEqual(calls(fx, 'pickedFrom')[0], [`origin/main..origin/${b1}`]);
@@ -109,6 +114,7 @@ test('a push that dropped commits that were on GitHub escalates and records noth
     pushMoves(fx);
     fx.git.cherries.set(`origin/${branchOf(3)}..theirs3`, ['c1aaaaaaaa', 'c2bbbbbbbb']);
     fx.git.cherries.set('origin/main..theirs3', ['c1aaaaaaaa', 'c2bbbbbbbb']);
+    await restacked(fx, 2);
     const before = await fx.stack();
     const r = await fx.run(stackPush(fx.opts(2)), 'push');
     assert.deepEqual(r.outcome, {
@@ -291,8 +297,48 @@ test('a push of a commit pushed by hand and carried with a conflict resolved by 
   assert.equal(r.outcome.status, 'pass');
 });
 
-test('a push that drops a commit pushed by hand escalates (real git)', async (t) => {
-  const { fx, other, l1, push } = await oneLayer(t);
+test('in a run without stack.rebase, a commit pushed by hand during the run is carried and kept on GitHub (real git)', async (t) => {
+  const { fx, root, other, l1, push } = await oneLayer(t);
+  // the stack-checks pipeline: a layer check commits a fix, and someone pushes to the PR meanwhile
+  await commitFile(root, 'fix.txt', 'fixed');
+  await pushByHand(other, l1, 'hand.txt');
+
+  const r = await push();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  await git(root, 'fetch', '--quiet', 'origin');
+  assert.equal(await git(root, 'show', `origin/${l1}:hand.txt`), 'theirs');
+  assert.equal(await git(root, 'show', `origin/${l1}:fix.txt`), 'fixed');
+  assert.equal(await git(root, 'rev-parse', '--abbrev-ref', 'HEAD'), l1);
+  assert.equal((await fx.stack()).prs[0]!.head, await git(root, 'rev-parse', `origin/${l1}`));
+});
+
+test('in a run without stack.rebase, a carry that conflicts escalates with stack.rebase\'s text and pushes nothing (real git)', async (t) => {
+  const { fx, root, other, l1, push } = await oneLayer(t);
+  await pushByHand(other, l1, 'f.txt');
+  await commitFile(root, 'f.txt', 'mine too');
+
+  const r = await push();
+  assert.equal(r.outcome.reason, `stack.push: carrying the commits pushed by hand to ${l1} (PR #11) conflicts in f.txt; resolve the cherry-pick in ${root} (git cherry-pick --continue), then perc resume ${EVENT}`);
+  assert.deepEqual(pushes(fx), []);
+});
+
+test('in a run without stack.rebase, a layer force-pushed on GitHub escalates and pushes nothing', async () => {
+  const fx = await stackFixture();
+  try {
+    fx.git.refs.set(`origin/${branchOf(1)}`, 'theirs1');
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.reason, `stack.push: ${branchOf(1)} (PR #11) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${EVENT}`);
+    assert.deepEqual(pushes(fx), []);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a push that drops a commit pushed by hand after the restack escalates (real git)', async (t) => {
+  const { fx, other, l1, head, push } = await oneLayer(t);
+  // stack.rebase ran (and carried) before the commit was pushed by hand: stack.push does not carry it
+  await fx.writeRebaseFile({ number: 11, k: 1, before: { [l1]: head }, trunkBefore: head, state: 'rebased' });
   const theirs = await pushByHand(other, l1, 'hand.txt');
   const before = await fx.stack();
 
