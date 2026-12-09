@@ -269,6 +269,35 @@ test('a gh stack rebase already in progress before the run escalates', async () 
   }
 });
 
+test('a rebase already stopped in the worktree before the run escalates before anything is carried or checked out (real git)', async (t) => {
+  const fx = await stackFixture();
+  const env = await makeRepo();
+  t.after(async () => {
+    await env.cleanup();
+    await fx.cleanup();
+  });
+  const root = env.root;
+  const l1 = branchOf(1);
+  await git(root, 'checkout', '--quiet', '-b', l1);
+  const head = await commitFile(root, 'f.txt', 'mine', 'mine');
+  await git(root, 'push', '--quiet', 'origin', l1);
+  await git(root, 'checkout', '--quiet', 'main');
+  await commitFile(root, 'f.txt', 'trunk', 'trunk');
+  await git(root, 'checkout', '--quiet', l1);
+  await assert.rejects(git(root, 'rebase', 'main'));
+  const s = await fx.stack();
+  await updateStack(fx.parentDir, () => ({ ...s, prs: s.prs.filter((p) => p.k === 1).map((p) => ({ ...p, head })) }));
+
+  const r = await fx.run(stackRebase({ ...fx.opts(1), git: cliStackGit, worktree: root }), 'rebase');
+  assert.deepEqual(r.outcome, {
+    status: 'escalate',
+    outputs: {},
+    reason: `stack.rebase: a gh stack rebase is already in progress in ${root}; finish it (gh stack rebase --continue) or abort it (gh stack rebase --abort), then perc resume ${EVENT}`,
+  });
+  assert.equal(await cliStackGit.inProgress(root), 'rebase');
+  assert.deepEqual(rebases(fx), []);
+});
+
 test('a merged PR is skipped', async () => {
   const fx = await stackFixture();
   try {

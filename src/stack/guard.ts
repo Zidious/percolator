@@ -25,17 +25,22 @@ export async function carryForeign(
 }
 
 /**
- * After a push, the commits the branch had (`before`) that are in neither the new `origin/<branch>` nor
- * `origin/<trunk>`, both by patch-id, oldest first. `since` (the lower layer's head before the restack) limits the
- * check to this layer's own commits: a lower layer of several commits squash-merged into trunk matches none of them.
+ * After a push, the commits someone else pushed that the push dropped, oldest first. Only the commits origin had
+ * (`before`) since the head perc last pushed (`head`) are checked: perc's own commits are the restack's to rewrite, and
+ * a layer perc never pushed has nothing to check. Such a commit is kept when its patch is in the new `origin/<branch>`
+ * or in `origin/<trunk>` (squash-merged), or a commit of the new `origin/<branch>` above `since` (the lower layer's head
+ * before the restack; the trunk without one) was picked from it (carried with a conflict resolved by hand).
  */
 export async function lostCommits(
   git: StackGit,
   cwd: string,
-  o: { branch: string; before: string; trunk: string; since?: string },
+  o: { branch: string; before: string; trunk: string; head?: string; since?: string },
 ): Promise<string[]> {
-  const limit = o.since ?? `origin/${o.trunk}`;
-  const offBranch = await git.cherry(cwd, `origin/${o.branch}`, o.before, limit);
-  const offTrunk = new Set(await git.cherry(cwd, `origin/${o.trunk}`, o.before, limit));
-  return offBranch.filter((c) => offTrunk.has(c));
+  if (o.head === undefined) return [];
+  const offBranch = await git.cherry(cwd, `origin/${o.branch}`, o.before, o.head);
+  const offTrunk = new Set(await git.cherry(cwd, `origin/${o.trunk}`, o.before, o.head));
+  const candidates = offBranch.filter((c) => offTrunk.has(c));
+  if (candidates.length === 0) return [];
+  const picked = new Set(await git.pickedFrom(cwd, `${o.since ?? `origin/${o.trunk}`}..origin/${o.branch}`));
+  return candidates.filter((c) => !picked.has(c));
 }

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { updateStack, updateStackPr } from '../../src/stack/file.ts';
 import { cliStackGit } from '../../src/stack/git.ts';
+import { carryForeign } from '../../src/stack/guard.ts';
 import { stackPush } from '../../src/stack/push.ts';
 import { git, makeRepo } from '../helpers/git-repo.ts';
 import { EVENT, branchOf, stackFixture } from '../helpers/stack-fixture.ts';
@@ -36,18 +37,30 @@ test('pushes the stack once and records the head of each layer from the PR up', 
   }
 });
 
-test('checks each layer against what origin had, from the head the layer below had before the restack', async () => {
+test('checks the commits on GitHub since the recorded head, looking for their picks above the head the layer below had before the restack', async () => {
   const fx = await stackFixture();
   try {
+    const [b2, b3] = [branchOf(2), branchOf(3)];
+    // someone pushed to layers 2 and 3; the carry picked their commits with a resolution, so the patches differ
+    fx.git.refs.set(`origin/${b2}`, 'theirs2');
+    fx.git.refs.set(`origin/${b3}`, 'theirs3');
     pushMoves(fx);
-    await fx.writeRebaseFile({ number: 12, k: 2, before: { [branchOf(2)]: 'carried2', [branchOf(3)]: 'head3' }, trunkBefore: 'main0', state: 'rebased' });
-    await fx.run(stackPush(fx.opts(2)), 'push');
+    for (const [b, c] of [[b2, 'theirs2'], [b3, 'theirs3']] as const) {
+      fx.git.cherries.set(`origin/${b}..${c}`, [c]);
+      fx.git.cherries.set(`origin/main..${c}`, [c]);
+    }
+    fx.git.picked.set(`head1..origin/${b2}`, ['theirs2']);
+    fx.git.picked.set(`carried2..origin/${b3}`, ['theirs3']);
+    await fx.writeRebaseFile({ number: 12, k: 2, before: { [b2]: 'carried2', [b3]: 'carried3' }, trunkBefore: 'main0', state: 'rebased' });
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.reason, undefined);
     assert.deepEqual(calls(fx, 'cherry'), [
-      [`origin/${branchOf(2)}`, 'head2', 'head1'],
-      ['origin/main', 'head2', 'head1'],
-      [`origin/${branchOf(3)}`, 'head3', 'carried2'],
-      ['origin/main', 'head3', 'carried2'],
+      [`origin/${b2}`, 'theirs2', 'head2'],
+      ['origin/main', 'theirs2', 'head2'],
+      [`origin/${b3}`, 'theirs3', 'head3'],
+      ['origin/main', 'theirs3', 'head3'],
     ]);
+    assert.deepEqual(calls(fx, 'pickedFrom'), [[`head1..origin/${b2}`], [`carried2..origin/${b3}`]]);
   } finally {
     await fx.cleanup();
   }
@@ -56,11 +69,14 @@ test('checks each layer against what origin had, from the head the layer below h
 test('the bottom layer is checked from the trunk', async () => {
   const fx = await stackFixture();
   try {
-    await fx.run(stackPush(fx.opts(1)), 'push');
-    assert.deepEqual(calls(fx, 'cherry').slice(0, 2), [
-      [`origin/${branchOf(1)}`, 'head1', 'origin/main'],
-      ['origin/main', 'head1', 'origin/main'],
-    ]);
+    const b1 = branchOf(1);
+    fx.git.refs.set(`origin/${b1}`, 'theirs1');
+    fx.git.cherries.set(`origin/${b1}..theirs1`, ['theirs1']);
+    fx.git.cherries.set('origin/main..theirs1', ['theirs1']);
+    fx.git.picked.set(`origin/main..origin/${b1}`, ['theirs1']);
+    const r = await fx.run(stackPush(fx.opts(1)), 'push');
+    assert.equal(r.outcome.reason, undefined);
+    assert.deepEqual(calls(fx, 'pickedFrom')[0], [`origin/main..origin/${b1}`]);
   } finally {
     await fx.cleanup();
   }
@@ -69,9 +85,10 @@ test('the bottom layer is checked from the trunk', async () => {
 test('a push that dropped commits that were on GitHub escalates and records nothing', async () => {
   const fx = await stackFixture();
   try {
+    fx.git.refs.set(`origin/${branchOf(3)}`, 'theirs3');
     pushMoves(fx);
-    fx.git.cherries.set(`origin/${branchOf(3)}..head3`, ['c1aaaaaaaa', 'c2bbbbbbbb']);
-    fx.git.cherries.set('origin/main..head3', ['c1aaaaaaaa', 'c2bbbbbbbb']);
+    fx.git.cherries.set(`origin/${branchOf(3)}..theirs3`, ['c1aaaaaaaa', 'c2bbbbbbbb']);
+    fx.git.cherries.set('origin/main..theirs3', ['c1aaaaaaaa', 'c2bbbbbbbb']);
     const before = await fx.stack();
     const r = await fx.run(stackPush(fx.opts(2)), 'push');
     assert.deepEqual(r.outcome, {
@@ -183,4 +200,87 @@ test('a layer above a lower layer of several commits that was squash-merged lose
   assert.equal(r.outcome.reason, undefined);
   assert.equal(r.outcome.status, 'pass');
   assert.equal((await fx.stack()).prs[1]!.head, await git(root, 'rev-parse', l2));
+});
+
+/**
+ * Layer 1 alone, which perc pushed at `head` (f.txt `mine`), with a second clone `other`; gh stack push force-pushes
+ * the local layer branch. `push()` runs stack.push on PR 1 from `root`.
+ */
+async function oneLayer(t: { after(fn: () => Promise<void>): void }) {
+  const fx = await stackFixture();
+  const env = await makeRepo();
+  t.after(async () => {
+    await env.cleanup();
+    await fx.cleanup();
+  });
+  const root = env.root;
+  const l1 = branchOf(1);
+  await git(root, 'checkout', '--quiet', '-b', l1);
+  const head = await commitFile(root, 'f.txt', 'mine');
+  await git(root, 'push', '--quiet', 'origin', l1);
+  const other = path.join(path.dirname(root), 'other');
+  await git(path.dirname(root), 'clone', '--quiet', env.origin, other);
+  const s = await fx.stack();
+  await updateStack(fx.parentDir, () => ({ ...s, prs: s.prs.filter((p) => p.k === 1).map((p) => ({ ...p, head })) }));
+  fx.ghStack.on('push', async (cwd) => {
+    await git(cwd, 'push', '--quiet', '--force', 'origin', l1);
+  });
+  const push = () => fx.run(stackPush({ ...fx.opts(1), git: cliStackGit, worktree: root }), 'push');
+  return { fx, root, other, l1, head, push };
+}
+
+/** `other` pushes a commit on layer 1 that writes `file`. */
+async function pushByHand(other: string, l1: string, file: string): Promise<string> {
+  await git(other, 'fetch', '--quiet', 'origin');
+  await git(other, 'checkout', '--quiet', l1);
+  await fs.writeFile(path.join(other, file), 'theirs');
+  await git(other, 'add', '.');
+  await git(other, 'commit', '--quiet', '-m', 'by hand');
+  await git(other, 'push', '--quiet', 'origin', l1);
+  return git(other, 'rev-parse', 'HEAD');
+}
+
+test('a push after a rebase conflict resolved by hand loses nothing (real git)', async (t) => {
+  const { root, other, push } = await oneLayer(t);
+  await fs.writeFile(path.join(other, 'f.txt'), 'trunk');
+  await git(other, 'add', '.');
+  await git(other, 'commit', '--quiet', '-m', 'trunk moved');
+  await git(other, 'push', '--quiet', 'origin', 'main');
+  await git(root, 'fetch', '--quiet', 'origin');
+  await assert.rejects(git(root, 'rebase', 'origin/main'));
+  await fs.writeFile(path.join(root, 'f.txt'), 'resolved');
+  await git(root, 'add', '.');
+  await git(root, '-c', 'core.editor=true', 'rebase', '--continue');
+
+  const r = await push();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+});
+
+test('a push of a commit pushed by hand and carried with a conflict resolved by hand loses nothing (real git)', async (t) => {
+  const { root, other, l1, head, push } = await oneLayer(t);
+  await pushByHand(other, l1, 'f.txt');
+  await commitFile(root, 'f.txt', 'mine too');
+  assert.deepEqual(await carryForeign(cliStackGit, root, { branch: l1, head }), { conflicts: ['f.txt'] });
+  await fs.writeFile(path.join(root, 'f.txt'), 'resolved');
+  await git(root, 'add', '.');
+  await git(root, '-c', 'core.editor=true', 'cherry-pick', '--continue');
+
+  const r = await push();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+});
+
+test('a push that drops a commit pushed by hand escalates (real git)', async (t) => {
+  const { fx, other, l1, push } = await oneLayer(t);
+  const theirs = await pushByHand(other, l1, 'hand.txt');
+  const before = await fx.stack();
+
+  const r = await push();
+  assert.deepEqual(r.outcome, {
+    status: 'escalate',
+    outputs: {},
+    reason: `stack.push: the push to ${l1} (PR #11) dropped ${theirs.slice(0, 7)} that were on GitHub; restore them, then perc resume ${EVENT}`,
+  });
+  assert.deepEqual(await fx.stack(), before);
 });

@@ -34,10 +34,11 @@ export class FakeStackGit implements StackGit {
     this.record('cherryPick', cwd, commits);
     return { conflicts: this.conflicts.shift() ?? [] };
   }
-  /** nothing was picked before */
+  /** what `pickedFrom` returns, keyed by the range it is asked for; unset = [] */
+  picked = new Map<string, string[]>();
   async pickedFrom(cwd: string, range: string): Promise<string[]> {
     this.record('pickedFrom', cwd, range);
-    return [];
+    return this.picked.get(range) ?? [];
   }
   async inProgress(cwd: string): Promise<'cherry-pick' | 'rebase' | undefined> {
     this.record('inProgress', cwd);

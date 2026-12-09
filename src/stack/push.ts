@@ -40,7 +40,12 @@ export function stackPush(o: StackEventOptions): StepHandler {
         if (before[layer.branch] === undefined) continue;
         const since = headBelow(stack, layer, file?.before);
         const lost = await lostCommits(git, wt, {
-          branch: layer.branch, before: before[layer.branch]!, trunk: stack.base, ...(since !== undefined ? { since } : {}),
+          branch: layer.branch,
+          before: before[layer.branch]!,
+          trunk: stack.base,
+          // stack.json's head is what perc last pushed: carrying and restacking never change it, only this push does
+          ...(layer.head !== undefined ? { head: layer.head } : {}),
+          ...(since !== undefined ? { since } : {}),
         });
         if (lost.length > 0) {
           return escalate(

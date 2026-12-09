@@ -114,10 +114,92 @@ const conflictOutputs = (files: string[], newBase: string | undefined): Record<s
   new_base: newBase ?? 'none',
 });
 
+/** A rebase file whose plan was recorded: the heads before the restack. */
+type Planned = StackRebaseFile & { before: Record<string, string>; trunkBefore: string };
+
+/** What every phase of one stack.rebase works on. */
+type RestackCtx = { git: StackGit; wt: string; runDir: string; runId: string; stack: StackFile; pr: StackPr & { number: number } };
+
+const rebaseInProgress = (c: RestackCtx): NodeOutcome =>
+  escalate(
+    `stack.rebase: a gh stack rebase is already in progress in ${c.wt}; finish it (gh stack rebase --continue) or abort it (gh stack rebase --abort), then perc resume ${c.runId}`,
+  );
+
+const noTrunk = (c: RestackCtx): NodeOutcome =>
+  escalate(`stack.rebase: origin has no branch ${c.stack.base} to restack PR #${c.pr.number} onto; restore it, then perc resume ${c.runId}`);
+
+/**
+ * A carry that conflicts goes to the owner, not to resolve (which only finishes gh stack rebase). No state is written
+ * for it, so a resume carries again, picking only what is still missing.
+ */
+const carryConflict = (c: RestackCtx, layer: StackPr, files: string[]): NodeOutcome =>
+  escalate(
+    `stack.rebase: carrying the commits pushed by hand to ${layer.branch} (PR #${layer.number}) conflicts in ${files.join(', ')}; resolve the cherry-pick in ${c.wt} (git cherry-pick --continue), then perc resume ${c.runId}`,
+  );
+
+/**
+ * The carry phase: what someone else pushed onto each of `layers` is picked onto its local branch, then the worktree
+ * goes back to the PR's branch (carrying checks out each layer it carries onto; the restack and the stages after it
+ * run on the PR's branch). Undefined when it went through, else the escalation.
+ */
+async function carryPhase(c: RestackCtx, layers: StackPr[]): Promise<NodeOutcome | undefined> {
+  for (const layer of layers) {
+    const carried = await carryForeign(c.git, c.wt, layer);
+    if ('rewritten' in carried) {
+      return escalate(
+        `stack.rebase: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${c.runId}`,
+      );
+    }
+    if ('conflicts' in carried) return carryConflict(c, layer, carried.conflicts);
+  }
+  await c.git.checkout(c.wt, c.pr.branch);
+  return undefined;
+}
+
+/** The plan phase: records each layer's head and the trunk's before the restack, written as `planned` before anything is rebased. */
+async function planPhase(c: RestackCtx, layers: StackPr[]): Promise<Planned | NodeOutcome> {
+  const before: Record<string, string> = {};
+  for (const layer of layers) {
+    const head = await c.git.revParse(c.wt, layer.branch);
+    if (head !== undefined) before[layer.branch] = head;
+  }
+  const trunkBefore = await c.git.revParse(c.wt, `origin/${c.stack.base}`);
+  if (trunkBefore === undefined) return noTrunk(c);
+  const planned: Planned = { number: c.pr.number, k: c.pr.k, before, trunkBefore };
+  // written before the stack is rebased, so a re-run can tell what ran
+  await writeRebaseFile(c.runDir, { ...planned, state: 'planned' });
+  return planned;
+}
+
+/** The outputs of a finished restack: one range-diff section per layer of `f.before` whose own patch changed. */
+async function rangeValues(c: RestackCtx, f: Planned): Promise<Record<string, string> | NodeOutcome> {
+  const { git, wt, stack } = c;
+  const newBase = await git.revParse(wt, `origin/${stack.base}`);
+  if (newBase === undefined) return noTrunk(c);
+  const sections: string[] = [];
+  for (const layer of stack.prs.filter((p) => f.before[p.branch] !== undefined).sort((a, b) => a.k - b.k)) {
+    const below = stack.prs.find((p) => p.k === layer.k - 1);
+    const oldBelow = headBelow(stack, layer, f.before) ?? f.trunkBefore;
+    const newBelow = below === undefined || gone(below) ? newBase : await git.revParse(wt, below.branch);
+    const after = await git.revParse(wt, layer.branch);
+    if (newBelow === undefined || after === undefined) {
+      return escalate(`stack.rebase: ${wt} has no branch ${after === undefined ? layer.branch : below!.branch}; check the stack with gh stack view, then perc resume ${c.runId}`);
+    }
+    const diff = await git.rangeDiff(wt, `${oldBelow}..${f.before[layer.branch]}`, `${newBelow}..${after}`);
+    if (diff.changed) sections.push(`## PR #${layer.number}\n\n${diff.text}`);
+  }
+  return {
+    conflicts: 'none',
+    patch_changed: sections.length > 0 ? 'true' : 'false',
+    range_diff: sections.length > 0 ? sections.join('\n\n') : "No change to the PR's own patch.",
+    new_base: newBase,
+  };
+}
+
 /**
  * `stack.rebase`: restacks the stack of the run's PR (input `pr`) with one full `gh stack rebase`, after carrying the
- * commits someone else pushed onto each layer from the PR up. Conflicts are outputs for a resolve stage, never an
- * escalation. Run again, it never rebases twice: a rebase in progress is reported as it is, a rebase that already
+ * commits someone else pushed onto each layer from the PR up. Rebase conflicts are outputs for a resolve stage, never
+ * an escalation. Run again, it never rebases twice: a rebase in progress is reported as it is, a rebase that already
  * ran only has its outputs recomputed.
  */
 export function stackRebase(o: StackEventOptions): StepHandler {
@@ -128,23 +210,21 @@ export function stackRebase(o: StackEventOptions): StepHandler {
       const found = await stackOfPr('stack.rebase', o);
       if ('status' in found) return found;
       const { stack, pr } = found;
-      const n = pr.number;
-      const trunkRef = `origin/${stack.base}`;
+      const c: RestackCtx = { git, wt, runDir: o.runDir, runId: o.runId, stack, pr };
       const file = await readRebaseFile(o.runDir);
       const pass = (values: Record<string, string>) => passWith(io, o.runDir, o.runId, values);
       const conflicted = async (files: string[], f: StackRebaseFile): Promise<NodeOutcome> => {
         await writeRebaseFile(o.runDir, { ...f, state: 'conflicts' });
-        return pass(conflictOutputs(files, await git.revParse(wt, trunkRef)));
+        return pass(conflictOutputs(files, await git.revParse(wt, `origin/${stack.base}`)));
+      };
+      const rangeOutputs = async (f: Planned): Promise<NodeOutcome> => {
+        const values = await rangeValues(c, f);
+        return 'status' in values ? (values as NodeOutcome) : pass(values as Record<string, string>);
       };
 
-      // a carry that conflicts goes to the owner, not to resolve (which only finishes gh stack rebase); no state is
-      // written for it, so a resume carries again, picking only what is still missing
-      const carryConflict = (layer: StackPr, files: string[]): NodeOutcome =>
-        escalate(
-          `stack.rebase: carrying the commits pushed by hand to ${layer.branch} (PR #${layer.number}) conflicts in ${files.join(', ')}; resolve the cherry-pick in ${wt} (git cherry-pick --continue), then perc resume ${o.runId}`,
-        );
-
       const busy = await git.inProgress(wt);
+      // a rebase this run did not start: carrying or checking out would hide it
+      if (busy === 'rebase' && file?.state === undefined) return rebaseInProgress(c);
       if ((file?.state === 'conflicts' || file?.state === 'planned') && busy !== undefined) {
         return conflicted(await git.unmerged(wt), file);
       }
@@ -153,78 +233,36 @@ export function stackRebase(o: StackEventOptions): StepHandler {
         const head = await git.revParse(wt, 'HEAD');
         let carrying = pr as StackPr;
         for (const layer of openLayersFrom(stack, pr)) if ((await git.revParse(wt, layer.branch)) === head) carrying = layer;
-        return carryConflict(carrying, await git.unmerged(wt));
+        return carryConflict(c, carrying, await git.unmerged(wt));
       }
-      const rangeOutputs = async (f: StackRebaseFile & { before: Record<string, string>; trunkBefore: string }): Promise<NodeOutcome> => {
-        const newBase = await git.revParse(wt, trunkRef);
-        if (newBase === undefined) return escalate(`stack.rebase: origin has no branch ${stack.base} to restack PR #${n} onto; restore it, then perc resume ${o.runId}`);
-        const sections: string[] = [];
-        for (const layer of stack.prs.filter((p) => f.before[p.branch] !== undefined).sort((a, b) => a.k - b.k)) {
-          const below = stack.prs.find((p) => p.k === layer.k - 1);
-          const oldBelow = headBelow(stack, layer, f.before) ?? f.trunkBefore;
-          const newBelow = below === undefined || gone(below) ? newBase : await git.revParse(wt, below.branch);
-          const after = await git.revParse(wt, layer.branch);
-          if (newBelow === undefined || after === undefined) {
-            return escalate(`stack.rebase: ${wt} has no branch ${after === undefined ? layer.branch : below!.branch}; check the stack with gh stack view, then perc resume ${o.runId}`);
-          }
-          const diff = await git.rangeDiff(wt, `${oldBelow}..${f.before[layer.branch]}`, `${newBelow}..${after}`);
-          if (diff.changed) sections.push(`## PR #${layer.number}\n\n${diff.text}`);
-        }
-        return pass({
-          conflicts: 'none',
-          patch_changed: sections.length > 0 ? 'true' : 'false',
-          range_diff: sections.length > 0 ? sections.join('\n\n') : "No change to the PR's own patch.",
-          new_base: newBase,
-        });
-      };
       const recorded = file?.before !== undefined && file.trunkBefore !== undefined ? { ...file, before: file.before, trunkBefore: file.trunkBefore } : undefined;
       if ((file?.state === 'rebased' || file?.state === 'conflicts') && recorded !== undefined) return rangeOutputs(recorded);
 
       let planned = file?.state === 'planned' ? recorded : undefined;
       if (planned === undefined) {
-        const view = await o.gh.prView(stack.repo, n);
+        const view = await o.gh.prView(stack.repo, pr.number);
         if (view.state !== 'OPEN') {
-          await writeRebaseFile(o.runDir, { number: n, k: pr.k, skip: true });
+          await writeRebaseFile(o.runDir, { number: pr.number, k: pr.k, skip: true });
           return pass({
             conflicts: 'none',
             patch_changed: 'false',
-            range_diff: `PR #${n} is ${view.state.toLowerCase()}; nothing to restack`,
+            range_diff: `PR #${pr.number} is ${view.state.toLowerCase()}; nothing to restack`,
             new_base: 'none',
           });
         }
         const layers = openLayersFrom(stack, pr);
-        for (const layer of layers) {
-          const carried = await carryForeign(git, wt, layer);
-          if ('rewritten' in carried) {
-            return escalate(
-              `stack.rebase: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${o.runId}`,
-            );
-          }
-          if ('conflicts' in carried) return carryConflict(layer, carried.conflicts);
-        }
-        // carrying checks out each layer it carries onto: the restack and the stages after it run on the PR's branch
-        await git.checkout(wt, pr.branch);
-        const before: Record<string, string> = {};
-        for (const layer of layers) {
-          const head = await git.revParse(wt, layer.branch);
-          if (head !== undefined) before[layer.branch] = head;
-        }
-        const trunkBefore = await git.revParse(wt, trunkRef);
-        if (trunkBefore === undefined) return escalate(`stack.rebase: origin has no branch ${stack.base} to restack PR #${n} onto; restore it, then perc resume ${o.runId}`);
-        planned = { number: n, k: pr.k, before, trunkBefore };
-        // written before the stack is rebased, so a re-run can tell what ran
-        await writeRebaseFile(o.runDir, { ...planned, state: 'planned' });
+        const stopped = await carryPhase(c, layers);
+        if (stopped !== undefined) return stopped;
+        const plan = await planPhase(c, layers);
+        if ('status' in plan) return plan as NodeOutcome;
+        planned = plan;
       }
 
       try {
         await o.ghStack.rebase(wt);
       } catch (err) {
         if (!(err instanceof GhStackError)) throw err;
-        if (err.kind === 'rebase-in-progress' && file?.state === undefined) {
-          return escalate(
-            `stack.rebase: a gh stack rebase is already in progress in ${wt}; finish it (gh stack rebase --continue) or abort it (gh stack rebase --abort), then perc resume ${o.runId}`,
-          );
-        }
+        if (err.kind === 'rebase-in-progress' && file?.state === undefined) return rebaseInProgress(c);
         if (err.kind !== 'conflict' && err.kind !== 'rebase-in-progress') throw err;
         return conflicted(await git.unmerged(wt), planned);
       }
