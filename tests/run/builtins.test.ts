@@ -6,6 +6,7 @@ import type { DriverDeps } from '../../src/run/prepare.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { BUILTIN_NAMES } from '../../src/tracker/index.ts';
 import type { ValidateResult } from '../../src/validate.ts';
+import { makeRepo } from '../helpers/git-repo.ts';
 import { EVENT, REPO, stackFixture, urlOf } from '../helpers/stack-fixture.ts';
 
 const meta = { runId: 'r', pipeline: 'feature', inputs: {}, worktree: 'w', branch: 'b', base: 'main', repo: 'o/r' } as unknown as RunMeta;
@@ -55,6 +56,22 @@ test("stack.promote follows the stack's parent pipeline: promote auto readies wi
     assert.equal(await r.read('promoted'), 'PR #12 is ready for review\n');
     assert.deepEqual(asked, []);
   } finally {
+    await fx.cleanup();
+  }
+});
+
+test("stack.push pushes through the driver's gh stack from the run's worktree", async () => {
+  const fx = await stackFixture();
+  const env = await makeRepo();
+  try {
+    const event = { ...meta, runId: EVENT, repo: REPO, worktree: env.root, inputs: { pr: urlOf(2) } };
+    const h = builtinHandlers({
+      deps: { ...deps, gh: fx.gh, ghStack: fx.ghStack, home: fx.home }, meta: event, v: v({}), dir: fx.eventDir, runId: EVENT, now, gate,
+    });
+    await fx.run(h['stack.push'], 'push');
+    assert.deepEqual(fx.ghStack.calls.map((c) => [c.method, c.cwd]), [['push', env.root]]);
+  } finally {
+    await env.cleanup();
     await fx.cleanup();
   }
 });

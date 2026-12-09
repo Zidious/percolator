@@ -61,7 +61,7 @@ export function builtinHandlers({
         };
   // the stack's event builtins act on the PR of the run's `pr` input
   const stackEvent = {
-    gh: deps.gh, home: deps.home, runDir: dir, worktree: meta.worktree, repo: meta.repo, inputs: meta.inputs, runId, base: meta.base,
+    gh: deps.gh, ghStack: deps.ghStack, home: deps.home, runDir: dir, worktree: meta.worktree, repo: meta.repo, inputs: meta.inputs, runId,
   };
   return {
     'github.intake': githubIntake({

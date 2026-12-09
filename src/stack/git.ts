@@ -20,41 +20,17 @@ async function runGitStatus(args: string[], cwd: string): Promise<{ code: number
   }
 }
 
-/**
- * What a failed push's stderr says: the lease went stale (git's `(stale info)`: origin no longer has the expected
- * head), or origin refused it for another reason (`[rejected]` or `[remote rejected]`: a protected branch, a hook),
- * with the `remote:` lines and the refused ref's line as the reason; undefined when it is neither.
- */
-export function pushRefusal(stderr: string): { lease: true } | { refused: string } | undefined {
-  const lines = stderr.split(/\r?\n/);
-  const refs = lines.map((l) => /^\s*!\s+\[(?:remote )?rejected\]\s+(.*)$/.exec(l)?.[1]?.trim()).filter((x): x is string => x !== undefined);
-  if (refs.length === 0) return undefined;
-  if (refs.every((r) => r.endsWith('(stale info)'))) return { lease: true };
-  const remote = lines.map((l) => /^remote:\s*(.*)$/.exec(l)?.[1]?.trim()).filter((x): x is string => x !== undefined && x !== '');
-  return { refused: [...remote, ...refs.map((r) => r.replace(/\s+/g, ' '))].join('; ') };
-}
-
 export interface StackGit {
   fetch(cwd: string): Promise<void>;
   /** The commit `ref` names, or undefined when it does not exist. */
   revParse(cwd: string, ref: string): Promise<string | undefined>;
   isAncestor(cwd: string, a: string, b: string): Promise<boolean>;
-  mergeBase(cwd: string, a: string, b: string): Promise<string>;
-  resetHard(cwd: string, ref: string): Promise<void>;
   /** `git cherry-pick <from>..<to>`; on a conflict the cherry-pick stays in progress. */
   cherryPick(cwd: string, from: string, to: string): Promise<{ conflicts: string[] }>;
-  /** `git rebase --onto <onto> <upstream>`; on a conflict the rebase stays in progress. */
-  rebaseOnto(cwd: string, onto: string, upstream: string): Promise<{ conflicts: string[] }>;
   inProgress(cwd: string): Promise<'cherry-pick' | 'rebase' | undefined>;
   /** The files a stopped cherry-pick or rebase left unmerged. */
   unmerged(cwd: string): Promise<string[]>;
   rangeDiff(cwd: string, oldRange: string, newRange: string): Promise<{ changed: boolean; text: string }>;
-  /**
-   * Push HEAD to `origin/<branch>` only if the remote still has `expected` ('' = the branch must not exist): `lease-failed`
-   * when it no longer has, `refused` with git's reason when origin refused the push for anything else (a protected
-   * branch, a hook).
-   */
-  pushLease(cwd: string, branch: string, expected: string): Promise<'pushed' | 'lease-failed' | { refused: string }>;
   remoteHead(cwd: string, branch: string): Promise<string | undefined>;
   /** commits of `limit..head` not in `upstream` by patch-id (git cherry's "+" lines), oldest first */
   cherry(cwd: string, upstream: string, head: string, limit?: string): Promise<string[]>;
@@ -120,24 +96,10 @@ export const cliStackGit: StackGit = {
     if (code === 1) return false;
     throw new Error(`git merge-base --is-ancestor ${a} ${b} failed: ${oneLine(stderr)}`);
   },
-  async mergeBase(cwd, a, b) {
-    assertRef(a);
-    assertRef(b);
-    return runGit(['merge-base', a, b], cwd);
-  },
-  async resetHard(cwd, ref) {
-    assertRef(ref);
-    await runGit(['reset', '--quiet', '--hard', ref], cwd);
-  },
   async cherryPick(cwd, from, to) {
     assertRef(from);
     assertRef(to);
     return withConflicts(cwd, ['cherry-pick', `${from}..${to}`]);
-  },
-  async rebaseOnto(cwd, onto, upstream) {
-    assertRef(onto);
-    assertRef(upstream);
-    return withConflicts(cwd, ['rebase', '--onto', onto, upstream]);
   },
   async inProgress(cwd) {
     if ((await exists(await gitPath(cwd, 'rebase-merge'))) || (await exists(await gitPath(cwd, 'rebase-apply')))) return 'rebase';
@@ -154,15 +116,6 @@ export const cliStackGit: StackGit = {
     const text = await runGit(['range-diff', oldRange, newRange], cwd);
     const changed = text.split('\n').some((l) => l.trim() !== '' && !UNCHANGED.test(l));
     return { changed, text };
-  },
-  async pushLease(cwd, branch, expected) {
-    assertRef(branch);
-    const args = ['push', '--quiet', `--force-with-lease=refs/heads/${branch}:${expected}`, 'origin', `HEAD:refs/heads/${branch}`];
-    const { code, stderr } = await runGitStatus(args, cwd);
-    if (code === 0) return 'pushed';
-    const refusal = pushRefusal(stderr);
-    if (refusal !== undefined) return 'lease' in refusal ? 'lease-failed' : refusal;
-    throw new Error(`git ${args.join(' ')} failed: ${oneLine(stderr)}`);
   },
   async remoteHead(cwd, branch) {
     assertRef(branch);

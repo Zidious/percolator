@@ -16,7 +16,7 @@ import { FakeGh } from '../helpers/fake-gh.ts';
 import { FakeGhStack } from '../helpers/fake-gh-stack.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import { FakeStackGit } from '../helpers/fake-stack-git.ts';
-import { PARENT, REPO as STACK_REPO, stackFixture, urlOf } from '../helpers/stack-fixture.ts';
+import { PARENT, REPO as STACK_REPO, branchOf, stackFixture, urlOf } from '../helpers/stack-fixture.ts';
 
 const REPO = 'github.com/o/r';
 
@@ -498,7 +498,7 @@ test('a stack trigger acts on every failed check of a stack cut after the watche
   const fx = await stackFixture();
   await saveState(fx.parentDir, { ...newState({ runId: PARENT, ticket: `${STACK_REPO}#5`, profile: 'work', groundVersions: {} }), status: 'completed' });
   fx.gh.addIssue(STACK_REPO, 5);
-  fx.gh.runs.push({ databaseId: 90, attempt: 1, url: 'https://github.com/o/r/actions/runs/90', workflowName: 'CI', repo: STACK_REPO, branch: `percolator/${PARENT}-p2` });
+  fx.gh.runs.push({ databaseId: 90, attempt: 1, url: 'https://github.com/o/r/actions/runs/90', workflowName: 'CI', repo: STACK_REPO, branch: branchOf(2) });
   const specs: Record<string, PipelineSpec> = {
     feature: {
       name: 'feature', stages: ['intake', 'implement', 'deliver'], exit: 'pr', ticket: 'required', inputs: {}, default: true,
