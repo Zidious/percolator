@@ -476,7 +476,7 @@ describe('stack acceptance', { concurrency: true }, () => {
           pipeline: 'stack-restack',
           ticket: meta.ticket,
           inputs: { pr: url(202) },
-          trigger: { kind: 'stack', detail: 'merged #202' },
+          trigger: { kind: 'stack', detail: 'PR #201 merged; PR #202 goes onto main' },
         },
       ]);
       const ev = await driveFiring(e, firings[0]!);
@@ -535,7 +535,7 @@ describe('stack acceptance', { concurrency: true }, () => {
       const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
       const firings = await poll(e, ledger);
       assert.deepEqual(firings.map((f) => [f.key, f.trigger?.detail]), [
-        [`stack:${REPO}:feature:${meta.runId}:updated:#202:${pushed}`, 'updated #202'],
+        [`stack:${REPO}:feature:${meta.runId}:updated:#202:${pushed}`, `PR #202 changed to ${pushed}`],
       ]);
       const ev = await driveFiring(e, firings[0]!);
       assert.equal(ev.state.status, 'completed', ev.state.pausedReason);

@@ -53,8 +53,9 @@ test('passes argv without a shell', async () => {
   await gh.rebaseContinue('/w');
   assert.deepEqual(rec.calls[0]!.args, ['stack', 'init', '--base', 'main', '--', 'a', 'b']);
   assert.equal(rec.calls[0]!.opts?.cwd, '/w');
-  assert.deepEqual(rec.calls[1]!.args, ['stack', 'submit', '--auto']);
-  assert.deepEqual(rec.calls[2]!.args, ['stack', 'rebase', '--upstack', '--', 'x']);
+  // --remote origin: with a second remote, gh stack refuses to pick one without a terminal
+  assert.deepEqual(rec.calls[1]!.args, ['stack', 'submit', '--auto', '--remote', 'origin']);
+  assert.deepEqual(rec.calls[2]!.args, ['stack', 'rebase', '--remote', 'origin', '--upstack', '--', 'x']);
   assert.equal(rec.calls[3]!.opts?.env?.GIT_EDITOR, 'true');
 });
 
@@ -131,7 +132,7 @@ test('refuses a base or rebase branch starting with -', async () => {
 test('passes --no-trunk to rebase', async () => {
   const rec = new ExecRecorder();
   await cliGhStack({ exec: rec.exec }).rebase('/w', { upstack: true, noTrunk: true, branch: 'x' });
-  assert.deepEqual(rec.calls[0]!.args, ['stack', 'rebase', '--upstack', '--no-trunk', '--', 'x']);
+  assert.deepEqual(rec.calls[0]!.args, ['stack', 'rebase', '--remote', 'origin', '--upstack', '--no-trunk', '--', 'x']);
 });
 
 test('a view that is not JSON is a one-line error naming the command', async () => {

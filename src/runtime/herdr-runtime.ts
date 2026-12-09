@@ -24,7 +24,8 @@ import { buildTask } from './task.ts';
 import type { LayerTask, StackTask } from './task.ts';
 
 export type Attention = { stepId: string; terminal: string; kind: 'blocked' | 'error' | 'idle' };
-export type StepIo = { stepDir: string; outputsDir: string };
+/** `ask`, given to a gate only: what approving it does, put above the outputs its comment shows. */
+export type StepIo = { stepDir: string; outputsDir: string; ask?: string };
 export type StepHandler = (step: Step, ctx: RunContext, io: StepIo) => Promise<NodeOutcome>;
 
 export type HerdrRuntimeOptions = {

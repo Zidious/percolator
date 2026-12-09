@@ -72,7 +72,7 @@ export function stackPromote(o: StackPromoteOptions): StepHandler {
       const gateDir = path.join(io.stepDir, 'gate');
       let decided: NodeOutcome;
       try {
-        decided = await o.gate(step, ctx, { ...io, outputsDir: gateDir });
+        decided = await o.gate(step, ctx, { ...io, outputsDir: gateDir, ask: `Approving marks PR #${n} ready for review.` });
       } catch (err) {
         thrown = { err };
         return { write: {} };

@@ -146,7 +146,7 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
         pipeline,
         ticket: stack.ticket,
         inputs: { pr: p.url ?? obs.prs[p.number!]!.url },
-        trigger: { kind: 'stack', detail: `${a.event} #${p.number}` },
+        trigger: { kind: 'stack', detail: a.detail },
       };
     }
     // a replan's run prepared but not launched blocks the ticket itself, so its answer is still read (and only a

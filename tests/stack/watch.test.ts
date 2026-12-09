@@ -181,7 +181,7 @@ test('squash-merging PR 1 starts stack-restack for PR 2 on the ticket', async ()
       pipeline: 'stack-restack',
       ticket: fx.parent.ticket,
       inputs: { pr: fx.url(12) },
-      trigger: { kind: 'stack', detail: 'merged #12' },
+      trigger: { kind: 'stack', detail: 'PR #11 merged; PR #12 goes onto main' },
     },
   ]);
   const seen = (await readStackSeen(fx.dir))!;
@@ -222,7 +222,7 @@ test('one event run per stack: with a stack-restack run live on PR 1, a push by 
   assert.deepEqual(fx.ledger.fired, {});
   // once that run ends, it fires
   const firings = await poll(fx, { spec: spec({ ...SPEC_ON, updated: 'stack-restack' }) });
-  assert.deepEqual(firings.map((f) => [f.key, f.trigger?.detail]), [[`${fx.prefix}:updated:#13:head3b`, 'updated #13']]);
+  assert.deepEqual(firings.map((f) => [f.key, f.trigger?.detail]), [[`${fx.prefix}:updated:#13:head3b`, 'PR #13 changed to head3b']]);
   await fx.e.cleanup();
 });
 
@@ -257,7 +257,7 @@ test('a promote asked by a deleted run is asked again', async () => {
   const fx = await promoteWaiting('gone-run');
   const firings = await poll(fx, { gone: new Set(['gone-run']) });
   assert.deepEqual(firings.map((f) => [f.key, f.pipeline, f.trigger?.detail]), [
-    [`${fx.prefix}:promote:#12:gone-run`, 'stack-restack', 'promote #12'],
+    [`${fx.prefix}:promote:#12:gone-run`, 'stack-restack', 'PR #12 is a draft at the bottom of the stack; run gone-run that asked was deleted'],
   ]);
   await fx.e.cleanup();
 });

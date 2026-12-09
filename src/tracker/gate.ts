@@ -337,7 +337,7 @@ export function githubGate(o: {
   const ensureGateComment = async (
     step: Step,
     ctx: RunContext,
-    io: { stepDir: string },
+    io: { stepDir: string; ask?: string },
     meta: IssueMeta,
     round: number,
     items: ItemsFile | undefined,
@@ -366,11 +366,13 @@ export function githubGate(o: {
     const frameLength = (g: Partial<GateComment>) => renderGateComment({ ...plain, ...g, outputs: '' }).length;
     const frame = { ...plain, ...checklistFields(step, ctx, items, (g) => frameLength(g) <= BODY_CAP) };
     // the outputs add themselves and a blank line; a plain gate keeps its old count, which left that line out
-    const cap = Math.min(OUTPUT_CAP, BODY_CAP - frameLength(frame) - (frame.items === undefined && step.def?.show === undefined ? 0 : 2));
-    const outputs =
+    const asked = io.ask === undefined ? 0 : io.ask.length + 2;
+    const cap = Math.min(OUTPUT_CAP, BODY_CAP - frameLength(frame) - asked - (frame.items === undefined && step.def?.show === undefined ? 0 : 2));
+    const shown =
       step.def?.show === undefined
         ? await renderOutputs(o.runDir, o.runId, previousStepOutputs(step, ctx), cap, frame.items !== undefined)
         : await renderShown(o.runDir, o.runId, showOutputs(step, ctx), cap);
+    const outputs = [io.ask, shown].filter((s) => s !== undefined && s !== '').join('\n\n');
     const body = renderGateComment({ ...frame, outputs });
     const bodyFile = path.join(io.stepDir, 'gate-comment.md');
     await writeFileAtomic(bodyFile, body);
