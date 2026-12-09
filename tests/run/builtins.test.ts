@@ -28,9 +28,10 @@ test('builtinHandlers adds seed in a fan-out pipeline', () => {
   assert.deepEqual(Object.keys(h).sort(), [...BUILTIN_NAMES].sort());
 });
 
-test('builtinHandlers wires stack.init, stack.rebase, stack.push and stack.promote in every run', () => {
+test('builtinHandlers wires stack.init, stack.open, stack.rebase, stack.push and stack.promote in every run', () => {
   const h = builtinHandlers({ deps, meta, v: v({}), dir: 'd', runId: 'r', now, gate });
   assert.equal(typeof h['stack.init'], 'function');
+  assert.equal(typeof h['stack.open'], 'function');
   assert.equal(typeof h['stack.rebase'], 'function');
   assert.equal(typeof h['stack.push'], 'function');
   assert.equal(typeof h['stack.promote'], 'function');

@@ -190,10 +190,11 @@ export class FakeGh implements Gh {
     return url;
   }
 
-  async editPr(repo: string, n: number, bodyFile: string): Promise<void> {
-    this.enter('editPr', [repo, n, bodyFile]);
+  async editPr(repo: string, n: number, bodyFile: string, title?: string): Promise<void> {
+    this.enter('editPr', title === undefined ? [repo, n, bodyFile] : [repo, n, bodyFile, title]);
     const p = this.prs.find((x) => x.repo === repo && x.number === n);
     if (!p) throw new GhError('pr edit', `no pull request found for ${repo}#${n}`);
+    if (title !== undefined) p.title = title;
     p.body = this.readFile(bodyFile);
     this.bodies.push(p.body);
   }

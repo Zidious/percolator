@@ -1,5 +1,6 @@
 import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { stackInit } from '../stack/init.ts';
+import { stackOpen } from '../stack/open.ts';
 import { stackPromote } from '../stack/promote.ts';
 import { stackPush } from '../stack/push.ts';
 import { stackRebase } from '../stack/rebase.ts';
@@ -118,6 +119,7 @@ export function builtinHandlers({
       ? { 'percolator.seed': percolatorSeed({ runDir: dir, meta, home: deps.home, output: v.pipeline.fan_out.slices.output }) }
       : {}),
     'stack.init': stackInit({ deps, meta, spec: v.pipeline }),
+    'stack.open': stackOpen({ deps, meta, spec: v.pipeline }),
     'stack.rebase': stackRebase(stackEvent),
     'stack.push': stackPush(stackEvent),
     'stack.promote': stackPromote({

@@ -1,27 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { closedAskBody, parseStackCommand, stackPrBody } from '../../src/stack/body.ts';
+import { closedAskBody, parseStackCommand, splitBodies, stackPrBody } from '../../src/stack/body.ts';
 
-const prs = [
-  { title: 'Add the config key', url: 'https://github.com/o/r/pull/11' },
-  { title: 'Cut the stack' },
-  { title: 'Watch the stack' },
-];
-
-test('stackPrBody for part 2 of 3 is the exact block', () => {
+test('stackPrBody of a layer that delivers criteria is the exact block', () => {
   assert.equal(
-    stackPrBody({ issue: 95, k: 2, n: 3, parent: 't95-20261204-042211-d6f4', prs, rest: 'The description.\n\nThe notes.' }),
+    stackPrBody({ issue: 95, k: 2, n: 3, parent: 't95-20261204-042211-d6f4', criteria: [1, 3], rest: 'The description.\n\nMore of it.' }),
     [
-      'Part 2 of 3 · Ref #95',
-      '',
-      '**Stack**',
-      '1. Add the config key (https://github.com/o/r/pull/11)',
-      '2. **Cut the stack (this PR)**',
-      '3. Watch the stack',
+      'Part 2 of 3 · delivers criteria 1, 3 · Ref #95',
       '',
       'The description.',
       '',
-      'The notes.',
+      'More of it.',
       '',
       '<!-- percolator:stack run=t95-20261204-042211-d6f4 k=2 n=3 -->',
       '',
@@ -29,15 +18,26 @@ test('stackPrBody for part 2 of 3 is the exact block', () => {
   );
 });
 
-test('the last part closes the issue', () => {
-  assert.match(stackPrBody({ issue: 95, k: 3, n: 3, parent: 'r', prs, rest: 'x' }), /^Part 3 of 3 · Closes #95\n/);
+test('stackPrBody of a groundwork layer says it changes no behaviour', () => {
+  assert.match(stackPrBody({ issue: 95, k: 1, n: 3, parent: 'r', criteria: [], rest: 'x' }), /^Part 1 of 3 · groundwork, no behaviour change · Ref #95\n\nx\n\n/);
+});
+
+test('stackPrBody of the last layer completes and closes the issue, whatever its criteria', () => {
+  assert.match(stackPrBody({ issue: 95, k: 3, n: 3, parent: 'r', criteria: [2], rest: 'x' }), /^Part 3 of 3 · completes #95 · Closes #95\n/);
+  assert.match(stackPrBody({ issue: 95, k: 3, n: 3, parent: 'r', criteria: [], rest: 'x' }), /^Part 3 of 3 · completes #95 · Closes #95\n/);
 });
 
 test('an empty rest leaves no blank block', () => {
   assert.equal(
-    stackPrBody({ issue: 1, k: 1, n: 2, parent: 'r', prs: [{ title: 'A' }, { title: 'B' }], rest: '  \n' }),
-    'Part 1 of 2 · Ref #1\n\n**Stack**\n1. **A (this PR)**\n2. B\n\n<!-- percolator:stack run=r k=1 n=2 -->\n',
+    stackPrBody({ issue: 1, k: 1, n: 2, parent: 'r', criteria: [1], rest: '  \n' }),
+    'Part 1 of 2 · delivers criteria 1 · Ref #1\n\n<!-- percolator:stack run=r k=1 n=2 -->\n',
   );
+});
+
+test('splitBodies gives each layer its section of pr_body.md in layer order, and an empty text for a layer without one', () => {
+  const md = 'An intro nobody gets.\n\n## Watch it\n\nWatches.\n\n## Add the key\n\nAdds the key.\n\n## Something else\n\nIgnored.\n';
+  assert.deepEqual(splitBodies(md, ['Add the key', 'Cut it', 'Watch it']), ['Adds the key.', '', 'Watches.']);
+  assert.deepEqual(splitBodies('', ['A', 'B']), ['', '']);
 });
 
 test('closedAskBody is the exact question', () => {

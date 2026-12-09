@@ -62,6 +62,13 @@ test('createPr passes values and returns the url; editPr uses body-file', async 
   assert.deepEqual(rec.calls[1]!.args, ['pr', 'edit', '--repo', R, '--body-file', 'b.md', '--', '9']);
 });
 
+test('editPr with a title sets it as one --title= token, so a dash-leading title is no flag', async () => {
+  const rec = new ExecRecorder();
+  const gh = cliGh({ exec: rec.exec });
+  await gh.editPr(R, 9, 'b.md', '-x Add the key');
+  assert.deepEqual(rec.calls[0]!.args, ['pr', 'edit', '--repo', R, '--body-file', 'b.md', '--title=-x Add the key', '--', '9']);
+});
+
 test('createPr refuses dash-leading values', async () => {
   const gh = cliGh({ exec: new ExecRecorder().exec });
   const o = { base: 'main', head: 'h', title: 't', bodyFile: 'b' };

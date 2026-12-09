@@ -1,0 +1,87 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { PipelineSpec } from '../config/pipelines.ts';
+import { runGit } from '../grounds/git.ts';
+import type { RunMeta } from '../run/meta.ts';
+import type { DriverDeps } from '../run/prepare.ts';
+import type { StepHandler } from '../runtime/herdr-runtime.ts';
+import { collectOutputs } from '../runtime/outcome.ts';
+import { escalate, latestOutput } from '../tracker/exits/latest.ts';
+import { GhStackError } from '../tracker/gh-stack.ts';
+import { writeFileAtomic } from '../util/fs.ts';
+import { runDir as runDirOf } from '../workspace/run-dir.ts';
+import { splitBodies, stackPrBody } from './body.ts';
+import { readStack, stackFailure, updateStack } from './file.ts';
+import type { StackFile } from './file.ts';
+import { cliStackGit } from './git.ts';
+
+/**
+ * The stack-open step: opens every layer of `stack.json` as a draft PR with `gh stack submit` (once: a resume with
+ * every PR recorded skips it), records the PRs, sets each one's title and body, readies PR 1 unless `first_pr: draft`,
+ * detaches HEAD so no layer branch stays checked out in the worktree, and skips the rest of the run. No `stack.json`
+ * passes with no outputs: the pipeline's exit opens the one PR.
+ */
+export function stackOpen(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSpec }): StepHandler {
+  const { meta, spec } = o;
+  const runId = meta.runId;
+  const runDir = runDirOf(o.deps.home, runId);
+  const wt = meta.worktree;
+  return async (_step, ctx, io) => {
+    try {
+      let stack = await readStack(runDir);
+      if (stack === undefined) return { status: 'pass', outputs: {} };
+      const busy = await cliStackGit.inProgress(wt);
+      if (busy !== undefined) {
+        const how = busy === 'rebase' ? 'gh stack rebase --continue' : 'git cherry-pick --continue';
+        return escalate(`stack.open: a ${busy} is still in progress in ${wt}; finish it (${how}) or abort it, then perc resume ${runId}`);
+      }
+      if (!stack.prs.every((p) => p.number !== undefined)) await o.deps.ghStack.submit(wt);
+      // gh stack view only works from a branch of the stack: a resume may find HEAD already detached
+      await runGit(['checkout', stack.prs.at(-1)!.branch, '--'], wt);
+      const view = await o.deps.ghStack.view(wt);
+      const opened: Record<string, { number: number; url: string; head?: string }> = {};
+      for (const p of stack.prs) {
+        const b = view.branches.find((x) => x.name === p.branch);
+        if (b?.pr === undefined) {
+          return escalate(`stack.open: gh stack view lists no pull request for ${p.branch}; check the stack with gh stack view, then perc resume ${runId}`);
+        }
+        opened[p.branch] = { number: b.pr.number, url: b.pr.url, ...(b.head !== undefined ? { head: b.head } : {}) };
+      }
+      const at = new Date().toISOString();
+      stack = await updateStack(runDir, (s) => ({
+        ...s,
+        openedAt: s.openedAt ?? at,
+        prs: s.prs.map((p) => ({ ...p, ...opened[p.branch]!, state: p.state === 'ready' ? 'ready' : 'draft' })),
+      }));
+
+      const n = stack.prs.length;
+      const rests = splitBodies((await latestOutput(ctx, runDir, 'pr_body')) ?? '', stack.prs.map((p) => p.title));
+      await fs.mkdir(io.stepDir, { recursive: true });
+      for (const [i, p] of stack.prs.entries()) {
+        const body = stackPrBody({ issue: stack.issue, k: p.k, n, parent: runId, criteria: p.criteria, rest: rests[i]! });
+        const file = path.join(io.stepDir, `pr-body-${p.k}.md`);
+        await writeFileAtomic(file, body);
+        await o.deps.gh.editPr(stack.repo, p.number!, file, p.title);
+      }
+      const first = stack.prs[0]!;
+      if ((spec.stack?.first_pr ?? 'ready') !== 'draft' && first.state !== 'ready') {
+        await o.deps.gh.readyPr(stack.repo, first.number!);
+        stack = await updateStack(runDir, (s) => ({ ...s, prs: s.prs.map((p) => (p.k === first.k ? { ...p, state: 'ready' } : p)) }));
+      }
+      await runGit(['checkout', '--detach'], wt);
+
+      await fs.mkdir(io.outputsDir, { recursive: true });
+      await writeFileAtomic(path.join(io.outputsDir, 'stack_prs.md'), prList(stack));
+      const collected = await collectOutputs(io.outputsDir, runDir);
+      if ('error' in collected) return escalate(`stack.open: ${collected.error}; remove one of them, then perc resume ${runId}`);
+      return { status: 'pass', outputs: collected.outputs, skipRest: 'stack: opened as stacked PRs' };
+    } catch (err) {
+      if (err instanceof GhStackError && err.kind === 'disabled') {
+        return escalate(`stack.open: stacked pull requests are off for ${meta.repo}; turn them on in the repository's settings, then perc resume ${runId}`);
+      }
+      return escalate(`stack.open: ${stackFailure(err, runId)}`);
+    }
+  };
+}
+
+const prList = (stack: StackFile): string => stack.prs.map((p) => `${p.k}. ${p.title} → ${p.url}\n`).join('');

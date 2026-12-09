@@ -1,25 +1,26 @@
 import { stackClosedMarker, stackMarker } from '../tracker/markers.ts';
+import { splitSections } from '../util/sections.ts';
 
-/** The body of one PR of a stack: where it sits in the stack, the stack's list, its text, and the marker a resume finds it by. */
-export function stackPrBody(o: {
-  issue: number;
-  k: number;
-  n: number;
-  parent: string;
-  prs: { title: string; url?: string }[];
-  rest: string;
-}): string {
-  const head = `Part ${o.k} of ${o.n} · ${o.k === o.n ? 'Closes' : 'Ref'} #${o.issue}`;
-  const list = o.prs
-    .map((p, i) =>
-      i + 1 === o.k ? `${i + 1}. **${p.title} (this PR)**` : `${i + 1}. ${p.title}${p.url !== undefined ? ` (${p.url})` : ''}`,
-    )
-    .join('\n');
-  const parts = [head, `**Stack**\n${list}`];
+/**
+ * The body of PR `k` of a stack: a head line naming what the layer covers (`criteria` empty: groundwork; the last PR
+ * completes the issue), its text, and the marker a resume finds it by.
+ */
+export function stackPrBody(o: { issue: number; k: number; n: number; parent: string; criteria: number[]; rest: string }): string {
+  const covers =
+    o.k === o.n
+      ? `completes #${o.issue} · Closes #${o.issue}`
+      : `${o.criteria.length === 0 ? 'groundwork, no behaviour change' : `delivers criteria ${o.criteria.join(', ')}`} · Ref #${o.issue}`;
+  const parts = [`Part ${o.k} of ${o.n} · ${covers}`];
   const rest = o.rest.trim();
   if (rest !== '') parts.push(rest);
   parts.push(stackMarker(o.parent, o.k, o.n));
   return `${parts.join('\n\n')}\n`;
+}
+
+/** Each layer's `## <title>` section of `pr_body.md`, in layer order; `''` for a layer without one. */
+export function splitBodies(prBody: string, titles: string[]): string[] {
+  const sections = splitSections(prBody);
+  return titles.map((t) => sections.find((s) => s.title === t)?.body ?? '');
 }
 
 /** The question posted on the ticket when PR k was closed without merging. */
