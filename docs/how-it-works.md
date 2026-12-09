@@ -32,9 +32,11 @@ A step is done only when it has written `done.json` and its outputs. Each step's
 
 Each run works in its own git worktree at `<repo>/.worktrees/<run-id>`, on a branch named `percolator/<run-id>`. The worktree is inside the repo, so the repo's agent trust covers it, and it never shows up in `git status`. The run's record (each step's task, outputs and logs) lives in `~/.percolator/runs/<run-id>`.
 
+A run that opens a stack of pull requests works on one branch per layer instead, `percolator/<run-id>-l<k>`, kept in step with GitHub's `gh stack` extension (see [Stacked PRs](pipelines.md#stacked-prs)).
+
 ## Deterministic
 
-- The graph is built and checked before the first step, and never changes. A router, a fan-out or a stack does not change its own run: it starts new, linked runs.
+- The graph is built and checked before the first step, and never changes. A router or a fan-out does not change its own run: it starts new, linked runs. A stacking run always has its stack steps, which pass when the change is small enough for one pull request.
 - Shared policy from git is pinned to a commit in `percolator.lock`.
 - Run ids, terminal names and everything a run posts on GitHub are stable or marked, so a resumed run finds them instead of creating them twice.
 

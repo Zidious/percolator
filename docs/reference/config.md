@@ -68,7 +68,7 @@ Generated from `src/config/schema.ts` by `pnpm schema`; do not edit. [Configurat
 | `fan_out.slices.from` | string | Earlier stage that writes the slices. |
 | `fan_out.slices.output` | string | Output key of that stage holding the slices: one "## &lt;title&gt;" section per slice. |
 | `fan_out.max_parallel` | integer | Most slices running at once; default 3. |
-| `stack` | [Stack](#stack) | Open the PRs of this pipeline as a stack: one PR per section of implement's stack.md, each on the one below. |
+| `stack` | [Stack](#stack) | Open the PRs of this pipeline as a stack: one PR per layer of the stage that writes layers.md, each on the one below. Needs the gh stack extension. |
 | `next` | string | Issue exit only: the pipeline each opened issue starts a linked run of; default none (the issues just stay open). |
 | `bindings` | map of name → [Node](#node) or list of [Node](#node) | What runs each of the pipeline's stages; after all layers merge, every stage must be bound. |
 | `nodes` | map of name → [Node](#node) | Extra nodes of this pipeline by name: hooks, gates and nodes required by rules. |

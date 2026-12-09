@@ -503,7 +503,7 @@ export const StackSchema = z
       .optional()
       .describe('The pipeline perc watch starts for each event of the stack: merged, base_moved, updated, checks_failed (each takes input pr and the stack\'s ticket); closed: ask.'),
   })
-  .describe('Open the PRs of this pipeline as a stack: one PR per section of implement\'s stack.md, each on the one below.');
+  .describe('Open the PRs of this pipeline as a stack: one PR per layer of the stage that writes layers.md, each on the one below. Needs the gh stack extension.');
 export type StackConfig = z.infer<typeof StackSchema>;
 
 export const PipelineSchema = z.strictObject({

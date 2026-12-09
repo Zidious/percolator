@@ -138,3 +138,17 @@ test('the release docs give a first publish that passes pnpm git checks off main
   assert.doesNotMatch(dev, /same concurrency group/);
   assert.match(dev, /publishes to npm under `beta` with provenance, then tags `v<version>`/);
 });
+
+test('the docs explain stacked PRs on gh stack', async () => {
+  const pipelines = await fs.readFile(path.join(ROOT, 'docs', 'pipelines.md'), 'utf8');
+  const stack = pipelines.split('\n## Stacked PRs')[1]?.split('\n## ')[0] ?? '';
+  for (const key of ['gh extension install github/gh-stack', 'layers.md', 'layers: each', 'max_prs', 'perc watch'])
+    assert.ok(stack.includes(key), `docs/pipelines.md Stacked PRs must cover ${key}`);
+  assert.doesNotMatch(stack, /stack\.md/);
+  const steering = await fs.readFile(path.join(ROOT, 'docs', 'steering.md'), 'utf8');
+  assert.doesNotMatch(steering, /onto-base/);
+  const how = await fs.readFile(path.join(ROOT, 'docs', 'how-it-works.md'), 'utf8');
+  assert.match(how, /gh stack/);
+  const reference = await fs.readFile(path.join(ROOT, 'docs', 'reference', 'config.md'), 'utf8');
+  assert.doesNotMatch(reference, /stack\.md/, 'the config reference must describe layers, not stack.md');
+});

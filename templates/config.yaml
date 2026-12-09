@@ -22,16 +22,16 @@ profiles:
             agent: claude
             model: opus
             skill: superpowers:writing-plans
-            prompt: |
+            prompt: |                       # how to cut a big change into layers, each a PR of the stack (see stack below)
               Record in plan.md every decision or clarification the owner gave you in the terminal.
+              When the change is big, cut it into layers in layers.md, in the order they merge. Each layer must merge on its own without changing existing behaviour: new code arrives before anything uses it, and new behaviour stays off until the layer that turns it on. Cut where a reviewer can read one layer on its own.
+              layers.md maps each acceptance criterion to the layer that delivers it; a layer that delivers none is groundwork: no behaviour change.
               If questions only the owner can answer are open, escalate with them, each ending with "Recommended: <your recommendation>".
           implement:
             agent: claude
             model: opus
             skills: [superpowers:subagent-driven-development, superpowers:test-driven-development]
-            prompt: |                       # how to cut a big change into stacked PRs (see stack below)
-              When the stage contract says Percolator reads stack.md and the change is big, split it into a stack of pull requests (stack.md). Aim for about 500 net changed lines per pull request. A PR a little over that is fine when cutting it would split a behaviour change; otherwise cut at a behaviour change. Every PR must merge cleanly on the one below it. Small work stays one PR.
-              In a PR of a stack, fix only what belongs to that PR; if you cannot finish a cherry-pick, escalate.
+            prompt: |
               End each question you escalate with "Recommended: <your recommendation>".
           review:
             agent: claude
@@ -41,10 +41,33 @@ profiles:
             max_rounds: 3                   # caps the review loop
             prompt: |                       # {{reviewed_head}}: the HEAD the previous round reviewed (empty in round 1)
               Review the branch diff (git diff {{base}}...HEAD) against the plan.
+              Check the change against every acceptance criterion of the ticket, not only the plan. If the run is a stack, check that each criterion is delivered by the layer layers.md maps it to, and that a groundwork layer changes no behaviour; commit the fix on the layer it belongs to, then run gh stack rebase --upstack.
+              If the run did not stack and the change is one pull request too big to review well, do not raise that as a finding: the PR description notes where it could be split.
               In a round the owner granted at the cap, check only that each ticked finding is fixed and that its fix broke nothing nearby, not the whole change; what you verified goes in your final message, not in notes.md.
               End each question you escalate with "Recommended: <your recommendation>".
           deliver: { builtin: github.open_pr }
         nodes:
+          layer-checks:                     # runs once per layer of a stack, bottom up (once when the run does not stack)
+            after: implement
+            agent: claude
+            model: sonnet
+            layers: each                    # each: on every layer; top (default): once, on the whole change
+            prompt: |
+              Run the tests this layer adds, and the tests covering any file it changes directly or indirectly,
+              using this repo's own test tooling. If one fails, fix it on this layer, commit, and run
+              gh stack rebase --upstack so the layers above get the fix. Escalate only if you can't fix it.
+              End each question you escalate with "Recommended: <your recommendation>".
+          # A check of the whole change against the ticket, once, on the top layer (which holds every layer).
+          # It costs an extra agent per round. Uncomment it, then: perc validate --pipeline feature
+          # acceptance:
+          #   after: review
+          #   agent: claude
+          #   model: sonnet
+          #   layers: top
+          #   prompt: |
+          #     Check that the change meets each of the ticket's acceptance criteria, end to end, using this repo's own tooling.
+          #     If a criterion does not hold, escalate with which one and the evidence.
+          #     End each question you escalate with "Recommended: <your recommendation>".
           pr-description:                   # writes outputs/pr_body.md; deliver puts it under "Closes #N"
             agent: claude
             model: opus
@@ -53,6 +76,7 @@ profiles:
               Write the pull request description for this run to {{outputs_dir}}/pr_body.md, in Markdown.
               Cover what changed and why, from the implement summary in the inputs and the diff (git diff {{base}}...HEAD in {{worktree}}).
               Say in one line how self-review ended (the latest review findings are in the inputs), but do not copy the findings.
+              If the run did not stack and the change is too big to review well as one pull request, note where it could be split.
               List the grounds the run was built under, from groundVersions in {{run_dir}}/state.json.
               Do not write "Closes #…": Percolator adds it. Do not push, open the PR or comment on the issue; Percolator opens the PR with this text.
               Finish with status pass, even if you could not write a description; Percolator then opens the PR with only "Closes #…".
@@ -78,7 +102,9 @@ profiles:
           #   show: [plan_review, plan]    # posted in the gate comment, and tabs in the panel
           #   verify_only: true            # after a fix, plan-advice checks only the ticked concerns
         outputs: { plan: [layers] }         # plan also writes layers.md, the layers a stack opens as PRs
-        stack:                              # a big change opens as stacked PRs, each on the one below it, each with its own run
+        # Stacking needs the gh stack extension, 0.3.0 or later: gh extension install github/gh-stack
+        stack:                              # a big change opens as stacked PRs, one per layer, each on the one below it
+          max_prs: 5                        # the most layers a stack may have; more pauses the run for you to replan
           first_pr: ready                   # PR 1 opens ready for review (or draft); PRs 2… always open as drafts
           promote: ask                      # a draft at the bottom of the stack becomes ready once you approve on the ticket (or auto)
           on:                               # what perc watch starts on each event of the stack, with input pr
@@ -90,7 +116,7 @@ profiles:
         triggers:
           - { stack: true }                 # perc watch follows the stacks of this pipeline's runs
 
-      stack-restack:                        # moves a stacked PR onto its new base; perc watch starts it with input pr
+      stack-restack:                        # restacks a stack from a PR up, with gh stack; perc watch starts it with input pr
         description: Restack a PR of a stack onto its new base, review what changed, push and promote it
         inputs:
           pr: { required: true, description: A PR of a stack (its URL) }
@@ -98,12 +124,12 @@ profiles:
         outputs:
           rebase: [conflicts, patch_changed, range_diff, new_base]
         bindings:
-          rebase: { builtin: stack.rebase }   # git rebase --onto <new base>; conflicts are outputs, not a stop
+          rebase: { builtin: stack.rebase }   # gh stack rebase, keeping commits pushed by hand; conflicts are outputs, not a stop
           resolve:
             agent: claude
             model: opus
             prompt: |
-              If the inputs list conflicts, resolve them in the worktree and run git rebase --continue. If they include review findings, fix them. Otherwise finish with status pass.
+              If the inputs list conflicts, resolve them in the worktree, git add the files, and run GIT_EDITOR=true gh stack rebase --continue. If you cannot, run GIT_EDITOR=true gh stack rebase --abort and escalate. If the inputs include review findings, fix them. Otherwise finish with status pass.
               Findings from verify are the tests that failed after the rebase: fix them too.
               If you changed any code, write true to patch_changed.md in your outputs, so review looks at your change; otherwise do not write it.
               End each question you escalate with "Recommended: <your recommendation>".
@@ -118,9 +144,10 @@ profiles:
               In a round the owner granted at the cap, check only that each ticked finding is fixed and that its fix broke nothing nearby; what you verified goes in your final message, not in notes.md.
               End each question you escalate with "Recommended: <your recommendation>".
           verify:
-            command: [pnpm, test]           # your repo's tests
+            command: [pnpm, test]           # your repo's tests; {layer} in the argv names the layer's branch
+            layers: each                    # on every layer from the lowest changed one up
             on_fail: { back_to: resolve, max_rounds: 3 }
-          push: { builtin: stack.push }     # pushes with a lease, retargets the PR
+          push: { builtin: stack.push }     # gh stack push; a force-push someone made to a layer pauses the run for you
           promote: { builtin: stack.promote }   # readies a draft at the bottom of the stack, asking first
 
       stack-checks:                         # perc watch starts it when a check fails on a stacked PR

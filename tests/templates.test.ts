@@ -48,7 +48,8 @@ test('perc validate prints stack-init after plan and stack-open before deliver',
     const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
     const text = validateText([r]);
     assert.ok(text.includes('\n4. plan: claude, model opus, skills superpowers:writing-plans\n5. stack-init (after plan): builtin stack.init\n'), text);
-    assert.ok(text.includes('\n9. stack-open (before deliver): builtin stack.open\n10. deliver: builtin github.open_pr\n'), text);
+    assert.match(text, /\n6\. implement: [^\n]*\n7\. layer-checks \(after implement\): claude, model sonnet[^\n]*\n8\. review: /, text);
+    assert.ok(text.includes('\n10. stack-open (before deliver): builtin stack.open\n11. deliver: builtin github.open_pr\n'), text);
   });
 });
 
@@ -138,11 +139,9 @@ test("#103: the template's feature prompts carry the method perc's task text no 
     const plan = prompt('feature', 'plan');
     assert.ok(plan.includes('Record in plan.md every decision or clarification the owner gave you in the terminal.'), plan);
     assert.ok(plan.includes('each ending with "Recommended: <your recommendation>"'), plan);
+    // plan cuts the layers now; perc's stack brief tells implement where each goes
     const implement = prompt('feature', 'implement');
-    // only a run whose contract reads stack.md splits: not a stack's PR runs, nor a copy of feature without stack:
-    assert.ok(implement.includes('When the stage contract says Percolator reads stack.md and the change is big, split it into a stack of pull requests (stack.md).'), implement);
-    assert.doesNotMatch(implement, /^If the change is big/m);
-    assert.ok(implement.includes('In a PR of a stack, fix only what belongs to that PR; if you cannot finish a cherry-pick, escalate.'), implement);
+    assert.doesNotMatch(implement, /stack\.md|cherry-pick/, implement);
   });
 });
 
@@ -261,17 +260,61 @@ test("the template's feature pipeline stacks big changes and perc watch follows 
     const config = await loadUserConfig(configFile);
     const feature = config.profiles['default']!.pipelines!['feature']!;
     assert.deepEqual(feature.stack, {
+      max_prs: 5,
       first_pr: 'ready',
       promote: 'ask',
       on: { merged: 'stack-restack', base_moved: 'stack-restack', updated: 'stack-restack', checks_failed: 'stack-checks', closed: 'ask' },
     });
     assert.deepEqual(feature.triggers, [{ stack: true }]);
-    const implement = (feature.bindings as Record<string, { prompt?: unknown }>)['implement']!;
-    assert.match(implement.prompt as string, /Aim for about 500 net changed lines per pull request\./);
-    assert.match(implement.prompt as string, /Every PR must merge cleanly on the one below it\. Small work stays one PR\./);
+    assert.deepEqual(feature.outputs, { plan: ['layers'] });
+    const prompt = (stage: string) => ((feature.bindings as Record<string, { prompt?: unknown }>)[stage]!.prompt ?? '') as string;
+    assert.match(prompt('plan'), /layers\.md/);
+    assert.match(prompt('plan'), /merge on its own without changing existing behaviour/);
+    assert.match(prompt('plan'), /maps each acceptance criterion to the layer that delivers it/);
+    assert.match(prompt('plan'), /groundwork: no behaviour change/);
+    const review = prompt('review');
+    assert.match(review, /commit the fix on the layer it belongs to, then run gh stack rebase --upstack/);
+    assert.match(review, /every acceptance criterion of the ticket/);
+    assert.match(review, /a groundwork layer changes no behaviour/);
+    assert.match(review, /did not stack and the change is one pull request too big to review well, do not raise that as a finding/);
+    const description = (feature.nodes as Record<string, { prompt: string }>)['pr-description']!.prompt;
+    assert.match(description, /did not stack and the change is too big to review well as one pull request, note where it could be split/);
     const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
     assert.deepEqual(r.graph.stack, { layersStage: 'plan', buildStage: 'implement' });
   });
+});
+
+test("the template's layer-checks node runs and fixes the tests on every layer, after implement", async () => {
+  await withTemplate(async (tmp, configFile) => {
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
+    const step = r.graph.steps.find((s) => s.id === 'layer-checks');
+    assert.ok(step, 'feature has a layer-checks step');
+    assert.equal(step.role, 'hook');
+    assert.equal(step.def.after, 'implement');
+    assert.equal(step.def.agent, 'claude');
+    assert.equal(step.def.model, 'sonnet');
+    assert.equal(step.def.layers, 'each');
+    assert.equal(step.def.on_fail, undefined, 'a failure it cannot fix escalates instead of going back to implement');
+    assert.match(step.def.prompt as string, /fix it on this layer, commit, and run\s+gh stack rebase --upstack/);
+  });
+});
+
+test("the template's commented acceptance node checks the whole change once, after review", async () => {
+  await withTemplate(async (tmp, configFile) => {
+    await fs.writeFile(configFile, uncommentExamples(await fs.readFile(TEMPLATE, 'utf8')));
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp, pipeline: 'feature' });
+    const step = r.graph.steps.find((s) => s.id === 'acceptance');
+    assert.ok(step, 'feature has an acceptance step once uncommented');
+    assert.equal(step.def.after, 'review');
+    assert.equal(step.def.layers, 'top');
+    assert.match(step.def.prompt as string, /acceptance criteria/);
+  });
+});
+
+test('the template says the gh stack extension is needed and how to install it', async () => {
+  const text = await fs.readFile(TEMPLATE, 'utf8');
+  assert.match(text, /# .*gh stack extension.*gh extension install github\/gh-stack/);
+  assert.doesNotMatch(text, /lease|retarget/i);
 });
 
 test("the template's stack-restack pipeline rebases, resolves, reviews what changed, verifies, pushes and promotes", async () => {
@@ -289,6 +332,9 @@ test("the template's stack-restack pipeline rebases, resolves, reviews what chan
     assert.match(def('review').prompt as string, /git diff <new_base>\.\.\.HEAD/);
     assert.deepEqual(def('verify').command, ['pnpm', 'test']);
     assert.deepEqual(def('verify').on_fail, { back_to: 'resolve', max_rounds: 3 });
+    assert.equal(def('verify').layers, 'each');
+    assert.match(def('resolve').prompt as string, /GIT_EDITOR=true gh stack rebase --continue/);
+    assert.doesNotMatch(def('resolve').prompt as string, /git rebase --continue/);
     // the guard reads the latest patch_changed: resolve writes it when it changed the code, so review sees its fixes
     assert.match(def('resolve').prompt as string, /patch_changed\.md/);
   });

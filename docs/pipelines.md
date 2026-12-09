@@ -164,17 +164,33 @@ The parent run waits for every slice, and a slice's pull request says `Part of #
 
 ## Stacked PRs
 
-`stack:` lets a run open a big change as a stack of small pull requests, each on the one below. Implement decides: when the change is big, it writes `stack.md` with one `## <title>` section per pull request, each ending with the commit that ends it. Each pull request is then reviewed and opened by a run of its own.
+`stack:` lets a run open a big change as a stack of small pull requests, each on the one below. Stacks are built on GitHub's `gh stack` extension, so `perc validate` and every run of a `stack:` pipeline need it, version 0.3.0 or later:
+
+```sh
+gh extension install github/gh-stack
+```
 
 ```yaml
 pipelines:
   feature:
+    outputs: { plan: [layers] }    # plan cuts the change into layers
     stack:
+      max_prs: 5                   # the most layers a stack may have
       first_pr: ready              # later PRs open as drafts
       promote: ask                 # ask before readying the next draft
       on: { merged: stack-restack, base_moved: stack-restack, updated: stack-restack, checks_failed: stack-checks, closed: ask }
+    nodes:
+      layer-checks: { after: implement, agent: claude, layers: each, prompt: "…" }
     triggers:
       - { stack: true }            # perc watch keeps the stack up to date
 ```
 
-After the run, `perc watch` follows the stack. When a pull request below merges or changes, or the base moves, it starts `stack-restack` on the pull request above, which rebases it and pushes. When a check fails, it starts `stack-checks`. The example config has both pipelines. If a pull request is closed without merging while ones above it are open, Percolator asks on the issue what to do (see [Steering a run](steering.md)).
+**Layers.** The stage whose `outputs` list `layers` plans them: when the change is big, it writes `layers.md` with one `## <title>` section per layer, in the order they merge. Each layer must merge on its own without changing what already works, so new code comes before anything uses it. `layers.md` also maps each of the ticket's acceptance criteria to the layer that delivers it. A small change writes one layer or none and opens as one pull request. The plan is told the `max_prs` cap, and a plan with more layers pauses the run for you to replan or split the ticket.
+
+**One run builds the whole stack.** Percolator makes one branch per layer, and the build stage commits each layer on its own branch, bottom up. A fix a higher layer needs lower down is committed on the lower layer and carried up with `gh stack rebase`.
+
+**Checks per layer, review once.** Each pull request of a stack must merge safely on its own, so a node with `layers: each` runs once per layer, bottom up, on that layer's branch; in a script, `{layer}` names the branch. The example's `layer-checks` agent runs each layer's tests and fixes them there. Every other node is `layers: top`, the default: it runs once on the top layer, which holds the whole change. Review is one of those: it checks the whole change against the ticket's acceptance criteria once, and commits each fix on the layer it belongs to. A whole-change check such as an acceptance or end-to-end test is an ordinary `top` node after review. Without a stack, `each` runs once, like `top`.
+
+**Opening the stack.** After review, Percolator opens every layer's pull request with `gh stack`. Each says which acceptance criteria it delivers, and the last one closes the issue.
+
+**The watcher.** After the run, `perc watch` follows the stack. When a pull request below merges or changes, or the base moves, it starts `stack-restack`, which restacks the layers above with `gh stack rebase` (an agent resolves any conflict), reviews only the layers whose own patch changed, checks every layer from the lowest changed one up, and pushes. Commits someone pushed to a layer by hand are kept; a force-push that drops commits pauses the run for you. When a check fails, the watcher starts `stack-checks`. The example config has both pipelines. If a pull request is closed without merging while ones above it are open, Percolator asks on the issue what to do (see [Steering a run](steering.md)).

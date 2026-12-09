@@ -193,3 +193,13 @@ test('#103: the {{reviewed_head}} advice gives the round-1 fallback, in the skil
     assert.ok(text.includes(fallback), `${file} must say: ${fallback}`);
   }
 });
+
+test('the config skill can configure stacked PRs on gh stack', async () => {
+  const text = await fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
+  const stack = text.split('\n## Stacked PRs')[1]?.split('\n## ')[0];
+  assert.ok(stack !== undefined, 'skill must have a "Stacked PRs" section');
+  for (const key of ['outputs: { plan: [layers] }', 'layers.md', 'layers: each', 'layers: top', 'max_prs:', 'layer-checks:', 'acceptance:', '{layer}', 'gh extension install github/gh-stack', '0.3.0', 'perc watch']) {
+    assert.ok(stack.includes(key), `the Stacked PRs section must cover ${key}`);
+  }
+  assert.doesNotMatch(stack, /stack\.md|commit: <sha>|onto-base/, 'the section must not describe the old stack.md cutting');
+});

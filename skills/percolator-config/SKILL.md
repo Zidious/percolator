@@ -298,24 +298,41 @@ steps:
 
 ## Stacked PRs
 
-`stack:` lets a run open a big change as a stack of pull requests, each on the one below, each reviewed and opened by a linked run of its own. The recommended config has it on `feature`, with the two pipelines that keep a stack up to date, `stack-restack` and `stack-checks`; reuse those rather than writing new ones.
+`stack:` lets one run build a big change as layers and open them as a stack of pull requests, each on the one below. It runs on GitHub's `gh stack` extension: `perc validate` and every run of a `stack:` pipeline need version 0.3.0 or later, so tell the user to run `gh extension install github/gh-stack` (or `gh extension upgrade stack`). The recommended config has it on `feature`, with the two pipelines that keep a stack up to date, `stack-restack` and `stack-checks`; reuse those rather than writing new ones.
 
 ```yaml
 pipelines:
   feature:
+    outputs: { plan: [layers] }      # the one stage that plans the layers writes layers.md
     bindings:
-      implement: { …, prompt: "… Aim for about 500 net changed lines per pull request. … Small work stays one PR." }
+      plan: { …, prompt: "… When the change is big, cut it into layers in layers.md … each layer must merge on its own without changing existing behaviour …" }
     stack:
+      max_prs: 5                     # the most layers (≥ 2, default 5); more pauses the run for a replan
       first_pr: ready                # ready (default) or draft; PRs 2… always open as drafts
       promote: ask                   # ask (default): a gate on the ticket before a draft is readied; auto
       on: { merged: stack-restack, base_moved: stack-restack, updated: stack-restack, checks_failed: stack-checks, closed: ask }
+    nodes:
+      layer-checks:                  # runs and fixes the tests on every layer, bottom up
+        after: implement
+        agent: claude
+        model: sonnet
+        layers: each
+        prompt: "… If one fails, fix it on this layer, commit, and run gh stack rebase --upstack …"
+      acceptance:                    # optional: the whole change against the ticket, once
+        after: review
+        agent: claude
+        layers: top
+        prompt: "Check that the change meets each of the ticket's acceptance criteria …"
     triggers:
       - { stack: true }              # perc watch follows the stacks of this pipeline's runs
 ```
 
-- Implement decides whether to split, from its prompt: it writes `stack.md`, one `## <title>` section per PR ending with a `commit: <sha>` line. No `stack.md`, or one section, and the run opens one PR. So the split rule (how big, where to cut) belongs in implement's prompt.
+- The stage whose `outputs` list `layers` decides whether to split, from its prompt: it writes `layers.md`, one `## <title>` section per layer in merge order, mapping each acceptance criterion to the layer that delivers it. No `layers.md`, or one layer, and the run opens one PR. Percolator tells that stage the format and the `max_prs` cap; the cut rule (how big, where to cut) belongs in its prompt. The stage after it builds the layers.
+- `layers: each` on an agent or script node runs it once per layer, bottom up, on that layer's branch; a script's argv gets the branch as `{layer}` (outside such a loop, `{layer}` is the branch checked out). `layers: top`, the default, runs it once on the whole change. Use `each` for checks every PR must pass on its own, and `top` for whole-change checks such as acceptance or end-to-end tests. In a run without a stack, `each` runs once.
+- Review stays one step on the whole change; its prompt should check the acceptance criteria and their mapping to layers, and commit each fix on the layer it belongs to, then `gh stack rebase --upstack`.
+- In `stack-restack`, give the tests `layers: each` so every layer from the lowest changed one up is checked, and have `resolve` finish a conflict with `GIT_EDITOR=true gh stack rebase --continue`.
 - `on` names the pipeline `perc watch` starts for each event of the stack; an event without one starts nothing. Each must exist, take a ticket, and declare input `pr` with `required: true` and no other required input.
-- `stack:` needs a pipeline with `ticket: required`, an implement stage followed by another stage, and only `pr` exits; it cannot go on a router, beside `fan_out`, with a `when` on implement, or with a loop back before implement.
+- `stack:` needs a pipeline with `ticket: required`, exactly one stage listing `layers` in `outputs` with another stage after it, and only `pr` exits; it cannot go on a router or beside `fan_out`.
 - Tell the user to run `perc watch` so the stack is kept up to date.
 
 ## Agents, models and skills
