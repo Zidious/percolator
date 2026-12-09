@@ -23,15 +23,33 @@ function pushMoves(fx: StackFx): void {
   });
 }
 
-test('pushes the stack once and records the head of each layer from the PR up', async () => {
+test('pushes the stack once and records the head of every open layer, lower ones too', async () => {
   const fx = await stackFixture();
   try {
-    pushMoves(fx);
+    for (const k of [1, 2, 3]) fx.git.refs.set(branchOf(k), `new${k}abcdef`);
+    fx.ghStack.on('push', () => {
+      for (const k of [1, 2, 3]) fx.git.refs.set(`origin/${branchOf(k)}`, `new${k}abcdef`);
+    });
     const r = await fx.run(stackPush(fx.opts(2)), 'push');
     assert.equal(r.outcome.status, 'pass');
     assert.deepEqual(pushes(fx).map((c) => c.cwd), [fx.opts(2).worktree]);
-    assert.equal(await r.read('pushed'), `${branchOf(2)} at new2abc\n${branchOf(3)} at new3abc\n`);
-    assert.deepEqual((await fx.stack()).prs.map((p) => p.head), ['head1', 'new2abcdef', 'new3abcdef']);
+    assert.equal(await r.read('pushed'), `${branchOf(1)} at new1abc\n${branchOf(2)} at new2abc\n${branchOf(3)} at new3abc\n`);
+    assert.deepEqual((await fx.stack()).prs.map((p) => p.head), ['new1abcdef', 'new2abcdef', 'new3abcdef']);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a push that dropped commits on a layer below the PR escalates and records nothing', async () => {
+  const fx = await stackFixture();
+  try {
+    fx.git.refs.set(`origin/${branchOf(1)}`, 'theirs1');
+    fx.git.cherries.set(`origin/${branchOf(1)}..theirs1`, ['c1aaaaaaaa']);
+    fx.git.cherries.set('origin/main..theirs1', ['c1aaaaaaaa']);
+    const before = await fx.stack();
+    const r = await fx.run(stackPush(fx.opts(3)), 'push');
+    assert.equal(r.outcome.reason, `stack.push: the push to ${branchOf(1)} (PR #11) dropped c1aaaaa that were on GitHub; restore them, then perc resume ${EVENT}`);
+    assert.deepEqual(await fx.stack(), before);
   } finally {
     await fx.cleanup();
   }
@@ -55,6 +73,8 @@ test('checks the commits on GitHub since the recorded head, looking for their pi
     const r = await fx.run(stackPush(fx.opts(2)), 'push');
     assert.equal(r.outcome.reason, undefined);
     assert.deepEqual(calls(fx, 'cherry'), [
+      [`origin/${branchOf(1)}`, 'head1', 'head1'],
+      ['origin/main', 'head1', 'head1'],
       [`origin/${b2}`, 'theirs2', 'head2'],
       ['origin/main', 'theirs2', 'head2'],
       [`origin/${b3}`, 'theirs3', 'head3'],

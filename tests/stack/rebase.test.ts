@@ -27,7 +27,7 @@ function rebaseMoves(fx: StackFx): void {
   });
 }
 
-test('a clean restack runs one full gh stack rebase and compares each layer from the PR up', async () => {
+test('a clean restack runs one full gh stack rebase and compares every open layer from the bottom up, whichever PR it is on', async () => {
   const fx = await stackFixture();
   try {
     rebaseMoves(fx);
@@ -36,6 +36,7 @@ test('a clean restack runs one full gh stack rebase and compares each layer from
     assert.deepEqual(rebases(fx), [[]]);
     assert.deepEqual(fx.ghStack.calls[0]!.cwd, fx.opts(2).worktree);
     assert.deepEqual(calls(fx, 'rangeDiff'), [
+      ['main0..head1', 'main1..head1'],
       ['head1..head2', 'head1..new2'],
       ['head2..head3', 'new2..new3'],
     ]);
@@ -43,7 +44,7 @@ test('a clean restack runs one full gh stack rebase and compares each layer from
       conflicts: 'none\n', patch_changed: 'false\n', range_diff: "No change to the PR's own patch.\n", new_base: 'main1\n',
     });
     assert.deepEqual(await fx.rebaseFile(), {
-      number: 12, k: 2, before: { [branchOf(2)]: 'head2', [branchOf(3)]: 'head3' }, trunkBefore: 'main0', state: 'rebased',
+      number: 12, k: 2, before: { [branchOf(1)]: 'head1', [branchOf(2)]: 'head2', [branchOf(3)]: 'head3' }, trunkBefore: 'main0', state: 'rebased',
     });
   } finally {
     await fx.cleanup();
@@ -87,7 +88,7 @@ test('a changed patch writes one section per changed layer', async () => {
     assert.equal(await r.read('patch_changed'), 'true\n');
     assert.equal(
       await r.read('range_diff'),
-      '## PR #12\n\n1:  aaa ! 1:  bbb add the key\n\n## PR #13\n\n1:  aaa ! 1:  bbb add the key\n',
+      '## PR #11\n\n1:  aaa ! 1:  bbb add the key\n\n## PR #12\n\n1:  aaa ! 1:  bbb add the key\n\n## PR #13\n\n1:  aaa ! 1:  bbb add the key\n',
     );
   } finally {
     await fx.cleanup();
@@ -188,18 +189,32 @@ test('a layer force-pushed on GitHub escalates before anything is rebased', asyn
   }
 });
 
-test('commits pushed by hand are carried, and the worktree goes back to the PR branch before the rebase', async () => {
+test('a lower layer force-pushed on GitHub escalates too, whichever PR the event fired on', async () => {
   const fx = await stackFixture();
   try {
-    fx.git.refs.set(`origin/${branchOf(3)}`, 'theirs3');
-    fx.git.ancestors.add('head3..theirs3');
-    fx.git.cherries.set(`${branchOf(3)}..theirs3`, ['theirs3']);
+    fx.git.refs.set(`origin/${branchOf(1)}`, 'theirs1');
+    const r = await fx.run(stackRebase(fx.opts(3)), 'rebase');
+    assert.equal(r.outcome.reason, `stack.rebase: ${branchOf(1)} (PR #11) was force-pushed on GitHub, so its earlier commits are gone; check it, then perc resume ${EVENT}`);
+    assert.deepEqual(rebases(fx), []);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('commits pushed by hand are carried onto every layer, lower ones too, and the worktree goes back to the PR branch before the rebase', async () => {
+  const fx = await stackFixture();
+  try {
+    for (const k of [1, 3]) {
+      fx.git.refs.set(`origin/${branchOf(k)}`, `theirs${k}`);
+      fx.git.ancestors.add(`head${k}..theirs${k}`);
+      fx.git.cherries.set(`${branchOf(k)}..theirs${k}`, [`theirs${k}`]);
+    }
     fx.ghStack.on('rebase', () => {
       assert.deepEqual(calls(fx, 'checkout').at(-1), [branchOf(2)]);
     });
     const r = await fx.run(stackRebase(fx.opts(2)), 'rebase');
     assert.equal(r.outcome.reason, undefined);
-    assert.deepEqual(calls(fx, 'cherryPick'), [[['theirs3']]]);
+    assert.deepEqual(calls(fx, 'cherryPick'), [[['theirs1']], [['theirs3']]]);
     assert.deepEqual(rebases(fx), [[]]);
   } finally {
     await fx.cleanup();

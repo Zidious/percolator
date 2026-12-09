@@ -556,6 +556,62 @@ describe('stack acceptance', { concurrency: true }, () => {
     }
   });
 
+  test('a restack on #203 while main moved guards and records every layer, so no updated fires on #201 or #202', async () => {
+    const e = await setup();
+    try {
+      const { meta } = await runFeature(e);
+      const [b1, b2, b3] = branches(e);
+      // main moves on GitHub, and someone pushes a commit to #203's branch
+      await commit(e.root, { 'trunk.txt': 'trunk\n' }, 'Move main');
+      await git(e.root, 'push', '-q', 'origin', 'main');
+      const pushed = await handPush(e, b3!, { 'hand.txt': 'by hand\n' }, 'Fix a typo by hand');
+
+      const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
+      const firing = (await poll(e, ledger)).find((f) => f.key === `stack:${REPO}:feature:${meta.runId}:updated:#203:${pushed}`)!;
+      assert.ok(firing);
+      const ev = await driveFiring(e, firing);
+      assert.equal(ev.state.status, 'completed', ev.state.pausedReason);
+
+      // nothing was carried onto l1 or l2: each holds its own layer only, on the new main
+      assert.deepEqual(await subjects(e, `main..${b1}`), [`${TITLES[0]}: its docs`, `${TITLES[0]}: the key`]);
+      assert.deepEqual(await subjects(e, `${b1}..${b2}`), ['Fix the cut', TITLES[1]]);
+      assert.deepEqual(await subjects(e, `${b2}..${b3}`), ['Fix a typo by hand', TITLES[2]]);
+      assert.equal(await git(e.bare, 'merge-base', 'main', b1!), await git(e.bare, 'rev-parse', 'main'));
+      // the guard checked every layer and stack.json records all three heads
+      const pushedOut = await fs.readFile(path.join(runDir(e.home, ev.meta.runId), 'steps', 'push', '1', 'outputs', 'pushed.md'), 'utf8');
+      for (const b of [b1, b2, b3]) assert.match(pushedOut, new RegExp(`${b} at `));
+      const stack = (await readStack(runDir(e.home, meta.runId)))!;
+      for (const p of stack.prs) assert.equal(p.head, await git(e.bare, 'rev-parse', p.branch), p.branch);
+
+      ledger.fired[firing.key] = { runId: ev.meta.runId, at: NOW.toISOString() };
+      const next = await poll(e, ledger);
+      assert.deepEqual(next.filter((f) => /:updated:#20[12]:/.test(f.key)), []);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('an updated restack on #203 keeps a commit pushed by hand to l1 on GitHub', async () => {
+    const e = await setup();
+    try {
+      const { meta } = await runFeature(e);
+      const [b1, , b3] = branches(e);
+      const pushed3 = await handPush(e, b3!, { 'hand-3.txt': 'by hand 3\n' }, 'Hand fix on l3');
+      const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
+      const firing = (await poll(e, ledger)).find((f) => f.key === `stack:${REPO}:feature:${meta.runId}:updated:#203:${pushed3}`)!;
+      assert.ok(firing);
+      // l1 gets a hand push too before the restack runs
+      await handPush(e, b1!, { 'hand-1.txt': 'by hand 1\n' }, 'Hand fix on l1');
+      const ev = await driveFiring(e, firing);
+      assert.equal(ev.state.status, 'completed', ev.state.pausedReason);
+      assert.equal(await git(e.bare, 'show', `${b1}:hand-1.txt`), 'by hand 1');
+      assert.equal(await git(e.bare, 'show', `${b3}:hand-1.txt`), 'by hand 1');
+      assert.equal(await git(e.bare, 'show', `${b3}:hand-3.txt`), 'by hand 3');
+    } finally {
+      await e.cleanup();
+    }
+  });
+
   test('a bugfix pipeline whose diagnose writes the layers stacks the same way', async () => {
     const e = await setup();
     try {

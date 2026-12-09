@@ -3,12 +3,12 @@ import { escalate } from '../tracker/exits/latest.ts';
 import { stackFailure, updateStackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
 import { lostCommits } from './guard.ts';
-import { headBelow, openLayersFrom, passWith, readRebaseFile, sha7, stackOfPr } from './rebase.ts';
+import { headBelow, openLayers, passWith, readRebaseFile, sha7, stackOfPr } from './rebase.ts';
 import type { StackEventOptions } from './rebase.ts';
 
 /**
- * `stack.push`: pushes the stack of the run's PR (input `pr`) with one `gh stack push`, then checks that no layer from
- * the PR up lost a commit origin had before, and records each layer's head in stack.json so the event that started
+ * `stack.push`: pushes the stack of the run's PR (input `pr`) with one `gh stack push`, then checks that no open layer
+ * (every one, lower ones too) lost a commit origin had before, and records each layer's head in stack.json so the event that started
  * the run stops firing. Never pushes a rebase or cherry-pick still in progress, nor a restack stack.rebase skipped.
  */
 export function stackPush(o: StackEventOptions): StepHandler {
@@ -27,7 +27,7 @@ export function stackPush(o: StackEventOptions): StepHandler {
       const file = await readRebaseFile(o.runDir);
       if (file?.skip === true) return passWith(io, o.runDir, o.runId, { pushed: 'nothing to push' });
 
-      const layers = openLayersFrom(stack, pr);
+      const layers = openLayers(stack);
       await git.fetch(wt);
       const before: Record<string, string> = {};
       for (const layer of layers) {

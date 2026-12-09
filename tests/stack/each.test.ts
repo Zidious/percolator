@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { writeRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { layersFor } from '../../src/stack/each.ts';
-import { writeStack } from '../../src/stack/file.ts';
+import { readStack, writeStack } from '../../src/stack/file.ts';
 import type { StackFile } from '../../src/stack/file.ts';
 import { layerBranch } from '../../src/stack/layers.ts';
 import { runDir } from '../../src/workspace/run-dir.ts';
@@ -54,10 +54,23 @@ test('a parent with a stack runs every layer and restores the top one', async ()
   });
 });
 
-test("an event run on PR 2 of 3 runs layers 2 and 3 and restores its own PR's branch", async () => {
+test("an event run on PR 2 of 3 runs every open layer and restores its own PR's branch", async () => {
   const h = await home();
+  // gh stack rebase and push touch every layer, whichever PR the event fired on
   assert.deepEqual(await layersFor({ home: h, meta: meta(h, EVENT, { pr: 'https://github.com/o/r/pull/12' }) }), {
-    layers: [layer(2), layer(3)],
+    layers: [layer(1), layer(2), layer(3)],
+    restore: layerBranch(PARENT, 2),
+    stackDir: runDir(h, PARENT),
+  });
+});
+
+test('an event run skips the merged and closed layers', async () => {
+  const h = await home();
+  const dir = runDir(h, PARENT);
+  const s = (await readStack(dir))!;
+  await writeStack(dir, { ...s, prs: s.prs.map((p) => (p.k === 1 ? { ...p, state: 'merged' as const } : p.k === 3 ? { ...p, state: 'closed' as const } : p)) });
+  assert.deepEqual(await layersFor({ home: h, meta: meta(h, EVENT, { pr: 'https://github.com/o/r/pull/12' }) }), {
+    layers: [layer(2)],
     restore: layerBranch(PARENT, 2),
     stackDir: runDir(h, PARENT),
   });

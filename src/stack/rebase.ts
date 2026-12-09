@@ -30,7 +30,7 @@ export type StackEventOptions = {
 
 /**
  * `<event run dir>/stack-rebase.json`: what stack.rebase decided, for a re-run of it and for stack.push. `before` is
- * each layer's head (from the run's PR up) before the restack, `trunkBefore` the trunk's; both are recorded before
+ * each open layer's head before the restack, `trunkBefore` the trunk's; both are recorded before
  * the worktree is touched (state `planned`).
  */
 export type StackRebaseFile = {
@@ -84,9 +84,12 @@ export async function stackOfPr(
 
 const gone = (p: StackPr): boolean => p.state === 'merged' || p.state === 'closed';
 
-/** The layers of `stack` from `pr` up that are not merged or closed, bottom first. */
-export function openLayersFrom(stack: StackFile, pr: StackPr): StackPr[] {
-  return stack.prs.filter((p) => p.k >= pr.k && !gone(p)).sort((a, b) => a.k - b.k);
+/**
+ * The layers of `stack` that are not merged or closed, bottom first: gh stack rebase and push touch every one of them,
+ * whichever PR an event fired on.
+ */
+export function openLayers(stack: StackFile): StackPr[] {
+  return stack.prs.filter((p) => !gone(p)).sort((a, b) => a.k - b.k);
 }
 
 /**
@@ -198,7 +201,7 @@ async function rangeValues(c: RestackCtx, f: Planned): Promise<Record<string, st
 
 /**
  * `stack.rebase`: restacks the stack of the run's PR (input `pr`) with one full `gh stack rebase`, after carrying the
- * commits someone else pushed onto each layer from the PR up. Rebase conflicts are outputs for a resolve stage, never
+ * commits someone else pushed onto each open layer. Rebase conflicts are outputs for a resolve stage, never
  * an escalation. Run again, it never rebases twice: a rebase in progress is reported as it is, a rebase that already
  * ran only has its outputs recomputed.
  */
@@ -232,7 +235,7 @@ export function stackRebase(o: StackEventOptions): StepHandler {
         // the carry the owner has not finished yet: it runs on the layer branch HEAD is on
         const head = await git.revParse(wt, 'HEAD');
         let carrying = pr as StackPr;
-        for (const layer of openLayersFrom(stack, pr)) if ((await git.revParse(wt, layer.branch)) === head) carrying = layer;
+        for (const layer of openLayers(stack)) if ((await git.revParse(wt, layer.branch)) === head) carrying = layer;
         return carryConflict(c, carrying, await git.unmerged(wt));
       }
       const recorded = file?.before !== undefined && file.trunkBefore !== undefined ? { ...file, before: file.before, trunkBefore: file.trunkBefore } : undefined;
@@ -250,7 +253,7 @@ export function stackRebase(o: StackEventOptions): StepHandler {
             new_base: 'none',
           });
         }
-        const layers = openLayersFrom(stack, pr);
+        const layers = openLayers(stack);
         const stopped = await carryPhase(c, layers);
         if (stopped !== undefined) return stopped;
         const plan = await planPhase(c, layers);
