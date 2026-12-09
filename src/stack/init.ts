@@ -35,10 +35,20 @@ export function stackInit(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
       const branches = parsed.layers.map((_, i) => layerBranch(runId, i + 1));
       let stack = await readStack(runDir);
       // a loop back to the layers stage ran it again: the stack set up before must still fit
-      if (stack !== undefined && !sameList(stack.prs.map((p) => p.branch), branches)) {
-        return escalate(
-          `stack.init: layers.md now lists ${n} layers but stack.json was set up with ${stack.prs.length}; finish or delete this run's stack by hand, then perc resume ${runId}`,
-        );
+      if (stack !== undefined) {
+        const prs = stack.prs;
+        const what = !sameList(prs.map((p) => p.branch), branches)
+          ? 'count'
+          : !sameList(prs.map((p) => p.title), parsed.layers.map((l) => l.title))
+            ? 'titles'
+            : !sameList(prs.map((p) => p.criteria.join(',')), parsed.layers.map((l) => l.criteria.join(',')))
+              ? 'criteria'
+              : undefined;
+        if (what !== undefined) {
+          return escalate(
+            `stack.init: layers.md now differs from the stack set up in stack.json (${what}); finish or delete this run's stack by hand, then perc resume ${runId}`,
+          );
+        }
       }
       if (n <= 1) return { status: 'pass', outputs: {} };
       const max = spec.stack?.max_prs ?? DEFAULT_MAX_PRS;

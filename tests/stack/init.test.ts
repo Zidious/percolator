@@ -188,9 +188,43 @@ test('a loop back that changes the number of layers escalates instead of re-init
     assert.deepEqual(await fx.run(), {
       status: 'escalate',
       outputs: {},
-      reason: `stack.init: layers.md now lists 2 layers but stack.json was set up with 3; finish or delete this run's stack by hand, then perc resume ${id}`,
+      reason: `stack.init: layers.md now differs from the stack set up in stack.json (count); finish or delete this run's stack by hand, then perc resume ${id}`,
     });
     assert.equal(initCalls(fx).length, 1);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a loop back that renames a layer escalates and keeps stack.json', async () => {
+  const fx = await setup(layersMd(3));
+  try {
+    assert.equal((await fx.run()).status, 'pass');
+    const before = await readStack(fx.dir);
+    await fs.writeFile(path.join(fx.dir, LAYERS_REL), layersMd(3).replace('## Layer 2', '## The parser'));
+    assert.deepEqual(await fx.run(), {
+      status: 'escalate',
+      outputs: {},
+      reason: `stack.init: layers.md now differs from the stack set up in stack.json (titles); finish or delete this run's stack by hand, then perc resume ${fx.meta.runId}`,
+    });
+    assert.deepEqual(await readStack(fx.dir), before);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a loop back that moves a criterion to another layer escalates and keeps stack.json', async () => {
+  const fx = await setup(layersMd(3));
+  try {
+    assert.equal((await fx.run()).status, 'pass');
+    const before = await readStack(fx.dir);
+    await fs.writeFile(path.join(fx.dir, LAYERS_REL), layersMd(3).replace('Criteria: 2', 'Criteria: none').replace('Criteria: 3', 'Criteria: 2, 3'));
+    assert.deepEqual(await fx.run(), {
+      status: 'escalate',
+      outputs: {},
+      reason: `stack.init: layers.md now differs from the stack set up in stack.json (criteria); finish or delete this run's stack by hand, then perc resume ${fx.meta.runId}`,
+    });
+    assert.deepEqual(await readStack(fx.dir), before);
   } finally {
     await fx.cleanup();
   }
@@ -203,7 +237,7 @@ test('a loop back down to one layer escalates too, since the stack is already se
     await fs.writeFile(path.join(fx.dir, LAYERS_REL), layersMd(1));
     const r = await fx.run();
     assert.equal(r.status, 'escalate');
-    assert.match((r as { reason: string }).reason, /^stack\.init: layers\.md now lists 1 layers but stack\.json was set up with 3;/);
+    assert.match((r as { reason: string }).reason, /^stack\.init: layers\.md now differs from the stack set up in stack\.json \(count\);/);
   } finally {
     await fx.cleanup();
   }

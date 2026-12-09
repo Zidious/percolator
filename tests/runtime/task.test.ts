@@ -512,7 +512,7 @@ const LAYERS = [
   { k: 2, title: 'Parser', branch: 'percolator/r1-l2' },
 ];
 const BUILD_STAGE = { layersStage: 'plan', maxPrs: 5, build: { buildStage: 'implement', layers: LAYERS } };
-const SET_UP = 'The stack is set up with 2 layers; stack.init refuses a layers.md that lists a different number.';
+const SET_UP = 'The stack is set up with 2 layers; stack.init refuses a layers.md that changes their number, titles or criteria.';
 
 test('the layers stage gets the layers.md format, the cap, the size rule and the order rule', () => {
   const text = buildTask(input({ step: planStep(), stack: LAYERS_STAGE }));
