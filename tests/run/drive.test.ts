@@ -11,6 +11,7 @@ import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
 import { statusJson } from '../../src/run/status.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
+import type { StackFile } from '../../src/stack/file.ts';
 import { writeDecision } from '../../src/tracker/gate-store.ts';
 import { GATE_MARKER } from '../../src/tracker/markers.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
@@ -1242,11 +1243,32 @@ test('a fan-out slice asking questions is answered by its own id, and its own dr
   }
 });
 
-test('stackTask: a stack child names its part, a stacking pipeline cuts, any other run says nothing', () => {
-  const stack = { parent: 'p', k: 2, n: 3, title: 'T' };
-  assert.deepEqual(stackTask({ stack }, { stack: {} }), { stack: { part: { k: 2, n: 3 } } });
-  assert.deepEqual(stackTask({}, { stack: {} }), { stack: { cut: true } });
-  assert.deepEqual(stackTask({}, {}), {});
+test('stackTask: the layers stage and its cap until stack.json exists, then the build stage and its layers; nothing without a stack', () => {
+  const graph = { stack: { layersStage: 'plan', buildStage: 'implement' } };
+  assert.deepEqual(stackTask({ stack: { max_prs: 3 } }, graph, undefined), { layersStage: 'plan', maxPrs: 3 });
+  assert.deepEqual(stackTask({ stack: {} }, graph, undefined), { layersStage: 'plan', maxPrs: 5 });
+  const stackFile: StackFile = {
+    version: 2,
+    parent: 'r1',
+    pipeline: 'feature',
+    ticket: 'o/r#7',
+    issue: 7,
+    repo: REPO,
+    base: 'main',
+    prs: [
+      { k: 1, title: 'Schema', branch: 'percolator/r1-l1', criteria: [], state: 'local' },
+      { k: 2, title: 'Parser', branch: 'percolator/r1-l2', criteria: [1, 3], state: 'local' },
+    ],
+    followed: true,
+  };
+  assert.deepEqual(stackTask({ stack: {} }, graph, stackFile), {
+    buildStage: 'implement',
+    layers: [
+      { k: 1, title: 'Schema', branch: 'percolator/r1-l1' },
+      { k: 2, title: 'Parser', branch: 'percolator/r1-l2' },
+    ],
+  });
+  assert.equal(stackTask({}, {}, undefined), undefined);
 });
 
 test('with another run gate waiting on the ticket a bare approve is ignored; one naming the run answers it', async () => {

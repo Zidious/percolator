@@ -504,34 +504,83 @@ test("a gate's verify round makes only policy breaches the fix caused findings",
   assert.ok(!task.includes('each breach is a finding'));
 });
 
-const CUT_TEXT =
-  'Right after this stage, Percolator reads stack.md, if you write one, and opens one pull request per "## <title>" section, in order, each on the one before it. Each section lists the plan tasks it covers and ends with a line "commit: <sha>", the last commit of that PR on the current branch; the last PR\'s commit must be HEAD. Without stack.md, or with one section, the change opens as one PR.';
-const PART_TEXT =
-  'This run is PR 2 of 3 of a stack; its scope is in slice.md, and its commits are on the current branch. If the findings report a cherry-pick conflict, the cherry-pick is still in progress: Percolator goes on once the conflict is resolved and git cherry-pick --continue has finished it.';
-
 const implementStep = () => step({ id: 'implement', stage: 'implement' });
+const planStep = () => step({ id: 'plan', stage: 'plan' });
+const LAYERS_STAGE = { layersStage: 'plan', maxPrs: 5 };
+const BUILD_STAGE = {
+  buildStage: 'implement',
+  layers: [
+    { k: 1, title: 'Schema', branch: 'percolator/r1-l1' },
+    { k: 2, title: 'Parser', branch: 'percolator/r1-l2' },
+  ],
+};
 
-test('implement\'s brief describes the stack cut and ends with it after a blank line', () => {
-  const text = buildTask(input({ step: implementStep(), stack: { cut: true } }));
-  assert.ok(text.includes(`${STAGE_BRIEFS.implement}\n\n${CUT_TEXT}\n\n## Task`));
+test('the layers stage gets the layers.md format, the cap, the size rule and the order rule', () => {
+  const text = buildTask(input({ step: planStep(), stack: LAYERS_STAGE }));
+  const contract = text.slice(text.indexOf('## Stage contract'), text.indexOf('## Task'));
+  assert.ok(contract.startsWith(`## Stage contract\n\n${STAGE_BRIEFS.plan}\n\n`), contract);
+  assert.ok(contract.includes('layers.md'), contract);
+  assert.ok(contract.includes('"## <title>"'), contract);
+  assert.ok(contract.includes('"Criteria: 1, 3"'), contract);
+  assert.ok(contract.includes('"Criteria: none"'), contract);
+  assert.ok(contract.includes('at most 5 layers'), contract);
+  assert.ok(contract.includes('under about 600 changed lines writes one layer or none'), contract);
+  assert.ok(contract.includes('merges on its own without changing existing behaviour'), contract);
 });
 
-test('implement\'s brief names the part of a stack child', () => {
-  const text = buildTask(input({ step: implementStep(), stack: { part: { k: 2, n: 3 } } }));
-  assert.ok(text.includes(`${STAGE_BRIEFS.implement}\n\n${PART_TEXT}\n\n## Task`));
-  assert.ok(!text.includes('write stack.md'));
+test('the layers stage\'s cap is the pipeline\'s max_prs', () => {
+  const text = buildTask(input({ step: planStep(), stack: { layersStage: 'plan', maxPrs: 3 } }));
+  assert.ok(text.includes('at most 3 layers'));
+  assert.ok(!text.includes('at most 5 layers'));
 });
 
-test('a custom pipeline\'s implement stage gets the stack text too', () => {
-  const text = buildTask(input({ step: implementStep(), pipeline: 'bugfix', stack: { cut: true } }));
-  assert.ok(text.includes(`Carry out the "implement" stage of pipeline bugfix.`));
-  assert.ok(text.includes(CUT_TEXT));
+test('a custom pipeline\'s layers stage gets the layers text too', () => {
+  const text = buildTask(input({ step: step({ id: 'diagnose', stage: 'diagnose' }), pipeline: 'bugfix', stack: { layersStage: 'diagnose', maxPrs: 5 } }));
+  assert.ok(text.includes('Carry out the "diagnose" stage of pipeline bugfix.'));
+  assert.ok(text.includes('at most 5 layers'));
 });
 
-test('the stack text never reaches review, and nothing changes without stack', () => {
-  assert.ok(!buildTask(input({ stack: { cut: true } })).includes('stack.md'));
-  assert.ok(!buildTask(input({ stack: { part: { k: 1, n: 2 } } })).includes('slice.md'));
-  const plain = buildTask(input({ step: implementStep() }));
-  assert.ok(!plain.includes('stack'));
-  assert.equal(plain, buildTask(input({ step: implementStep() })));
+test('the build stage gets each layer\'s branch, bottom-up, and the gh stack commands it may run', () => {
+  const text = buildTask(input({ step: implementStep(), stack: BUILD_STAGE }));
+  const contract = text.slice(text.indexOf('## Stage contract'), text.indexOf('## Task'));
+  assert.ok(contract.startsWith(`## Stage contract\n\n${STAGE_BRIEFS.implement}\n\n`), contract);
+  assert.ok(contract.includes('- 1 "Schema": percolator/r1-l1\n- 2 "Parser": percolator/r1-l2'), contract);
+  assert.ok(contract.includes('bottom-up'), contract);
+  assert.ok(contract.includes('gh stack rebase --upstack'), contract);
+  assert.ok(contract.includes('GIT_EDITOR=true gh stack rebase --continue'), contract);
+  assert.ok(contract.includes('GIT_EDITOR=true gh stack rebase --abort'), contract);
+  assert.ok(contract.includes('git checkout <branch>'), contract);
+  assert.ok(contract.includes('Never run gh stack modify, gh stack switch or gh stack submit.'), contract);
+  assert.ok(!text.includes('stack.md'));
+  assert.ok(!text.includes('cherry-pick'));
+});
+
+test('the stack text reaches only its own stage, and a verify round gets none', () => {
+  assert.ok(!buildTask(input({ step: implementStep(), stack: LAYERS_STAGE })).includes('layers.md'));
+  assert.ok(!buildTask(input({ step: planStep(), stack: BUILD_STAGE })).includes('gh stack'));
+  assert.ok(!buildTask(input({ stack: BUILD_STAGE })).includes('gh stack'));
+  const verifying = buildTask(input({ step: implementStep(), stack: BUILD_STAGE, ctx: ctx({ verify: { edgeId: 'review', round: 4, maxRounds: 3 } }) }));
+  assert.ok(!verifying.includes('gh stack'));
+});
+
+test('a per-layer run names its layer and branch, on any step', () => {
+  const layer = { k: 2, n: 3, title: 'Parser', branch: 'percolator/r1-l2' };
+  const sentence = 'This run checks layer 2 of 3, "Parser", on branch percolator/r1-l2, which is checked out.';
+  assert.ok(buildTask(input({ layer })).includes(`## Layer\n\n${sentence}\n\n## Task`));
+  const hook = step({ id: 'test', stage: 'implement', role: 'hook', slotLast: false });
+  assert.ok(buildTask(input({ step: hook, layer })).includes(sentence));
+  assert.ok(!buildTask(input()).includes('## Layer'));
+});
+
+test('a non-stacking run\'s task is unchanged', () => {
+  const rd = 'C:\\Users\\a b\\.percolator\\runs\\r1';
+  const expected =
+    '# Percolator task: implement (implement, attempt 1, round 2/3)\n\nYou are one node in a Percolator run. Work only on this task; do not start Percolator runs, open terminals or start agents outside your session. Percolator pushes the branch, opens the pull requests and posts its own comments on the tracker.\n\n' +
+    '## Stage contract\n\nImplement the plan in the worktree and commit on the current branch. If the inputs include review findings, address them. Write a short summary of your changes to summary.md.\n\n' +
+    '## Task\n\nCarry out the stage contract above.\n\n## Skills\n\nUse these skills: a, b.\n\n## Policies (binding)\n\nFollow every policy below.\n\n- /run/grounds/g/policy.md\n\n## Context (reference)\n\n- /run/grounds/g/ctx.md\n\n' +
+    `## Inputs\n\n- plan (from plan): ${path.join(rd, 'steps/plan/1/outputs/plan.md')}\n- summary (from implement): ${path.join(rd, 'steps/implement/1/outputs/summary.md')}\n\n` +
+    '## Workspace\n\nWorktree: C:\\Users\\a b\\wt (branch perc/7, base main).\n\n' +
+    `## Outputs\n\nWrite each output as a Markdown file in ${rd}\\steps\\review\\2\\outputs, named <key>.md.\n\nSave supplementary files (full reports, logs) in ${rd}\\steps\\review\\2\\artifacts and link them from your outputs, never in a temp or scratch folder: that may be cleared.\n\nRequired: summary.md\n\n` +
+    `## When you finish\n\nWrite ${rd}\\steps\\review\\2\\done.json last, as one JSON object: {"status":"pass"}, {"status":"fail"} (review findings, or the step failed) or {"status":"escalate","reason":"…"} when a person is needed. Questions only the owner can answer go in an escalation, {"status":"escalate","questions":["…","…"]}, and the answers come back to you in this terminal (if it has closed, this step runs again with them as input answers); the panel's Agree answers a question with the text after its last "Recommended:". Write done.json and every output with your file-writing tool, never through a shell command (echo, Set-Content, a heredoc): a shell can turn backslashes in Windows paths into other characters. Give paths in them relative to the run dir, with /, where you can. Then run: hc send herdr-1 "implement done"\n`;
+  assert.equal(buildTask(input({ step: implementStep() })), expected);
 });

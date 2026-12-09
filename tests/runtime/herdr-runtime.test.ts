@@ -174,6 +174,20 @@ test('agent step: launches claude in the worktree with space label, collects out
   assert.equal(e.hc.terminals.size, 0);
 });
 
+test('agent step: the stack brief is asked for at each step, so a stack set up mid-run reaches the next task', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: '# Plan' });
+  });
+  const briefs = [{ layersStage: 'plan', maxPrs: 4 }, { buildStage: 'plan', layers: [{ k: 1, title: 'A', branch: 'percolator/r-l1' }] }];
+  const rt = runtime(e, { stack: async () => briefs.shift() });
+  await rt.executeStep(step(), ctx());
+  assert.match(await fs.readFile(path.join(e.runDir, 'steps', 'plan', '1', 'task.md'), 'utf8'), /at most 4 layers/);
+  await rt.executeStep(step(), ctx({ plan: 1 }));
+  const second = await fs.readFile(path.join(e.runDir, 'steps', 'plan', '2', 'task.md'), 'utf8');
+  assert.match(second, /- 1 "A": percolator\/r-l1/);
+  assert.doesNotMatch(second, /at most 4 layers/);
+});
+
 test('a claude step with model and effort launches with --model and --effort', async () => {
   const e = await env(async (t, n) => {
     if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: 'p' });

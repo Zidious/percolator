@@ -7,6 +7,10 @@ import type { Runtime } from '../engine/runtime.ts';
 import { HerdrRuntime, sweepTerminals } from '../runtime/herdr-runtime.ts';
 import type { Attention } from '../runtime/herdr-runtime.ts';
 import type { StackTask } from '../runtime/task.ts';
+import { DEFAULT_MAX_PRS } from '../config/schema.ts';
+import type { Graph } from '../graph/build.ts';
+import { readStack } from '../stack/file.ts';
+import type { StackFile } from '../stack/file.ts';
 import { githubGate } from '../tracker/gate.ts';
 import { sweepLeftovers, writeFileAtomic } from '../util/fs.ts';
 import type { ValidateResult } from '../validate.ts';
@@ -25,10 +29,18 @@ import { checkResumable } from './resumable.ts';
 import { skipDecidedRoute } from './route.ts';
 import { claudeHome } from '../util/paths.ts';
 
-/** What implement's brief says about a stack: a stack child's part, else the cut of a stacking pipeline. */
-export function stackTask(meta: Pick<RunMeta, 'stack'>, pipeline: { stack?: unknown }): { stack?: StackTask } {
-  if (meta.stack !== undefined) return { stack: { part: { k: meta.stack.k, n: meta.stack.n } } };
-  return pipeline.stack !== undefined ? { stack: { cut: true } } : {};
+/**
+ * What a stacking run's briefs say: the layers stage and the cap until stack.json exists, then the build stage and
+ * the layers; undefined for a graph without a stack.
+ */
+export function stackTask(
+  spec: { stack?: { max_prs?: number } },
+  graph: Pick<Graph, 'stack'>,
+  stackFile: StackFile | undefined,
+): StackTask | undefined {
+  if (graph.stack === undefined) return undefined;
+  if (stackFile === undefined) return { layersStage: graph.stack.layersStage, maxPrs: spec.stack?.max_prs ?? DEFAULT_MAX_PRS };
+  return { buildStage: graph.stack.buildStage, layers: stackFile.prs.map((p) => ({ k: p.k, title: p.title, branch: p.branch })) };
 }
 
 /**
@@ -101,7 +113,7 @@ async function driveHeld(
     pipeline: meta.pipeline,
     inputs: meta.inputs,
     declaredInputs: Object.keys(v.pipeline.inputs),
-    ...stackTask(meta, v.pipeline),
+    ...(v.graph.stack !== undefined ? { stack: async () => stackTask(v.pipeline, v.graph, await readStack(dir)) } : {}),
     entry: deps.entry,
     runDir: dir,
     worktree: meta.worktree,

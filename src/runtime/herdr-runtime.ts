@@ -44,8 +44,8 @@ export type HerdrRuntimeOptions = {
   inputs?: Record<string, string>;
   /** the inputs the pipeline declares: one the run was not given renders as '' in {{input_<name>}} */
   declaredInputs?: readonly string[];
-  /** a stacking pipeline's run: implement's brief describes the stack */
-  stack?: StackTask;
+  /** a stacking pipeline's run: the stack brief, asked for at each agent step since the stack is set up mid-run */
+  stack?: () => Promise<StackTask | undefined>;
   /** absolute path of the perc CLI entry: a script with `stdout` runs through `perc capture`; default none */
   entry?: string;
   keepTerminals?: boolean;
@@ -429,6 +429,7 @@ export class HerdrRuntime implements Runtime {
         }
         skills = { files };
       }
+      const stack = await o.stack?.();
       const text = buildTask({
         step,
         ctx,
@@ -448,7 +449,7 @@ export class HerdrRuntime implements Runtime {
         pipeline: o.pipeline ?? ctx.graph.pipeline,
         inputs: o.inputs ?? {},
         ...(o.declaredInputs !== undefined ? { declaredInputs: o.declaredInputs } : {}),
-        ...(o.stack !== undefined ? { stack: o.stack } : {}),
+        ...(stack !== undefined ? { stack } : {}),
         reviewedHead: await reviewedHead(o.runDir, ctx, step.id),
       });
       await writeFileAtomic(taskFile, text);

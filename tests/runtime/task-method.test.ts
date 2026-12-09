@@ -69,7 +69,12 @@ const METHOD = [
 
 const tasks: Array<[string, string]> = [
   ['review', buildTask(input())],
-  ['implement (stack cut)', buildTask(input({ step: step({ id: 'implement', stage: 'implement' }), stack: { cut: true } }))],
+  ['plan (stack layers)', buildTask(input({ step: step({ id: 'plan', stage: 'plan' }), stack: { layersStage: 'plan', maxPrs: 5 } }))],
+  [
+    'implement (stack build)',
+    buildTask(input({ step: step({ id: 'implement', stage: 'implement' }), stack: { buildStage: 'implement', layers: [{ k: 1, title: 'A', branch: 'percolator/r1-l1' }, { k: 2, title: 'B', branch: 'percolator/r1-l2' }] } })),
+  ],
+  ['review (one layer)', buildTask(input({ layer: { k: 2, n: 3, title: 'B', branch: 'percolator/r1-l2' } }))],
   ['review (granted round)', buildTask(input({ ctx: ctx({ verify: { edgeId: 'e', round: 4, maxRounds: 3 } }) }))],
   ['review (after a gate fix)', buildTask(input({ ctx: ctx({ gateVerify: { gate: 'approve', key: 'findings' } }) }))],
 ];

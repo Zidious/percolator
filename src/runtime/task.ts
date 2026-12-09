@@ -36,16 +36,30 @@ export const STAGE_BRIEFS: Readonly<Record<Exclude<FeatureStage, 'deliver'>, str
     'Write your findings to findings.md, one "## <title>" section per finding, with its detail under it; keep this format even when a skill suggests another, so Percolator can number the findings. If there are none, write "No findings." and finish with status pass; otherwise finish with status fail.',
 });
 
-/** What a stacking run tells implement: the parent may cut its change into PRs, a child is one PR of the cut. */
-export type StackTask = { cut: true } | { part: { k: number; n: number } };
+/** What a stacking run tells its stages: the stage that writes layers.md, until the stack is set up; then the stage that builds it. */
+export type StackTask =
+  | { layersStage: string; maxPrs: number }
+  | { buildStage: string; layers: { k: number; title: string; branch: string }[] };
+/** One run of a `layers: each` node. */
+export type LayerTask = { k: number; n: number; title: string; branch: string };
 
-/** The stack.md format and when Percolator reads it; when to split is the config's. */
+/** The stage a stack brief is for. */
+const stackStage = (stack: StackTask): string => ('layersStage' in stack ? stack.layersStage : stack.buildStage);
+
+/** The layers.md format and the rules a stack follows, or the layer branches and the gh stack commands allowed on them (#109: facts and formats only). */
 export function stackBrief(stack: StackTask): string {
-  if ('cut' in stack) {
-    return `Right after this stage, Percolator reads stack.md, if you write one, and opens one pull request per "## <title>" section, in order, each on the one before it. Each section lists the plan tasks it covers and ends with a line "commit: <sha>", the last commit of that PR on the current branch; the last PR's commit must be HEAD. Without stack.md, or with one section, the change opens as one PR.`;
+  if ('layersStage' in stack) {
+    return `After this stage, Percolator reads layers.md, if you write one, and makes a stack of pull requests from it: one per layer, in order, each on the one before it. layers.md has one "## <title>" section per layer, in the order they merge; each section holds the layer's scope and a line "Criteria: 1, 3" naming the numbers of the acceptance criteria the layer delivers, or "Criteria: none" for groundwork that delivers none. layers.md lists at most ${stack.maxPrs} layers. A change expected under about 600 changed lines writes one layer or none, and opens as one pull request. Each layer merges on its own without changing existing behaviour: new code arrives before anything uses it, and new behaviour stays off until the layer that turns it on.`;
   }
-  return `This run is PR ${stack.part.k} of ${stack.part.n} of a stack; its scope is in slice.md, and its commits are on the current branch. If the findings report a cherry-pick conflict, the cherry-pick is still in progress: Percolator goes on once the conflict is resolved and git cherry-pick --continue has finished it.`;
+  const layers = stack.layers.map((l) => `- ${l.k} "${l.title}": ${l.branch}`).join('\n');
+  return (
+    `This change is a stack of ${stack.layers.length} layers, each on its own branch, each branch on the one before it; each layer's scope is its section of layers.md in the inputs:\n\n${layers}\n\n` +
+    'The layers are built bottom-up: each layer\'s commits go on its own branch, starting with layer 1. A change a lower layer needs is committed on that layer\'s branch, followed by gh stack rebase --upstack, which rebases the branches above it. ' +
+    'The only gh stack commands allowed are gh stack rebase --upstack, GIT_EDITOR=true gh stack rebase --continue and GIT_EDITOR=true gh stack rebase --abort; moving between layers is a plain git checkout <branch> of a layer branch. Never run gh stack modify, gh stack switch or gh stack submit.'
+  );
 }
+
+const layerBrief = (l: LayerTask): string => `This run checks layer ${l.k} of ${l.n}, "${l.title}", on branch ${l.branch}, which is checked out.`;
 
 export type TaskInput = {
   step: Step;
@@ -70,8 +84,10 @@ export type TaskInput = {
   inputs: Record<string, string>;
   /** the inputs the pipeline declares: one the run was not given renders as '' */
   declaredInputs?: readonly string[];
-  /** a stacking pipeline's run: implement's brief says how to cut, or which PR of the cut this is */
+  /** a stacking pipeline's run: the layers stage's brief gives the layers.md format, the build stage's the layer branches */
   stack?: StackTask;
+  /** one run of a `layers: each` node: the layer it checks */
+  layer?: LayerTask;
   /** {{reviewed_head}}: the HEAD the step's previous finished round started from; '' in round 1 */
   reviewedHead?: string;
 };
@@ -146,12 +162,14 @@ export function buildTask(t: TaskInput): string {
     const brief =
       contract ??
       (hasBrief(t.pipeline, step.stage) ? renderTemplate(STAGE_BRIEFS[step.stage], vars) : customBrief(step.stage, t.pipeline, required));
-    const stacked = t.stack !== undefined && step.stage === 'implement' && contract === undefined ? `\n\n${stackBrief(t.stack)}` : '';
+    const stacked = t.stack !== undefined && step.stage === stackStage(t.stack) && contract === undefined ? `\n\n${stackBrief(t.stack)}` : '';
     sections.push(`## Stage contract\n\n${brief}${stacked}`);
   }
 
   // a hook has no stage contract: the verify brief goes before its task
   if (!isSlot && contract !== undefined && gateVerify) sections.push(`## Verify\n\n${contract}`);
+
+  if (t.layer !== undefined) sections.push(`## Layer\n\n${layerBrief(t.layer)}`);
 
   const fallback = isSlot ? 'Carry out the stage contract above.' : "Carry out the node's purpose.";
   sections.push(`## Task\n\n${t.prompt !== undefined ? renderTemplate(t.prompt, vars) : fallback}`);
