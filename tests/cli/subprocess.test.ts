@@ -58,7 +58,7 @@ test('perc validate keeps its exit code when stdout is closed', async () => {
 test('perc skill prints the skill and the schema path from a checkout', async () => {
   // an empty home, so stubs installed in the real one are not reported
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-skill-home-'));
-  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
   delete env['CLAUDE_CONFIG_DIR'];
   const { stdout } = await execFileP(process.execPath, ['src/cli.ts', 'skill'], { cwd: root, env }).finally(() =>
     fs.rm(home, { recursive: true, force: true }),
