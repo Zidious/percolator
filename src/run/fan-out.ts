@@ -124,13 +124,14 @@ export async function resumeFanOutParent(meta: RunMeta, deps: DriverDeps): Promi
  * A fan-out parent at `dir` just saved `state` paused on its paused slices: whether none of them is paused any more
  * (one was resumed before the parent had saved itself paused, so it did not resume the parent). A slice resumed after
  * this check finds the parent's driver still live and waits for it to stop. False when a slice cannot be read, so the
- * parent stays paused.
+ * parent stays paused; `out` then gets a line saying so, since nothing may be left to wake it.
  */
-export async function slicesResumed(dir: string, home: string, state: RunState): Promise<boolean> {
+export async function slicesResumed(runId: string, dir: string, home: string, state: RunState, out: (line: string) => void): Promise<boolean> {
   if (state.status !== 'paused' || pausedSlices(state.pausedReason) === undefined) return false;
   try {
     return !(await anySlicePaused(dir, home));
-  } catch {
+  } catch (err) {
+    out(`run ${runId} could not check its slices: ${errText(err)}; perc resume ${runId} once none of them is paused`);
     return false;
   }
 }
