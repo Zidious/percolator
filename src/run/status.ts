@@ -629,6 +629,19 @@ async function layerDirs(dir: string, stepId: string, attempt: number): Promise<
   return out;
 }
 
+/** By `<step>/<attempt>` of each record in `history`, the layers a `layers: each` step ran on, bottom first. */
+export async function layersRan(dir: string, history: StepRecord[]): Promise<Record<string, number[]>> {
+  const names = await fs.readdir(path.join(dir, 'steps')).catch(() => [] as string[]);
+  const out: Record<string, number[]> = {};
+  for (const h of history) {
+    const ks = names.flatMap((n) => layerOf(n, h.stepId) ?? []).sort((a, b) => a - b);
+    const ran: number[] = [];
+    for (const k of ks) if (await exists(stepDir(dir, `${h.stepId}.l${k}`, h.attempt))) ran.push(k);
+    if (ran.length > 0) out[`${h.stepId}/${h.attempt}`] = ran;
+  }
+  return out;
+}
+
 /**
  * The step dir a history record's round ran in (`roundDir`); for a `layers: each` step, the dir of the layer its
  * outputs point into, else of its last layer that ran in the attempt.

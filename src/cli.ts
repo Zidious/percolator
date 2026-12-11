@@ -25,7 +25,7 @@ import { launchDriver, prepareRun } from './run/prepare.ts';
 import { parseInputs } from './run/request.ts';
 import type { DriverDeps } from './run/prepare.ts';
 import type { AnswerFlags } from './run/answer.ts';
-import { runStatusJson, statusJson } from './run/status.ts';
+import { layersRan, runStatusJson, statusJson } from './run/status.ts';
 import { runSubagent } from './run/subagent-view.ts';
 import { historyLines, itemLine, questionLines, runDetail, stackLines } from './run/status-text.ts';
 import { attentionNext } from './run/next-steps.ts';
@@ -511,7 +511,8 @@ async function runStatus(args: string[], deps: DriverDeps): Promise<number> {
       if (stack !== undefined) for (const l of await pendingText({ deps, runDir: dir, stack, watcherAlive: alive })) deps.out(`  ${l}`);
     }
     deps.out('history:');
-    for (const l of historyLines(state.history.slice(-10), 'timeline' in run ? run.timeline : [])) deps.out(l);
+    const shown = state.history.slice(-10);
+    for (const l of historyLines(shown, 'timeline' in run ? run.timeline : [], await layersRan(dir, shown))) deps.out(l);
     return 0;
   }
   if (values.json) {

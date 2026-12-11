@@ -63,6 +63,11 @@ test("historyLines follows a claude attempt's line with its session log", () => 
   assert.deepEqual(historyLines(history, timeline), ['  intake a1 pass', '  groom a1 pass', `    session log: ${log}`, '  plan  skipped (no plan)']);
 });
 
+test('historyLines gives a layers: each step one line per layer it ran on, the last with the attempt\'s status', () => {
+  const history = [rec('rebase', 1, 'pass'), rec('verify', 1, 'fail'), rec('push', 1, 'pass')];
+  assert.deepEqual(historyLines(history, [], { 'verify/1': [2, 3] }), ['  rebase a1 pass', '  verify l2 a1 pass', '  verify l3 a1 fail', '  push a1 pass']);
+});
+
 test('historyLines gives no session log line when the log is not found', () => {
   const timeline = [entry('groom', 1, { id: 'u-1', log: null, earlier: [], subagents: [] })];
   assert.deepEqual(historyLines([rec('groom', 1, 'pass')], timeline), ['  groom a1 pass']);
