@@ -1,0 +1,26 @@
+{
+  "trunk": "main",
+  "currentBranch": "l2",
+  "branches": [
+    {
+      "name": "l1",
+      "head": "1111111111111111111111111111111111111111",
+      "base": "09410134046273ac998a9b9fa86b06b07a430daf",
+      "isCurrent": false,
+      "isMerged": false,
+      "isQueued": false,
+      "needsRebase": false,
+      "pr": { "number": 201, "url": "https://github.com/o/r/pull/201", "state": "OPEN" }
+    },
+    {
+      "name": "l2",
+      "head": "2222222222222222222222222222222222222222",
+      "base": "1111111111111111111111111111111111111111",
+      "isCurrent": true,
+      "isMerged": false,
+      "isQueued": false,
+      "needsRebase": false,
+      "pr": { "number": 202, "url": "https://github.com/o/r/pull/202", "state": "OPEN" }
+    }
+  ]
+}

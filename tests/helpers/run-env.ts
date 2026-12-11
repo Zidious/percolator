@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import type { DriverDeps } from '../../src/run/prepare.ts';
 import { FakeHerdrApp } from './fake-app.ts';
 import { FakeGh } from './fake-gh.ts';
+import { FakeGhStack } from './fake-gh-stack.ts';
 import { FakeHc } from './fake-hc.ts';
 import { git, makeRepo, templateDir } from './git-repo.ts';
 
@@ -123,6 +124,7 @@ async function homeEnv(root: string, o: EnvOptions): Promise<Omit<RunEnv, 'bare'
     hc: o.hc ?? new FakeHc(),
     app: new FakeHerdrApp(),
     gh: o.gh ?? new FakeGh(),
+    ghStack: new FakeGhStack(),
     home,
     env: {},
     now: () => NOW,

@@ -12,6 +12,7 @@ import { launchDriver, prepareRun, worktreeIn } from '../../src/run/prepare.ts';
 import type { DriverDeps } from '../../src/run/prepare.ts';
 import { FakeHerdrApp } from '../helpers/fake-app.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
+import { FakeGhStack } from '../helpers/fake-gh-stack.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import { fakeRunDir } from '../helpers/fake-run.ts';
 import { git } from '../helpers/git-repo.ts';
@@ -251,6 +252,7 @@ describe('prepareRun', { concurrency: true }, () => {
     hc,
     app: new FakeHerdrApp(),
     gh: new FakeGh(),
+    ghStack: new FakeGhStack(),
     home: path.resolve('/home'),
     env: {},
     out: () => {},
@@ -480,6 +482,20 @@ describe('prepareRun', { concurrency: true }, () => {
       await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
       const explicit = await prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work', base: 'main' }, e.deps);
       assert.equal(explicit.base, 'main');
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('a stacking pipeline without gh stack is refused before any worktree exists', async () => {
+    const e = await setup();
+    try {
+      await e.writeConfig(STACKING);
+      (e.deps.ghStack as FakeGhStack).installed = undefined;
+      await assert.rejects(prepareRun({ ticket: '#5', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps), {
+        message: 'pipeline "feature" opens stacked PRs, which needs gh stack 0.3.0 or later, but it is not installed; run: gh extension install github/gh-stack',
+      });
+      assert.equal(await exists(path.join(e.root, '.worktrees')), false);
     } finally {
       await e.cleanup();
     }

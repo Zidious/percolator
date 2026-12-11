@@ -13,6 +13,7 @@ import { newState, saveState } from '../../src/engine/state.ts';
 import type { DriverDeps } from '../../src/run/prepare.ts';
 import { FakeHerdrApp } from '../helpers/fake-app.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
+import { FakeGhStack } from '../helpers/fake-gh-stack.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import { FakeStackGit } from '../helpers/fake-stack-git.ts';
 import { PARENT, REPO as STACK_REPO, stackFixture, urlOf } from '../helpers/stack-fixture.ts';
@@ -57,7 +58,7 @@ type Opts = {
   runsHome?: string; git?: FakeStackGit; logs?: string[]; logged?: Set<string>; watchStarted?: Date;
 };
 
-const depsOf = (o: Opts): DriverDeps => ({ hc: new FakeHc(), app: new FakeHerdrApp(), gh: o.gh, home: o.runsHome ?? o.h, env: {}, out: () => {}, entry: 'cli.js' });
+const depsOf = (o: Opts): DriverDeps => ({ hc: new FakeHc(), app: new FakeHerdrApp(), gh: o.gh, ghStack: new FakeGhStack(), home: o.runsHome ?? o.h, env: {}, out: () => {}, entry: 'cli.js' });
 
 function poll(o: Opts): Promise<Firing[]> {
   return pollTriggers({

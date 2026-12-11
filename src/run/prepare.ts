@@ -11,10 +11,12 @@ import type { HerdrApp } from '../herdr/app.ts';
 import type { Hc } from '../herdr/hc.ts';
 import { foreignTerminal } from '../runtime/herdr-runtime.ts';
 import type { Gh } from '../tracker/gh.ts';
+import type { GhStack } from '../tracker/gh-stack.ts';
 import { formatTicket, parseTicket } from '../tracker/ticket.ts';
 import { expandHome } from '../util/paths.ts';
 import { validate } from '../validate.ts';
 import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
+import { requireGhStack } from '../stack/require.ts';
 import { defaultWorktreeDir, ensureWorktree, excludeWorktreesDir, removeWorktree } from '../workspace/worktree.ts';
 import { writeRunGraph } from './graph-file.ts';
 import { findStackByPr } from '../stack/file.ts';
@@ -28,6 +30,7 @@ export type DriverDeps = {
   hc: Hc;
   app: HerdrApp;
   gh: Gh;
+  ghStack: GhStack;
   home: string;
   /** the environment perc runs in (Claude's home, `CLAUDE_CONFIG_DIR`, is read from it); tests pass `{}` */
   env: NodeJS.ProcessEnv;
@@ -139,6 +142,7 @@ export async function prepareRun(
     checkRequest(v.pipeline, o.ticket, inputs);
   }
   const pipeline = v.pipeline.name;
+  if (v.pipeline.stack !== undefined) await requireGhStack(pipeline, deps.ghStack);
   // an event pipeline of a stack acts on the PR in its `pr` input: its PR's code, and only a run on that PR blocks it
   const prInput = inputs.pr;
   const knownRepo = ref?.repo ?? originRepo;
