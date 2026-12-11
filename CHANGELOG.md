@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.0-beta.3] - 2026-12-11
+
+### Added
+
+- **stack:** open, restack and push stacked PRs with gh stack (#134)
+- **config:** add stack.max_prs and layers on agent and script nodes (#133)
+- **tracker:** add a gh stack client and require gh stack 0.3.0 to stack (#132)
+- **tracker:** read and move project board cards, forward only (#125)
+
+### Fixed
+
+- **config:** name a missing config file and point to perc init (#137)
+
 ## [0.1.0-beta.2] - 2026-12-07
 
 ### Added
