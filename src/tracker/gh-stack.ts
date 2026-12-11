@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { redactUrls } from '../grounds/git.ts';
 import { nodeExec } from '../util/exec.ts';
 import type { Exec } from '../util/exec.ts';
 import { GH_ENV } from './gh.ts';
@@ -104,18 +105,19 @@ export function cliGhStack(o: { exec?: Exec; bin?: string; sleep?: (ms: number) 
       const r = await exec(bin, args, { cwd, env: { ...GH_ENV, GIT_EDITOR: 'true' } });
       if (r.code === 0) return r.stdout;
       const kind = KINDS[r.code] ?? 'failed';
+      const stderr = redactUrls(r.stderr);
       if (kind === 'locked') {
         if (attempt < lockRetries) {
           await sleep(lockWaitMs);
           continue;
         }
-        throw new GhStackError('locked', r.code, r.stderr, `gh stack ${sub} failed (exit ${r.code}): the stack is locked by another gh stack process; try again in a moment`);
+        throw new GhStackError('locked', r.code, stderr, `gh stack ${sub} failed (exit ${r.code}): the stack is locked by another gh stack process; try again in a moment`);
       }
-      const first = r.stderr.split('\n').find((l) => l.trim() !== '')?.trim();
+      const first = stderr.split('\n').find((l) => l.trim() !== '')?.trim();
       const message = first === undefined
         ? `gh stack ${sub} failed with exit code ${r.code} and printed no error`
         : `gh stack ${sub} failed (exit ${r.code}): ${first}`;
-      throw new GhStackError(kind, r.code, r.stderr, message);
+      throw new GhStackError(kind, r.code, stderr, message);
     }
   }
 

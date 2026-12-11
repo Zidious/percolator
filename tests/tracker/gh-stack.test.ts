@@ -78,6 +78,17 @@ test('a failure with empty stderr names the exit code without a dangling separat
   );
 });
 
+test('a failure redacts credentials in URLs from the message and the stderr', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { code: 1, stderr: "fatal: unable to access 'https://user:ghp_SECRET@github.com/o/r.git/': The requested URL returned error: 403\n" });
+  await assert.rejects(cliGhStack({ exec: rec.exec }).push('/w'), (e: unknown) => {
+    assert.ok(e instanceof GhStackError);
+    assert.equal(e.message, "gh stack push failed (exit 1): fatal: unable to access 'https://***@github.com/o/r.git/': The requested URL returned error: 403");
+    assert.ok(!e.stderr.includes('ghp_SECRET'), e.stderr);
+    return true;
+  });
+});
+
 test('refuses an empty branch name in init and rebase', async () => {
   const rec = new ExecRecorder();
   const gh = cliGhStack({ exec: rec.exec });
