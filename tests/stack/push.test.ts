@@ -160,7 +160,9 @@ test('checks the commits on GitHub since the recorded head, looking for their pi
     }
     fx.git.picked.set(`head1..origin/${b2}`, ['theirs2']);
     fx.git.picked.set(`carried2..origin/${b3}`, ['theirs3']);
-    await fx.writeRebaseFile({ number: 12, k: 2, before: { [b2]: 'carried2', [b3]: 'carried3' }, trunkBefore: 'main0', state: 'rebased' });
+    await fx.writeRebaseFile({
+      number: 12, k: 2, before: { [b2]: 'carried2', [b3]: 'carried3' }, trunkBefore: 'main0', state: 'rebased', origin: { [branchOf(1)]: 'head1', [b2]: 'theirs2', [b3]: 'theirs3' },
+    });
     const r = await fx.run(stackPush(fx.opts(2)), 'push');
     assert.equal(r.outcome.reason, undefined);
     assert.deepEqual(calls(fx, 'cherry'), [
@@ -729,18 +731,40 @@ test('a commit pushed by hand after stack.rebase carried is carried when the pus
   assert.equal(await git(root, 'show', `origin/${l1}:fix.txt`), 'fixed');
 });
 
-test('with a stack-rebase.json from before it recorded origin\'s heads, a push that drops a commit pushed by hand after the restack escalates (real git)', async (t) => {
-  const { fx, other, l1, head, push } = await oneLayer(t);
-  // stack.rebase ran (and carried) before the commit was pushed by hand: stack.push does not carry it
+test("with a stack-rebase.json from before it recorded origin's heads, a commit pushed by hand after the restack is carried and kept (real git)", async (t) => {
+  const { fx, root, other, l1, head, push } = await oneLayer(t);
+  // stack.rebase ran (and carried) before the commit was pushed by hand
   await fx.writeRebaseFile({ number: 11, k: 1, before: { [l1]: head }, trunkBefore: head, state: 'rebased' });
-  const theirs = await pushByHand(other, l1, 'hand.txt');
-  const before = await fx.stack();
+  await pushByHand(other, l1, 'hand.txt');
 
   const r = await push();
-  assert.deepEqual(r.outcome, {
-    status: 'escalate',
-    outputs: {},
-    reason: `stack.push: the push to ${l1} (PR #11) dropped ${theirs.slice(0, 7)} that were on GitHub; restore them, then perc resume ${EVENT}`,
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  await git(root, 'fetch', '--quiet', 'origin');
+  assert.equal(await git(root, 'show', `origin/${l1}:hand.txt`), 'theirs');
+});
+
+test('a retried push carries only what arrived since the carry, not a hand commit resolve already rewrote (real git)', async (t) => {
+  const { fx, root, other, l1 } = await oneLayer(t);
+  // stack.rebase fast-forwarded l1 to a hand commit X; resolve then rewrote X as X'
+  const taken = await pushByHand(other, l1, 'x.txt');
+  await git(root, 'fetch', '--quiet', 'origin');
+  await git(root, 'reset', '--quiet', '--hard', `origin/${l1}`);
+  await fs.writeFile(path.join(root, 'x.txt'), 'resolved');
+  await git(root, 'commit', '--quiet', '-a', '--amend', '-m', 'x resolved');
+  await fx.writeRebaseFile({ number: 11, k: 1, before: { [l1]: taken }, trunkBefore: taken, state: 'rebased', origin: { [l1]: taken } });
+  // someone pushes Y just before perc's push: the lease refuses it
+  let y = '';
+  const stackGit = spied(fx, async () => {
+    if (y === '') y = await pushByHand(other, l1, 'y.txt');
   });
-  assert.deepEqual(await fx.stack(), before);
+
+  const r = await fx.run(stackPush({ ...fx.opts(1), git: stackGit, worktree: root }), 'push');
+  // only Y was picked: no conflict on X, whose resolution stays; the retried push landed
+  assert.equal(pushes(fx).length, 2);
+  await git(root, 'fetch', '--quiet', 'origin');
+  assert.equal(await git(root, 'show', `origin/${l1}:y.txt`), 'theirs');
+  assert.equal(await git(root, 'show', `origin/${l1}:x.txt`), 'resolved');
+  // X's patch changed, which the loss check cannot tell from a drop: the owner is told, as for any rewritten hand commit
+  assert.equal(r.outcome.reason, `stack.push: the push to ${l1} (PR #11) dropped ${taken.slice(0, 7)} that were on GitHub; restore them, then perc resume ${EVENT}`);
 });

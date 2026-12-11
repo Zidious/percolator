@@ -101,12 +101,13 @@ export function stackPush(o: StackEventOptions): StepHandler {
         if (local === undefined || remote === undefined || remote === marker.before[layer.branch]) continue;
         if (await git.isAncestor(wt, local, remote)) landedOn.set(layer.branch, local);
       }
-      // carries what someone else pushed (onto a layer our earlier push reached, only what arrived on top of that push),
-      // restacks the layers above any layer it moved, and gives the origin heads it took in, or the escalation
-      const carry = async (): Promise<{ stop: NodeOutcome } | { origin: Record<string, string> }> => {
+      // carries what someone else pushed (onto a layer our earlier push reached, only what arrived on top of that push;
+      // given `taken`, the origin heads an earlier carry took in, only what arrived since), restacks the layers above
+      // any layer it moved, and gives the origin heads it took in, or the escalation
+      const carry = async (taken: Record<string, string> = {}): Promise<{ stop: NodeOutcome } | { origin: Record<string, string> }> => {
         const carryFrom: StackPr[] = [];
         for (const layer of layers) {
-          const head = landedOn.get(layer.branch) ?? recorded(layer);
+          const head = taken[layer.branch] ?? landedOn.get(layer.branch) ?? recorded(layer);
           const { head: _recorded, ...rest } = layer;
           carryFrom.push(head === undefined ? rest : { ...rest, head });
         }
@@ -117,20 +118,12 @@ export function stackPush(o: StackEventOptions): StepHandler {
       };
       // what origin had when what it had was last taken in: the push goes through only while origin still has it
       let origin = file?.origin;
-      if (file === undefined) {
-        // no stack.rebase in this run (stack-checks): nothing carried what someone pushed meanwhile, so carry it here
+      if (origin === undefined) {
+        // no stack.rebase in this run (stack-checks), or one from before it recorded what it took in: nothing says what
+        // someone pushed meanwhile was carried, so carry it here
         const carried = await carry();
         if ('stop' in carried) return carried.stop;
         origin = carried.origin;
-      }
-      if (origin === undefined) {
-        // a stack.rebase from before it recorded what it took in
-        await git.fetch(wt);
-        origin = {};
-        for (const layer of layers) {
-          const seen = await git.revParse(wt, `origin/${layer.branch}`);
-          if (seen !== undefined) origin[layer.branch] = seen;
-        }
       }
       const heads: Record<string, string> = {};
       for (const layer of layers) {
@@ -154,7 +147,8 @@ export function stackPush(o: StackEventOptions): StepHandler {
             `stack.push: GitHub moved ${moved.join(', ') || 'a layer'} again while perc pushed the stack of PR #${pr.number}; check the layers with gh stack view, then perc resume ${o.runId}`,
           );
         }
-        const carried = await carry();
+        // from what was taken in already: a hand commit resolve rewrote since is not picked again
+        const carried = await carry(expected);
         if ('stop' in carried) return carried.stop;
         origin = carried.origin;
       }
