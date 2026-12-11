@@ -2,7 +2,7 @@ import { GhStackError } from '../../src/tracker/gh-stack.ts';
 import type { GhStack, GhStackErrorKind, StackView } from '../../src/tracker/gh-stack.ts';
 
 const CODES: Record<GhStackErrorKind, number> = {
-  conflict: 3, exists: 5, ambiguous: 6, 'rebase-in-progress': 7, locked: 8, disabled: 9, failed: 1,
+  conflict: 3, 'invalid-args': 5, ambiguous: 6, 'rebase-in-progress': 7, locked: 8, disabled: 9, failed: 1,
 };
 
 type Hook = (cwd: string, args: unknown[]) => Promise<void> | void;

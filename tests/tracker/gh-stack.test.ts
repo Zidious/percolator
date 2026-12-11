@@ -33,7 +33,7 @@ test('refuses a view that is not a stack', () => {
 });
 
 test('maps exit codes', async () => {
-  const kinds: [number, string][] = [[3, 'conflict'], [5, 'exists'], [6, 'ambiguous'], [7, 'rebase-in-progress'], [9, 'disabled'], [2, 'failed']];
+  const kinds: [number, string][] = [[3, 'conflict'], [5, 'invalid-args'], [6, 'ambiguous'], [7, 'rebase-in-progress'], [9, 'disabled'], [2, 'failed']];
   for (const [code, kind] of kinds) {
     const rec = new ExecRecorder();
     rec.respond(() => true, { code, stderr: 'x' });

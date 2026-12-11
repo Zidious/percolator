@@ -7,7 +7,8 @@ import { GH_ENV } from './gh.ts';
 /** The lowest `gh stack` version perc works with. */
 export const GH_STACK_MIN = '0.3.0';
 
-export type GhStackErrorKind = 'conflict' | 'exists' | 'ambiguous' | 'rebase-in-progress' | 'locked' | 'disabled' | 'failed';
+/** `invalid-args` is gh stack's exit 5: bad arguments or flags, including a branch already in a stack */
+export type GhStackErrorKind = 'conflict' | 'invalid-args' | 'ambiguous' | 'rebase-in-progress' | 'locked' | 'disabled' | 'failed';
 
 export class GhStackError extends Error {
   kind: GhStackErrorKind;
@@ -86,7 +87,7 @@ export function versionAtLeast(found: string, min: string): boolean {
   return true;
 }
 
-const KINDS: Record<number, GhStackErrorKind> = { 3: 'conflict', 5: 'exists', 6: 'ambiguous', 7: 'rebase-in-progress', 8: 'locked', 9: 'disabled' };
+const KINDS: Record<number, GhStackErrorKind> = { 3: 'conflict', 5: 'invalid-args', 6: 'ambiguous', 7: 'rebase-in-progress', 8: 'locked', 9: 'disabled' };
 
 function noDash(values: string[]): void {
   for (const v of values) if (v === '') throw new Error('gh stack: refusing an empty branch name');
