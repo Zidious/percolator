@@ -12,6 +12,7 @@ import type { Profile } from '../../src/config/schema.ts';
 import type { ResolvedGround } from '../../src/grounds/resolve.ts';
 import { mappingsFor } from '../../src/grounds/mappings.ts';
 import { FakeGit } from '../helpers/fake-git.ts';
+import { UsageError } from '../../src/util/errors.ts';
 
 const fx = (p: string) => path.resolve(import.meta.dirname, '..', 'fixtures', p);
 
@@ -40,6 +41,15 @@ test('e2e fixture validates and lists steps (relative ground paths resolve again
   assert.match(r.mappings.find((m) => m.as === 'policy')!.absPath, /policies[\\/]sdlc\.md$/);
   assert.deepEqual(r.groundVersions, { company: 'local', team: 'local' });
   assert.equal('violations' in r, false);
+});
+
+test('a config file that does not exist is a usage error naming it and perc init', async () => {
+  const configFile = path.join(tmpHome, 'no-such', 'config.yaml');
+  await assert.rejects(validate({ ...opts(), configFile }), (e: unknown) => {
+    assert.ok(e instanceof UsageError, String(e));
+    assert.equal(e.message, `${configFile} does not exist; write the recommended config there with perc init --config ${configFile}`);
+    return true;
+  });
 });
 
 test('profile overriding locked review fails with locking ground named', async () => {

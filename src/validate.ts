@@ -18,6 +18,7 @@ import { mergePipelines } from './graph/merge.ts';
 import type { MergedPipeline } from './graph/merge.ts';
 import { checkRules, RuleViolationError } from './graph/rules.ts';
 import { cliGit } from './grounds/git.ts';
+import { UsageError } from './util/errors.ts';
 import type { Git } from './grounds/git.ts';
 import { checkAgents } from './adapters/check.ts';
 import { collectLayers } from './grounds/layers.ts';
@@ -288,7 +289,10 @@ export function profileFragment(p: Profile): LayerRoot['fragment'] {
 
 async function load(opts: ValidateOptions): Promise<Loaded> {
   const git = opts.git ?? cliGit;
-  const { data: config, lines } = await loadLocated(opts.configFile, UserConfigSchema);
+  const { data: config, lines } = await loadLocated(opts.configFile, UserConfigSchema).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'ENOENT') throw err;
+    throw new UsageError(`${opts.configFile} does not exist; write the recommended config there with perc init --config ${opts.configFile}`);
+  });
   const remoteUrl = opts.profile === undefined ? await git.remoteUrl(opts.cwd) : undefined;
   const { name, profile } = selectProfile(config, {
     cwd: opts.cwd,
