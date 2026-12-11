@@ -63,7 +63,7 @@ test('runs gh stack and its git children without credential prompts', async () =
   const rec = new ExecRecorder();
   rec.respond(() => true, { stdout: 'gh stack version 0.3.0\n' });
   const gh = cliGhStack({ exec: rec.exec });
-  await gh.push('/w');
+  await gh.submit('/w');
   await gh.version();
   for (const c of rec.calls) {
     assert.equal(c.opts?.env?.GIT_TERMINAL_PROMPT, '0', c.args.join(' '));
@@ -103,9 +103,9 @@ test('a failure with empty stderr names the exit code without a dangling separat
 test('a failure redacts credentials in URLs from the message and the stderr', async () => {
   const rec = new ExecRecorder();
   rec.respond(() => true, { code: 1, stderr: "fatal: unable to access 'https://user:ghp_SECRET@github.com/o/r.git/': The requested URL returned error: 403\n" });
-  await assert.rejects(cliGhStack({ exec: rec.exec }).push('/w'), (e: unknown) => {
+  await assert.rejects(cliGhStack({ exec: rec.exec }).submit('/w'), (e: unknown) => {
     assert.ok(e instanceof GhStackError);
-    assert.equal(e.message, "gh stack push failed (exit 1): fatal: unable to access 'https://***@github.com/o/r.git/': The requested URL returned error: 403");
+    assert.equal(e.message, "gh stack submit failed (exit 1): fatal: unable to access 'https://***@github.com/o/r.git/': The requested URL returned error: 403");
     assert.ok(!e.stderr.includes('ghp_SECRET'), e.stderr);
     return true;
   });

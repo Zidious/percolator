@@ -280,13 +280,13 @@ test('a loop back down to one layer escalates too, since the stack is already se
   }
 });
 
-test('init failing with "exists" passes when gh stack view lists exactly the layer branches', async () => {
+test('init failing with "invalid-args" (exit 5) passes when gh stack view lists exactly the layer branches', async () => {
   const fx = await setup(layersMd(2));
   try {
     const want = [1, 2].map((k) => layerBranch(fx.meta.runId, k));
     // an earlier init created the stack but crashed before stack.json was written
     for (const b of want) await git(fx.meta.worktree, 'branch', b);
-    fx.ghStack.fail('init', 'exists');
+    fx.ghStack.fail('init', 'invalid-args');
     fx.ghStack.views.set(fx.meta.worktree, {
       trunk: 'main',
       branches: want.map((name) => ({ name, base: 'abc', isCurrent: false, isMerged: false, isQueued: false, needsRebase: false })),
@@ -300,10 +300,10 @@ test('init failing with "exists" passes when gh stack view lists exactly the lay
   }
 });
 
-test('init failing with "exists" escalates when gh stack view lists other branches', async () => {
+test('init failing with "invalid-args" (exit 5) escalates when gh stack view lists other branches', async () => {
   const fx = await setup(layersMd(2));
   try {
-    fx.ghStack.fail('init', 'exists');
+    fx.ghStack.fail('init', 'invalid-args');
     fx.ghStack.views.set(fx.meta.worktree, {
       trunk: 'main',
       branches: [{ name: 'other', base: 'abc', isCurrent: true, isMerged: false, isQueued: false, needsRebase: false }],

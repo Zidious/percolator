@@ -70,7 +70,7 @@ export function stackInit(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
         try {
           await o.deps.ghStack.init(meta.worktree, base, branches);
         } catch (err) {
-          if (!(err instanceof GhStackError) || err.kind !== 'exists') throw err;
+          if (!(err instanceof GhStackError) || err.kind !== 'invalid-args') throw err;
           // an earlier init got this far before a crash: fine as long as it is this stack
           const listed = (await o.deps.ghStack.view(meta.worktree)).branches.map((b) => b.name);
           if (!sameList(listed, branches)) {

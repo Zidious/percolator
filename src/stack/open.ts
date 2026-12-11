@@ -62,14 +62,14 @@ export function stackOpen(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
         await o.deps.ghStack.submit(wt);
         view = await o.deps.ghStack.view(wt);
       }
-      const opened: Record<string, { number: number; url: string; head: string }> = {};
+      const opened: Record<string, { number: number; url?: string; head: string }> = {};
       for (const p of stack.prs) {
         const pr = prOf(view, p.branch);
         if (pr === undefined) {
           return escalate(`stack.open: gh stack view lists no pull request for ${p.branch}; check the stack with gh stack view, then perc resume ${runId}`);
         }
         // what submit pushed is the local branch
-        opened[p.branch] = { number: pr.number, url: pr.url, head: await runGit(['rev-parse', '--verify', `refs/heads/${p.branch}`], wt) };
+        opened[p.branch] = { number: pr.number, ...(pr.url !== undefined ? { url: pr.url } : {}), head: await runGit(['rev-parse', '--verify', `refs/heads/${p.branch}`], wt) };
       }
       const at = new Date().toISOString();
       stack = await updateStack(runDir, (s) => ({

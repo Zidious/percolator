@@ -298,6 +298,22 @@ test('a resume after a crash between submit and recording the PRs submits nothin
   }
 });
 
+test('a PR gh stack view lists without a url is recorded by its number alone', async () => {
+  const fx = await setup();
+  try {
+    // gh stack omits an empty pr.url (omitempty)
+    fx.ghStack.on('view', (cwd) => {
+      for (const b of fx.ghStack.views.get(cwd)!.branches) if (b.pr !== undefined) delete b.pr.url;
+    });
+    assert.equal((await fx.run()).status, 'pass');
+    const prs = (await readStack(fx.dir))!.prs;
+    assert.deepEqual(prs.map((p) => p.number), [201, 202, 203]);
+    assert.deepEqual(prs.map((p) => 'url' in p), [false, false, false]);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
 test("each layer's head is recorded from git, not from gh stack view", async () => {
   const fx = await setup();
   try {

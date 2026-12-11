@@ -154,7 +154,7 @@ function emulateGhStack(e: Env): void {
   e.ghStack.on('init', async (cwd, args) => {
     const asked = args[1] as string[];
     if (layers.length > 0) {
-      throw new GhStackError('exists', 5, '', `gh stack init failed (exit 5): current branch "${asked[0]}" is already part of a stack`);
+      throw new GhStackError('invalid-args', 5, '', `gh stack init failed (exit 5): current branch "${asked[0]}" is already part of a stack`);
     }
     layers = asked;
     // adopts a branch that exists, unmoved; creates a missing one at the local base
