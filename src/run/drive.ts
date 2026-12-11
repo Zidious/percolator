@@ -189,7 +189,11 @@ async function driveHeld(
   // a slice resumed while this run was pausing on it found it not yet paused and left it: wait on the slices again
   while (await slicesResumed(dir, deps.home, end)) {
     deps.out(`${end.currentStep}: no slice is paused any more; waiting on them again`);
+    // saved running before it waits again, so perc status and the panel stop showing it paused
     end.status = 'running';
+    delete end.pausedReason;
+    delete end.pausedCap;
+    await save(end);
     end = await walk(end);
   }
 

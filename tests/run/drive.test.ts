@@ -1325,6 +1325,7 @@ test('#129 a slice resumed while its fan-out parent is still pausing on it keeps
     const slice = `${meta.runId}-s1`;
     const sliceState = path.join(sliceDir(1), 'state.json');
     let slicePolls = 0;
+    const waitingAgain: Pick<RunState, 'status' | 'pausedReason'>[] = [];
     e.onSleep.fn = async () => {
       if (!(await exists(sliceState))) return;
       slicePolls++;
@@ -1333,6 +1334,9 @@ test('#129 a slice resumed while its fan-out parent is still pausing on it keeps
         await saveState(sliceDir(1), { ...(await loadState(sliceDir(1))), status: 'paused', pausedReason: 'escalate: implement' });
         return;
       }
+      // the parent waits on its slices again: perc status and the panel read it running, not paused
+      const p = await loadState(e.runDir(meta));
+      waitingAgain.push({ status: p.status, pausedReason: p.pausedReason });
       for (const i of [1, 2]) {
         if (await exists(path.join(sliceDir(i), 'state.json'))) await saveState(sliceDir(i), { ...(await loadState(sliceDir(i))), status: 'completed' });
       }
@@ -1351,6 +1355,7 @@ test('#129 a slice resumed while its fan-out parent is still pausing on it keeps
     const end = await drive(meta.runId, e.deps);
     assert.ok(raced);
     assert.equal(end.status, 'completed', `${end.pausedReason}\n${e.out.join('\n')}`);
+    assert.deepEqual(waitingAgain[0], { status: 'running', pausedReason: undefined });
     assert.deepEqual(driverRuns(e).filter((r) => r === meta.runId), []);
   } finally {
     await e.cleanup();

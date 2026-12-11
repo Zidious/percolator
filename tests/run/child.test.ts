@@ -193,6 +193,26 @@ describe('linked runs', { concurrency: true }, () => {
     }
   });
 
+  test('a lock left by the dead driver terminal (its pid reused) is not a foreground drive: the error names the child', async () => {
+    const e = await setupRunEnv({ extra: HOTFIX });
+    try {
+      const parent = await prepareParent(e);
+      const child = await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps);
+      const dir = path.join(e.home, '.percolator', 'runs', 'child-1');
+      // Herdr restarted: the driver terminal is gone, its driver.json is left behind and pid 4242 belongs to another process
+      const term = e.deps.hc.terminals.get(child.driver)!;
+      term.state = 'finished';
+      await fs.writeFile(path.join(dir, 'driver.json'), JSON.stringify({ pid: 4242, host: os.hostname(), terminal: term.address, startedAt: new Date().toISOString() }));
+      const deps = { ...e.deps, pidAlive: (pid: number) => pid === 4242 };
+      await assert.rejects(startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, deps), {
+        message: 'linked run child-1 cannot be resumed: run child-1 is already being driven by process 4242',
+      });
+      assert.equal(runCalls(e).length, 1);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
   test("a live terminal named like the child's driver but not labelled with it is not its driver", async () => {
     const e = await setupRunEnv({ extra: HOTFIX });
     try {

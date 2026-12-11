@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { loadState } from '../engine/state.ts';
+import type { Terminal } from '../herdr/hc.ts';
 import { foreignTerminal } from '../runtime/herdr-runtime.ts';
 import { exists } from '../util/fs.ts';
 import { runDir } from '../workspace/run-dir.ts';
@@ -9,6 +10,20 @@ import { listRuns, readRunMeta } from './meta.ts';
 import type { FanOutMeta, RunListing, RunMeta } from './meta.ts';
 import { launchDriver, prepareRun } from './prepare.ts';
 import type { DriverDeps } from './prepare.ts';
+
+/**
+ * Whether the run at `dir`, whose driver terminal is `driver` (`hc.get` of it), is being driven now: that terminal is
+ * live, or another live process holds its `driver.json` (a foreground drive, perc resume/answer --foreground). A lock
+ * naming a terminal that is no longer live was left by a driver that died with it (a Herdr restart), and its pid may
+ * since belong to another process: that is not a drive.
+ */
+export async function drivenNow(dir: string, driver: Terminal | undefined, deps: Pick<DriverDeps, 'hc' | 'pid' | 'pidAlive'>): Promise<boolean> {
+  if (driver?.state === 'live') return true;
+  const lock = await otherLiveLock(dir, liveness(deps));
+  if (lock === undefined) return false;
+  if (lock.terminal === null) return true;
+  return (await deps.hc.list()).some((t) => t.address === lock.terminal);
+}
 
 /**
  * Start run `runId` of `pipeline`, linked to `parent` (same clone, config and profile), in its own driver
@@ -38,10 +53,8 @@ export async function startLinkedRun(
       if (driver !== undefined) {
         const foreign = foreignTerminal(driver, meta.driver, meta.runId);
         if (foreign !== undefined) throw new Error(foreign);
-        if (driver.state === 'live') return meta;
       }
-      // a foreground drive (perc resume/answer --foreground) has no driver terminal: its lock is its only trace
-      if ((await otherLiveLock(dir, liveness(deps))) !== undefined) return meta;
+      if (await drivenNow(dir, driver, deps)) return meta;
       // the checks its driver would run, so their errors reach the parent instead of the child's terminal
       await checkResumable(meta.runId, deps);
     } catch (err) {

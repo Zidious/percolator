@@ -9,8 +9,7 @@ import { errText, escalate, latestOutput } from '../tracker/exits/latest.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
 import { splitSections } from '../util/sections.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
-import { startLinkedRun } from './child.ts';
-import { liveness, otherLiveLock } from './lock.ts';
+import { drivenNow, startLinkedRun } from './child.ts';
 import { prUrl } from './outputs.ts';
 import { readRunMeta } from './meta.ts';
 import type { RunMeta } from './meta.ts';
@@ -80,10 +79,14 @@ export function pausedSlices(reason: string | undefined): string[] | undefined {
   return m === null ? undefined : m[1]!.split(', ');
 }
 
+/** How often, and how many times, a resumed slice looks again at a parent still driven while paused on its slices. */
+const PARENT_POLL_MS = 1000;
+const PARENT_POLLS = 30;
+
 /**
  * Slice `meta` is running again (answered or resumed): resume its fan-out parent when the parent paused only on its
- * paused slices, this one among them, and none of its slices is still paused. A parent whose driver is live is left
- * to it. Returns the line to print: the parent resumed, or why it cannot be; undefined when there is nothing to do.
+ * paused slices, this one among them, and none of its slices is still paused. A parent whose driver is still live is
+ * waited on until it stops (then resumed) or picks its slices up itself (then left to it). Returns the line to print: the parent resumed, or why it cannot be; undefined when there is nothing to do.
  * Never throws: a problem with the parent must not stop the slice's own drive.
  */
 export async function resumeFanOutParent(meta: RunMeta, deps: DriverDeps): Promise<string | undefined> {
@@ -92,12 +95,23 @@ export async function resumeFanOutParent(meta: RunMeta, deps: DriverDeps): Promi
   try {
     const dir = runDirOf(deps.home, parentId);
     if (!(await exists(path.join(dir, 'run.json')))) return undefined;
-    const state = await loadState(dir);
-    if (state.status !== 'paused' || !(pausedSlices(state.pausedReason)?.includes(meta.runId) ?? false)) return undefined;
-    if (await anySlicePaused(dir, deps.home)) return undefined;
+    const waiting = async (): Promise<boolean> => {
+      const state = await loadState(dir);
+      if (state.status !== 'paused' || !(pausedSlices(state.pausedReason)?.includes(meta.runId) ?? false)) return false;
+      return !(await anySlicePaused(dir, deps.home));
+    };
+    if (!(await waiting())) return undefined;
     const parent = await readRunMeta(dir);
-    // still driven, in its terminal or in the foreground: that driver re-checks its slices before it exits
-    if ((await deps.hc.get(parent.driver))?.state === 'live' || (await otherLiveLock(dir, liveness(deps))) !== undefined) return undefined;
+    // still driven, in its terminal or in the foreground: it may have made its last check of its slices before this one
+    // was running, and be on its way out paused. Wait for it to stop, unless it picks its slices up itself.
+    const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    for (let polls = 0; await drivenNow(dir, await deps.hc.get(parent.driver), deps); polls++) {
+      if (polls === PARENT_POLLS) {
+        return `run ${parentId} waits on ${meta.runId} but cannot be resumed: it was still being driven after ${(PARENT_POLLS * PARENT_POLL_MS) / 1000}s; perc resume ${parentId} once its driver has stopped`;
+      }
+      await sleep(PARENT_POLL_MS);
+      if (!(await waiting())) return undefined;
+    }
     await checkResumable(parentId, deps);
     await launchDriver(parent, deps);
   } catch (err) {
@@ -108,12 +122,17 @@ export async function resumeFanOutParent(meta: RunMeta, deps: DriverDeps): Promi
 
 /**
  * A fan-out parent at `dir` just saved `state` paused on its paused slices: whether none of them is paused any more
- * (one was resumed before the parent had saved itself paused, so it did not resume the parent). The slice saves
- * itself running before it looks at the parent, and the parent saves itself paused before it looks here, so one of
- * the two always sees the other.
+ * (one was resumed before the parent had saved itself paused, so it did not resume the parent). A slice resumed after
+ * this check finds the parent's driver still live and waits for it to stop. False when a slice cannot be read, so the
+ * parent stays paused.
  */
 export async function slicesResumed(dir: string, home: string, state: RunState): Promise<boolean> {
-  return state.status === 'paused' && pausedSlices(state.pausedReason) !== undefined && !(await anySlicePaused(dir, home));
+  if (state.status !== 'paused' || pausedSlices(state.pausedReason) === undefined) return false;
+  try {
+    return !(await anySlicePaused(dir, home));
+  } catch {
+    return false;
+  }
 }
 
 /** Whether any slice of the fan-out parent at `dir` is paused. */
