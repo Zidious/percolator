@@ -505,6 +505,40 @@ test("#129 a parent's lock left by its dead driver terminal (its pid reused) is 
   }
 });
 
+test('#129 two slices resumed together start the parent once, and the second leaves it to the first', async () => {
+  const fx = await setup('## One\n\nx\n\n## Two\n\ny\n', 2);
+  try {
+    const [s1, s2] = await pausedOnSlices(fx);
+    await fx.setStatus(s1!.runId, 'running');
+    await fx.setStatus(s2!.runId, 'running');
+    const lines = await Promise.all([resumeFanOutParent(s1!, fx.e.deps), resumeFanOutParent(s2!, fx.e.deps)]);
+    assert.deepEqual(fx.drivers(), [fx.parent.runId]);
+    const resumed = (s: RunMeta) => `resumed run ${fx.parent.runId}, which was waiting on ${s.runId}`;
+    assert.ok(
+      (lines[0] === resumed(s1!) && lines[1] === undefined) || (lines[0] === undefined && lines[1] === resumed(s2!)),
+      `${JSON.stringify(lines)}`,
+    );
+    assert.equal(await fs.stat(path.join(fx.dir, 'waking.json')).then(() => true, () => false), false);
+  } finally {
+    await fx.e.cleanup();
+  }
+});
+
+test('#129 a claim on the parent left by a slice that died holding it does not keep the parent paused', async () => {
+  const fx = await setup('## One\n\nx\n\n## Two\n\ny\n', 2);
+  try {
+    const [s1, s2] = await pausedOnSlices(fx);
+    await fx.setStatus(s1!.runId, 'running');
+    await fx.setStatus(s2!.runId, 'running');
+    await fs.writeFile(path.join(fx.dir, 'waking.json'), JSON.stringify({ pid: 4242, host: os.hostname() }));
+    const deps = { ...fx.e.deps, pidAlive: (pid: number) => pid !== 4242 };
+    assert.equal(await resumeFanOutParent(s2!, deps), `resumed run ${fx.parent.runId}, which was waiting on ${s2!.runId}`);
+    assert.deepEqual(fx.drivers(), [fx.parent.runId]);
+  } finally {
+    await fx.e.cleanup();
+  }
+});
+
 test('#129 a parent that cannot be resumed is named, with why', async () => {
   const fx = await setup('## One\n\nx\n\n## Two\n\ny\n', 2);
   try {
