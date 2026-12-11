@@ -33,10 +33,14 @@ export function sortRuns(runs) {
   return [...runs].sort((a, b) => rank(a) - rank(b) || created(b) - created(a));
 }
 
-/** "active": everything except completed and failed runs that need nothing; "all": everything. */
+/** A completed run whose stack perc still follows, with a PR neither merged nor closed: its work goes on, on GitHub. */
+const stackOpen = (r) => r.status === 'completed' && r.stack?.followed === true && (r.stack.prs ?? []).some((p) => p.state !== 'merged' && p.state !== 'closed');
+
+/** "active": everything except completed and failed runs that need nothing, but a completed run whose stack is still
+ *  open; "all": everything. */
 export function visibleRuns(runs, filter) {
   if (filter === 'all') return [...runs];
-  return runs.filter((r) => needsYou(r) || (r.status !== 'completed' && r.status !== 'failed'));
+  return runs.filter((r) => needsYou(r) || stackOpen(r) || (r.status !== 'completed' && r.status !== 'failed'));
 }
 
 /** `text` with its first letter capitalised: the panel's labels are in sentence case. */
@@ -71,6 +75,7 @@ export function rowState(run) {
     const loop = (run.loops ?? []).find((l) => l.from === step && l.round > 0);
     return loop ? { tone: 'working', text: `${step}`, round: `Round ${roundOf(loop).n}/${loop.max}` } : { tone: 'working', text: `${step}` };
   }
+  if (stackOpen(run)) return { tone: 'muted', text: 'Stack open' };
   if (run.status === 'completed') {
     const end = completedAs(run);
     if (end.kind === 'pr') return { tone: 'muted', text: `Delivered · PR #${end.pr.split('/').pop()}` };

@@ -3785,6 +3785,19 @@ const stackParent = (over: Record<string, unknown> = {}) =>
     },
     ...over,
   }) as Readable;
+test('visibleRuns "active" keeps a completed run while its followed stack has a PR neither merged nor closed', () => {
+  const done = (prs: string[], followed = true) =>
+    stackParent({
+      status: 'completed',
+      stack: { ...stackParent().stack, followed, prs: stackParent().stack!.prs.map((p, i) => ({ ...p, state: prs[i]! })) },
+    });
+  const open = done(['merged', 'draft', 'draft']);
+  assert.deepEqual(visibleRuns([open], 'active'), [open]);
+  assert.deepEqual(visibleRuns([done(['merged', 'merged', 'closed'])], 'active'), []);
+  assert.deepEqual(visibleRuns([done(['ready', 'draft', 'draft'], false)], 'active'), []);
+  assert.deepEqual(rowState(open), { tone: 'muted', text: 'Stack open' });
+});
+
 const RESTACK = 't95-20261204-050000-aa11';
 const restackRun = () => ({ ...readable('t8'), id: RESTACK, ticket: { ref: 'o/r#95', number: 95 } }) as Readable;
 /** The stacking parent before its stack is opened: every layer local, with its checks. */
