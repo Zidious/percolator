@@ -480,7 +480,7 @@ test('#129 a resumed slice waits for a parent still driven in the foreground (a 
   }
 });
 
-test("#129 a parent's lock left by its dead driver terminal (its pid reused) is not waited on", async () => {
+test("#129 a parent's lock left by its dead driver terminal (its pid reused) is not waited on: the parent is resumed", async () => {
   const fx = await setup('## One\n\nx\n\n## Two\n\ny\n', 2);
   try {
     const [s1, s2] = await pausedOnSlices(fx);
@@ -494,11 +494,8 @@ test("#129 a parent's lock left by its dead driver terminal (its pid reused) is 
       pidAlive: (pid: number) => pid === 4242,
       sleep: async () => assert.fail('waited on a stale lock'),
     };
-    assert.equal(
-      await resumeFanOutParent(s2!, deps),
-      `run ${fx.parent.runId} waits on ${s2!.runId} but cannot be resumed: run ${fx.parent.runId} is already being driven by process 4242`,
-    );
-    assert.deepEqual(fx.drivers(), []);
+    assert.equal(await resumeFanOutParent(s2!, deps), `resumed run ${fx.parent.runId}, which was waiting on ${s2!.runId}`);
+    assert.equal(fx.drivers().length, 1);
   } finally {
     await fx.e.cleanup();
   }

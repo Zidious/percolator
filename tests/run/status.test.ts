@@ -1712,6 +1712,18 @@ test('driverAlive is null for another host', async () => {
   }
 });
 
+test('driverAlive is false for a lock left by its dead driver terminal (its pid reused)', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    // Herdr restarted: the driver terminal is gone, its driver.json is left behind and pid 4242 belongs to another process
+    await writeJson(path.join(e.dir(m), 'driver.json'), { pid: 4242, host: os.hostname(), terminal: 'w9:t9', startedAt: NOW.toISOString() });
+    assert.equal(await driverAlive(e.dir(m), m, { ...e.deps, pidAlive: (p) => p === 4242 }), false);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('driverAlive is null when hc fails and there is no lock, and no stalled attention is raised', async () => {
   const e = await setup();
   try {

@@ -193,7 +193,7 @@ describe('linked runs', { concurrency: true }, () => {
     }
   });
 
-  test('a lock left by the dead driver terminal (its pid reused) is not a foreground drive: the error names the child', async () => {
+  test('a lock left by the dead driver terminal (its pid reused) is not a foreground drive: the child is relaunched', async () => {
     const e = await setupRunEnv({ extra: HOTFIX });
     try {
       const parent = await prepareParent(e);
@@ -204,10 +204,8 @@ describe('linked runs', { concurrency: true }, () => {
       term.state = 'finished';
       await fs.writeFile(path.join(dir, 'driver.json'), JSON.stringify({ pid: 4242, host: os.hostname(), terminal: term.address, startedAt: new Date().toISOString() }));
       const deps = { ...e.deps, pidAlive: (pid: number) => pid === 4242 };
-      await assert.rejects(startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, deps), {
-        message: 'linked run child-1 cannot be resumed: run child-1 is already being driven by process 4242',
-      });
-      assert.equal(runCalls(e).length, 1);
+      assert.deepEqual(await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, deps), child);
+      assert.equal(runCalls(e).length, 2);
     } finally {
       await e.cleanup();
     }
