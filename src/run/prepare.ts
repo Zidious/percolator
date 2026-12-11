@@ -13,18 +13,19 @@ import { foreignTerminal } from '../runtime/herdr-runtime.ts';
 import type { Gh } from '../tracker/gh.ts';
 import type { GhStack } from '../tracker/gh-stack.ts';
 import { formatTicket, parseTicket } from '../tracker/ticket.ts';
-import { expandHome } from '../util/paths.ts';
+import { expandHome, samePath } from '../util/paths.ts';
 import { validate } from '../validate.ts';
 import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { requireGhStack } from '../stack/require.ts';
-import { defaultWorktreeDir, ensureWorktree, excludeWorktreesDir, removeWorktree } from '../workspace/worktree.ts';
+import { defaultWorktreeDir, ensureWorktree, excludeWorktreesDir, removeWorktree, worktreeDirty, worktreeOn } from '../workspace/worktree.ts';
 import { writeRunGraph } from './graph-file.ts';
 import { findStackByPr } from '../stack/file.ts';
+import { openLayers } from '../stack/rebase.ts';
 import { stackPipelines } from '../config/pipelines.ts';
 import { checkRequest } from './request.ts';
-import { blockingRunOn, detectBase, driverName, liveRunOn, newRunId, spaceName, writeRunMeta } from './meta.ts';
+import { blockingRunOn, detectBase, driverName, liveRunOn, newRunId, readRunMeta, runLive, spaceName, writeRunMeta } from './meta.ts';
 import { pipelineFor } from './pick-pipeline.ts';
-import type { FanOutMeta, RunMeta, RunTrigger, StackMeta } from './meta.ts';
+import type { FanOutMeta, RunMeta, RunTrigger } from './meta.ts';
 
 export type DriverDeps = {
   hc: Hc;
@@ -81,9 +82,7 @@ export async function prepareRun(
     parent?: string;
     /** a fan-out slice: the run builds the slice's graph (from `fanOut.from` on) and records it in run.json */
     fanOut?: FanOutMeta;
-    /** one PR's run of a stack: the run builds the stack child's graph (from implement on) and records it in run.json */
-    stack?: StackMeta;
-    /** the base branch (a linked child is given its own); default the pipeline's stack.base, else runtime.base, else detected */
+    /** the base branch (a fan-out slice is given its parent's); default the pipeline's stack.base, else runtime.base, else detected */
     base?: string;
     /** the `perc watch` trigger that starts the run, recorded in run.json */
     trigger?: RunTrigger;
@@ -99,7 +98,6 @@ export async function prepareRun(
       ...(o.profile !== undefined ? { profile: o.profile } : {}),
       ...(pipeline !== undefined ? { pipeline } : {}),
       ...(o.fanOut !== undefined ? { sliceFrom: o.fanOut.from } : {}),
-      ...(o.stack !== undefined ? { stackChild: true } : {}),
     });
   let v = await validateFor(o.pipeline);
   const inputs = o.inputs ?? {};
@@ -171,12 +169,13 @@ export async function prepareRun(
 
   const now = (deps.now ?? (() => new Date()))();
   const runId = o.runId ?? newRunId({ ...(ref !== undefined ? { issue: ref.number } : {}), pipeline }, now);
-  const branch = `percolator/${runId}`;
-  // the fetch below brings origin/<PR branch> up to date
-  const eventBase = o.base === undefined ? stackPr : undefined;
+  // an event run works on its PR's layer branch (gh stack finds the stack from it), built on the stack's base; the
+  // fetch below brings origin/<stack base> up to date
+  const layer = o.base === undefined ? stackPr : undefined;
+  const branch = layer?.pr.branch ?? `percolator/${runId}`;
   const base =
     o.base ??
-    (eventBase !== undefined ? `origin/${eventBase.pr.branch}` : undefined) ??
+    (layer !== undefined ? `origin/${layer.stack.base}` : undefined) ??
     v.pipeline.stack?.base ??
     v.runtime?.base ??
     (await detectBase(repoRoot));
@@ -188,13 +187,30 @@ export async function prepareRun(
   const rootDir =
     root === undefined ? undefined : root.startsWith('~') ? expandHome(root, deps.home) : path.resolve(path.dirname(configFile), root);
   const worktree = rootDir !== undefined ? worktreeIn(rootDir, repoName, runId) : defaultWorktreeDir(repoRoot, runId);
-  if (rootDir === undefined) await excludeWorktreesDir(repoRoot);
-
-  if (base.startsWith('origin/')) await runGit(['fetch', '--quiet', 'origin'], repoRoot);
   const branchExisted = await runGit(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], repoRoot).then(
     () => true,
     () => false,
   );
+  if (layer !== undefined) {
+    // never a new branch from the base: that would drop the layer's commits
+    const what = `PR #${layer.pr.number}'s branch ${branch}`;
+    if (!branchExisted) throw new Error(`${what} is not in ${repoRoot}; start the run from the clone that opened the stack`);
+    // git checks a branch out in one worktree only, and gh stack rebase rebases each layer in whatever worktree holds
+    // it: a finished run of perc (an earlier event run, a parent stopped before its detach) lets go of every open layer
+    // branch, and of the run's own; one deleted by hand holds it until pruned. A merged or closed layer is never rebased
+    await runGit(['worktree', 'prune'], repoRoot); // only drops the metadata of worktrees whose directory is gone
+    const layers = openLayers(layer.stack);
+    if (!layers.some((p) => p.branch === branch)) layers.push(layer.pr);
+    for (const p of layers) {
+      const holder = await worktreeOn(repoRoot, p.branch);
+      if (holder !== undefined && !samePath(holder, worktree)) {
+        await letGo(deps.home, holder, p.number === undefined ? `branch ${p.branch}` : `PR #${p.number}'s branch ${p.branch}`);
+      }
+    }
+  }
+  if (rootDir === undefined) await excludeWorktreesDir(repoRoot);
+
+  if (base.startsWith('origin/')) await runGit(['fetch', '--quiet', 'origin'], repoRoot);
   const { created } = await ensureWorktree({ repoRoot, dir: worktree, branch, base });
 
   let space: string | undefined;
@@ -223,7 +239,6 @@ export async function prepareRun(
     repo,
     ...(o.parent !== undefined ? { parent: o.parent } : {}),
     ...(o.fanOut !== undefined ? { fanOut: o.fanOut } : {}),
-    ...(o.stack !== undefined ? { stack: o.stack } : {}),
     ...(o.trigger !== undefined ? { trigger: o.trigger } : {}),
     repoRoot,
     configFile,
@@ -248,6 +263,28 @@ export async function prepareRun(
   // run.json last: it marks a complete run dir; a dir without it is prepared again
   await writeRunMeta(dir, meta);
   return meta;
+}
+
+/**
+ * Detaches HEAD in `holder` when it is the worktree of a run of perc that is not live (its run dir names it, its
+ * status is neither running nor paused) and clean; any other holder (a live run's worktree too) is refused, and never touched.
+ */
+async function letGo(home: string, holder: string, what: string): Promise<void> {
+  const runId = path.basename(holder);
+  const meta = await readRunMeta(runDir(home, runId)).catch(() => undefined);
+  const ours = meta !== undefined && samePath(meta.worktree, holder);
+  if (ours && (await runLive(home, runId))) {
+    throw new Error(`${what} is checked out by live run ${runId}; let it finish or perc delete ${runId}, then start the run again`);
+  }
+  // a directory gone but still listed (a locked worktree survives prune) has nothing to detach in
+  const dirty = ours ? await worktreeDirty(holder) : undefined;
+  if (dirty === undefined) {
+    throw new Error(`${what} is checked out in worktree ${holder}; detach it there (git -C ${holder} checkout --detach), then start the run again`);
+  }
+  if (dirty) {
+    throw new Error(`${what} is checked out in worktree ${holder} of finished run ${runId}, which has uncommitted changes; commit or discard them there, then start the run again`);
+  }
+  await runGit(['checkout', '--quiet', '--detach'], holder);
 }
 
 /**

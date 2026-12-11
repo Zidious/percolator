@@ -1,53 +1,81 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { readRunMeta } from '../run/meta.ts';
+import { isLive } from '../engine/state.ts';
+import { STACK_INIT_STEP, STACK_OPEN_STEP } from '../graph/core.ts';
+import type { RunGraphStep } from '../run/graph-file.ts';
+import { readRunMeta, runEnded } from '../run/meta.ts';
+import type { RunListing } from '../run/meta.ts';
 import type { DriverDeps } from '../run/prepare.ts';
 import type { StackJson, StackPrJson } from '../run/status-json.ts';
 import type { PrView } from '../tracker/gh.ts';
 import { validate } from '../validate.ts';
+import { percDir } from '../watch/heartbeat.ts';
+import { loadLedger } from '../watch/ledger.ts';
 import { runDir } from '../workspace/run-dir.ts';
-import { latestOnHead, observeStack, stackActions } from './events.ts';
+import { handledMerges, latestOnHead, observeStack, stackActions } from './events.ts';
 import type { StackEvent } from './events.ts';
-import { readStack, readStackSeen } from './file.ts';
-import type { StackFile, StackPr, StackPrState } from './file.ts';
+import { prNumber, readStack, readStackSeen } from './file.ts';
+import type { PendingEvent, StackFile, StackPr, StackPrState } from './file.ts';
 import { cliStackGit } from './git.ts';
 import type { StackGit } from './git.ts';
 
 const stateOf = (v: PrView): StackPrState => (v.state === 'MERGED' ? 'merged' : v.state === 'CLOSED' ? 'closed' : v.isDraft ? 'draft' : 'ready');
 
+/** The events whose run restacks the PR they name. */
+const RESTACKS = new Set<PendingEvent['event']>(['merged', 'updated', 'base_moved']);
+
 /**
  * The stack of a parent run as the panel shows it: `stack.json`, with each PR's state taken from the watcher's
- * last observation when that is newer than the file. Reads files only; null when there is no stack or a file
- * can't be read (status never throws on it).
+ * last observation when that is newer than the file. `steps` (the run's graph) place the stack's own steps;
+ * `listed` holds the event runs on its PRs. Reads files only; null when there is no stack or a file can't be read
+ * (status never throws on it).
  */
-export async function stackJson(dir: string): Promise<StackJson | null> {
+export async function stackJson(dir: string, o: { steps: Pick<RunGraphStep, 'id' | 'stage'>[]; listed: RunListing[] }): Promise<StackJson | null> {
   try {
     const stack = await readStack(dir);
     if (stack === undefined) return null;
     const seen = await readStackSeen(dir);
     const written = (await fs.stat(path.join(dir, 'stack.json'))).mtimeMs;
     const fresh = seen !== undefined && Date.parse(seen.at) > written ? seen : undefined;
-    const prs: StackPrJson[] = [...stack.prs]
-      .sort((a, b) => a.k - b.k)
-      .map((p) => {
-        const v = p.number === undefined ? undefined : fresh?.prs[String(p.number)];
-        return {
-          k: p.k,
-          title: p.title,
-          run: p.runId,
-          branch: p.branch,
-          base: p.base,
-          number: p.number ?? null,
-          url: p.url ?? null,
-          state: v === undefined ? p.state : stateOf(v),
-        };
+    const pending = seen?.pending ?? [];
+    const sorted = [...stack.prs].sort((a, b) => a.k - b.k).map((p) => {
+      const v = p.number === undefined ? undefined : fresh?.prs[String(p.number)];
+      return { p, state: v === undefined ? p.state : stateOf(v) };
+    });
+    // the one PR that can merge: the lowest still open, once it is ready
+    const lowest = sorted.find((x) => x.state !== 'merged' && x.state !== 'closed');
+    // a live run on the stack's ticket whose `pr` input names the PR
+    const liveRunOn = (p: StackPr): string | null => {
+      if (p.number === undefined) return null;
+      const l = o.listed.find((x) => {
+        const m = x.meta;
+        if (m === undefined || m.ticket !== stack.ticket || x.state === undefined || !isLive(x.state.status)) return false;
+        const ref = m.inputs['pr'];
+        return ref !== undefined && (ref === p.url || prNumber(ref) === p.number);
       });
+      return l?.meta?.runId ?? null;
+    };
+    const prs: StackPrJson[] = sorted.map(({ p, state }) => ({
+      k: p.k,
+      title: p.title,
+      branch: p.branch,
+      number: p.number ?? null,
+      url: p.url ?? null,
+      state,
+      checks: p.checks ?? null,
+      ready: lowest?.p === p && state === 'ready',
+      restackDue: stack.followed && p.number !== undefined && pending.some((e) => e.number === p.number && RESTACKS.has(e.event)),
+      run: liveRunOn(p),
+    }));
+    const stageOf = (id: string): string | undefined => o.steps.find((s) => s.id === id)?.stage;
+    const anchorStage = (stack.openedAt !== undefined ? stageOf(STACK_OPEN_STEP) : undefined) ?? stageOf(STACK_INIT_STEP) ?? '';
     return {
       base: stack.base,
       followed: stack.followed,
       reason: stack.reason ?? null,
+      anchorStage,
       prs,
-      pending: seen?.pending ?? [],
+      pending,
       seenAt: seen?.at ?? null,
       asking: stack.closedAsk === undefined ? null : { k: stack.closedAsk.k, commentUrl: stack.closedAsk.commentUrl ?? null },
     };
@@ -81,14 +109,17 @@ export async function pendingText(o: { deps: DriverDeps; runDir: string; stack: 
       const pipelineOf: Record<StackEvent, string | undefined> = {
         merged: on.merged, promote: on.merged, base_moved: on.base_moved, updated: on.updated, checks_failed: on.checks_failed,
       };
+      const runExists = (id: string): Promise<boolean> => exists(runDir(deps.home, id));
       const obs = await observeStack({
-        gh: deps.gh, git: o.git ?? cliStackGit, repoRoot: meta.repoRoot, stack, now: (deps.now ?? (() => new Date()))(),
-        runExists: (id) => exists(runDir(deps.home, id)),
+        gh: deps.gh, git: o.git ?? cliStackGit, repoRoot: meta.repoRoot, stack, now: (deps.now ?? (() => new Date()))(), runExists,
       });
       const keyPrefix = `stack:${stack.repo}:${stack.pipeline}:${stack.parent}`;
-      // without the watcher's ledger, only the latest failure per workflow on each PR's current head is worth a run
+      // a merge whose run ended was handled, as the watcher reads it from its ledger
+      const ended = (id: string): Promise<boolean> => runEnded(deps.home, id, runExists);
+      const handled = await handledMerges((await loadLedger(percDir(deps.home))).fired, keyPrefix, ended);
+      // without the watcher's seeding, only the latest failure per workflow on each PR's current head is worth a run
       const current = new Map(Object.entries(obs.failures).map(([n, runs]) => [Number(n), latestOnHead(runs, obs.prs[Number(n)]?.headRefOid)]));
-      for (const a of stackActions({ stack, obs: { ...obs, failures: Object.fromEntries(current) }, keyPrefix, ...(on.closed !== undefined ? { closed: on.closed } : {}) })) {
+      for (const a of stackActions({ stack, obs: { ...obs, failures: Object.fromEntries(current) }, keyPrefix, handled, ...(on.closed !== undefined ? { closed: on.closed } : {}) })) {
         if (a.kind !== 'event') continue;
         const p = stack.prs.find((x) => x.k === a.k);
         const pipeline = pipelineOf[a.event];
@@ -100,7 +131,7 @@ export async function pendingText(o: { deps: DriverDeps; runDir: string; stack: 
     }
   }
   if (stack.closedAsk !== undefined) {
-    lines.push(`waiting for your answer on #${stack.issue}: perc stack ${stack.parent} onto-base|drop|replan`);
+    lines.push(`waiting for your answer on #${stack.issue}: perc stack ${stack.parent} drop|replan`);
   }
   for (const p of stack.prs) {
     if (p.promote === 'asked' && p.promoteRun !== undefined && (await exists(runDir(deps.home, p.promoteRun)))) {

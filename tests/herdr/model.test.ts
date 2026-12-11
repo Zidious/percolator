@@ -150,6 +150,7 @@ import {
   startRepos,
   linkedLine,
   stackRows,
+  stackAnchor,
   parentLink,
   trackBackSpace,
   spaceAfterDelete,
@@ -2400,6 +2401,17 @@ test('a skipped step is dim and not failed', () => {
   assert.ok(narrow.some((r) => r.step.id === 'nudge'));
 });
 
+test('a step another step did instead reads as done by it, not skipped', () => {
+  const base = skippedRun();
+  const run = {
+    ...base,
+    steps: base.steps.map((s) => (s.id === 'post' ? { ...s, skipReason: '3 stacked PRs', doneBy: 'stack-open' } : s)),
+  } as unknown as Readable;
+  const row = pipelineRows(run, { narrow: false, unfolded: [] }).find((r) => r.step.id === 'post')!;
+  assert.equal(row.state, 'past');
+  assert.equal(stageNote(run, row, 0), 'Done by stack-open · 3 stacked PRs');
+});
+
 test("a skipped step's row says why", () => {
   const run = skippedRun();
   const rows = pipelineRows(run, { narrow: false, unfolded: [] });
@@ -3756,30 +3768,62 @@ const stackParent = (over: Record<string, unknown> = {}) =>
     id: STACK,
     ticket: { ref: 'o/r#95', number: 95, title: 'Stacked PRs' },
     status: 'running',
-    children: [1, 2, 3].map((k) => ({ id: `${STACK}-p${k}`, pipeline: 'feature', status: k === 1 ? 'completed' : 'running', part: { k, n: 3, title: `Part ${k}` } })),
+    children: [],
     stack: {
       base: 'main',
       followed: true,
       reason: null,
+      anchorStage: 'deliver',
       prs: [
-        { k: 1, title: 'Add the config key', run: `${STACK}-p1`, branch: `percolator/${STACK}-p1`, base: 'main', number: 11, url: 'https://github.com/o/r/pull/11', state: 'ready' },
-        { k: 2, title: 'Cut the stack', run: `${STACK}-p2`, branch: `percolator/${STACK}-p2`, base: `percolator/${STACK}-p1`, number: 12, url: 'https://github.com/o/r/pull/12', state: 'draft' },
-        { k: 3, title: 'Watch the stack', run: `${STACK}-p3`, branch: `percolator/${STACK}-p3`, base: `percolator/${STACK}-p2`, number: null, url: null, state: 'pending' },
+        { k: 1, title: 'Add the config key', branch: `percolator/${STACK}-l1`, number: 11, url: 'https://github.com/o/r/pull/11', state: 'ready', checks: 'pass', ready: true, restackDue: false, run: null },
+        { k: 2, title: 'Cut the stack', branch: `percolator/${STACK}-l2`, number: 12, url: 'https://github.com/o/r/pull/12', state: 'draft', checks: 'pass', ready: false, restackDue: true, run: RESTACK },
+        { k: 3, title: 'Watch the stack', branch: `percolator/${STACK}-l3`, number: 13, url: 'https://github.com/o/r/pull/13', state: 'draft', checks: null, ready: false, restackDue: false, run: null },
       ],
-      pending: [{ event: 'merged', number: 12, command: 'perc run 95 --pipeline stack-restack --input pr=12' }],
+      pending: [{ event: 'updated', number: 12, command: 'perc run 95 --pipeline stack-restack --input pr=12' }],
       seenAt: null,
       asking: null,
     },
     ...over,
   }) as Readable;
-const stackChild = (k: number) => ({ ...readable('t8'), id: `${STACK}-p${k}`, parent: STACK, ticket: { ref: 'o/r#95', number: 95 } }) as Readable;
+test('visibleRuns "active" keeps a completed run while its followed stack has a PR neither merged nor closed', () => {
+  const done = (prs: string[], followed = true) =>
+    stackParent({
+      status: 'completed',
+      stack: { ...stackParent().stack, followed, prs: stackParent().stack!.prs.map((p, i) => ({ ...p, state: prs[i]! })) },
+    });
+  const open = done(['merged', 'draft', 'draft']);
+  assert.deepEqual(visibleRuns([open], 'active'), [open]);
+  assert.deepEqual(visibleRuns([done(['merged', 'merged', 'closed'])], 'active'), []);
+  assert.deepEqual(visibleRuns([done(['ready', 'draft', 'draft'], false)], 'active'), []);
+  assert.deepEqual(rowState(open), { tone: 'muted', text: 'Stack open' });
+});
 
-test('stackRows has one row per PR, then one per pending event', () => {
+const RESTACK = 't95-20261204-050000-aa11';
+const restackRun = () => ({ ...readable('t8'), id: RESTACK, ticket: { ref: 'o/r#95', number: 95 } }) as Readable;
+/** The stacking parent before its stack is opened: every layer local, with its checks. */
+const buildingParent = () => {
+  const p = stackParent();
+  const s = (p as any).stack;
+  s.anchorStage = 'plan';
+  s.pending = [];
+  s.prs = s.prs.map((x: any, i: number) => ({ ...x, number: null, url: null, state: 'local', checks: ['pass', 'fail', null][i], ready: false, restackDue: false, run: null }));
+  return p;
+};
+
+test('stackRows of an opened stack: one row per PR with its state, the ready mark and a due restack, then one per pending event', () => {
   assert.deepEqual(stackRows(stackParent()), [
-    { text: `PR 1/3 #11 Add the config key · ready · → main`, url: 'https://github.com/o/r/pull/11', run: `${STACK}-p1` },
-    { text: `PR 2/3 #12 Cut the stack · draft · → percolator/${STACK}-p1`, url: 'https://github.com/o/r/pull/12', run: `${STACK}-p2` },
-    { text: `PR 3/3 Watch the stack · pending · → percolator/${STACK}-p2`, url: null, run: `${STACK}-p3` },
-    { text: 'pending: merged #12', url: null, run: null },
+    { text: 'PR 1/3 #11 Add the config key · ready · merges next', url: 'https://github.com/o/r/pull/11', run: null },
+    { text: 'PR 2/3 #12 Cut the stack · draft · restack due', url: 'https://github.com/o/r/pull/12', run: RESTACK },
+    { text: 'PR 3/3 #13 Watch the stack · draft', url: 'https://github.com/o/r/pull/13', run: null },
+    { text: 'pending: updated #12', url: null, run: null },
+  ]);
+});
+
+test('stackRows before the stack is opened: one row per layer with its checks', () => {
+  assert.deepEqual(stackRows(buildingParent()), [
+    { text: 'layer 1/3 Add the config key · checks ✓', url: null, run: null },
+    { text: 'layer 2/3 Cut the stack · checks ✗', url: null, run: null },
+    { text: 'layer 3/3 Watch the stack · checks not checked', url: null, run: null },
   ]);
 });
 
@@ -3789,13 +3833,24 @@ test('stackRows is empty for a run without a stack, a null stack and an unreadab
   assert.deepEqual(stackRows({ id: 'x', status: 'unreadable', error: 'e' } as any), []);
 });
 
-test('linkedLine names a stack child by its part and the issue, and a stacking parent by its PRs and how many are open', () => {
+test('stackAnchor is the last row of the anchor stage, the first row when there is none, and -1 without a stack', () => {
+  const row = (stage: string, type = 'stage') => ({ type, step: { id: stage, stage } }) as any;
+  const rows = [row('intake'), row('plan'), row('plan', 'hook'), row('implement'), row('review'), row('deliver'), row('deliver')];
+  assert.equal(stackAnchor(rows, stackParent()), 6);
+  assert.equal(stackAnchor(rows, buildingParent()), 1);
+  assert.equal(stackAnchor(rows.slice(0, 5), stackParent()), 0);
+  assert.equal(stackAnchor(rows, stackParent({ stack: null })), -1);
+  assert.equal(stackAnchor(rows, readable('t8')), -1);
+});
+
+test('linkedLine counts a stacking parent from its stack: the ready PR and a due restack, or its layers before opening', () => {
   const parent = stackParent();
-  const child = stackChild(2);
-  assert.deepEqual(linkedLine(child, [parent, child]), { text: '↳ PR 2 of 3 of #95: Part 2', run: STACK });
-  assert.deepEqual(linkedLine(parent, [parent, child]), { text: '→ 3 PRs · 2 open', run: `${STACK}-p2` });
-  const merged = stackParent();
-  (merged as any).stack.prs[0].state = 'merged';
-  (merged as any).stack.prs[1].state = 'merged';
-  assert.deepEqual(linkedLine(merged, [merged]), { text: '→ 3 PRs · 0 open', run: null });
+  assert.deepEqual(linkedLine(parent, [parent, restackRun()]), { text: '→ 3 PRs · #11 merges next · restack due', run: RESTACK });
+  assert.deepEqual(linkedLine(parent, [parent]), { text: '→ 3 PRs · #11 merges next · restack due', run: null });
+  const calm = stackParent();
+  for (const p of (calm as any).stack.prs) p.restackDue = false;
+  (calm as any).stack.prs[0].ready = false;
+  assert.deepEqual(linkedLine(calm, [calm]), { text: '→ 3 PRs', run: null });
+  const building = buildingParent();
+  assert.deepEqual(linkedLine(building, [building]), { text: '→ 3 layers · none open', run: null });
 });

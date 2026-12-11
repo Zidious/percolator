@@ -33,10 +33,14 @@ export function sortRuns(runs) {
   return [...runs].sort((a, b) => rank(a) - rank(b) || created(b) - created(a));
 }
 
-/** "active": everything except completed and failed runs that need nothing; "all": everything. */
+/** A completed run whose stack perc still follows, with a PR neither merged nor closed: its work goes on, on GitHub. */
+const stackOpen = (r) => r.status === 'completed' && r.stack?.followed === true && (r.stack.prs ?? []).some((p) => p.state !== 'merged' && p.state !== 'closed');
+
+/** "active": everything except completed and failed runs that need nothing, but a completed run whose stack is still
+ *  open; "all": everything. */
 export function visibleRuns(runs, filter) {
   if (filter === 'all') return [...runs];
-  return runs.filter((r) => needsYou(r) || (r.status !== 'completed' && r.status !== 'failed'));
+  return runs.filter((r) => needsYou(r) || stackOpen(r) || (r.status !== 'completed' && r.status !== 'failed'));
 }
 
 /** `text` with its first letter capitalised: the panel's labels are in sentence case. */
@@ -71,6 +75,7 @@ export function rowState(run) {
     const loop = (run.loops ?? []).find((l) => l.from === step && l.round > 0);
     return loop ? { tone: 'working', text: `${step}`, round: `Round ${roundOf(loop).n}/${loop.max}` } : { tone: 'working', text: `${step}` };
   }
+  if (stackOpen(run)) return { tone: 'muted', text: 'Stack open' };
   if (run.status === 'completed') {
     const end = completedAs(run);
     if (end.kind === 'pr') return { tone: 'muted', text: `Delivered · PR #${end.pr.split('/').pop()}` };
@@ -595,7 +600,8 @@ const sentBack = (run, step) => {
 function pipeState(run, step) {
   if (step.id === run.currentStep && run.status !== 'completed') return 'active';
   if (FAILED.has(step.status) && !sentBack(run, step)) return 'failed';
-  if (step.status === 'skipped') return 'skipped';
+  // a step another step did instead (stack-open delivers as stacked PRs) is past, not skipped
+  if (step.status === 'skipped') return step.doneBy ? 'past' : 'skipped';
   return step.status === 'pending' ? 'future' : 'past';
 }
 
@@ -678,14 +684,19 @@ export function pipelineMarks(rows, stopSel) {
 /** Why a skipped step did not run: `Skipped: <reason>`, else `Skipped`. */
 const skippedNote = (s) => (s.skipReason ? `Skipped: ${s.skipReason}` : 'Skipped');
 
+/** A step another step did instead: `Done by <step> · <reason>`, else null. */
+const doneByNote = (s) => (s.doneBy ? [`Done by ${s.doneBy}`, s.skipReason].filter(Boolean).join(' · ') : null);
+
 /** A guarded step that has not run: its guard. */
 const guardNote = (row) => (row.when && row.state === 'future' ? `when ${row.when}` : '');
 
-/** The muted note beside a hook row: why it was skipped; else where it runs, the round when a loop went back to it
+/** The muted note beside a hook row: why it was skipped, or which step did it instead; else where it runs, the round when a loop went back to it
  *  (past round 1), its latest gate decision, how long it took (or has waited), its guard before it runs. */
 export function hookNote(run, row, now) {
   const s = row.step;
   if (row.state === 'skipped') return skippedNote(s);
+  const done = doneByNote(s);
+  if (done) return done;
   const waited = s.status === 'waiting' && s.startedAt ? `waiting ${ago(s.startedAt, now)}` : '';
   const decision = decisionNote(stepAttempts(run, s.id).at(-1)?.decision);
   const n = roundAt(run, s.id);
@@ -695,11 +706,13 @@ export function hookNote(run, row, now) {
 }
 
 /** The muted note beside a stage row: past round 1 of a loop back to it, its round and latest time; why it was
- *  skipped; its guard before it runs; how long it took once it ran. */
+ *  skipped, or which step did it instead; its guard before it runs; how long it took once it ran. */
 export function stageNote(run, row, now) {
   const round = roundNote(run, row.step.id, now);
   if (round) return round;
   if (row.state === 'skipped') return skippedNote(row.step);
+  const done = doneByNote(row.step);
+  if (done) return done;
   const guard = guardNote(row);
   if (guard) return sentence(guard);
   return row.state === 'past' ? took(row.step, now) : '';
@@ -1164,25 +1177,31 @@ function fromLine(run, runs) {
   const p = runs.find((r) => r.id === run.parent && r.status !== 'unreadable');
   if (!p) return { text: `↳ from ${run.parent}`, run: null };
   const entry = (p.children ?? []).find((c) => c.id === run.id);
-  if (entry?.part) return { text: `↳ PR ${entry.part.k} of ${entry.part.n} of ${p.ticket ? `#${p.ticket.number}` : p.pipeline}: ${entry.part.title}`, run: p.id };
   const slice = entry?.slice;
   if (slice) return { text: `↳ slice ${slice.index} of ${p.ticket ? `#${p.ticket.number}` : p.pipeline}: ${slice.title}`, run: p.id };
   const own = p.ticket && run.ticket && p.ticket.ref === run.ticket.ref;
   return { text: `↳ from ${p.ticket && !own ? `#${p.ticket.number}` : p.pipeline}`, run: p.id };
 }
 
-/** What a parent started: its slices and how many started (all started: just the count), else how many runs; clicking
- *  selects the first child still listed (null when none is). Null for a run with no children. */
+/** A stacking parent's stack, counted from its PRs: `→ <n> PRs`, the PR that can merge and whether a restack is due,
+ *  or `→ <n> layers · none open` before the stack is opened; clicking selects the first live run on a PR still listed. */
+function stackLine(run, runs) {
+  const prs = run.stack.prs;
+  const live = prs.find((x) => x.run !== null && runs.some((r) => r.id === x.run && r.status !== 'unreadable'))?.run ?? null;
+  if (prs.every((x) => x.number === null)) return { text: `→ ${prs.length} layers · none open`, run: live };
+  const ready = prs.find((x) => x.ready);
+  const due = prs.some((x) => x.restackDue);
+  return { text: `→ ${prs.length} PRs${ready ? ` · #${ready.number} merges next` : ''}${due ? ' · restack due' : ''}`, run: live };
+}
+
+/** What a parent started: a stack's PRs (`stackLine`), else its slices and how many started (all started: just the
+ *  count), else how many runs; clicking selects the first child still listed (null when none is). Null for a run with
+ *  neither a stack nor children. */
 function startedLine(run, runs) {
+  if (run.stack && run.stack.prs.length > 0) return stackLine(run, runs);
   const children = run.children ?? [];
   if (children.length === 0) return null;
   const first = children.find((c) => runs.some((r) => r.id === c.id && r.status !== 'unreadable'))?.id ?? null;
-  if (children.some((c) => c.part)) {
-    const prs = run.stack?.prs;
-    const n = prs ? prs.length : children.length;
-    const open = prs ? prs.filter((x) => x.state === 'draft' || x.state === 'ready').length : children.filter((c) => c.status !== 'completed' && c.status !== 'failed').length;
-    return { text: `→ ${n} PRs · ${open} open`, run: first };
-  }
   const slices = children.filter((c) => c.slice);
   if (slices.length === 0) return { text: `→ ${children.length} run${children.length === 1 ? '' : 's'}`, run: first };
   const n = slices.length;
@@ -1815,16 +1834,31 @@ export function fanOutRow(rows) {
 
 // ── stacked PRs ──
 
-/** A stacking parent's PRs, one row each (`PR <k>/<n> #<number> <title> · <state> · → <base>`, no number before the PR is
- *  opened), then one per event the watcher saw waiting (`pending: <event> #<n>`). A PR row carries its URL and its run;
- *  empty for a run without a stack. */
+/** A layer's checks result as a row shows it. */
+const checksMark = (c) => (c === 'pass' ? '✓' : c === 'fail' ? '✗' : 'not checked');
+
+/** A stacking parent's layers, one row each: once opened its PR (`PR <k>/<n> #<number> <title> · <state>`, then
+ *  ` · merges next` on the PR that can merge and ` · restack due`), before that its checks (`layer <k>/<n> <title> · checks
+ *  ✓|✗|not checked`); then one per event the watcher saw waiting (`pending: <event> #<n>`). A row carries its PR's URL
+ *  and the live run on it; empty for a run without a stack. */
 export function stackRows(run) {
   if (run.status === 'unreadable' || !run.stack) return [];
   const { prs = [], pending = [] } = run.stack;
+  const text = (p) =>
+    p.number === null
+      ? `layer ${p.k}/${prs.length} ${p.title} · checks ${checksMark(p.checks)}`
+      : `PR ${p.k}/${prs.length} #${p.number} ${p.title} · ${p.state}${p.ready ? ' · merges next' : ''}${p.restackDue ? ' · restack due' : ''}`;
   return [
-    ...prs.map((p) => ({ text: `PR ${p.k}/${prs.length} ${p.number === null ? '' : `#${p.number} `}${p.title} · ${p.state} · → ${p.base}`, url: p.url ?? null, run: p.run ?? null })),
+    ...prs.map((p) => ({ text: text(p), url: p.url ?? null, run: p.run ?? null })),
     ...pending.map((e) => ({ text: `pending: ${e.event} #${e.number}`, url: null, run: null })),
   ];
+}
+
+/** The pipeline row a stacking parent's layers hang under: the last row of its `anchorStage` (the stage that wrote the
+ *  layers, then the exit stage once the stack is opened), the first row when there is none; -1 without a stack. */
+export function stackAnchor(rows, run) {
+  if (run.status === 'unreadable' || !run.stack) return -1;
+  return Math.max(rows.findLastIndex((r) => r.type === 'stage' && r.step.stage === run.stack.anchorStage), 0);
 }
 
 /** A pipeline row's label: a preview's exits as alternatives (`pr_review | none`), the stage of a `<stage>.<n>` step (the router's `route.3` reads `route`), else the step id. */

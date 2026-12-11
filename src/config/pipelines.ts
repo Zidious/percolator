@@ -213,7 +213,7 @@ export function stackPipelines(specs: Record<string, PipelineSpec>): Set<string>
 
 const requiredInputs = (spec: PipelineSpec): string[] => Object.entries(spec.inputs).filter(([, d]) => d.required).map(([k]) => k);
 
-/** A pipeline's stack: only a pipeline that opens PRs from its implement stage can stack, and its events start pipelines that take the PR. */
+/** A pipeline's stack: one stage writes layers, a later one builds them, a pr exit opens them, and its events start pipelines that take the PR. */
 function checkStack(spec: PipelineSpec, merged: MergedPipeline, specs: Record<string, PipelineSpec>, profile: string, at: (key: string) => Where): void {
   const p = spec.name;
   const stack = spec.stack!;
@@ -225,21 +225,28 @@ function checkStack(spec: PipelineSpec, merged: MergedPipeline, specs: Record<st
   }
   if (spec.fan_out !== undefined) throw fail(`pipeline "${p}" cannot set both stack and fan_out; remove one`, at('.stack'));
   const stages = spec.stages ?? [];
-  const impl = stages.indexOf('implement');
-  if (impl < 0 || impl === stages.length - 1) {
-    throw fail(`stack: pipeline "${p}" needs an implement stage with a stage after it; add implement before its exit`, at('.stack'));
+  const writers = stages.filter((s) => spec.outputs?.[s]?.includes('layers'));
+  if (writers.length === 0) {
+    throw fail(`stack: pipeline "${p}" has no stage that writes layers; add layers to one stage's outputs (for example outputs: { plan: [layers] })`, at('.stack'));
+  }
+  if (writers.length > 1) {
+    throw fail(`stack: pipeline "${p}" lists layers in both ${writers[0]} and ${writers[1]}; keep it in one`, at('.outputs'));
   }
   const kinds = exitKinds(spec, merged);
+  // the stage after the layers stage builds them, so it cannot be an exit
+  if (stages.indexOf(writers[0]!) + 1 >= stages.length - Math.max(1, kinds.length)) {
+    throw fail(`stack: pipeline "${p}" needs a stage after ${writers[0]} to build the layers; add one before the exit`, at('.stack'));
+  }
   if (!kinds.includes('pr')) {
     throw fail(
       `stack: needs a pr exit, but pipeline "${p}" ends in ${kinds.length > 0 ? kinds.join(', ') : 'no exit'}; end it with { builtin: github.open_pr } or remove stack`,
       at('.stack'),
     );
   }
-  // A PR run whose guarded non-PR exit ran would complete without its PR, and the parent would take that as done.
+  // a stacking pipeline's exit opens the stack: a run whose guarded non-PR exit ran would complete without opening it
   if (kinds.some((k) => k !== 'pr')) {
     throw fail(
-      `stack: needs a pr exit, but pipeline "${p}" ends in ${kinds.join(', ')}; each PR run must open its PR, so end it only with { builtin: github.open_pr } or remove stack`,
+      `stack: needs a pr exit, but pipeline "${p}" ends in ${kinds.join(', ')}; a stacking pipeline's exit opens the stack, so end it only with { builtin: github.open_pr } or remove stack`,
       at('.stack'),
     );
   }

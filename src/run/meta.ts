@@ -7,9 +7,12 @@ import { loadState } from '../engine/state.ts';
 import type { RunState } from '../engine/state.ts';
 import { runGit } from '../grounds/git.ts';
 import { terminalName } from '../runtime/herdr-runtime.ts';
+import { STACK_EVENTS } from '../stack/events.ts';
+import type { StackEvent } from '../stack/events.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
 import { UsageError } from '../util/errors.ts';
 import { writeFileAtomic } from '../util/fs.ts';
+import { runDir } from '../workspace/run-dir.ts';
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
@@ -36,8 +39,6 @@ export type RunMeta = {
   parent?: string;
   /** a fan-out slice: the parent run, the slice's 1-based index, the stage it starts from and its title */
   fanOut?: FanOutMeta;
-  /** one PR's run of a stack: the parent run, the PR's 1-based part, how many parts, and its stack.md title */
-  stack?: StackMeta;
   /** the `perc watch` trigger that started the run; absent on a manual run */
   trigger?: RunTrigger;
   /** local clone the run was started from (status JSON's `repo`) */
@@ -55,13 +56,16 @@ export type RunMeta = {
 
 export type FanOutMeta = { parent: string; slice: number; from: string; title: string };
 
-export type StackMeta = { parent: string; k: number; n: number; title: string };
-
 /**
  * The trigger that started a run; `detail` is ready to show: the cron (and time zone) of a schedule, the
  * label, `#<n>` of a PR, the branch of a failed check.
  */
-export type RunTrigger = { kind: TriggerKind; detail?: string };
+export type RunTrigger = {
+  kind: TriggerKind;
+  detail?: string;
+  /** a stack trigger's event: what the run's stack builtins do depends on it (an `updated` run restacks only upward) */
+  event?: StackEvent;
+};
 
 /**
  * The Herdr space name: repo, issue (or the pipeline of a ticketless run), and the run id's suffix,
@@ -94,16 +98,14 @@ function isFanOut(v: unknown): boolean {
   return typeof f.parent === 'string' && isInt(f.slice) && typeof f.from === 'string' && typeof f.title === 'string';
 }
 
-function isStack(v: unknown): boolean {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
-  const s = v as Record<string, unknown>;
-  return typeof s.parent === 'string' && isInt(s.k) && isInt(s.n) && typeof s.title === 'string';
-}
-
 function isTrigger(v: unknown): boolean {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
   const t = v as Record<string, unknown>;
-  return (TRIGGER_KINDS as readonly unknown[]).includes(t.kind) && (t.detail === undefined || typeof t.detail === 'string');
+  return (
+    (TRIGGER_KINDS as readonly unknown[]).includes(t.kind) &&
+    (t.detail === undefined || typeof t.detail === 'string') &&
+    (t.event === undefined || (STACK_EVENTS as readonly unknown[]).includes(t.event))
+  );
 }
 
 function invalidField(r: Record<string, unknown>): string | undefined {
@@ -121,7 +123,6 @@ function invalidField(r: Record<string, unknown>): string | undefined {
     if ((r.ticket === undefined) !== (r.issue === undefined)) return r.ticket === undefined ? 'ticket' : 'issue';
     if (r.parent !== undefined && typeof r.parent !== 'string') return 'parent';
     if (r.fanOut !== undefined && !isFanOut(r.fanOut)) return 'fanOut';
-    if (r.stack !== undefined && !isStack(r.stack)) return 'stack';
     if (r.trigger !== undefined && !isTrigger(r.trigger)) return 'trigger';
   }
   if (typeof r.keepTerminals !== 'boolean') return 'keepTerminals';
@@ -172,6 +173,22 @@ export function driverName(runId: string, ticket: string): string {
 }
 
 type LiveRun = { runId: string; pipeline: string; status: 'running' | 'paused' };
+
+/** Whether run `runId` is live (`running` or `paused`); false for no id, or a run dir without a readable state.json. */
+export async function runLive(home: string, runId: string): Promise<boolean> {
+  if (runId === '') return false;
+  try {
+    const { status } = await loadState(runDir(home, runId));
+    return status === 'running' || status === 'paused';
+  } catch {
+    return false;
+  }
+}
+
+/** Whether run `runId` still exists (`runExists`) and has ended: a merged event's run ended this way was handled. */
+export async function runEnded(home: string, runId: string, runExists: (runId: string) => Promise<boolean>): Promise<boolean> {
+  return (await runExists(runId)) && !(await runLive(home, runId));
+}
 
 /**
  * The live (`running` or `paused`) run on `ticket`, if any. With `except.parent`, that parent and its

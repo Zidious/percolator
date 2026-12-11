@@ -9,6 +9,8 @@ export type NodeOutcome = {
   questions?: string[];
   /** pass only: every later step is recorded skipped with this reason and the run completes (ignored while a jump is pending) */
   skipRest?: string;
+  /** with skipRest: this step did what the later steps would have (they are recorded `doneBy` it, not just skipped) */
+  skipRestDone?: true;
 };
 
 /** One back-edge loop containing a step: its round counts the rounds granted past the cap (`round` > `maxRounds` then). */

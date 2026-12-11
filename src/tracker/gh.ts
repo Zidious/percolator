@@ -43,7 +43,8 @@ export interface Gh {
   findPr(repo: string, head: string): Promise<{ number: number; url: string } | undefined>;
   /** Returns the new PR's URL; `draft` opens it as a draft. */
   createPr(repo: string, o: { base: string; head: string; title: string; bodyFile: string; draft?: boolean }): Promise<string>;
-  editPr(repo: string, n: number, bodyFile: string): Promise<void>;
+  /** Sets the PR's body, and its title when given one. */
+  editPr(repo: string, n: number, bodyFile: string, title?: string): Promise<void>;
   /** The PR in any state (unlike `findPr`, which lists open ones only). */
   prView(repo: string, n: number): Promise<PrView>;
   /** Marks a draft PR ready for review. */
@@ -249,8 +250,10 @@ export function cliGh(o: { exec?: Exec; bin?: string } = {}): Gh {
       ]);
       return out.trim();
     },
-    async editPr(repo, n, bodyFile) {
-      await call('pr edit', ['pr', 'edit', '--repo', repo, '--body-file', bodyFile, '--', String(n)]);
+    async editPr(repo, n, bodyFile, title) {
+      await call('pr edit', [
+        'pr', 'edit', '--repo', repo, '--body-file', bodyFile, ...(title !== undefined ? [`--title=${title}`] : []), '--', String(n),
+      ]);
     },
     async prView(repo, n) {
       const out = await call('pr view', [

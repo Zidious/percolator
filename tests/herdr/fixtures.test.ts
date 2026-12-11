@@ -368,12 +368,23 @@ test("the config fixture's exit help lists every exit kind", () => {
   for (const h of helps) assert.equal(h, EXIT_KINDS.join(', '));
 });
 
-test('the stack fixture has a stacking parent with two PR runs and a third not started', () => {
-  const runs = readFixture('stack.json').runs;
-  assert.equal(readFixture('stack.json').schema, 3);
-  const parent = runs.find((r: any) => r.stack !== null && r.stack !== undefined);
-  assert.deepEqual(parent.children.map((c: any) => [c.id, c.part.k, c.part.n, c.status]), [1, 2, 3].map((k) => [`${parent.id}-p${k}`, k, 3, ['completed', 'running', 'pending'][k - 1]]));
-  assert.deepEqual(parent.stack.prs.map((p: any) => [p.k, p.state, p.number]), [[1, 'ready', 11], [2, 'draft', 12], [3, 'pending', null]]);
-  assert.equal(parent.stack.pending[0].event, 'promote');
-  for (const c of parent.children.filter((c: any) => c.status !== 'pending')) assert.equal(runs.find((r: any) => r.id === c.id).parent, parent.id);
+test('the stack fixture has an opened stack with a restack run on a PR, and a stack still building its layers', () => {
+  const fx = readFixture('stack.json');
+  assert.equal(fx.schema, 4);
+  const stacks = fx.runs.filter((r: any) => r.stack !== null && r.stack !== undefined);
+  assert.equal(stacks.length, 2);
+  const [opened, building] = stacks;
+  // opened: under the exit stage, PR 1 can merge, PR 2's restack runs and is listed
+  assert.equal(opened.stack.anchorStage, 'deliver');
+  assert.ok(opened.steps.some((s: any) => s.id === 'stack-open' && s.stage === 'deliver'));
+  assert.deepEqual(opened.stack.prs.map((p: any) => [p.k, p.state, p.number, p.ready, p.restackDue]), [[1, 'ready', 11, true, false], [2, 'draft', 12, false, true], [3, 'draft', 13, false, false]]);
+  const restack = fx.runs.find((r: any) => r.id === opened.stack.prs[1].run);
+  assert.equal(restack.pipeline, 'stack-restack');
+  assert.equal(restack.inputs.pr, opened.stack.prs[1].url);
+  assert.deepEqual(opened.stack.pending.map((e: any) => [e.event, e.number]), [['updated', 12]]);
+  // building: under the stage that wrote the layers, each with its checks, none opened
+  assert.equal(building.stack.anchorStage, 'plan');
+  assert.ok(building.steps.some((s: any) => s.id === 'stack-init' && s.stage === 'plan'));
+  assert.deepEqual(building.stack.prs.map((p: any) => [p.state, p.number, p.checks]), [['local', null, 'pass'], ['local', null, 'fail'], ['local', null, null]]);
+  for (const r of fx.runs) for (const c of r.children ?? []) assert.equal(c.part, undefined, r.id);
 });

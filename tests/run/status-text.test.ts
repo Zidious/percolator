@@ -63,6 +63,16 @@ test("historyLines follows a claude attempt's line with its session log", () => 
   assert.deepEqual(historyLines(history, timeline), ['  intake a1 pass', '  groom a1 pass', `    session log: ${log}`, '  plan  skipped (no plan)']);
 });
 
+test('historyLines gives a layers: each step one line per layer it ran on, the last with the attempt\'s status', () => {
+  const history = [rec('rebase', 1, 'pass'), rec('verify', 1, 'fail'), rec('push', 1, 'pass')];
+  assert.deepEqual(historyLines(history, [], { 'verify/1': [2, 3] }), ['  rebase a1 pass', '  verify l2 a1 pass', '  verify l3 a1 fail', '  push a1 pass']);
+});
+
+test('historyLines says a step another step did instead was done by it', () => {
+  const deliver: StepRecord = { ...rec('deliver', 1, 'skipped', '3 stacked PRs'), doneBy: 'stack-open' };
+  assert.deepEqual(historyLines([rec('stack-open', 1, 'pass'), deliver], []), ['  stack-open a1 pass', '  deliver  done by stack-open (3 stacked PRs)']);
+});
+
 test('historyLines gives no session log line when the log is not found', () => {
   const timeline = [entry('groom', 1, { id: 'u-1', log: null, earlier: [], subagents: [] })];
   assert.deepEqual(historyLines([rec('groom', 1, 'pass')], timeline), ['  groom a1 pass']);
@@ -162,19 +172,34 @@ test('historyLines lists the sub-agents of a session the live attempt adopted on
   ]);
 });
 
-test("stackLines lists the stack's PRs by part with their numbers and states", () => {
+const STACK = { base: 'main', followed: true, reason: null, anchorStage: 'deliver', pending: [], seenAt: null, asking: null };
+const layer = { branch: 'b', url: null, number: null, state: 'local', checks: null, ready: false, restackDue: false, run: null } as const;
+
+test("stackLines lists an opened stack's PRs with their states, the one that can merge, a due restack and the run on it", () => {
   assert.deepEqual(
     stackLines({
-      base: 'main', followed: true, reason: null, pending: [], seenAt: null, asking: null,
+      ...STACK,
       prs: [
-        { k: 1, title: 'One', run: 'p-p1', branch: 'b1', base: 'main', number: 11, url: 'u', state: 'ready' },
-        { k: 2, title: 'Two', run: 'p-p2', branch: 'b2', base: 'b1', number: null, url: null, state: 'pending' },
+        { ...layer, k: 1, title: 'One', number: 11, url: 'u1', state: 'ready', checks: 'pass', ready: true },
+        { ...layer, k: 2, title: 'Two', number: 12, url: 'u2', state: 'draft', restackDue: true, run: 'r2' },
       ],
     }),
-    ['stack (base main):', '  1. One: #11 ready (p-p1, onto main)', '  2. Two: not opened yet (p-p2, onto b1)'],
+    ['stack (base main):', '  1. One: #11 ready · merges next', '  2. Two: #12 draft · restack due (run r2)'],
   );
-  assert.equal(
-    stackLines({ base: 'main', followed: false, reason: 'merged', pending: [], seenAt: null, asking: null, prs: [] })[0],
-    'stack (base main, no longer followed: merged):',
+  assert.equal(stackLines({ ...STACK, followed: false, reason: 'merged', prs: [] })[0], 'stack (base main, no longer followed: merged):');
+});
+
+test("stackLines lists a stack's layers before it is opened with their checks", () => {
+  assert.deepEqual(
+    stackLines({
+      ...STACK,
+      anchorStage: 'plan',
+      prs: [
+        { ...layer, k: 1, title: 'One', checks: 'pass' },
+        { ...layer, k: 2, title: 'Two', checks: 'fail' },
+        { ...layer, k: 3, title: 'Three' },
+      ],
+    }),
+    ['stack (base main):', '  1. One: not opened yet · checks ✓', '  2. Two: not opened yet · checks ✗', '  3. Three: not opened yet · checks not checked'],
   );
 });

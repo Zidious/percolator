@@ -97,7 +97,7 @@ export async function watchLoop(o: WatchOptions, deps: DriverDeps & { signal?: A
   // repos not yet recovered after the restart, and not yet polled once since it: kept per repo, so a repo
   // whose first poll fails (validate, origin, gh) still gets both on its first poll that gets that far; and the
   // run dirs whose broken stack.json this watcher already logged, and when it started
-  // (wall-clock time, compared with each stack's cutAt, or stack.json's birthtime in a file written before cutAt)
+  // (wall-clock time, compared with each stack's openedAt)
   const fresh = { recover: new Set(o.repos), seed: new Set(o.repos), stacksLogged: new Set<string>(), started: new Date() };
   // beat before the first pass and after each repo, so a long pass (recovery, slow grounds) never looks dead
   const polls: Record<string, PollResult> = {};

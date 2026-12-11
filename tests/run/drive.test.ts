@@ -11,6 +11,7 @@ import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
 import { statusJson } from '../../src/run/status.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
+import type { StackFile } from '../../src/stack/file.ts';
 import { writeDecision } from '../../src/tracker/gate-store.ts';
 import { GATE_MARKER } from '../../src/tracker/markers.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
@@ -770,6 +771,54 @@ test("a script step with stdout runs through the driver's perc entry", async () 
   }
 });
 
+test('a layers: each node runs once per layer of the run stack', async () => {
+  const e = await setup();
+  try {
+    await e.writeConfig(TRACKER, BINDINGS.map((b) => b.replace("review: { command: [review-script, '{outputs_dir}'] }", "review: { command: [review-script, '{outputs_dir}'], layers: each }")));
+    const meta = await e.prepare();
+    const branches = [1, 2].map((k) => `percolator/${meta.runId}-l${k}`);
+    for (const b of branches) await git(e.root, 'branch', b);
+    const stack: StackFile = {
+      version: 2, parent: meta.runId, pipeline: 'feature', ticket: `${REPO}#5`, issue: 5, repo: REPO, base: 'main', followed: true,
+      prs: branches.map((branch, i) => ({ k: i + 1, title: `Part ${i + 1}`, branch, criteria: [], state: 'local' as const })),
+    };
+    await fs.writeFile(path.join(e.runDir(meta), 'stack.json'), JSON.stringify(stack));
+    e.decisions.push('/percolator approve');
+    await drive(meta.runId, e.deps);
+    assert.deepEqual(runs(e, 'review').map((c) => (c[1] as { name: string }).name), [name(meta, 'review.l1'), name(meta, 'review.l2')]);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+const STACKING = [TRACKER, '    pipelines:', '      feature:', '        outputs: { plan: [layers] }', '        stack: {}'].join('\n');
+
+test('a stacking run with no stack.json yet resumes on one of its layer branches, as gh stack init leaves it', async () => {
+  const e = await setup(STACKING);
+  try {
+    const meta = await e.prepare();
+    // gh stack init made the branches and left the worktree on the top one; the run stopped before stack.json
+    await git(meta.worktree, 'checkout', '--quiet', '-b', `percolator/${meta.runId}-l3`);
+    e.decisions.push('/percolator approve');
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed', state.pausedReason);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a run whose graph does not stack still refuses a worktree on a layer branch of its own', async () => {
+  const e = await setup();
+  try {
+    const meta = await e.prepare();
+    const layer = `percolator/${meta.runId}-l3`;
+    await git(meta.worktree, 'checkout', '--quiet', '-b', layer);
+    await assert.rejects(drive(meta.runId, e.deps), (err: Error) => err.message === `worktree ${meta.worktree} is on ${layer}, expected ${meta.branch}`);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test("an agent prompt naming a declared optional input the run was not given renders it empty", async () => {
   const e = await setup(
     DD_ALERT.replace('          alert_url: { required: true }', '          alert_url: { required: true }\n          note: { required: false }').replace(
@@ -1242,11 +1291,36 @@ test('a fan-out slice asking questions is answered by its own id, and its own dr
   }
 });
 
-test('stackTask: a stack child names its part, a stacking pipeline cuts, any other run says nothing', () => {
-  const stack = { parent: 'p', k: 2, n: 3, title: 'T' };
-  assert.deepEqual(stackTask({ stack }, { stack: {} }), { stack: { part: { k: 2, n: 3 } } });
-  assert.deepEqual(stackTask({}, { stack: {} }), { stack: { cut: true } });
-  assert.deepEqual(stackTask({}, {}), {});
+test('stackTask: the layers stage and its cap, and once stack.json exists the build stage and its layers; nothing without a stack', () => {
+  const graph = { stack: { layersStage: 'plan', buildStage: 'implement' } };
+  assert.deepEqual(stackTask({ stack: { max_prs: 3 } }, graph, undefined), { layersStage: 'plan', maxPrs: 3 });
+  assert.deepEqual(stackTask({ stack: {} }, graph, undefined), { layersStage: 'plan', maxPrs: 5 });
+  const stackFile: StackFile = {
+    version: 2,
+    parent: 'r1',
+    pipeline: 'feature',
+    ticket: 'o/r#7',
+    issue: 7,
+    repo: REPO,
+    base: 'main',
+    prs: [
+      { k: 1, title: 'Schema', branch: 'percolator/r1-l1', criteria: [], state: 'local' },
+      { k: 2, title: 'Parser', branch: 'percolator/r1-l2', criteria: [1, 3], state: 'local' },
+    ],
+    followed: true,
+  };
+  assert.deepEqual(stackTask({ stack: { max_prs: 3 } }, graph, stackFile), {
+    layersStage: 'plan',
+    maxPrs: 3,
+    build: {
+      buildStage: 'implement',
+      layers: [
+        { k: 1, title: 'Schema', branch: 'percolator/r1-l1' },
+        { k: 2, title: 'Parser', branch: 'percolator/r1-l2' },
+      ],
+    },
+  });
+  assert.equal(stackTask({}, {}, undefined), undefined);
 });
 
 test('with another run gate waiting on the ticket a bare approve is ignored; one naming the run answers it', async () => {

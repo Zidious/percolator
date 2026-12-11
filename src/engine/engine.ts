@@ -182,7 +182,7 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
       state.cursor = i + 1;
       // a pending jump is decided as usual: skipRest never swallows a round
       if (outcome.skipRest !== undefined && state.pendingJump === undefined) {
-        for (let j = i + 1; j < steps.length; j++) recordSkipped(j, outcome.skipRest);
+        for (let j = i + 1; j < steps.length; j++) recordSkipped(j, outcome.skipRest, outcome.skipRestDone ? step.id : undefined);
         state.cursor = steps.length;
         state.status = 'completed';
         await persist();
@@ -207,12 +207,14 @@ export async function runGraph(graph: Graph, state: RunState, deps: RunDeps): Pr
     await persist();
   }
 
-  function recordSkipped(i: number, reason: string): void {
+  function recordSkipped(i: number, reason: string, doneBy?: string): void {
     const step = steps[i]!;
     const at = now();
     const attempt = (state.executed[step.id] ?? 0) + 1;
     state.executed[step.id] = attempt;
-    state.history.push({ stepId: step.id, attempt, startedAt: at, endedAt: at, status: 'skipped', outputs: {}, skipReason: reason });
+    state.history.push({
+      stepId: step.id, attempt, startedAt: at, endedAt: at, status: 'skipped', outputs: {}, skipReason: reason, ...(doneBy !== undefined ? { doneBy } : {}),
+    });
   }
 
   /** The exit of the tail that passed, if one did. */

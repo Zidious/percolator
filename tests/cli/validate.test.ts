@@ -803,8 +803,8 @@ test('a profile mapping naming a stage no pipeline in the profile has is refused
   );
 });
 
-const pipelineUse = (pipeline: string, applies: string, extra = '') =>
-  `      ${pipeline}:\n${extra}        use:\n          - { from: team, file: policies/sdlc.md, as: policy, applies_to: ${applies} }\n`;
+const pipelineUse = (pipeline: string, applies: string) =>
+  `      ${pipeline}:\n        use:\n          - { from: team, file: policies/sdlc.md, as: policy, applies_to: ${applies} }\n`;
 
 test("a pipeline's own mapping is checked against that pipeline only, saying so", async () => {
   // groom is feature's, not hotfix's: hotfix's own mapping cannot name it
@@ -824,16 +824,6 @@ test("a slice run keeps its pipeline's mappings that name stages before the slic
     (abs) => pipelinesConfig(abs, epicLines.replace('      epic:\n', pipelineUse('epic', '[plan, implement]'))),
     async (cfg) => {
       const child = await validate({ ...opts(), configFile: cfg, profile: 'default', pipeline: 'epic', sliceFrom: 'implement' });
-      assert.deepEqual(child.graph.steps.filter((s) => mappingsFor(s, child.mappings).length > 0).map((s) => s.id), ['implement']);
-    },
-  );
-});
-
-test("a stack child run keeps its pipeline's mappings that name stages before implement", async () => {
-  await withConfig(
-    (abs) => pipelinesConfig(abs, pipelineUse('feature', '[plan, implement]', '        stack: {}\n')),
-    async (cfg) => {
-      const child = await validate({ ...opts(), configFile: cfg, profile: 'default', pipeline: 'feature', stackChild: true });
       assert.deepEqual(child.graph.steps.filter((s) => mappingsFor(s, child.mappings).length > 0).map((s) => s.id), ['implement']);
     },
   );
@@ -877,10 +867,10 @@ test("a pipeline whose own graph use declares another pipeline still has the pro
 });
 
 test('a profile mapping is not refused for a step only a pipeline that does not build has; that pipeline reports its own error', async () => {
-  // feature stacks (its graph has the built-in stack step) but leaves groom unbound, so its graph does not build
+  // feature stacks (its graph has the built-in stack-init step) but leaves groom unbound, so its graph does not build
   await withConfig(
     (abs) =>
-      pipelinesConfig(abs, `      feature:\n        stack: {}\n${profileUse('[implement, stack]')}`).replace('      groom: { agent: claude }\n', ''),
+      pipelinesConfig(abs, `      feature:\n        outputs: { plan: [layers] }\n        stack: {}\n${profileUse('[implement, stack-init]')}`).replace('      groom: { agent: claude }\n', ''),
     async (cfg) => {
       const { results } = await validateEach({ ...opts(), configFile: cfg, profile: 'default' });
       assert.ok(results.feature instanceof ConfigError);

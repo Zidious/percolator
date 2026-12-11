@@ -1104,4 +1104,26 @@ test('status <id> lists a skipped step with its reason', async () => {
   }
 });
 
+test('status <id> lists a layers: each step once per layer it ran on', async () => {
+  const e = await setup();
+  try {
+    const meta = await e.prepare();
+    const dir = e.dir(meta.runId);
+    const s = await loadState(dir);
+    s.currentStep = 'deliver';
+    s.history.push(
+      { stepId: 'intake', attempt: 1, startedAt: '', endedAt: '', status: 'pass', outputs: {} },
+      { stepId: 'review', attempt: 1, startedAt: '', endedAt: '', status: 'fail', outputs: {} },
+    );
+    await saveState(dir, s);
+    for (const k of [2, 3]) await fs.mkdir(path.join(dir, 'steps', `review.l${k}`, '1'), { recursive: true });
+    const hc = cliHc({ exec: async () => Promise.reject(new Error('hc not found on PATH')) });
+    const r = await e.perc(['status', meta.runId], { ...e.deps, hc });
+    const lines = r.out.split('\n');
+    assert.deepEqual(lines.slice(lines.indexOf('history:') + 1, -1), ['  intake a1 pass', '  review l2 a1 pass', '  review l3 a1 fail']);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 end();

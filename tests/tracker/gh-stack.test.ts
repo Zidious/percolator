@@ -53,8 +53,9 @@ test('passes argv without a shell', async () => {
   await gh.rebaseContinue('/w');
   assert.deepEqual(rec.calls[0]!.args, ['stack', 'init', '--base', 'main', '--', 'a', 'b']);
   assert.equal(rec.calls[0]!.opts?.cwd, '/w');
-  assert.deepEqual(rec.calls[1]!.args, ['stack', 'submit', '--auto']);
-  assert.deepEqual(rec.calls[2]!.args, ['stack', 'rebase', '--upstack', '--', 'x']);
+  // --remote origin: with a second remote, gh stack refuses to pick one without a terminal
+  assert.deepEqual(rec.calls[1]!.args, ['stack', 'submit', '--auto', '--remote', 'origin']);
+  assert.deepEqual(rec.calls[2]!.args, ['stack', 'rebase', '--remote', 'origin', '--upstack', '--', 'x']);
   assert.equal(rec.calls[3]!.opts?.env?.GIT_EDITOR, 'true');
 });
 
@@ -62,7 +63,7 @@ test('runs gh stack and its git children without credential prompts', async () =
   const rec = new ExecRecorder();
   rec.respond(() => true, { stdout: 'gh stack version 0.3.0\n' });
   const gh = cliGhStack({ exec: rec.exec });
-  await gh.push('/w');
+  await gh.submit('/w');
   await gh.version();
   for (const c of rec.calls) {
     assert.equal(c.opts?.env?.GIT_TERMINAL_PROMPT, '0', c.args.join(' '));
@@ -84,7 +85,7 @@ test('retries a locked stack, then gives up', async () => {
   const waits: number[] = [];
   const gh = cliGhStack({ exec: rec.exec, lockRetries: 3, lockWaitMs: 7, sleep: async (ms) => { waits.push(ms); } });
   await assert.rejects(
-    gh.push('/w'),
+    gh.submit('/w'),
     (e: unknown) => e instanceof GhStackError && e.kind === 'locked' && e.message.includes('locked by another gh stack') && e.message.includes('try again'),
   );
   assert.deepEqual(waits, [7, 7, 7]);
@@ -102,9 +103,9 @@ test('a failure with empty stderr names the exit code without a dangling separat
 test('a failure redacts credentials in URLs from the message and the stderr', async () => {
   const rec = new ExecRecorder();
   rec.respond(() => true, { code: 1, stderr: "fatal: unable to access 'https://user:ghp_SECRET@github.com/o/r.git/': The requested URL returned error: 403\n" });
-  await assert.rejects(cliGhStack({ exec: rec.exec }).push('/w'), (e: unknown) => {
+  await assert.rejects(cliGhStack({ exec: rec.exec }).submit('/w'), (e: unknown) => {
     assert.ok(e instanceof GhStackError);
-    assert.equal(e.message, "gh stack push failed (exit 1): fatal: unable to access 'https://***@github.com/o/r.git/': The requested URL returned error: 403");
+    assert.equal(e.message, "gh stack submit failed (exit 1): fatal: unable to access 'https://***@github.com/o/r.git/': The requested URL returned error: 403");
     assert.ok(!e.stderr.includes('ghp_SECRET'), e.stderr);
     return true;
   });
@@ -131,7 +132,7 @@ test('refuses a base or rebase branch starting with -', async () => {
 test('passes --no-trunk to rebase', async () => {
   const rec = new ExecRecorder();
   await cliGhStack({ exec: rec.exec }).rebase('/w', { upstack: true, noTrunk: true, branch: 'x' });
-  assert.deepEqual(rec.calls[0]!.args, ['stack', 'rebase', '--upstack', '--no-trunk', '--', 'x']);
+  assert.deepEqual(rec.calls[0]!.args, ['stack', 'rebase', '--remote', 'origin', '--upstack', '--no-trunk', '--', 'x']);
 });
 
 test('a view that is not JSON is a one-line error naming the command', async () => {
@@ -148,7 +149,7 @@ test('retries a locked stack until it is free', async () => {
   let n = 0;
   const exec: Exec = async () => (++n <= 2 ? { code: 8, stdout: '', stderr: 'locked' } : { code: 0, stdout: 'ok', stderr: '' });
   const waits: number[] = [];
-  await cliGhStack({ exec, lockRetries: 3, lockWaitMs: 7, sleep: async (ms) => { waits.push(ms); } }).push('/w');
+  await cliGhStack({ exec, lockRetries: 3, lockWaitMs: 7, sleep: async (ms) => { waits.push(ms); } }).submit('/w');
   assert.equal(n, 3);
   assert.deepEqual(waits, [7, 7]);
 });

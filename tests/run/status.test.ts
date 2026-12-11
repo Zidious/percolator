@@ -467,6 +467,59 @@ test("with kept terminals, the live attempt's session is its own dir's, not an o
   }
 });
 
+test('a layers: each step running its second layer shows that layer\'s terminal and session', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.currentStep = 'groom';
+      s.executed = { intake: 1 };
+      s.history.push(rec('intake', 1, 'pass'));
+    });
+    await asAgents(e, m, 'groom');
+    e.liveDriver(m);
+    // each layer runs under its own sub-id `<step>.l<k>`: layer 1 passed, layer 2 runs
+    await sessionsAt(e, m, 'groom.l1', 1, [U1]);
+    await sessionsAt(e, m, 'groom.l2', 1, [U2]);
+    const name = terminalName(m.runId, m.ticket!, 'groom.l2', 1);
+    e.deps.hc.add({ name, labels: { 'percolator.run': m.runId, 'percolator.step': 'groom' } });
+    const j = (await e.full(m)) as Readable;
+    assert.equal(j.terminals['groom'], name);
+    const live = j.timeline.at(-1) as { step?: string; attempt?: number; session?: unknown };
+    assert.deepEqual([live.step, live.attempt], ['groom', 1]);
+    assert.deepEqual(live.session, { id: U2, log: null, earlier: [], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a layers: each step that failed on a layer shows the session of the layer its outputs point into, else of its last layer', async () => {
+  const e = await setup();
+  try {
+    const findings = path.join('steps', 'groom.l2', '1', 'outputs', 'findings.md');
+    const m = await e.prepare();
+    await asAgents(e, m, 'groom');
+    await e.edit(m, (s) => {
+      s.status = 'paused';
+      s.currentStep = 'groom';
+      s.executed = { intake: 1, groom: 2 };
+      s.history.push(rec('intake', 1, 'pass'), rec('groom', 1, 'fail', { findings }), rec('groom', 2, 'escalate'));
+    });
+    await sessionsAt(e, m, 'groom.l1', 1, [U1]);
+    await sessionsAt(e, m, 'groom.l2', 1, [U2]);
+    await sessionsAt(e, m, 'groom.l3', 1, [U1]);
+    await sessionsAt(e, m, 'groom.l1', 2, [U1]);
+    await sessionsAt(e, m, 'groom.l2', 2, [U9]);
+    const tl = await timelineOf(e, m);
+    const failed = tl.find((x) => x.kind === 'attempt' && x.step === 'groom' && x.attempt === 1) as { outputs: Record<string, string>; session?: unknown };
+    assert.equal(failed.outputs['findings'], path.join(e.dir(m), findings));
+    assert.deepEqual(failed.session, { id: U2, log: null, earlier: [], subagents: [] });
+    assert.deepEqual(attemptOf(tl, 'groom', 2)?.session, { id: U9, log: null, earlier: [], subagents: [] });
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('a builtin, script or gate attempt has no session field, even with a sessions.json', async () => {
   const e = await setup();
   try {
@@ -1796,6 +1849,13 @@ test('a transcript path with spaces is found whole', () => {
   assert.equal(transcriptIn(`full screen in ${path.join(runDir, 'steps', 'groom', '1', 'transcript.txt')}`, runDir, 'plan'), undefined, 'another step');
 });
 
+test("a layers: each step's transcript is found in its layer's dir", () => {
+  const runDir = path.join(os.tmpdir(), 'runs', 'r1');
+  const t = path.join(runDir, 'steps', 'plan.l2', '1', 'transcript.txt');
+  assert.equal(transcriptIn(`layer 2 (b2): full screen in ${t}`, runDir, 'plan'), t);
+  assert.equal(transcriptIn(`full screen in ${path.join(runDir, 'steps', 'plan.lx', '1', 'transcript.txt')}`, runDir, 'plan'), undefined);
+});
+
 test("paused with the agent's saved screen gives its transcript", async () => {
   const e = await setup();
   try {
@@ -2427,6 +2487,23 @@ test('status --json marks a skipped step and says why', async () => {
   }
 });
 
+test('a step another step did instead is skipped with doneBy naming that step', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.status = 'completed';
+      s.history.push({ ...rec('review', 1, 'skipped'), skipReason: '3 stacked PRs', doneBy: 'implement' });
+    });
+    const run = (await e.status(m)) as Readable;
+    const review = run.steps.find((s) => s.id === 'review')!;
+    assert.deepEqual([review.status, review.skipReason, review.doneBy], ['skipped', '3 stacked PRs', 'implement']);
+    assert.equal(run.steps.find((s) => s.id === 'plan')!.doneBy, undefined);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 // ---- #41: wording of the cap, paused and findings messages ----
 
 test('#41 a cap whose step wrote no findings says where the run goes back, not "with the open findings"', async () => {
@@ -2767,6 +2844,21 @@ test("a gate's findings and show keys resolve from steps before it, never its ow
   }
 });
 
+test("a gate without a findings key whose items came from a layers: each step's layer names that step", async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await waitAtFindingsGate(e, m, { items: ['## F1 x'] });
+    // the layer's sub-id `<step>.l<k>` is where the runtime wrote them
+    const stepDir = path.join(e.dir(m), 'steps', 'approve-plan', '1');
+    await writeItems(stepDir, { source: posix(rel('plan-advice.l2', 1, 'findings')), items: [gateItem('## F1 x')] });
+    const a = ((await e.status(m)) as Readable).attention!;
+    assert.equal(a.message, 'tick the findings of plan-advice to send back to plan');
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('a gate with items answered while the driver is dead asks to resume', async () => {
   const e = await setup();
   try {
@@ -2905,32 +2997,54 @@ test('yourTurn gate-findings names the findings step and where ticked items go, 
   assert.deepEqual(attentionNext({ kind: 'gate-findings', since: T1, message: '', actions: ['answer', 'reject'] }, run), back.next);
 });
 
-async function stacking(e: Env, firstRun?: string): Promise<{ parent: RunMeta; stack: StackFile }> {
+/** A parent run whose graph has the stack's two steps and whose stack.json lists three layers, opened or not. */
+async function stacking(e: Env, opened = true): Promise<{ parent: RunMeta; stack: StackFile }> {
   const parent = await e.prepare();
+  const file = path.join(e.dir(parent), 'graph.json');
+  const g = JSON.parse(await fs.readFile(file, 'utf8')) as { steps: { id: string; stage: string }[] };
+  const at = (id: string) => g.steps.findIndex((s) => s.id === id);
+  g.steps.splice(at('plan') + 1, 0, { id: 'stack-init', stage: 'plan', role: 'node', kind: 'builtin' } as never);
+  g.steps.splice(at('deliver'), 0, { id: 'stack-open', stage: 'deliver', role: 'node', kind: 'builtin' } as never);
+  await fs.writeFile(file, JSON.stringify(g));
   const pr = (k: number, state: StackPr['state']): StackPr => ({
-    k, title: `Part ${k}`, runId: k === 1 && firstRun !== undefined ? firstRun : `${parent.runId}-p${k}`, branch: `percolator/${parent.runId}-p${k}`,
-    base: k === 1 ? 'main' : `percolator/${parent.runId}-p${k - 1}`, end: String(k).repeat(7),
-    ...(state === 'pending' ? {} : { number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}` }), state,
+    k, title: `Part ${k}`, branch: `percolator/${parent.runId}-l${k}`, criteria: [k], checks: 'pass',
+    ...(state === 'local' ? {} : { number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}` }), state,
   });
   const stack: StackFile = {
-    version: 1, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: parent.repo, base: 'main',
-    prs: [pr(1, 'ready'), pr(2, 'draft'), pr(3, 'pending')], followed: true,
+    version: 2, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: parent.repo, base: 'main',
+    prs: opened ? [pr(1, 'ready'), pr(2, 'draft'), pr(3, 'draft')] : [pr(1, 'local'), pr(2, 'local'), pr(3, 'local')], followed: true,
+    ...(opened ? { openedAt: T1 } : {}),
   };
   await writeStack(e.dir(parent), stack);
   return { parent, stack };
 }
 
-test("a stacking parent's JSON has the stack with each PR, its base and state", async () => {
+test("a stacking parent's JSON has the stack with each PR, the live run on it, and the exit stage once opened", async () => {
   const e = await setup();
   try {
-    const { parent, stack } = await stacking(e);
+    const { parent } = await stacking(e);
+    const restack = await rewriteMeta(e, await e.prepare('#6'), { ticket: TICKET, issue: 5, pipeline: 'stack-restack', inputs: { pr: 'https://github.com/o/r/pull/12' } });
     const j = ((await statusJson(e.deps)).runs.find((r) => r.id === parent.runId) as Readable).stack;
-    assert.deepEqual(j, {
-      base: 'main', followed: true, reason: null, seenAt: null, pending: [], asking: null,
-      prs: stack.prs.map((p) => ({
-        k: p.k, title: p.title, run: p.runId, branch: p.branch, base: p.base, number: p.number ?? null, url: p.url ?? null, state: p.state,
-      })),
+    const row = (k: number, state: StackPr['state'], ready: boolean, run: string | null) => ({
+      k, title: `Part ${k}`, branch: `percolator/${parent.runId}-l${k}`, number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}`,
+      state, checks: 'pass', ready, restackDue: false, run,
     });
+    assert.deepEqual(j, {
+      base: 'main', followed: true, reason: null, anchorStage: 'deliver', seenAt: null, pending: [], asking: null,
+      prs: [row(1, 'ready', true, null), row(2, 'draft', false, restack.runId), row(3, 'draft', false, null)],
+    });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test("a stacking parent's layers hang under the layers stage before the stack is opened", async () => {
+  const e = await setup();
+  try {
+    const { parent } = await stacking(e, false);
+    const j = ((await statusJson(e.deps)).runs.find((r) => r.id === parent.runId) as Readable).stack;
+    assert.equal(j?.anchorStage, 'plan');
+    assert.deepEqual(j?.prs.map((p) => [p.state, p.number, p.checks]), [['local', null, 'pass'], ['local', null, 'pass'], ['local', null, 'pass']]);
   } finally {
     await e.cleanup();
   }
@@ -2951,18 +3065,13 @@ test('a run without a stack has stack: null, and a broken stack.json reads as st
   }
 });
 
-test('children of a stack carry part k of n, pending until started', async () => {
+test("a stack's layers are no children: a stacking parent lists only the runs it started", async () => {
   const e = await setup();
   try {
-    const first = await e.prepare('#6');
-    const { parent, stack } = await stacking(e, first.runId);
-    const child = await rewriteMeta(e, first, { parent: parent.runId, stack: { parent: parent.runId, k: 1, n: 3, title: 'Part 1' } });
+    const { parent } = await stacking(e);
+    const child = await rewriteMeta(e, await e.prepare('#6'), { parent: parent.runId });
     const of = ((await statusJson(e.deps)).runs.find((r) => r.id === parent.runId) as Readable).children;
-    assert.deepEqual(of.map((c) => [c.id, c.status, c.part]), [
-      [child.runId, 'running', { k: 1, n: 3, title: 'Part 1' }],
-      [stack.prs[1]!.runId, 'pending', { k: 2, n: 3, title: 'Part 2' }],
-      [stack.prs[2]!.runId, 'pending', { k: 3, n: 3, title: 'Part 3' }],
-    ]);
+    assert.deepEqual(of, [{ id: child.runId, pipeline: 'feature', status: 'running' }]);
   } finally {
     await e.cleanup();
   }

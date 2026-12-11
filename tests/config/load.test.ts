@@ -614,6 +614,14 @@ test('layers only applies to agent and script nodes', async () => {
   });
 });
 
+test('layers takes only each or top', async () => {
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    layers: all\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.a.layers: Invalid option: expected one of "each"|"top"`);
+  });
+});
+
 test('in needs at least one value', async () => {
   await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { output: a, in: [] }\n', async (file) => {
     const err = await loadFragment(file).catch((e) => e);

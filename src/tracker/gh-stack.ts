@@ -38,7 +38,7 @@ export interface GhStack {
   rebase(cwd: string, o?: { upstack?: boolean; branch?: string; noTrunk?: boolean }): Promise<void>;
   rebaseContinue(cwd: string): Promise<void>;
   rebaseAbort(cwd: string): Promise<void>;
-  push(cwd: string): Promise<void>;
+  // no push: perc pushes the layers itself (StackGit.pushLeased), leased on the heads its carry took in
   /** always --auto: never opens the editor */
   submit(cwd: string): Promise<void>;
   /** fallback only (spec: if rebase does not drop squash-merged commits) */
@@ -86,6 +86,9 @@ export function versionAtLeast(found: string, min: string): boolean {
   }
   return true;
 }
+
+/** With a second git remote, gh stack refuses to pick one without a terminal: perc always means origin. */
+const REMOTE = ['--remote', 'origin'];
 
 const KINDS: Record<number, GhStackErrorKind> = { 3: 'conflict', 5: 'invalid-args', 6: 'ambiguous', 7: 'rebase-in-progress', 8: 'locked', 9: 'disabled' };
 
@@ -146,7 +149,7 @@ export function cliGhStack(o: { exec?: Exec; bin?: string; sleep?: (ms: number) 
     async rebase(cwd, opts = {}) {
       if (opts.branch !== undefined) noDash([opts.branch]);
       await run(cwd, [
-        'stack', 'rebase',
+        'stack', 'rebase', ...REMOTE,
         ...(opts.upstack ? ['--upstack'] : []),
         ...(opts.noTrunk ? ['--no-trunk'] : []),
         ...(opts.branch === undefined ? [] : ['--', opts.branch]),
@@ -158,11 +161,8 @@ export function cliGhStack(o: { exec?: Exec; bin?: string; sleep?: (ms: number) 
     async rebaseAbort(cwd) {
       await run(cwd, ['stack', 'rebase', '--abort']);
     },
-    async push(cwd) {
-      await run(cwd, ['stack', 'push']);
-    },
     async submit(cwd) {
-      await run(cwd, ['stack', 'submit', '--auto']);
+      await run(cwd, ['stack', 'submit', '--auto', ...REMOTE]);
     },
     async sync(cwd) {
       await run(cwd, ['stack', 'sync']);

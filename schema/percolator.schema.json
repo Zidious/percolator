@@ -148,11 +148,11 @@
                       ]
                     },
                     "builtin": {
-                      "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or percolator.stack or percolator.stack_seed or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
+                      "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or stack.init or stack.open or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
                       "type": "string"
                     },
                     "command": {
-                      "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                      "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}: the layer branch under layers: each, else the branch checked out), or the program for agent: command.",
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -346,11 +346,11 @@
                         ]
                       },
                       "builtin": {
-                        "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or percolator.stack or percolator.stack_seed or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
+                        "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or stack.init or stack.open or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
                         "type": "string"
                       },
                       "command": {
-                        "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                        "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}: the layer branch under layers: each, else the branch checked out), or the program for agent: command.",
                         "type": "array",
                         "items": {
                           "type": "string"
@@ -553,11 +553,11 @@
                   ]
                 },
                 "builtin": {
-                  "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or percolator.stack or percolator.stack_seed or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
+                  "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or stack.init or stack.open or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
                   "type": "string"
                 },
                 "command": {
-                  "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                  "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}: the layer branch under layers: each, else the branch checked out), or the program for agent: command.",
                   "type": "array",
                   "items": {
                     "type": "string"
@@ -1308,11 +1308,11 @@
                             ]
                           },
                           "builtin": {
-                            "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or percolator.stack or percolator.stack_seed or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
+                            "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or stack.init or stack.open or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
                             "type": "string"
                           },
                           "command": {
-                            "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                            "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}: the layer branch under layers: each, else the branch checked out), or the program for agent: command.",
                             "type": "array",
                             "items": {
                               "type": "string"
@@ -1506,11 +1506,11 @@
                               ]
                             },
                             "builtin": {
-                              "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or percolator.stack or percolator.stack_seed or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
+                              "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or stack.init or stack.open or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
                               "type": "string"
                             },
                             "command": {
-                              "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                              "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}: the layer branch under layers: each, else the branch checked out), or the program for agent: command.",
                               "type": "array",
                               "items": {
                                 "type": "string"
@@ -1713,11 +1713,11 @@
                         ]
                       },
                       "builtin": {
-                        "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or percolator.stack or percolator.stack_seed or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
+                        "description": "Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or stack.init or stack.open or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes).",
                         "type": "string"
                       },
                       "command": {
-                        "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command.",
+                        "description": "Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}: the layer branch under layers: each, else the branch checked out), or the program for agent: command.",
                         "type": "array",
                         "items": {
                           "type": "string"

@@ -15,12 +15,15 @@ import type { Step } from '../../src/graph/build.ts';
 import { mergeLayers } from '../../src/graph/merge.ts';
 import type { ResolvedGround } from '../../src/grounds/resolve.ts';
 import { HcError } from '../../src/herdr/hc.ts';
-import type { Terminal } from '../../src/herdr/hc.ts';
+import type { HcRunOptions, Terminal } from '../../src/herdr/hc.ts';
 import { HerdrRuntime, sweepTerminals, terminalName } from '../../src/runtime/herdr-runtime.ts';
 import type { Attention, HerdrRuntimeOptions } from '../../src/runtime/herdr-runtime.ts';
+import { readStack, writeStack } from '../../src/stack/file.ts';
+import { layerBranch } from '../../src/stack/layers.ts';
 import type { MaterializedMapping } from '../../src/workspace/run-dir.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import type { FakeTerminal } from '../helpers/fake-hc.ts';
+import { git, makeRepo } from '../helpers/git-repo.ts';
 
 const RUN_ID = 'Acme-Repo-#123-20261120T101500';
 /** the labels of a terminal this run started */
@@ -172,6 +175,25 @@ test('agent step: launches claude in the worktree with space label, collects out
   assert.equal(await fs.readFile(path.join(stepDir, 'transcript.txt'), 'utf8'), `screen of ${name}`);
   assert.deepEqual(subs(e.hc).slice(-2), ['kill', 'rm']);
   assert.equal(e.hc.terminals.size, 0);
+});
+
+test('agent step: the stack brief is asked for at each step, so a stack set up mid-run reaches the next task', async () => {
+  const e = await env(async (t, n) => {
+    if (n === 1) await finishWith(e.hc, t, { status: 'pass' }, { plan: '# Plan' });
+  });
+  const briefs = [
+    { layersStage: 'plan', maxPrs: 4 },
+    { layersStage: 'plan', maxPrs: 4, build: { buildStage: 'plan', layers: [{ k: 1, title: 'A', branch: 'percolator/r-l1' }] } },
+  ];
+  const rt = runtime(e, { stack: async () => briefs.shift() });
+  await rt.executeStep(step(), ctx());
+  const first = await fs.readFile(path.join(e.runDir, 'steps', 'plan', '1', 'task.md'), 'utf8');
+  assert.match(first, /at most 4 layers/);
+  assert.doesNotMatch(first, /percolator\/r-l1/);
+  await rt.executeStep(step(), ctx({ plan: 1 }));
+  const second = await fs.readFile(path.join(e.runDir, 'steps', 'plan', '2', 'task.md'), 'utf8');
+  assert.match(second, /- 1 "A": percolator\/r-l1/);
+  assert.match(second, /The stack is set up with 1 layer;/);
 });
 
 test('a claude step with model and effort launches with --model and --effort', async () => {
@@ -1914,4 +1936,288 @@ test('a failing script step that wrote its own findings under another extension 
   const out = await runtime(e).executeStep(s, ctx());
   assert.deepEqual(out, { status: 'fail', outputs: { findings: 'steps/lint/1/outputs/findings.txt' }, reason: 'exit code 1' });
   assert.deepEqual(await fs.readdir(path.join(e.runDir, 'steps', 'lint', '1', 'outputs')), ['findings.txt']);
+});
+
+// ---- layers: each ----
+
+const LAYER = (k: number) => layerBranch(RUN_ID, k);
+const layerName = (stepId: string, k: number, attempt = 1) => terminalName(RUN_ID, '#123', `${stepId}.l${k}`, attempt);
+
+/** A FakeHc that records the worktree's branch at each run, and throws from run for `throwOn`. */
+class LayerHc extends FakeHc {
+  heads: string[] = [];
+  worktree = '';
+  throwOn: string | undefined;
+  /** runs in the worktree's terminal before it exits */
+  hook: ((t: FakeTerminal) => Promise<void>) | undefined;
+  override async run(o: HcRunOptions): Promise<{ address: string; firstMessageSent?: boolean }> {
+    this.heads.push(await git(this.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'));
+    if (o.name === this.throwOn) throw new Error(`hc run ${o.name} broke`);
+    return super.run(o);
+  }
+}
+
+/**
+ * An env whose worktree is a real repo with the three layer branches of a stack, on the top one, and the stack's
+ * stack.json in the run dir; scripts exit with `codes[k]` (default 0) on layer k.
+ */
+async function layeredEnv(codes: Record<number, number> = {}) {
+  const repo = await makeRepo();
+  dirs.push(path.dirname(repo.root));
+  const hc: LayerHc = new LayerHc(async (t) => {
+    await hc.hook?.(t);
+    t.state = 'finished';
+    const k = [1, 2, 3].find((n) => [1, 2, 3].some((a) => t.name === layerName('lint', n, a))) ?? 0;
+    t.exitCode = codes[k] ?? 0;
+  });
+  hc.worktree = repo.root;
+  const e: Env = { ...(await env()), worktree: repo.root, hc };
+  for (const k of [1, 2, 3]) await git(repo.root, 'branch', LAYER(k));
+  await git(repo.root, 'checkout', '--quiet', LAYER(3));
+  await fs.mkdir(e.runDir, { recursive: true });
+  await writeStack(e.runDir, {
+    version: 2, parent: RUN_ID, pipeline: 'feature', ticket: 'acme/repo#123', issue: 123, repo: 'github.com/acme/repo', base: 'main', followed: true,
+    prs: [1, 2, 3].map((k) => ({ k, title: `Part ${k}`, branch: LAYER(k), criteria: [], state: 'local' as const })),
+  });
+  const layers = async () => ({ layers: [1, 2, 3].map((k) => ({ k, title: `Part ${k}`, branch: LAYER(k) })), restore: LAYER(3), stackDir: e.runDir });
+  return { e, hc, layers, head: () => git(repo.root, 'rev-parse', '--abbrev-ref', 'HEAD') };
+}
+
+const eachScript = (over: Partial<Step['def']> = {}) =>
+  step({ id: 'lint', name: 'lint', role: 'hook', slotLast: false, def: { command: ['node', 'check.js', '{layer}'], layers: 'each', ...over } as Step['def'] });
+
+const runs = (hc: FakeHc) => hc.calls.filter((c) => c[0] === 'run').map((c) => c[1] as HcRunOptions);
+
+test('runs a layers: each script once per layer, bottom up', async () => {
+  const { e, hc, layers } = await layeredEnv();
+  const out = await runtime(e, { layers }).executeStep(eachScript(), ctx());
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(runs(hc).map((r) => r.name), [layerName('lint', 1), layerName('lint', 2), layerName('lint', 3)]);
+  assert.deepEqual(hc.heads, [LAYER(1), LAYER(2), LAYER(3)]);
+  assert.deepEqual(runs(hc).map((r) => r.argv), [1, 2, 3].map((k) => ['node', 'check.js', LAYER(k)]));
+  assert.deepEqual((await readStack(e.runDir))!.prs.map((p) => p.checks), ['pass', 'pass', 'pass']);
+});
+
+test('stops at the first failing layer', async () => {
+  const { e, hc, layers } = await layeredEnv({ 2: 1 });
+  const out = await runtime(e, { layers }).executeStep(eachScript(), ctx());
+  assert.deepEqual(out, {
+    status: 'fail',
+    outputs: { findings: 'steps/lint.l2/1/outputs/findings.md' },
+    reason: `layer 2 (${LAYER(2)}): exit code 1`,
+  });
+  assert.deepEqual(runs(hc).map((r) => r.name), [layerName('lint', 1), layerName('lint', 2)]);
+  const findings = await fs.readFile(path.join(e.runDir, 'steps', 'lint.l2', '1', 'outputs', 'findings.md'), 'utf8');
+  assert.ok(findings.startsWith('## lint.l2 failed: exit code 1\n'), findings);
+  assert.deepEqual((await readStack(e.runDir))!.prs.map((p) => p.checks), ['pass', 'fail', undefined]);
+});
+
+test('restores the top layer after a failure', async () => {
+  const failed = await layeredEnv({ 2: 1 });
+  await runtime(failed.e, { layers: failed.layers }).executeStep(eachScript(), ctx());
+  assert.equal(await failed.head(), LAYER(3));
+
+  // an agent escalating on layer 1: its task names the layer
+  const esc = await layeredEnv();
+  const agentHc = new LayerHc(async (t) => {
+    await finishWith(agentHc, t, { status: 'escalate', reason: 'which db?' });
+    t.state = 'finished';
+  });
+  agentHc.worktree = esc.e.worktree;
+  const agent = step({ id: 'check', name: 'check', role: 'hook', slotLast: false, def: { agent: 'claude', layers: 'each' } as Step['def'] });
+  const out = await runtime({ ...esc.e, hc: agentHc }, { layers: esc.layers }).executeStep(agent, ctx());
+  assert.deepEqual(out, { status: 'escalate', outputs: {}, reason: `layer 1 (${LAYER(1)}): which db?` });
+  assert.deepEqual(runs(agentHc).map((r) => r.name), [layerName('check', 1)]);
+  const task = await fs.readFile(path.join(esc.e.runDir, 'steps', 'check.l1', '1', 'task.md'), 'utf8');
+  assert.ok(task.includes(`This run checks layer 1 of 3, "Part 1", on branch ${LAYER(1)}, which is checked out.`), task);
+  assert.equal(await esc.head(), LAYER(3));
+
+  const thrown = await layeredEnv();
+  thrown.hc.throwOn = layerName('lint', 2);
+  await assert.rejects(runtime(thrown.e, { layers: thrown.layers }).executeStep(eachScript(), ctx()), { message: `hc run ${layerName('lint', 2)} broke` });
+  assert.equal(await thrown.head(), LAYER(3));
+});
+
+test('resume skips passed layers and adopts the live terminal', async () => {
+  const { e, hc, layers } = await layeredEnv();
+  const l1 = path.join(e.runDir, 'steps', 'lint.l1', '1');
+  await fs.mkdir(path.join(l1, 'outputs'), { recursive: true });
+  await fs.writeFile(path.join(l1, 'done.json'), JSON.stringify({ status: 'pass' }));
+  hc.add({ name: layerName('lint', 2), labels: ours });
+  const out = await runtime(e, { layers }).executeStep(eachScript(), ctx());
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(runs(hc).map((r) => r.name), [layerName('lint', 3)]);
+  assert.ok(hc.calls.some((c) => c[0] === 'wait' && c[1] === layerName('lint', 2)));
+});
+
+test('a new attempt runs the layers the previous attempt passed again', async () => {
+  const { e, hc, layers } = await layeredEnv();
+  const l1 = path.join(e.runDir, 'steps', 'lint.l1', '1');
+  await fs.mkdir(path.join(l1, 'outputs'), { recursive: true });
+  await fs.writeFile(path.join(l1, 'done.json'), JSON.stringify({ status: 'pass' }));
+  const out = await runtime(e, { layers }).executeStep(eachScript(), ctx({ lint: 1 }));
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(runs(hc).map((r) => r.name), [1, 2, 3].map((k) => layerName('lint', k, 2)));
+});
+
+/** A history record of step `stepId`. */
+const record = (stepId: string, attempt: number, status: StepRecord['status'], outputs: Record<string, string> = {}): StepRecord =>
+  ({ stepId, attempt, startedAt: '', endedAt: '', status, outputs }) as StepRecord;
+
+/** Writes a passing done.json in the step dir of `<stepId>.l<k>` at `attempt`. */
+async function passed(runDir: string, stepId: string, k: number, attempt: number): Promise<string> {
+  const dir = path.join(runDir, 'steps', `${stepId}.l${k}`, String(attempt));
+  await fs.mkdir(path.join(dir, 'outputs'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'done.json'), JSON.stringify({ status: 'pass' }));
+  return dir;
+}
+
+test('a resume after a layer escalated does not run the layers that passed before it again (script)', async () => {
+  const { e, hc, layers } = await layeredEnv();
+  await passed(e.runDir, 'lint', 1, 1);
+  const out = await runtime(e, { layers }).executeStep(eachScript(), ctx({ lint: 1 }, [record('lint', 1, 'escalate')]));
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(runs(hc).map((r) => r.name), [layerName('lint', 2, 2), layerName('lint', 3, 2)]);
+});
+
+test('a retry after a fail that followed an escalation runs every layer again', async () => {
+  const { e, hc, layers } = await layeredEnv();
+  await passed(e.runDir, 'lint', 1, 1);
+  const history = [record('lint', 1, 'escalate'), record('lint', 2, 'fail')];
+  const out = await runtime(e, { layers }).executeStep(eachScript(), ctx({ lint: 2 }, history));
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(runs(hc).map((r) => r.name), [1, 2, 3].map((k) => layerName('lint', k, 3)));
+});
+
+test('a resume after a layer escalated twice does not run the layers that passed before it again (agent)', async () => {
+  // attempt 1: layer 1 passed, layer 2 escalated; attempt 2 (a resume): layer 2 escalated again; attempt 3 resumes
+  const { e, layers } = await layeredEnv();
+  const hc = new LayerHc(async (t) => {
+    await finishWith(hc, t, { status: 'pass' });
+    t.state = 'finished';
+  });
+  hc.worktree = e.worktree;
+  await passed(e.runDir, 'check', 1, 1);
+  const agent = step({ id: 'check', name: 'check', role: 'hook', slotLast: false, def: { agent: 'claude', layers: 'each' } as Step['def'] });
+  const history = [record('check', 1, 'escalate'), record('check', 2, 'escalate')];
+  const out = await runtime({ ...e, hc }, { layers }).executeStep(agent, ctx({ check: 2 }, history));
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(runs(hc).map((r) => r.name), [layerName('check', 2, 3), layerName('check', 3, 3)]);
+});
+
+test('a layer checkout that fails escalates naming the run and the branch, and the top layer is restored', async () => {
+  const { e, hc, layers, head } = await layeredEnv();
+  // layer 2 changes a.txt, so a change to a.txt left on layer 1 blocks its checkout
+  await git(e.worktree, 'checkout', '--quiet', LAYER(2));
+  await fs.writeFile(path.join(e.worktree, 'a.txt'), 'layer 2');
+  await git(e.worktree, 'commit', '--quiet', '-am', 'layer 2');
+  await git(e.worktree, 'checkout', '--quiet', LAYER(3));
+  hc.hook = async (t) => {
+    if (t.name === layerName('lint', 1)) await fs.writeFile(path.join(e.worktree, 'a.txt'), 'dirty');
+  };
+  const out = await runtime(e, { layers }).executeStep(eachScript(), ctx());
+  assert.equal(out.status, 'escalate');
+  const prefix = `layer 2 (${LAYER(2)}): git checkout ${LAYER(2)} in ${e.worktree} failed for run ${RUN_ID}: `;
+  assert.ok(out.reason!.startsWith(prefix), out.reason);
+  assert.ok(out.reason!.endsWith(`; commit or discard the changes there, then perc resume ${RUN_ID}`), out.reason);
+  assert.match(out.reason!, /a\.txt/);
+  assert.ok(!out.reason!.includes('\n'), out.reason);
+  assert.deepEqual(runs(hc).map((r) => r.name), [layerName('lint', 1)]);
+  assert.deepEqual((await readStack(e.runDir))!.prs.map((p) => p.checks), ['pass', undefined, undefined]);
+  assert.equal(await head(), LAYER(3));
+});
+
+test("a restore that fails escalates, after a failing layer's reason too, and keeps a thrown error", async () => {
+  const missing = 'percolator/missing';
+  const passing = await layeredEnv();
+  const badRestore = (l: typeof passing.layers) => async () => ({ ...(await l())!, restore: missing });
+  const out = await runtime(passing.e, { layers: badRestore(passing.layers) }).executeStep(eachScript(), ctx());
+  assert.equal(out.status, 'escalate');
+  assert.ok(out.reason!.startsWith(`git checkout ${missing} in ${passing.e.worktree} failed for run ${RUN_ID}: `), out.reason);
+  assert.ok(out.reason!.endsWith(`; check out ${missing} there, then perc resume ${RUN_ID}`), out.reason);
+
+  const failing = await layeredEnv({ 2: 1 });
+  const failed = await runtime(failing.e, { layers: badRestore(failing.layers) }).executeStep(eachScript(), ctx());
+  // left on a layer branch, a later on_fail loop would commit there: the owner is asked to restore it first
+  assert.equal(failed.status, 'escalate');
+  assert.ok(failed.reason!.startsWith(`layer 2 (${LAYER(2)}): exit code 1; then restoring ${missing} failed: `), failed.reason);
+  assert.ok(failed.reason!.endsWith(`; check out ${missing} in ${failing.e.worktree}, then perc resume ${RUN_ID}`), failed.reason);
+  assert.ok(!failed.reason!.includes('\n'), failed.reason);
+  assert.deepEqual(failed.outputs, { findings: 'steps/lint.l2/1/outputs/findings.md' });
+
+  const thrown = await layeredEnv();
+  thrown.hc.throwOn = layerName('lint', 1);
+  await assert.rejects(runtime(thrown.e, { layers: badRestore(thrown.layers) }).executeStep(eachScript(), ctx()), {
+    message: `hc run ${layerName('lint', 1)} broke`,
+  });
+});
+
+test("a restore that fails after a layer agent escalated keeps the agent's questions", async () => {
+  const missing = 'percolator/missing';
+  const esc = await layeredEnv();
+  const agentHc = new LayerHc(async (t) => {
+    await finishWith(agentHc, t, { status: 'escalate', reason: 'which db?', questions: ['Which database?'] });
+    t.state = 'finished';
+  });
+  agentHc.worktree = esc.e.worktree;
+  const agent = step({ id: 'check', name: 'check', role: 'hook', slotLast: false, def: { agent: 'claude', layers: 'each' } as Step['def'] });
+  const layers = async () => ({ ...(await esc.layers()), restore: missing });
+  const out = await runtime({ ...esc.e, hc: agentHc }, { layers }).executeStep(agent, ctx());
+  assert.equal(out.status, 'escalate');
+  assert.ok(out.reason!.startsWith(`layer 1 (${LAYER(1)}): which db?; then restoring ${missing} failed: `), out.reason);
+  assert.deepEqual(out.questions, ['Which database?']);
+});
+
+test('a layers: each script whose layer branch starts with "-" never gets it as an argument', async () => {
+  const { e, hc, layers } = await layeredEnv();
+  const dashed = async () => {
+    const l = await layers();
+    return { ...l, layers: l.layers.map((x) => (x.k === 1 ? { ...x, branch: '-x' } : x)) };
+  };
+  const out = await runtime(e, { layers: dashed }).executeStep(eachScript(), ctx());
+  assert.equal(out.status, 'escalate');
+  assert.ok(out.reason!.startsWith('layer 1 (-x): git checkout -x in '), out.reason);
+  assert.deepEqual(runs(hc), []);
+});
+
+test('outside a layers: each loop {layer} is the branch checked out in the worktree', async () => {
+  for (const layersMode of [undefined, 'top'] as const) {
+    const { e, hc, layers } = await layeredEnv();
+    const s = step({ id: 'lint', name: 'lint', role: 'hook', slotLast: false, def: { command: ['node', 'check.js', '{layer}'], ...(layersMode ? { layers: layersMode } : {}) } as Step['def'] });
+    const out = await runtime(e, { layers }).executeStep(s, ctx());
+    assert.equal(out.status, 'pass');
+    assert.deepEqual(runs(hc).map((r) => r.argv), [['node', 'check.js', LAYER(3)]]);
+  }
+});
+
+test('{layer} in a worktree git cannot read escalates', async () => {
+  const { e, out, argv } = await reviewersStep(['node', 'check.js', '{layer}']);
+  assert.equal(argv, undefined);
+  assert.equal(out.status, 'escalate');
+  assert.ok(out.reason!.startsWith(`reviewers: git rev-parse --abbrev-ref HEAD in ${e.worktree} failed: `), out.reason);
+  assert.ok(out.reason!.endsWith('; check the worktree and resume the run'), out.reason);
+});
+
+test("a layer agent's {{reviewed_head}} is the HEAD its own layer's previous round started from", async () => {
+  const { e, layers } = await layeredEnv();
+  const hc = new LayerHc(async (t) => {
+    await finishWith(hc, t, { status: 'pass' });
+    t.state = 'finished';
+  });
+  hc.worktree = e.worktree;
+  // round 1 failed on layer 2: its outputs are layer 2's; layer 1 started from abc1234
+  const l1 = await passed(e.runDir, 'check', 1, 1);
+  await fs.writeFile(path.join(l1, 'head.txt'), 'abc1234\n');
+  const history = [record('check', 1, 'fail', { findings: 'steps/check.l2/1/outputs/findings.md' })];
+  const agent = step({ id: 'check', name: 'check', role: 'hook', slotLast: false, def: { agent: 'claude', layers: 'each', prompt: 'reviewed {{reviewed_head}}' } as Step['def'] });
+  await runtime({ ...e, hc }, { layers }).executeStep(agent, ctx({ check: 1 }, history));
+  const task = await fs.readFile(path.join(e.runDir, 'steps', 'check.l1', '2', 'task.md'), 'utf8');
+  assert.ok(task.includes('reviewed abc1234'), task);
+});
+
+test('runs once without a stack', async () => {
+  const { e, hc } = await layeredEnv();
+  const out = await runtime(e, { layers: async () => undefined }).executeStep(eachScript({ command: ['node', 'check.js'] }), ctx());
+  assert.equal(out.status, 'pass');
+  assert.deepEqual(runs(hc).map((r) => r.name), [terminalName(RUN_ID, '#123', 'lint', 1)]);
 });

@@ -47,8 +47,13 @@ export class FakeGhStack implements GhStack {
     await this.hooks.get(method)?.(cwd ?? '', args);
   }
 
+  /** A failing version is undefined, as the real client's: gh stack is taken as missing. */
   async version(): Promise<string | undefined> {
-    await this.record('version', undefined, []);
+    try {
+      await this.record('version', undefined, []);
+    } catch {
+      return undefined;
+    }
     return this.installed;
   }
 
@@ -73,10 +78,6 @@ export class FakeGhStack implements GhStack {
 
   async rebaseAbort(cwd: string): Promise<void> {
     await this.record('rebaseAbort', cwd, []);
-  }
-
-  async push(cwd: string): Promise<void> {
-    await this.record('push', cwd, []);
   }
 
   async submit(cwd: string): Promise<void> {

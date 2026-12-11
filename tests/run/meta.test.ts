@@ -9,7 +9,8 @@ import type { Step } from '../../src/graph/build.ts';
 import { githubGate } from '../../src/tracker/gate.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { terminalName } from '../../src/runtime/herdr-runtime.ts';
-import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, spaceName, writeRunMeta } from '../../src/run/meta.ts';
+import { blockingRunOn, driverName, detectBase, gatesWaitingOn, listRuns, newRunId, readRunMeta, runEnded, spaceName, writeRunMeta } from '../../src/run/meta.ts';
+import { fakeRunDir } from '../helpers/fake-run.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { makeRepo, git } from '../helpers/git-repo.ts';
 
@@ -175,10 +176,21 @@ test('trigger round-trips in run.json', async () => {
   }
 });
 
-test('readRunMeta refuses a trigger of an unknown kind or with a non-string detail', async () => {
+test("a stack trigger's event round-trips in run.json", async () => {
   const { dir, cleanup } = await tmp();
   try {
-    for (const trigger of [{ kind: 'cron' }, { kind: 'label', detail: 3 }, 'label']) {
+    const m: RunMeta = { ...meta('r1', '2026-01-01T00:00:00.000Z'), trigger: { kind: 'stack', detail: 'PR #12 changed to abc', event: 'updated' } };
+    await writeRunMeta(dir, m);
+    assert.deepEqual(await readRunMeta(dir), m);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('readRunMeta refuses a trigger of an unknown kind or event, or with a non-string detail', async () => {
+  const { dir, cleanup } = await tmp();
+  try {
+    for (const trigger of [{ kind: 'cron' }, { kind: 'label', detail: 3 }, 'label', { kind: 'stack', event: 'rebased' }, { kind: 'stack', event: 1 }]) {
       await fs.writeFile(path.join(dir, 'run.json'), JSON.stringify({ ...meta('r1', 'x'), trigger }));
       await assert.rejects(readRunMeta(dir), {
         message: `Run metadata ${path.join(dir, 'run.json')} is missing or invalid: trigger`,
@@ -226,30 +238,6 @@ test('detectBase gives origin/main, else the current branch', async () => {
     await git(root, 'remote', 'remove', 'origin');
     await git(root, 'checkout', '--quiet', '-b', 'topic');
     assert.equal(await detectBase(root), 'topic');
-  } finally {
-    await cleanup();
-  }
-});
-
-test('stack round-trips in run.json', async () => {
-  const { dir, cleanup } = await tmp();
-  try {
-    const m: RunMeta = { ...meta('p1-p2', '2026-01-01T00:00:00.000Z'), parent: 'p1', stack: { parent: 'p1', k: 2, n: 3, title: 'Cut the stack' } };
-    await writeRunMeta(dir, m);
-    assert.deepEqual(await readRunMeta(dir), m);
-  } finally {
-    await cleanup();
-  }
-});
-
-test('run.json with a bad stack is invalid', async () => {
-  const { dir, cleanup } = await tmp();
-  try {
-    const bad = { ...meta('p1-p1', 'x'), parent: 'p', stack: { parent: 'p', k: '1' } };
-    await fs.writeFile(path.join(dir, 'run.json'), JSON.stringify(bad));
-    await assert.rejects(readRunMeta(dir), {
-      message: `Run metadata ${path.join(dir, 'run.json')} is missing or invalid: stack`,
-    });
   } finally {
     await cleanup();
   }
@@ -378,5 +366,23 @@ test('gatesWaitingOn lists the other live runs on the ticket whose gate waits', 
     assert.deepEqual(await gatesWaitingOn(home, 'o/r#8', 'a'), []);
   } finally {
     await cleanup();
+  }
+});
+
+test('runEnded: a run that exists and is not running or paused', async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-ended-'));
+  try {
+    const exists = async (id: string) => id !== 'gone';
+    await fakeRunDir(home, { runId: 'done' }, 'completed');
+    await fakeRunDir(home, { runId: 'failed' }, 'failed');
+    await fakeRunDir(home, { runId: 'live' }, 'running');
+    await fakeRunDir(home, { runId: 'waiting' }, 'paused');
+    assert.equal(await runEnded(home, 'done', exists), true);
+    assert.equal(await runEnded(home, 'failed', exists), true);
+    assert.equal(await runEnded(home, 'live', exists), false);
+    assert.equal(await runEnded(home, 'waiting', exists), false);
+    assert.equal(await runEnded(home, 'gone', exists), false);
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
   }
 });

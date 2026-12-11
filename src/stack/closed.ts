@@ -5,19 +5,14 @@ import { newRunId, readRunMeta } from '../run/meta.ts';
 import type { RunMeta } from '../run/meta.ts';
 import { launchDriver, prepareRun } from '../run/prepare.ts';
 import type { DriverDeps } from '../run/prepare.ts';
-import { validate } from '../validate.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
+import type { StackAnswer } from './body.ts';
 import { readStack, readStackSeen, seenGone, updateStack } from './file.ts';
 import type { StackFile, StackPr, StackSeen } from './file.ts';
 
-/** An answer that cannot be carried out however often it is tried (the state it needs is gone); the watcher reads it once. */
-export class AnswerRefused extends Error {}
-
-export type ClosedAnswer = 'onto-base' | 'drop' | 'replan';
-
-/** Whether a PR is still open: it has a number, is neither merged, closed nor dropped, and the watcher did not see it merged or closed. */
+/** Whether a PR is still open: it has a number, is neither merged nor closed, and the watcher did not see it merged or closed. */
 const isOpen = (p: StackPr, seen: StackSeen | undefined): boolean =>
-  p.number !== undefined && p.state !== 'merged' && p.state !== 'closed' && p.dropped !== true && !seenGone(seen, p.number);
+  p.number !== undefined && p.state !== 'merged' && p.state !== 'closed' && !seenGone(seen, p.number);
 
 /** The PRs above PR `k` that are still open. */
 const openAbove = (s: StackFile, k: number, seen: StackSeen | undefined) => s.prs.filter((p) => p.k > k && isOpen(p, seen));
@@ -34,7 +29,7 @@ export async function replanPrepared(home: string, stack: StackFile): Promise<bo
  * already closed is not closed again, and `closedAsk` stays until the answer is carried out, so answering again
  * after a failure (a live run on the ticket, a crash) only redoes what is left.
  */
-export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack: StackFile; answer: ClosedAnswer }): Promise<string> {
+export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack: StackFile; answer: StackAnswer }): Promise<string> {
   const { deps, runDir } = o;
   const stack = (await readStack(runDir)) ?? o.stack;
   const ask = stack.closedAsk;
@@ -45,26 +40,6 @@ export async function answerClosed(o: { deps: DriverDeps; runDir: string; stack:
   }
   const seen = await readStackSeen(runDir);
   const above = openAbove(stack, ask.k, seen);
-
-  if (o.answer === 'onto-base') {
-    const first = above[0];
-    if (first === undefined) {
-      throw new AnswerRefused(
-        `the stack of run ${stack.parent} has no open PR above #${ask.number} to move; perc status ${stack.parent} shows it`,
-      );
-    }
-    // everything that can throw comes before the change, so a failure leaves the ask for another try
-    const meta = await readRunMeta(runDir);
-    const v = await validate({ configFile: meta.configFile, cwd: meta.repoRoot, home: deps.home, profile: meta.profile, pipeline: stack.pipeline });
-    const merged = v.pipeline.stack?.on?.merged;
-    const below = stack.prs.filter((p) => p.k < ask.k && isOpen(p, seen)).at(-1);
-    await updateStack(runDir, (s) => {
-      const { closedAsk: _gone, ...rest } = s;
-      return { ...rest, prs: s.prs.map((p) => (p.k === ask.k ? { ...p, dropped: true as const } : p)) };
-    });
-    const goes = `PR #${first.number} goes onto ${below?.branch ?? stack.base} on perc watch's next poll`;
-    return merged === undefined ? goes : `${goes} (or: perc run ${stack.ticket} --pipeline ${merged} --input pr=${first.url})`;
-  }
 
   const reason = o.answer === 'drop' ? 'dropped' : 'replanned';
   const comment = `Closed by Percolator: PR #${ask.number} below it was closed without merging (${o.answer} chosen on #${stack.issue}).`;

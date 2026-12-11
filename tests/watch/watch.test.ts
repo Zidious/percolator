@@ -99,6 +99,7 @@ test("a stack trigger answers its stack's question with the approver's command",
     await e.writeConfig([
       '    pipelines:',
       '      feature:',
+      '        outputs: { plan: [layers] }',
       '        stack: { on: { merged: stack-restack } }',
       '        triggers: [{ stack: true }]',
       '      stack-restack:',
@@ -109,11 +110,11 @@ test("a stack trigger answers its stack's question with the approver's command",
     const parent = await prepareRun({ ticket: '#5', pipeline: 'feature', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
     const dir = runPath(e, parent.runId);
     await saveState(dir, { ...(await loadState(dir)), status: 'completed' });
-    const branch = (k: number) => `percolator/${parent.runId}-p${k}`;
+    const branch = (k: number) => `percolator/${parent.runId}-l${k}`;
     await writeStack(dir, {
-      version: 1, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: REPO, base: 'main', followed: true,
+      version: 2, parent: parent.runId, pipeline: 'feature', ticket: parent.ticket!, issue: 5, repo: REPO, base: 'main', followed: true,
       prs: [1, 2, 3].map((k) => ({
-        k, title: `Part ${k}`, runId: `${parent.runId}-p${k}`, branch: branch(k), base: k === 1 ? 'main' : branch(k - 1), end: 'e',
+        k, title: `Part ${k}`, branch: branch(k), criteria: [],
         number: 10 + k, url: `https://github.com/o/r/pull/${10 + k}`, state: k === 2 ? ('closed' as const) : ('draft' as const),
       })),
       closedAsk: { k: 2, number: 12, at: '2025-12-31T00:00:00.000Z' },

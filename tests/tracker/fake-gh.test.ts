@@ -23,6 +23,17 @@ test('FakeGh createPr is found by findPr and fail() throws GhError', async () =>
   await assert.rejects(gh.user(), { name: 'GhError', message: 'gh user failed: boom' });
 });
 
+test('FakeGh editPr sets the body, and the title only when given one', async () => {
+  const R = 'github.com/o/r';
+  const gh = new FakeGh({ readFile: (f) => `body of ${f}` });
+  await gh.createPr(R, { base: 'main', head: 'h', title: 't', bodyFile: 'b' });
+  await gh.editPr(R, 1, 'c.md');
+  assert.deepEqual([gh.prs[0]!.title, gh.prs[0]!.body], ['t', 'body of c.md']);
+  await gh.editPr(R, 1, 'd.md', 'New title');
+  assert.deepEqual([gh.prs[0]!.title, gh.prs[0]!.body], ['New title', 'body of d.md']);
+  assert.deepEqual(gh.calls.filter((c) => c.method === 'editPr').map((c) => c.args), [[R, 1, 'c.md'], [R, 1, 'd.md', 'New title']]);
+});
+
 test('FakeGh editComment replaces the body, records it and returns a later updatedAt', async () => {
   const R = 'github.com/o/r';
   const gh = new FakeGh({ user: 'bot', readFile: (f) => `body of ${f}` });

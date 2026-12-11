@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { PipelineSpec } from '../../src/config/pipelines.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { deleteFinished } from '../../src/run/delete.ts';
-import { readStack, readStackSeen, writePrDescription, writeStack, writeStackSeen } from '../../src/stack/file.ts';
+import { readStack, readStackSeen, writeStack, writeStackSeen } from '../../src/stack/file.ts';
 import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { pollStacks } from '../../src/stack/watch.ts';
 import { fire } from '../../src/watch/ledger.ts';
@@ -26,6 +26,7 @@ const { test, end } = concurrentTests('the stack watch');
 const STACKING = [
   '    pipelines:',
   '      feature:',
+  '        outputs: { plan: [layers] }',
   '        stack: { on: { merged: stack-restack } }',
   '      stack-restack:',
   '        stages: [intake, deliver]',
@@ -51,8 +52,8 @@ type Fx = {
 };
 
 /**
- * A completed parent run of feature on #5 whose stack has `n` PRs #11… (PR k is #10+k on branch …-p<k>), each
- * open on GitHub as recorded (PR 1 ready on main, the rest drafts on the PR below, each built on the head below).
+ * A completed parent run of feature on #5 whose stack has `n` PRs #11… (PR k is #10+k on branch …-l<k>), opened
+ * and each open on GitHub at the head recorded (PR 1 ready on main, the rest drafts on the PR below).
  * No git behind it (FakeStackGit answers), unless `repo`: a real repo, for an answer that starts a run.
  */
 async function setup(o: { n?: number; prs?: Record<number, Partial<StackPr>>; repo?: boolean } = {}): Promise<Fx> {
@@ -60,25 +61,22 @@ async function setup(o: { n?: number; prs?: Record<number, Partial<StackPr>>; re
   const e = o.repo === true ? await setupRunEnv({ extra: STACKING, gh }) : await fakeRunEnv({ extra: STACKING, gh });
   const parent = await fakeRunDir(e.home, { repoRoot: e.root, configFile: e.configFile });
   const dir = runDir(e.home, parent.runId);
-  const branch = (k: number): string => `percolator/${parent.runId}-p${k}`;
+  const branch = (k: number): string => `percolator/${parent.runId}-l${k}`;
   const url = (n: number): string => `https://github.com/o/r/pull/${n}`;
   const pr = (k: number): StackPr => ({
     k,
     title: `Part ${k}`,
-    runId: `${parent.runId}-p${k}`,
     branch: branch(k),
-    base: k === 1 ? 'main' : branch(k - 1),
-    end: String(k).repeat(7),
+    criteria: [],
     number: 10 + k,
     url: url(10 + k),
     state: k === 1 ? 'ready' : 'draft',
-    onto: k === 1 ? 'base0' : `head${k - 1}`,
     head: `head${k}`,
     ...o.prs?.[k],
   });
   const n = o.n ?? 3;
   const stack: StackFile = {
-    version: 1,
+    version: 2,
     parent: parent.runId,
     pipeline: 'feature',
     ticket: parent.ticket!,
@@ -87,14 +85,17 @@ async function setup(o: { n?: number; prs?: Record<number, Partial<StackPr>>; re
     base: 'main',
     prs: Array.from({ length: n }, (_, i) => pr(i + 1)),
     followed: true,
+    openedAt: '2026-12-01T00:00:00.000Z',
   };
   await writeStack(dir, stack);
   // a stack the watcher already polled once: its failed checks are no longer seeded
   await writeStackSeen(dir, { version: 1, at: '2026-12-01T00:00:00.000Z', prs: {}, issueState: 'OPEN', pending: [], seeded: true });
   gh.addIssue(parent.repo, 5);
   for (const p of stack.prs) {
+    if (p.number === undefined) continue;
     gh.prs.push({
-      number: p.number!, url: p.url!, repo: parent.repo, base: p.base, head: p.branch, title: p.title, body: '', draft: p.state === 'draft', headSha: p.head!,
+      number: p.number, url: p.url!, repo: parent.repo, base: p.k === 1 ? 'main' : branch(p.k - 1), head: p.branch, title: p.title, body: '',
+      draft: p.state === 'draft', headSha: p.head!,
     });
   }
   const git = new FakeStackGit();
@@ -156,11 +157,17 @@ const calls = (fx: Fx, method: string) => fx.gh.calls.filter((c) => c.method ===
 const failRun = (fx: Fx, k: number, id: number) =>
   fx.gh.runs.push({ databaseId: id, attempt: 1, url: `https://github.com/o/r/actions/runs/${id}`, workflowName: `CI-${id}`, repo: fx.parent.repo, branch: fx.stack.prs[k - 1]!.branch });
 
-/** PR 1 merged and PR 2 restacked onto main: the bottom of the stack is PR 2, its promote asked by `promoteRun`. */
+/** The key of the merged event PR 1's merge fires on PR 2. */
+const mergedKey = (fx: Fx): string => `${fx.prefix}:merged:#12:11`;
+
+/**
+ * PR 1 merged and its restack run ended: the bottom of the stack is PR 2, its promote asked by `promoteRun`.
+ */
 async function promoteWaiting(promoteRun = 'promote-run'): Promise<Fx> {
-  const fx = await setup({ prs: { 1: { state: 'merged' }, 2: { base: 'main', promote: 'asked', promoteRun } } });
+  const fx = await setup({ prs: { 1: { state: 'merged' }, 2: { promote: 'asked', promoteRun } } });
   fx.ghPr(11).state = 'MERGED';
   fx.ghPr(12).base = 'main';
+  fx.ledger.fired[mergedKey(fx)] = { runId: 'restack-run', at: NOW.toISOString(), prepared: true };
   return fx;
 }
 
@@ -170,11 +177,11 @@ test('squash-merging PR 1 starts stack-restack for PR 2 on the ticket', async ()
   const firings = await poll(fx);
   assert.deepEqual(firings, [
     {
-      key: `${fx.prefix}:merged:#12:main`,
+      key: mergedKey(fx),
       pipeline: 'stack-restack',
       ticket: fx.parent.ticket,
       inputs: { pr: fx.url(12) },
-      trigger: { kind: 'stack', detail: 'merged #12' },
+      trigger: { kind: 'stack', detail: 'PR #11 merged; PR #12 goes onto main', event: 'merged' },
     },
   ]);
   const seen = (await readStackSeen(fx.dir))!;
@@ -196,19 +203,64 @@ test('a running run on the ticket starts nothing', async () => {
   await fx.e.cleanup();
 });
 
-test("a run waiting at PR 2's promote gate does not stop an event for PR 3", async () => {
-  const fx = await promoteWaiting();
+test('one event run per stack: a stack-restack run on PR 1, even waiting at its promote gate, holds back an event for PR 3', async () => {
+  const fx = await setup();
   failRun(fx, 3, 70);
-  const firings = await poll(fx, { live: true, blocking: (pr) => pr === 12 });
-  assert.deepEqual(firings, [
-    {
-      key: `${fx.prefix}:checks_failed:#13:70`,
-      pipeline: 'stack-checks',
-      ticket: fx.parent.ticket,
-      inputs: { pr: fx.url(13) },
-      trigger: { kind: 'stack', detail: 'checks_failed #13' },
-    },
+  // blockingRunOn exempts a run at a promote gate for every PR but its own
+  assert.deepEqual(await poll(fx, { live: true, blocking: (pr) => pr === 11 }), []);
+  assert.deepEqual((await readStackSeen(fx.dir))!.pending.map((p) => `${p.event} #${p.number}`), ['checks_failed #13']);
+  await fx.e.cleanup();
+});
+
+test('one event run per stack: with a stack-restack run live on PR 1, a push by hand to PR 2 is pending, not fired', async () => {
+  const fx = await setup();
+  fx.ghPr(12).headSha = 'head2b';
+  assert.deepEqual(await poll(fx, { spec: spec({ ...SPEC_ON, updated: 'stack-restack' }), live: true, blocking: (pr) => pr === 11 }), []);
+  assert.deepEqual((await readStackSeen(fx.dir))!.pending, [
+    { event: 'updated', number: 12, pipeline: 'stack-restack', command: `perc run ${fx.parent.ticket} --pipeline stack-restack --input pr=${fx.url(12)}` },
   ]);
+  assert.deepEqual(fx.ledger.fired, {});
+  // once that run ends, it fires, telling the run which event it is
+  const firings = await poll(fx, { spec: spec({ ...SPEC_ON, updated: 'stack-restack' }) });
+  assert.deepEqual(firings.map((f) => [f.key, f.trigger]), [
+    [`${fx.prefix}:updated:#12:head2b`, { kind: 'stack', detail: 'PR #12 changed to head2b', event: 'updated' }],
+  ]);
+  await fx.e.cleanup();
+});
+
+test('a push by hand to the top open PR starts no run: it is recorded as seen in stack.json, head kept, so it fires no more', async () => {
+  const fx = await setup();
+  fx.ghPr(13).headSha = 'head3b';
+  const on = spec({ ...SPEC_ON, updated: 'stack-restack' });
+  // held back while a run is live on the stack
+  assert.deepEqual(await poll(fx, { spec: on, live: true, blocking: (pr) => pr === 11 }), []);
+  assert.equal((await readStack(fx.dir))!.prs[2]!.seen, undefined);
+  assert.deepEqual(await poll(fx, { spec: on }), []);
+  const top = (await readStack(fx.dir))!.prs[2]!;
+  assert.deepEqual([top.head, top.seen], ['head3', 'head3b']);
+  assert.deepEqual((await readStackSeen(fx.dir))!.pending, []);
+  assert.deepEqual(fx.ledger.fired, {});
+  assert.deepEqual(await poll(fx, { spec: on }), []);
+  await fx.e.cleanup();
+});
+
+test('a stack whose PRs are not opened yet is skipped: no gh call, no event, no ledger or seen write', async () => {
+  const fx = await setup({
+    prs: Object.fromEntries([1, 2, 3].map((k) => [k, { state: 'local' as const, number: undefined, url: undefined, head: undefined }])),
+  });
+  const { openedAt: _never, ...local } = (await readStack(fx.dir))!;
+  await writeStack(fx.dir, local);
+  const seen = await fs.readFile(path.join(fx.dir, 'stack-seen.json'), 'utf8');
+  failRun(fx, 1, 72);
+  fx.gh.calls = [];
+  assert.deepEqual(await poll(fx), []);
+  assert.deepEqual(await poll(fx, { first: true }), []);
+  assert.deepEqual(fx.gh.calls, []);
+  assert.deepEqual(fx.git.calls, []);
+  assert.deepEqual(fx.ledger.fired, {});
+  assert.deepEqual(fx.logs, []);
+  assert.equal(await fs.readFile(path.join(fx.dir, 'stack-seen.json'), 'utf8'), seen);
+  assert.deepEqual(await readStack(fx.dir), local);
   await fx.e.cleanup();
 });
 
@@ -223,7 +275,7 @@ test('a promote asked by a deleted run is asked again', async () => {
   const fx = await promoteWaiting('gone-run');
   const firings = await poll(fx, { gone: new Set(['gone-run']) });
   assert.deepEqual(firings.map((f) => [f.key, f.pipeline, f.trigger?.detail]), [
-    [`${fx.prefix}:promote:#12:gone-run`, 'stack-restack', 'promote #12'],
+    [`${fx.prefix}:promote:#12:gone-run`, 'stack-restack', 'PR #12 is a draft at the bottom of the stack; run gone-run that asked was deleted'],
   ]);
   await fx.e.cleanup();
 });
@@ -231,10 +283,24 @@ test('a promote asked by a deleted run is asked again', async () => {
 test('a merged event whose run was deleted while it still holds fires again', async () => {
   const fx = await setup();
   fx.ghPr(11).state = 'MERGED';
-  const key = `${fx.prefix}:merged:#12:main`;
+  const key = mergedKey(fx);
   fx.ledger.fired[key] = { runId: 'deleted-run', at: NOW.toISOString(), prepared: true };
   const firings = await poll(fx, { gone: new Set(['deleted-run']) });
   assert.deepEqual(firings.map((f) => f.key), [key]);
+  await fx.e.cleanup();
+});
+
+test('a merged event whose run ended is handled: it neither fires again nor stays pending', async () => {
+  const fx = await setup({ prs: { 2: { state: 'ready' } } });
+  fx.ghPr(11).state = 'MERGED';
+  fx.ghPr(12).draft = false;
+  const run = await fakeRunDir(fx.e.home, { runId: 't5-20260304-050607-ef01', repoRoot: fx.e.root, configFile: fx.e.configFile }, 'completed');
+  fx.ledger.fired[mergedKey(fx)] = { runId: run.runId, at: NOW.toISOString(), prepared: true };
+  assert.deepEqual(await poll(fx), []);
+  assert.deepEqual((await readStackSeen(fx.dir))!.pending, []);
+  // PR 2 merged next: a new merged event on PR 3
+  fx.ghPr(12).state = 'MERGED';
+  assert.deepEqual((await poll(fx)).map((f) => f.key), [`${fx.prefix}:merged:#13:12`]);
   await fx.e.cleanup();
 });
 
@@ -242,7 +308,7 @@ test('an event whose run is live is left out of the pending list', async () => {
   const fx = await setup();
   fx.ghPr(11).state = 'MERGED';
   const run = await fakeRunDir(fx.e.home, { runId: 't5-20260304-050607-ef01', repoRoot: fx.e.root, configFile: fx.e.configFile }, 'running');
-  fx.ledger.fired[`${fx.prefix}:merged:#12:main`] = { runId: run.runId, at: NOW.toISOString(), prepared: true };
+  fx.ledger.fired[mergedKey(fx)] = { runId: run.runId, at: NOW.toISOString(), prepared: true };
   failRun(fx, 3, 72);
   assert.deepEqual(await poll(fx, { live: true }), []);
   assert.deepEqual((await readStackSeen(fx.dir))!.pending.map((p) => `${p.event} #${p.number}`), ['checks_failed #13']);
@@ -280,53 +346,14 @@ test('an event with no stack.on pipeline is only listed as pending', async () =>
   await fx.e.cleanup();
 });
 
-test("PR 3 merged into PR 2's branch folds the stack and renumbers", async () => {
+test("PR 3 merged into PR 2's branch neither folds nor renumbers the stack, and writes nothing to GitHub", async () => {
   const fx = await setup({ n: 4 });
   fx.ghPr(13).state = 'MERGED';
-  fx.ghPr(12).headSha = 'head2-with-3';
-  for (const n of [11, 12, 14]) await writePrDescription(fx.dir, n, `What #${n} does.\n`);
   assert.deepEqual(await poll(fx), []);
   const s = (await readStack(fx.dir))!;
-  assert.deepEqual(s.prs.map((p) => [p.k, p.number, p.base]), [
-    [1, 11, 'main'],
-    [2, 12, fx.stack.prs[0]!.branch],
-    [3, 14, fx.stack.prs[1]!.branch],
-  ]);
-  assert.equal(s.prs[1]!.head, 'head2-with-3');
-  assert.deepEqual(calls(fx, 'retargetPr'), [[fx.parent.repo, 14, fx.stack.prs[1]!.branch]]);
-  assert.deepEqual(calls(fx, 'editPr').map((a) => a[1]), [11, 12, 14]);
-  assert.equal(
-    fx.ghPr(14).body,
-    [
-      'Part 3 of 3 · Closes #5',
-      '',
-      '**Stack**',
-      `1. Part 1 (${fx.url(11)})`,
-      `2. Part 2 (${fx.url(12)})`,
-      '3. **Part 4 (this PR)**',
-      '',
-      'What #14 does.',
-      '',
-      `<!-- percolator:stack run=${fx.parent.runId} k=3 n=3 -->`,
-      '',
-    ].join('\n'),
-  );
-  assert.match(fx.ghPr(11).body, /^Part 1 of 3 · Ref #5\n[\s\S]*What #11 does\.\n\n<!-- percolator:stack run=\S+ k=1 n=3 -->\n$/);
-  // the next poll finds nothing left to fold
-  fx.gh.calls = [];
-  await poll(fx);
-  assert.deepEqual(calls(fx, 'retargetPr'), []);
-  assert.equal((await readStack(fx.dir))!.prs.length, 3);
-  await fx.e.cleanup();
-});
-
-test('a fold waits while any run on the ticket is live', async () => {
-  const fx = await setup({ n: 4 });
-  fx.ghPr(13).state = 'MERGED';
-  assert.deepEqual(await poll(fx, { live: true, blocking: () => false }), []);
-  assert.equal((await readStack(fx.dir))!.prs.length, 4);
-  assert.deepEqual(calls(fx, 'retargetPr'), []);
-  assert.deepEqual(calls(fx, 'editPr'), []);
+  assert.deepEqual(s.prs.map((p) => [p.k, p.number, p.state]), [[1, 11, 'ready'], [2, 12, 'draft'], [3, 13, 'merged'], [4, 14, 'draft']]);
+  assert.deepEqual((await readStackSeen(fx.dir))!.pending, []);
+  for (const m of ['retargetPr', 'editPr', 'closePr', 'comment']) assert.deepEqual(calls(fx, m), [], m);
   await fx.e.cleanup();
 });
 
@@ -337,8 +364,7 @@ test('closing the top PR while those below stay open marks it closed and keeps f
   const s = (await readStack(fx.dir))!;
   assert.deepEqual(s.prs.map((p) => p.state), ['ready', 'draft', 'closed']);
   assert.equal(s.followed, true);
-  assert.deepEqual(calls(fx, 'editPr').map((a) => a[1]), [11, 12]);
-  assert.match(fx.ghPr(12).body, /^Part 2 of 3 · Ref #5\n/);
+  assert.deepEqual(calls(fx, 'editPr'), []);
   await fx.e.cleanup();
 });
 
@@ -355,11 +381,10 @@ test('closing PR 2 posts the question once', async () => {
       `<!-- percolator:stack-closed run=${fx.parent.runId} pr=12 -->`,
       'PR #12 (part 2 of 4) was closed without merging. What should happen to the PRs above it (#13, #14)?',
       '',
-      `- \`/percolator stack ${fx.parent.runId} onto-base\`: move #13 onto main without #12's commits, and carry on`,
       `- \`/percolator stack ${fx.parent.runId} drop\`: close #13, #14 and stop following the stack`,
       `- \`/percolator stack ${fx.parent.runId} replan\`: close #13, #14 and start a new run on this issue`,
       '',
-      `Or locally: \`perc stack ${fx.parent.runId} onto-base|drop|replan\`.`,
+      `Or locally: \`perc stack ${fx.parent.runId} drop|replan\`.`,
       '',
     ].join('\n'),
   );
@@ -371,25 +396,6 @@ test('closing PR 2 posts the question once', async () => {
   await poll(fx);
   assert.equal(fx.gh.issues.get(`${fx.parent.repo}#5`)!.comments.length, 1);
   assert.equal((await readStack(fx.dir))!.closedAsk?.commentUrl, asks[0]!.url);
-  await fx.e.cleanup();
-});
-
-test('a different PR closed at the same position after a fold is asked about anew', async () => {
-  const fx = await setup({ n: 4 });
-  fx.ghPr(12).state = 'CLOSED';
-  await poll(fx);
-  const comments = fx.gh.issues.get(`${fx.parent.repo}#5`)!.comments;
-  assert.equal(comments.length, 1);
-  // answered and carried out; a fold since renumbered the PRs, so #13 now sits at k=2
-  const s = (await readStack(fx.dir))!;
-  const prs = s.prs.filter((p) => p.number !== 12).map((p, i) => ({ ...p, k: i + 1 }));
-  await writeStack(fx.dir, { ...s, prs, closedAsk: undefined });
-  fx.ghPr(13).state = 'CLOSED';
-  await poll(fx);
-  assert.equal(comments.length, 2);
-  assert.match(comments[1]!.body, /^<!-- percolator:stack-closed run=\S+ pr=13 -->\nPR #13 \(part 2 of 3\) was closed/);
-  assert.equal((await readStack(fx.dir))!.closedAsk?.number, 13);
-  assert.equal((await readStack(fx.dir))!.closedAsk?.commentUrl, comments[1]!.url);
   await fx.e.cleanup();
 });
 
@@ -497,15 +503,16 @@ const OTHER = 't5-20260304-050607-ef01';
 async function otherAsked(fx: Fx): Promise<string> {
   await fakeRunDir(fx.e.home, { runId: OTHER, repoRoot: fx.e.root, configFile: fx.e.configFile });
   const dir = runDir(fx.e.home, OTHER);
-  const branch = (k: number): string => `percolator/${OTHER}-p${k}`;
+  const branch = (k: number): string => `percolator/${OTHER}-l${k}`;
   const prs: StackPr[] = [1, 2].map((k) => ({
-    k, title: `Other ${k}`, runId: `${OTHER}-p${k}`, branch: branch(k), base: k === 1 ? 'main' : branch(1), end: String(k).repeat(7),
-    number: 20 + k, url: fx.url(20 + k), state: k === 1 ? 'closed' : 'draft', onto: k === 1 ? 'base0' : 'other1', head: `other${k}`,
+    k, title: `Other ${k}`, branch: branch(k), criteria: [], number: 20 + k, url: fx.url(20 + k), state: k === 1 ? 'closed' : 'draft', head: `other${k}`,
   }));
   await writeStack(dir, { ...fx.stack, parent: OTHER, prs, closedAsk: { k: 1, number: 21, at: '2025-12-31T00:00:00.000Z' } });
   await writeStackSeen(dir, { version: 1, at: '2026-12-01T00:00:00.000Z', prs: {}, issueState: 'OPEN', pending: [], seeded: true });
   for (const p of prs) {
-    fx.gh.prs.push({ number: p.number!, url: p.url!, repo: fx.parent.repo, base: p.base, head: p.branch, title: p.title, body: '', draft: p.state === 'draft', headSha: p.head! });
+    fx.gh.prs.push({
+      number: p.number!, url: p.url!, repo: fx.parent.repo, base: p.k === 1 ? 'main' : branch(1), head: p.branch, title: p.title, body: '', draft: p.state === 'draft', headSha: p.head!,
+    });
   }
   fx.ghPr(21).state = 'CLOSED';
   return dir;
@@ -565,19 +572,16 @@ test('an answer that fails is logged and the stack keeps waiting', async () => {
   await fx.e.cleanup();
 });
 
-test('an answer that cannot be carried out is read once; a corrected answer after it is taken', async () => {
+test('an onto-base answer is ignored like any other text; a drop after it is taken', async () => {
   const fx = await asked();
-  // no PR above #12 is still open, so onto-base has nothing to move
-  const s0 = (await readStack(fx.dir))!;
-  await writeStack(fx.dir, { ...s0, prs: s0.prs.map((p) => (p.k === 3 ? { ...p, dropped: true as const } : p)) });
   fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack onto-base');
+  fx.gh.addComment(fx.parent.repo, 5, 'owner', `/percolator stack ${fx.parent.runId} onto-base`);
   await poll(fx);
-  const refusal = `the stack of run ${fx.parent.runId} has no open PR above #12 to move; perc status ${fx.parent.runId} shows it`;
-  assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId}: onto-base: ${refusal}; answer again with another command on #5`]);
-  assert.equal((await readStack(fx.dir))!.followed, true);
-  // the same answer is not read again on the next polls
-  await poll(fx);
-  assert.equal(fx.logs.length, 1);
+  assert.deepEqual(fx.logs, []);
+  assert.deepEqual(calls(fx, 'closePr'), []);
+  const s0 = (await readStack(fx.dir))!;
+  assert.equal(s0.followed, true);
+  assert.equal(s0.closedAsk?.k, 2);
 
   fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack drop');
   await poll(fx);
@@ -640,54 +644,11 @@ test('a broken stack.json is logged once and skipped', async () => {
   await fx.e.cleanup();
 });
 
-test('a fold whose retarget failed is repaired on the next poll', async () => {
-  const fx = await setup({ n: 4 });
-  fx.ghPr(13).state = 'MERGED';
-  for (const n of [11, 12, 14]) await writePrDescription(fx.dir, n, `What #${n} does.\n`);
-  fx.gh.fail('retargetPr', 'HTTP 502');
-  await poll(fx);
-  assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId}: gh retargetPr failed: HTTP 502`]);
-  assert.deepEqual((await readStack(fx.dir))!.repair, { retarget: [{ number: 14, base: fx.stack.prs[1]!.branch }], render: true });
-  // still owed while a run on the ticket is live
-  fx.gh.heal('retargetPr');
-  fx.gh.calls = [];
-  await poll(fx, { live: true, blocking: () => false });
-  assert.deepEqual(calls(fx, 'retargetPr'), []);
-  await poll(fx);
-  assert.deepEqual(calls(fx, 'retargetPr'), [[fx.parent.repo, 14, fx.stack.prs[1]!.branch]]);
-  assert.deepEqual(calls(fx, 'editPr').map((a) => a[1]), [11, 12, 14]);
-  assert.match(fx.ghPr(14).body, /^Part 3 of 3 · Closes #5\n/);
-  assert.equal((await readStack(fx.dir))!.repair, undefined);
-  // once repaired, nothing is owed
-  fx.gh.calls = [];
-  await poll(fx);
-  assert.deepEqual(calls(fx, 'retargetPr'), []);
-  assert.deepEqual(calls(fx, 'editPr'), []);
-  await fx.e.cleanup();
-});
-
-test('a closed top PR whose bodies failed to render is rendered on the next poll', async () => {
-  const fx = await setup();
-  fx.ghPr(13).state = 'CLOSED';
-  fx.gh.fail('editPr', 'HTTP 502');
-  await poll(fx);
-  assert.deepEqual(fx.logs, [`stack of run ${fx.parent.runId}: gh editPr failed: HTTP 502`]);
-  assert.deepEqual((await readStack(fx.dir))!.repair, { render: true });
-  fx.gh.heal('editPr');
-  fx.gh.calls = [];
-  await poll(fx);
-  assert.deepEqual(calls(fx, 'editPr').map((a) => a[1]), [11, 12]);
-  const s = (await readStack(fx.dir))!;
-  assert.equal(s.repair, undefined);
-  assert.deepEqual(s.prs.map((p) => p.state), ['ready', 'draft', 'closed']);
-  await fx.e.cleanup();
-});
-
 test('a stack whose first poll failed still seeds the checks that failed before it', async () => {
   const fx = await setup();
   await fs.rm(path.join(fx.dir, 'stack-seen.json'));
-  // the stack was cut before the watcher started
-  const watchStarted = new Date(Date.now() + 60_000);
+  // the stack was opened before the watcher started
+  const watchStarted = new Date(Date.parse(fx.stack.openedAt!) + 60_000);
   failRun(fx, 2, 90);
   fx.gh.fail('failedRuns', 'HTTP 502');
   assert.deepEqual(await poll(fx, { first: true, watchStarted }), []);
@@ -702,59 +663,13 @@ test('a stack whose first poll failed still seeds the checks that failed before 
   await fx.e.cleanup();
 });
 
-test('a stack cut while the watcher runs fires for checks that failed before its first poll', async () => {
+test('a stack opened while the watcher runs fires for checks that failed before its first poll', async () => {
   const fx = await setup();
   await fs.rm(path.join(fx.dir, 'stack-seen.json'));
   failRun(fx, 2, 90);
-  const firings = await poll(fx, { watchStarted: new Date(Date.now() - 3_600_000) });
+  const firings = await poll(fx, { watchStarted: new Date(Date.parse(fx.stack.openedAt!) - 3_600_000) });
   assert.deepEqual(firings.map((f) => f.key), [`${fx.prefix}:checks_failed:#12:90`]);
   assert.equal((await readStackSeen(fx.dir))!.seeded, true);
-  await fx.e.cleanup();
-});
-
-test('a leftover repair that keeps failing is logged once and the stack still moves on', async () => {
-  const fx = await setup({ n: 4 });
-  fx.ghPr(13).state = 'MERGED';
-  fx.gh.fail('retargetPr', 'HTTP 422');
-  const logged = new Set<string>();
-  await poll(fx, { logged });
-  await poll(fx, { logged });
-  fx.gh.issues.get(`${fx.parent.repo}#5`)!.state = 'CLOSED';
-  await poll(fx, { logged });
-  assert.deepEqual(fx.logs, [
-    `stack of run ${fx.parent.runId}: gh retargetPr failed: HTTP 422`,
-    `stack of run ${fx.parent.runId}: repair failed: gh retargetPr failed: HTTP 422`,
-    `stack of run ${fx.parent.runId} ended: ticket closed`,
-  ]);
-  assert.equal((await readStack(fx.dir))!.followed, false);
-  await fx.e.cleanup();
-});
-
-test('a repair drops a retarget whose PR is no longer open or no longer wants that base', async () => {
-  const fx = await setup();
-  fx.ghPr(13).state = 'CLOSED';
-  // #13 is closed now; #12 is recorded on PR 1's branch, not on 'elsewhere'
-  await writeStack(fx.dir, { ...fx.stack, repair: { retarget: [{ number: 13, base: fx.stack.prs[1]!.branch }, { number: 12, base: 'elsewhere' }] } });
-  await poll(fx);
-  assert.deepEqual(calls(fx, 'retargetPr'), []);
-  assert.equal((await readStack(fx.dir))!.repair, undefined);
-  await fx.e.cleanup();
-});
-
-test('a PR marked closed while a run is live renders now and leaves the owed retargets for later', async () => {
-  const fx = await setup();
-  fx.ghPr(13).state = 'CLOSED';
-  const owed = { number: 12, base: fx.stack.prs[0]!.branch };
-  await writeStack(fx.dir, { ...fx.stack, repair: { retarget: [owed] } });
-  await poll(fx, { live: true, blocking: () => false });
-  assert.deepEqual(calls(fx, 'retargetPr'), []);
-  assert.deepEqual(calls(fx, 'editPr').map((a) => a[1]), [11, 12]);
-  const s = (await readStack(fx.dir))!;
-  assert.equal(s.prs[2]!.state, 'closed');
-  assert.deepEqual(s.repair, { retarget: [owed] });
-  await poll(fx);
-  assert.deepEqual(calls(fx, 'retargetPr'), [[fx.parent.repo, 12, owed.base]]);
-  assert.equal((await readStack(fx.dir))!.repair, undefined);
   await fx.e.cleanup();
 });
 
@@ -772,12 +687,12 @@ test('closing PR 2 without stack.on.closed: ask stops following the stack and as
   await fx.e.cleanup();
 });
 
-test('a stack cut before the watcher started stays old when its stack.json is rewritten after', async () => {
+test('a stack opened before the watcher started stays old when its stack.json is rewritten after', async () => {
   const fx = await setup();
   await fs.rm(path.join(fx.dir, 'stack-seen.json'));
   const watchStarted = new Date(Date.now() - 60_000);
-  // cut long before; the file itself was (re)written after the watcher started
-  await writeStack(fx.dir, { ...fx.stack, cutAt: '2026-01-01T00:00:00.000Z' });
+  // opened long before; the file itself was (re)written after the watcher started
+  await writeStack(fx.dir, { ...fx.stack, openedAt: '2026-01-01T00:00:00.000Z' });
   failRun(fx, 2, 90);
   fx.gh.fail('failedRuns', 'HTTP 502');
   assert.deepEqual(await poll(fx, { first: true, watchStarted }), []);
@@ -787,11 +702,11 @@ test('a stack cut before the watcher started stays old when its stack.json is re
   await fx.e.cleanup();
 });
 
-test('a stack whose cutAt is after the watcher started fires for earlier failures', async () => {
+test('a stack whose openedAt is after the watcher started fires for earlier failures', async () => {
   const fx = await setup();
   await fs.rm(path.join(fx.dir, 'stack-seen.json'));
   const watchStarted = new Date(Date.now() + 60_000);
-  await writeStack(fx.dir, { ...fx.stack, cutAt: new Date(watchStarted.getTime() + 1000).toISOString() });
+  await writeStack(fx.dir, { ...fx.stack, openedAt: new Date(watchStarted.getTime() + 1000).toISOString() });
   failRun(fx, 2, 90);
   assert.deepEqual((await poll(fx, { watchStarted })).map((f) => f.key), [`${fx.prefix}:checks_failed:#12:90`]);
   await fx.e.cleanup();
@@ -846,7 +761,7 @@ test('a failed check already in the ledger, seeded or fired, is left out of the 
 test('a state event whose start failed before its run existed fires again on a later poll', async () => {
   const fx = await setup();
   fx.ghPr(11).state = 'MERGED';
-  const key = `${fx.prefix}:merged:#12:main`;
+  const key = mergedKey(fx);
   // fired, never prepared: prepareRun threw before the run dir was written
   fx.ledger.fired[key] = { runId: 'never-started', at: NOW.toISOString() };
   const firings = await poll(fx, { gone: new Set(['never-started']) });
@@ -863,7 +778,7 @@ test('a state event whose start failed before its run existed fires again on a l
 test('a state event whose start keeps failing retries under one key, one ledger entry', async () => {
   const fx = await setup();
   fx.ghPr(11).state = 'MERGED';
-  const key = `${fx.prefix}:merged:#12:main`;
+  const key = mergedKey(fx);
   const gone = new Set<string>();
   for (let i = 1; i <= 4; i++) {
     const firings = await poll(fx, { gone });
@@ -904,26 +819,6 @@ test('a top PR closed while the stack waits for an answer is left to mark-closed
   await poll(fx);
   // wait-closed returned early: no mark-closed ran, so the file must not already say closed
   assert.equal((await readStack(fx.dir))!.prs[2]!.state, 'draft');
-  await fx.e.cleanup();
-});
-
-test('a fold while a closed-PR question waits renumbers it, so onto-base drops the closed PR', async () => {
-  const fx = await setup({ n: 4 });
-  fx.ghPr(13).state = 'CLOSED';
-  await poll(fx);
-  assert.equal((await readStack(fx.dir))!.closedAsk?.k, 3);
-  // #12 merged into #11's branch while the question waits: #13 moves to k=2, #14 to k=3
-  fx.ghPr(12).state = 'MERGED';
-  fx.ghPr(11).headSha = 'head1-with-2';
-  await poll(fx);
-  const folded = (await readStack(fx.dir))!;
-  assert.deepEqual(folded.prs.map((p) => [p.k, p.number]), [[1, 11], [2, 13], [3, 14]]);
-  assert.equal(folded.closedAsk?.k, 2);
-  fx.gh.addComment(fx.parent.repo, 5, 'owner', '/percolator stack onto-base');
-  await poll(fx);
-  const s = (await readStack(fx.dir))!;
-  assert.deepEqual(s.prs.map((p) => [p.number, p.dropped === true]), [[11, false], [13, true], [14, false]]);
-  assert.equal(s.closedAsk, undefined);
   await fx.e.cleanup();
 });
 

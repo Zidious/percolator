@@ -5,7 +5,7 @@ import { exists } from '../util/fs.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { checkResumable } from './resumable.ts';
 import { listRuns, readRunMeta } from './meta.ts';
-import type { FanOutMeta, RunListing, RunMeta, StackMeta } from './meta.ts';
+import type { FanOutMeta, RunListing, RunMeta } from './meta.ts';
 import { launchDriver, prepareRun } from './prepare.ts';
 import type { DriverDeps } from './prepare.ts';
 
@@ -24,13 +24,6 @@ export async function startLinkedRun(
     inputs?: Record<string, string>;
     runId: string;
     fanOut?: FanOutMeta;
-    /** one PR's run of the parent's stack */
-    stack?: StackMeta;
-    /**
-     * the child's base branch; default its parent's for a fan-out slice. A stack child's caller must pass it: its
-     * parent's base for PR 1, else the branch of the PR below it (`percolator/<parent>-p<k-1>`).
-     */
-    base?: string;
   },
   deps: DriverDeps,
 ): Promise<RunMeta> {
@@ -66,8 +59,6 @@ export async function startLinkedRun(
       runId: o.runId,
       // a slice runs from its stage on, based where its parent is
       ...(o.fanOut !== undefined ? { fanOut: o.fanOut, base: o.parent.base } : {}),
-      ...(o.stack !== undefined ? { stack: o.stack } : {}),
-      ...(o.base !== undefined ? { base: o.base } : {}),
     },
     deps,
   );

@@ -15,13 +15,15 @@ export type StackObservation = {
   goneRuns: string[];
 };
 
-export type StackEvent = 'merged' | 'promote' | 'base_moved' | 'updated' | 'checks_failed';
+export const STACK_EVENTS = ['merged', 'promote', 'base_moved', 'updated', 'checks_failed'] as const;
+export type StackEvent = (typeof STACK_EVENTS)[number];
 export type StackAction =
   | { kind: 'end'; reason: 'merged' | 'ticket closed' | 'closed' }
-  | { kind: 'fold'; into: number /* k of the PR merged into */; merged: number /* k of the merged PR */ }
   | { kind: 'ask-closed'; k: number }
   /** the top open PR was closed with nothing open above it: record it closed and keep following the rest */
   | { kind: 'mark-closed'; k: number }
+  /** the top open PR was pushed by hand: nothing above it to restack, so the head is only recorded as `seen` */
+  | { kind: 'record-head'; k: number; head: string }
   /** closedAsk pending: no event fires */
   | { kind: 'wait-closed' }
   | { kind: 'event'; event: StackEvent; k: number; key: string; detail: string };
@@ -65,13 +67,29 @@ export async function observeStack(o: {
 }
 
 /**
+ * The keys of the merged events of a stack (`keyPrefix`) that fired as a run that still exists and has `ended`: those
+ * merges were handled. A run deleted, or never started, leaves its merge unhandled, so it fires again.
+ */
+export async function handledMerges(
+  fired: Record<string, { runId: string }>, keyPrefix: string, ended: (runId: string) => Promise<boolean>,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const [key, f] of Object.entries(fired)) {
+    if (key.startsWith(`${keyPrefix}:merged:`) && f.runId !== '' && (await ended(f.runId))) out.add(key);
+  }
+  return out;
+}
+
+/**
  * What the watcher should do next, in priority order; the caller acts on the first it can.
- * Reads only PR states and recorded heads and bases, never how a PR was merged (squash, merge commit or rebase read the same).
+ * Reads only PR states and recorded heads, never how a PR was merged (squash, merge commit or rebase read the same).
  */
 export function stackActions(o: {
   stack: StackFile; obs: StackObservation; keyPrefix: string;
   /** stack.on.closed: with 'ask', a PR closed below open ones asks the owner; without it the stack ends ('closed') */
   closed?: 'ask';
+  /** keys of the merged events whose run ended (handledMerges): no longer events */
+  handled?: ReadonlySet<string>;
 }): StackAction[] {
   const { stack, obs, keyPrefix } = o;
   const prs = [...stack.prs].sort((a, b) => a.k - b.k);
@@ -79,48 +97,40 @@ export function stackActions(o: {
   const state = (p: StackPr): PrState | undefined => view(p)?.state;
   const isOpen = (p: StackPr): boolean => state(p) === 'OPEN';
   const open = prs.filter(isOpen);
-  const event = (e: StackEvent, p: StackPr, suffix: string, detail: string): StackAction => (
+  const event = (e: StackEvent, p: StackPr, suffix: string, detail: string): Extract<StackAction, { kind: 'event' }> => (
     { kind: 'event', event: e, k: p.k, key: `${keyPrefix}:${e}:#${p.number}${suffix}`, detail }
   );
 
   if (open.length === 0) {
-    const merged = prs.every((p) => p.dropped === true || state(p) === 'MERGED');
+    const merged = prs.every((p) => state(p) === 'MERGED');
     return [{ kind: 'end', reason: merged ? 'merged' : 'closed' }];
   }
   if (obs.issueState === 'CLOSED') return [{ kind: 'end', reason: 'ticket closed' }];
 
-  for (let i = 1; i < prs.length; i++) {
-    const below = prs[i - 1]!;
-    const p = prs[i]!;
-    if (state(p) === 'MERGED' && view(p)?.baseRefName === below.branch && isOpen(below)) return [{ kind: 'fold', into: below.k, merged: p.k }];
-  }
-
   if (stack.closedAsk !== undefined) return [{ kind: 'wait-closed' }];
   const actions: StackAction[] = [];
   for (const p of prs) {
-    if (state(p) !== 'CLOSED' || p.dropped === true) continue;
+    if (state(p) !== 'CLOSED') continue;
     if (open.some((a) => a.k > p.k)) return [o.closed === 'ask' ? { kind: 'ask-closed', k: p.k } : { kind: 'end', reason: 'closed' }];
     if (p.state !== 'closed') actions.push({ kind: 'mark-closed', k: p.k });
   }
+  // what GitHub had for a PR last time: perc's push, or a push by hand to the top PR the watcher saw since
+  const known = (p: StackPr): string | undefined => p.seen ?? p.head;
+  const top = open.at(-1)!;
+  const topHead = view(top)!.headRefOid;
+  if (top.head !== undefined && topHead !== known(top)) actions.push({ kind: 'record-head', k: top.k, head: topHead });
 
-  const openBelow = (p: StackPr): StackPr | undefined => open.filter((b) => b.k < p.k).at(-1);
-  const wantedBase = (p: StackPr): string => openBelow(p)?.branch ?? stack.base;
-
-  // merged: the PR right below was merged (or dropped) and this one was not restacked onto what it should target now
-  for (let i = 1; i < prs.length; i++) {
-    const below = prs[i - 1]!;
-    const p = prs[i]!;
-    if (!isOpen(p) || p.base === wantedBase(p)) continue;
-    if (state(below) === 'MERGED' || below.dropped === true) {
-      const what = below.dropped === true ? 'was dropped' : 'merged';
-      actions.push(event('merged', p, `:${wantedBase(p)}`, `PR #${below.number} ${what}; PR #${p.number} goes onto ${wantedBase(p)}`));
-      break;
-    }
-  }
-
+  // merged: on the bottom open PR, keyed by the highest PR merged below it, until its run ended (GitHub merges stacked
+  // PRs only into the base, so a PR merged above an open one starts nothing)
   const bottom = open[0]!;
+  const merged = prs.filter((p) => p.k < bottom.k && state(p) === 'MERGED').at(-1);
+  const restack = merged && event('merged', bottom, `:${merged.number}`, `PR #${merged.number} merged; PR #${bottom.number} goes onto ${stack.base}`);
+  const restackDue = restack !== undefined && !(o.handled?.has(restack.key) ?? false);
+  if (restackDue) actions.push(restack);
+
   const bottomView = view(bottom)!;
-  if (bottomView.isDraft && bottom.base === stack.base) {
+  // a draft the merge left at the bottom is promoted by the merged run; asked here only once that run ended
+  if (bottomView.isDraft && !restackDue) {
     const detail = `PR #${bottom.number} is a draft at the bottom of the stack`;
     if (bottom.promote === undefined) actions.push(event('promote', bottom, '', detail));
     else if (bottom.promote === 'asked' && bottom.promoteRun !== undefined && obs.goneRuns.includes(bottom.promoteRun)) {
@@ -132,15 +142,10 @@ export function stackActions(o: {
     actions.push(event('base_moved', bottom, `:${obs.baseHead}`, `PR #${bottom.number} conflicts with ${stack.base} at ${obs.baseHead}`));
   }
 
-  // updated: an open PR built on an older head of the open PR below it (one already waiting for a merged restack is left to that)
-  for (const p of open) {
-    const below = openBelow(p);
-    if (below === undefined || p.base !== below.branch) continue;
-    const head = view(below)!.headRefOid;
-    if (p.onto !== head) {
-      actions.push(event('updated', p, `:${head}`, `PR #${below.number} below PR #${p.number} changed to ${head}`));
-      break;
-    }
+  // updated: an open PR below the top whose head is not the one known (a push by hand to it)
+  for (const p of open.slice(0, -1)) {
+    const head = view(p)!.headRefOid;
+    if (p.head !== undefined && head !== known(p)) actions.push(event('updated', p, `:${head}`, `PR #${p.number} changed to ${head}`));
   }
 
   for (const p of open) {

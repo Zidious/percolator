@@ -5,7 +5,7 @@ import type { RunMeta } from './meta.ts';
 import { failedText, unnamed } from './next-steps.ts';
 import { prUrl } from './outputs.ts';
 import type { DriverDeps } from './prepare.ts';
-import type { AttemptJson, StackJson, SubagentJson, TimelineJson } from './status-json.ts';
+import type { AttemptJson, StackJson, StackPrJson, SubagentJson, TimelineJson } from './status-json.ts';
 import { driverLiveness, readAttention } from './status.ts';
 
 export { itemLine };
@@ -56,18 +56,28 @@ const liveLines = (timeline: TimelineJson[]): string[] => {
 };
 
 /**
- * One line per history record, a claude attempt's followed by its session log and sub-agents when Claude wrote a log
+ * One line per history record (per layer for a `layers: each` step, from `layers`: `<step>/<attempt>` → the layers
+ * it ran on), a claude attempt's followed by its session log and sub-agents when Claude wrote a log
  * (from `timeline`), then the live claude attempt with its session log and sub-agents.
  */
-export const historyLines = (history: StepRecord[], timeline: TimelineJson[]): string[] => {
+export const historyLines = (history: StepRecord[], timeline: TimelineJson[], layers: Record<string, number[]> = {}): string[] => {
   const last = timeline.at(-1);
   // a session the live attempt adopted lists its sub-agents once, under the live attempt
   const liveId = last?.kind === 'attempt' && last.endedAt === undefined ? last.session?.id : undefined;
   return [
     ...history.flatMap((h) => {
-      if (h.status === 'skipped') return [`  ${h.stepId}  skipped${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}`];
+      if (h.status === 'skipped') {
+        const what = h.doneBy !== undefined ? `done by ${h.doneBy}` : 'skipped';
+        return [`  ${h.stepId}  ${what}${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}`];
+      }
       const t = timeline.find((x) => x.kind === 'attempt' && x.step === h.stepId && x.attempt === h.attempt && x.endedAt !== undefined);
-      return [`  ${h.stepId} a${h.attempt} ${h.status}`, ...(t?.kind === 'attempt' ? sessionLines(t.session, t.session?.id !== liveId) : [])];
+      // a `layers: each` step: the layers it ran on, bottom first; each passed but the last, which ended the attempt
+      const ks = layers[`${h.stepId}/${h.attempt}`] ?? [];
+      const own =
+        ks.length === 0
+          ? [`  ${h.stepId} a${h.attempt} ${h.status}`]
+          : ks.map((k, i) => `  ${h.stepId} l${k} a${h.attempt} ${i === ks.length - 1 ? h.status : 'pass'}`);
+      return [...own, ...(t?.kind === 'attempt' ? sessionLines(t.session, t.session?.id !== liveId) : [])];
     }),
     ...liveLines(timeline),
   ];
@@ -105,11 +115,19 @@ export async function runDetail(dir: string, meta: RunMeta, state: RunState, dep
   return '';
 }
 
-/** The stack of a run as `perc status <id>` lists it: one line per PR, by part. */
+/** The stack of a run as `perc status <id>` lists it: one line per layer, its PR once opened, else its checks. */
 export function stackLines(stack: StackJson): string[] {
   const out = [`stack (base ${stack.base}${stack.followed ? '' : `, no longer followed${stack.reason === null ? '' : `: ${stack.reason}`}`}):`];
   for (const p of stack.prs) {
-    out.push(`  ${p.k}. ${p.title}: ${p.number === null ? 'not opened yet' : `#${p.number} ${p.state}`} (${p.run}, onto ${p.base})`);
+    if (p.number === null) {
+      out.push(`  ${p.k}. ${p.title}: not opened yet · checks ${checksMark(p.checks)}`);
+      continue;
+    }
+    const marks = `${p.ready ? ' · merges next' : ''}${p.restackDue ? ' · restack due' : ''}`;
+    out.push(`  ${p.k}. ${p.title}: #${p.number} ${p.state}${marks}${p.run === null ? '' : ` (run ${p.run})`}`);
   }
   return out;
 }
+
+/** A layer's checks result as status shows it, as the panel does. */
+const checksMark = (c: StackPrJson['checks']): string => (c === 'pass' ? '✓' : c === 'fail' ? '✗' : 'not checked');

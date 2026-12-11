@@ -102,6 +102,32 @@ test('ask posts a gate on the ticket and readies the PR once approved', async ()
   }
 });
 
+test('the promote gate says that approving readies the PR, above the pushed heads', async () => {
+  const fx = await stackFixture();
+  try {
+    bottom2(fx);
+    await withIssue(fx);
+    const push = { id: 'push', def: { builtin: 'stack.push' } } as unknown as Step;
+    const pushed = path.join('steps', 'push', '1', 'outputs', 'pushed.md');
+    await fs.mkdir(path.dirname(path.join(fx.eventDir, pushed)), { recursive: true });
+    await fs.writeFile(path.join(fx.eventDir, pushed), 'percolator/x-l2 at abc1234\n');
+    const withPush = { state: { history: [] }, graph: { steps: [push, step] }, previousOutputs: { push: { pushed } } } as unknown as RunContext;
+    let body = '';
+    const h = promoteOf(fx, 2, 'ask', async (n) => {
+      if (n === 1) {
+        body = await fs.readFile(path.join(stepDir(fx.eventDir, step.id, 1), 'gate-comment.md'), 'utf8');
+        fx.gh.addComment(REPO, 5, OWNER, '/percolator approve');
+      }
+    });
+    const sd = stepDir(fx.eventDir, step.id, 1);
+    const outcome = await h(step, withPush, { stepDir: sd, outputsDir: path.join(sd, 'outputs') });
+    assert.equal(outcome.status, 'pass');
+    assert.match(body, /\n\nApproving marks PR #12 ready for review\.\n\n### pushed\n\npercolator\/x-l2 at abc1234\n/);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
 test('a reject keeps the draft, passes, and marks the stack declined', async () => {
   const fx = await stackFixture();
   try {

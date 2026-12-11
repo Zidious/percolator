@@ -45,8 +45,6 @@ import type {
 import { claudeLogFinder, readSessions } from './session.ts';
 import type { ClaudeLogs } from './session.ts';
 import { endedSubagents, listSubagents } from './subagents.ts';
-import { readStack } from '../stack/file.ts';
-import type { StackFile } from '../stack/file.ts';
 import { stackJson } from '../stack/status.ts';
 import { watcherStatus } from '../watch/heartbeat.ts';
 import { samePath, toPosix } from '../util/paths.ts';
@@ -270,7 +268,8 @@ function questionJson(text: string): AskedItemJson {
 function findingsStepOf(gate: string, steps: RunGraphStep[], state: RunState, source: string | undefined): string | undefined {
   const key = steps.find((s) => s.id === gate)?.findings;
   const before = key === undefined ? undefined : outputBefore(steps, gate, latestOutputs(state), key)?.step;
-  return before ?? (source === undefined ? undefined : /^steps\/([^/]+)\/\d+\//.exec(toPosix(source))?.[1]);
+  // a `layers: each` step wrote its items under a layer's sub-id `<step>.l<k>`: they are that step's
+  return before ?? (source === undefined ? undefined : /^steps\/([^/]+?)(?:\.l[1-9]\d*)?\/\d+\//.exec(toPosix(source))?.[1]);
 }
 
 /** The run's live terminals by step (`driver` for the driver), and by step the `percolator.session` label of each. */
@@ -611,6 +610,52 @@ async function sessionOf(findLog: SessionLogFinder, worktree: string, ran: strin
   return { id, log, earlier: ids.slice(0, -1), subagents: log !== null ? await listSubagents(log) : [] };
 }
 
+/** The layer of `name` when it is a `layers: each` sub-id of `stepId` (`<step>.l<k>`), else undefined. */
+function layerOf(name: string, stepId: string): number | undefined {
+  if (!name.startsWith(`${stepId}.l`)) return undefined;
+  const k = name.slice(stepId.length + 2);
+  return /^[1-9]\d*$/.test(k) ? Number(k) : undefined;
+}
+
+/** The dirs a `layers: each` step's layers ran in for `attempt` (`steps/<step>.l<k>/<attempt>`), bottom layer first. */
+async function layerDirs(dir: string, stepId: string, attempt: number): Promise<string[]> {
+  const names = await fs.readdir(path.join(dir, 'steps')).catch(() => [] as string[]);
+  const layers = names.flatMap((n) => {
+    const k = layerOf(n, stepId);
+    return k === undefined ? [] : [{ k, d: stepDir(dir, n, attempt) }];
+  });
+  const out: string[] = [];
+  for (const l of layers.sort((a, b) => a.k - b.k)) if (await exists(l.d)) out.push(l.d);
+  return out;
+}
+
+/** By `<step>/<attempt>` of each record in `history`, the layers a `layers: each` step ran on, bottom first. */
+export async function layersRan(dir: string, history: StepRecord[]): Promise<Record<string, number[]>> {
+  const names = await fs.readdir(path.join(dir, 'steps')).catch(() => [] as string[]);
+  const out: Record<string, number[]> = {};
+  for (const h of history) {
+    const ks = names.flatMap((n) => layerOf(n, h.stepId) ?? []).sort((a, b) => a - b);
+    const ran: number[] = [];
+    for (const k of ks) if (await exists(stepDir(dir, `${h.stepId}.l${k}`, h.attempt))) ran.push(k);
+    if (ran.length > 0) out[`${h.stepId}/${h.attempt}`] = ran;
+  }
+  return out;
+}
+
+/**
+ * The step dir a history record's round ran in (`roundDir`); for a `layers: each` step, the dir of the layer its
+ * outputs point into, else of its last layer that ran in the attempt.
+ */
+async function attemptDir(dir: string, stepId: string, attempt: number, outputs: Record<string, string>): Promise<string | undefined> {
+  const own = await roundDir(dir, stepId, attempt, outputs, exists);
+  if (own !== undefined) return own;
+  for (const p of Object.values(outputs)) {
+    const m = /^steps\/([^/]+)\/([1-9]\d*)\//.exec(toPosix(path.relative(dir, path.resolve(dir, p))));
+    if (m !== null && layerOf(m[1]!, stepId) !== undefined) return stepDir(dir, m[1]!, Number(m[2]));
+  }
+  return (await layerDirs(dir, stepId, attempt)).at(-1);
+}
+
 /** One entry per history record (plus a cap entry after the attempt that hit a loop's cap), then the live attempt: the waiting gate, else the running current step. */
 async function timelineOf(o: {
   dir: string;
@@ -648,7 +693,7 @@ async function timelineOf(o: {
       entry.decision = { ...made, ...(by !== undefined ? { by } : {}) };
     }
     // a round finished by an adopted terminal ran in an earlier attempt's dir
-    const session = agents.has(h.stepId) && h.status !== 'skipped' ? await sessionOf(o.findLog, meta.worktree, await roundDir(dir, h.stepId, h.attempt, h.outputs, exists)) : undefined;
+    const session = agents.has(h.stepId) && h.status !== 'skipped' ? await sessionOf(o.findLog, meta.worktree, await attemptDir(dir, h.stepId, h.attempt, h.outputs)) : undefined;
     if (session !== undefined) entry.session = session;
     out.push(entry);
   }
@@ -668,7 +713,10 @@ async function timelineOf(o: {
   const cur = live ?? running;
   if (cur !== undefined) {
     const attempt = (state.executed[cur.step] ?? 0) + 1;
-    const session = agents.has(cur.step) ? await sessionOf(o.findLog, meta.worktree, stepDir(dir, cur.step, attempt), o.liveSessions[cur.step]) : undefined;
+    const own = stepDir(dir, cur.step, attempt);
+    // a `layers: each` step runs in the dir of its current layer, the highest one started
+    const ran = (await exists(own)) ? own : ((await layerDirs(dir, cur.step, attempt)).at(-1) ?? own);
+    const session = agents.has(cur.step) ? await sessionOf(o.findLog, meta.worktree, ran, o.liveSessions[cur.step]) : undefined;
     out.push({ kind: 'attempt', ...cur, attempt, outputs: {}, ...(session !== undefined ? { session } : {}) });
   }
   // a recorded attempt has ended, unless the live attempt adopted its terminal and so runs on in its session
@@ -713,18 +761,6 @@ async function childrenOf(dir: string, meta: RunMeta, listed: RunListing[]): Pro
   const statusOf = async (l: RunListing) => ({ id: l.meta!.runId, pipeline: l.meta!.pipeline, status: await listedStatus(l) });
   const slices = await slicesOf(dir);
   const out: ChildJson[] = [];
-  // a stack's PRs by k, each pending until its run starts; a stack.json that can't be read lists none
-  let stack: StackFile | undefined;
-  try {
-    stack = await readStack(dir);
-  } catch {
-    stack = undefined;
-  }
-  for (const p of [...(stack?.prs ?? [])].sort((a, b) => a.k - b.k)) {
-    const l = linked.find((x) => x.meta!.runId === p.runId);
-    const base = l ? await statusOf(l) : { id: p.runId, pipeline: meta.pipeline, status: 'pending' as const };
-    out.push({ ...base, part: { k: p.k, n: stack!.prs.length, title: p.title } });
-  }
   for (const s of slices) {
     const l = linked.find((x) => x.meta!.runId === s.id);
     const base = l ? await statusOf(l) : { id: s.id, pipeline: meta.pipeline, status: 'pending' as const };
@@ -732,8 +768,7 @@ async function childrenOf(dir: string, meta: RunMeta, listed: RunListing[]): Pro
   }
   for (const l of linked) {
     if (out.some((c) => c.id === l.meta!.runId)) continue;
-    const st = l.meta!.stack;
-    out.push({ ...(await statusOf(l)), ...(st !== undefined ? { part: { k: st.k, n: st.n, title: st.title } } : {}) });
+    out.push(await statusOf(l));
   }
   return out;
 }
@@ -777,6 +812,7 @@ async function readRun(l: RunListing & { meta: RunMeta }, deps: DriverDeps, list
       status,
       attempts: h?.attempt ?? 0,
       ...(status === 'skipped' && h?.skipReason !== undefined ? { skipReason: h.skipReason } : {}),
+      ...(status === 'skipped' && h?.doneBy !== undefined ? { doneBy: h.doneBy } : {}),
       ...(h !== undefined ? { startedAt: h.startedAt, endedAt: h.endedAt } : {}),
       outputs: absOutputs(dir, h?.outputs ?? {}),
     };
@@ -825,7 +861,7 @@ async function readRun(l: RunListing & { meta: RunMeta }, deps: DriverDeps, list
     graph: graph === undefined ? 'history' : 'full',
     trigger: meta.trigger ?? null,
     comment: await commentOf(dir, state),
-    stack: await stackJson(dir),
+    stack: await stackJson(dir, { steps: stepDefs, listed }),
   };
 }
 
@@ -875,5 +911,6 @@ export async function statusJson(deps: DriverDeps, findLog: SessionLogFinder = c
 export function transcriptIn(reason: string, runDir: string, step: string): string | undefined {
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const sep = esc(path.sep);
-  return reason.match(new RegExp(`${esc(path.join(runDir, 'steps', step))}${sep}\\d+${sep}transcript\\.txt`))?.[0];
+  // a `layers: each` step saves it in its layer's dir, `<step>.l<k>`
+  return reason.match(new RegExp(`${esc(path.join(runDir, 'steps', step))}(?:\\.l[1-9]\\d*)?${sep}\\d+${sep}transcript\\.txt`))?.[0];
 }

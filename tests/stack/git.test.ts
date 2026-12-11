@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { cliStackGit, pushRefusal } from '../../src/stack/git.ts';
+import { cliStackGit } from '../../src/stack/git.ts';
 import { git, makeRepo } from '../helpers/git-repo.ts';
 
 async function commitFile(cwd: string, file: string, content: string, msg: string): Promise<string> {
@@ -37,35 +37,17 @@ describe('cliStackGit', () => {
     return { cwd, heads, branch };
   }
 
-  it('rebaseOnto drops the commits below upstream', async () => {
-    const { cwd, heads, branch } = await stack();
-    // squash-merge the first commit into main
-    await git(cwd, 'checkout', '--quiet', 'main');
-    await git(cwd, 'merge', '--squash', heads[0]!);
-    await git(cwd, 'commit', '--quiet', '-m', 'squash one');
-    await git(cwd, 'push', '--quiet', 'origin', 'main');
-    await git(cwd, 'checkout', '--quiet', branch);
-    await cliStackGit.fetch(cwd);
-    const res = await cliStackGit.rebaseOnto(cwd, 'origin/main', heads[0]!);
-    assert.deepEqual(res, { conflicts: [] });
-    const log = await git(cwd, 'log', '--format=%s', 'origin/main..HEAD');
-    assert.equal(log, 'three\ntwo');
-    assert.equal(await cliStackGit.inProgress(cwd), undefined);
-    await git(cwd, 'push', '--quiet', '--force', 'origin', `HEAD:refs/heads/${branch}`);
-  });
-
-  it('rebaseOnto reports conflicting files and leaves the rebase in progress', async () => {
+  it('inProgress reports a rebase stopped on a conflict, and unmerged lists its files', async () => {
     const cwd = env.root;
     await git(cwd, 'checkout', '--quiet', '-B', 'main', 'origin/main');
     await git(cwd, 'checkout', '--quiet', '-B', 'conf');
-    const base = await git(cwd, 'rev-parse', 'HEAD');
     await commitFile(cwd, 'c.txt', 'mine', 'mine');
     await git(cwd, 'checkout', '--quiet', 'main');
     await commitFile(cwd, 'c.txt', 'theirs', 'theirs');
     await git(cwd, 'checkout', '--quiet', 'conf');
-    const res = await cliStackGit.rebaseOnto(cwd, 'main', base);
-    assert.deepEqual(res, { conflicts: ['c.txt'] });
+    await assert.rejects(git(cwd, 'rebase', 'main'));
     assert.equal(await cliStackGit.inProgress(cwd), 'rebase');
+    assert.deepEqual(await cliStackGit.unmerged(cwd), ['c.txt']);
     await git(cwd, 'rebase', '--abort');
     await git(cwd, 'checkout', '--quiet', 'main');
     await git(cwd, 'reset', '--quiet', '--hard', 'origin/main');
@@ -75,11 +57,10 @@ describe('cliStackGit', () => {
     const cwd = env.root;
     await git(cwd, 'checkout', '--quiet', '-B', 'main', 'origin/main');
     await git(cwd, 'checkout', '--quiet', '-B', 'src');
-    const base = await git(cwd, 'rev-parse', 'HEAD');
     const tip = await commitFile(cwd, 'd.txt', 'mine', 'mine');
     await git(cwd, 'checkout', '--quiet', '-B', 'dst', 'main');
     await commitFile(cwd, 'd.txt', 'theirs', 'theirs');
-    const res = await cliStackGit.cherryPick(cwd, base, tip);
+    const res = await cliStackGit.cherryPick(cwd, [tip]);
     assert.deepEqual(res, { conflicts: ['d.txt'] });
     assert.equal(await cliStackGit.inProgress(cwd), 'cherry-pick');
     await git(cwd, 'cherry-pick', '--abort');
@@ -90,13 +71,11 @@ describe('cliStackGit', () => {
     const cwd = env.root;
     await git(cwd, 'checkout', '--quiet', '-B', 'main', 'origin/main');
     await git(cwd, 'checkout', '--quiet', '-B', 'src2');
-    const base = await git(cwd, 'rev-parse', 'HEAD');
-    await commitFile(cwd, 'e.txt', 'mine', 'mine');
-    await commitFile(cwd, 'f.txt', 'f', 'later');
-    const tip = await git(cwd, 'rev-parse', 'HEAD');
+    const first = await commitFile(cwd, 'e.txt', 'mine', 'mine');
+    const tip = await commitFile(cwd, 'f.txt', 'f', 'later');
     await git(cwd, 'checkout', '--quiet', '-B', 'dst2', 'main');
     await commitFile(cwd, 'e.txt', 'theirs', 'theirs');
-    assert.deepEqual(await cliStackGit.cherryPick(cwd, base, tip), { conflicts: ['e.txt'] });
+    assert.deepEqual(await cliStackGit.cherryPick(cwd, [first, tip]), { conflicts: ['e.txt'] });
     // the first commit resolved and committed by hand: CHERRY_PICK_HEAD is gone, the sequencer still holds the second
     await fs.writeFile(path.join(cwd, 'e.txt'), 'resolved');
     await git(cwd, 'add', '.');
@@ -107,12 +86,14 @@ describe('cliStackGit', () => {
     await git(cwd, 'checkout', '--quiet', 'main');
   });
 
-  it('cherryPick applies a clean range', async () => {
+  it('cherryPick applies the commits in order, and pickedFrom names the commits they were picked from', async () => {
     const { cwd, heads } = await stack();
     await git(cwd, 'checkout', '--quiet', '-B', 'pick', 'main');
-    const res = await cliStackGit.cherryPick(cwd, heads[0]!, heads[2]!);
+    const res = await cliStackGit.cherryPick(cwd, [heads[1]!, heads[2]!]);
     assert.deepEqual(res, { conflicts: [] });
     assert.equal(await git(cwd, 'log', '--format=%s', 'main..HEAD'), 'three\ntwo');
+    assert.deepEqual(await cliStackGit.pickedFrom(cwd, 'main..HEAD'), [heads[2], heads[1]]);
+    assert.deepEqual(await cliStackGit.pickedFrom(cwd, `origin/main..${heads[2]}`), []);
   });
 
   it('rangeDiff of a pure rebase is unchanged, of an edited commit is changed', async () => {
@@ -134,62 +115,6 @@ describe('cliStackGit', () => {
     await git(cwd, 'reset', '--quiet', '--hard', 'origin/main');
   });
 
-  it('pushLease pushes when the remote did not move, and fails when it did', async () => {
-    const cwd = env.root;
-    await git(cwd, 'checkout', '--quiet', '-B', 'lease', 'origin/main');
-    const first = await commitFile(cwd, 'l.txt', '1', 'l1');
-    assert.equal(await cliStackGit.pushLease(cwd, 'lease', ''), 'pushed');
-    assert.equal(await cliStackGit.remoteHead(cwd, 'lease'), first);
-    // someone else pushes
-    const other = path.join(path.dirname(cwd), 'other');
-    await git(path.dirname(cwd), 'clone', '--quiet', env.origin, other);
-    try {
-      await git(other, 'checkout', '--quiet', 'lease');
-      await commitFile(other, 'o.txt', 'o', 'theirs');
-      await git(other, 'push', '--quiet', 'origin', 'lease');
-    } finally {
-      await fs.rm(other, { recursive: true, force: true, maxRetries: 5 });
-    }
-    await fs.appendFile(path.join(cwd, 'l.txt'), '2');
-    await git(cwd, 'commit', '--quiet', '-am', 'l2');
-    assert.equal(await cliStackGit.pushLease(cwd, 'lease', first), 'lease-failed');
-    await git(cwd, 'checkout', '--quiet', 'main');
-  });
-
-  it('pushLease throws on a failure that is not a stale lease, whatever the branch is called', async () => {
-    const cwd = env.root;
-    await git(cwd, 'checkout', '--quiet', '-B', 'rejected-x', 'origin/main');
-    await git(cwd, 'remote', 'add', 'dead', path.join(path.dirname(cwd), 'no-such-remote.git'));
-    await git(cwd, 'remote', 'set-url', 'origin', path.join(path.dirname(cwd), 'no-such-remote.git'));
-    try {
-      await assert.rejects(cliStackGit.pushLease(cwd, 'rejected-x', ''), (err: Error) => {
-        assert.match(err.message, /no-such-remote/);
-        // git's stderr runs over several lines; the error is one
-        assert.doesNotMatch(err.message, /\n/);
-        return true;
-      });
-    } finally {
-      await git(cwd, 'remote', 'set-url', 'origin', env.origin);
-      await git(cwd, 'remote', 'remove', 'dead');
-      await git(cwd, 'checkout', '--quiet', 'main');
-    }
-  });
-
-  it("pushLease reports a push origin refused (a hook) with git's reason, not as a stale lease", async () => {
-    const cwd = env.root;
-    await git(cwd, 'checkout', '--quiet', '-B', 'hooked', 'origin/main');
-    await commitFile(cwd, 'h.txt', 'h', 'h1');
-    const hook = path.join(env.origin, 'hooks', 'pre-receive');
-    await fs.writeFile(hook, '#!/bin/sh\necho "pushes to this branch need a review"\nexit 1\n', { mode: 0o755 });
-    try {
-      const r = await cliStackGit.pushLease(cwd, 'hooked', '');
-      assert.deepEqual(r, { refused: 'pushes to this branch need a review; HEAD -> hooked (pre-receive hook declined)' });
-    } finally {
-      await fs.rm(hook, { force: true });
-      await git(cwd, 'checkout', '--quiet', 'main');
-    }
-  });
-
   it('isAncestor with a ref named like an error is not an ancestor, not a throw', async () => {
     const { cwd, heads } = await stack();
     await git(cwd, 'branch', 'error-fatal-x', heads[2]!);
@@ -197,61 +122,103 @@ describe('cliStackGit', () => {
     assert.equal(await cliStackGit.isAncestor(cwd, 'error-fatal-x', heads[0]!), false);
   });
 
-  it('a failure that is not a conflict is rethrown by rebaseOnto and cherryPick', async () => {
+  it('a failure that is not a conflict is rethrown by cherryPick', async () => {
     const cwd = env.root;
-    await assert.rejects(cliStackGit.rebaseOnto(cwd, 'main', 'no-such-ref'), /no-such-ref/);
-    await assert.rejects(cliStackGit.cherryPick(cwd, 'no-such-ref', 'main'), /no-such-ref/);
+    await assert.rejects(cliStackGit.cherryPick(cwd, ['no-such-ref']), /no-such-ref/);
   });
 
   it('remoteHead of a missing branch is undefined', async () => {
     assert.equal(await cliStackGit.remoteHead(env.root, 'nope'), undefined);
   });
 
-  it('revParse and isAncestor and mergeBase', async () => {
+  it('revParse and isAncestor', async () => {
     const { cwd, heads, branch } = await stack();
     assert.equal(await cliStackGit.revParse(cwd, branch), heads[2]);
     assert.equal(await cliStackGit.revParse(cwd, 'nonexistent'), undefined);
     assert.equal(await cliStackGit.isAncestor(cwd, heads[0]!, heads[2]!), true);
     assert.equal(await cliStackGit.isAncestor(cwd, heads[2]!, heads[0]!), false);
-    assert.equal(await cliStackGit.mergeBase(cwd, 'main', heads[2]!), await git(cwd, 'rev-parse', 'main'));
   });
 
   it('a ref starting with - is refused', async () => {
     await assert.rejects(cliStackGit.revParse(env.root, '--output=x'), { message: 'git: ref must not start with "-": --output=x' });
     await assert.rejects(cliStackGit.remoteHead(env.root, '-b'), { message: 'git: ref must not start with "-": -b' });
-    await assert.rejects(cliStackGit.rebaseOnto(env.root, 'main', '-x'), { message: 'git: ref must not start with "-": -x' });
-  });
-});
-
-describe('pushRefusal', () => {
-  it('reads a stale lease as lease-failed', () => {
-    const stderr = [
-      'To github.com:o/r.git',
-      ' ! [rejected]        HEAD -> percolator/t5-p2 (stale info)',
-      "error: failed to push some refs to 'github.com:o/r.git'",
-    ].join('\n');
-    assert.deepEqual(pushRefusal(stderr), { lease: true });
+    await assert.rejects(cliStackGit.cherry(env.root, 'main', 'main', '-x'), { message: 'git: ref must not start with "-": -x' });
+    await assert.rejects(cliStackGit.checkout(env.root, '-b'), { message: 'git: ref must not start with "-": -b' });
+    await assert.rejects(cliStackGit.cherryPick(env.root, ['main', '-n']), { message: 'git: ref must not start with "-": -n' });
+    await assert.rejects(cliStackGit.pickedFrom(env.root, '-p'), { message: 'git: ref must not start with "-": -p' });
   });
 
-  it("reads a protected branch as refused, with GitHub's reason", () => {
-    const stderr = [
-      'remote: error: GH006: Protected branch update failed for refs/heads/percolator/t5-p2.',
-      'remote: error: Cannot force-push to this branch',
-      'To github.com:o/r.git',
-      ' ! [remote rejected] HEAD -> percolator/t5-p2 (protected branch hook declined)',
-      "error: failed to push some refs to 'github.com:o/r.git'",
-    ].join('\n');
-    assert.deepEqual(pushRefusal(stderr), {
-      refused: 'error: GH006: Protected branch update failed for refs/heads/percolator/t5-p2.; error: Cannot force-push to this branch; HEAD -> percolator/t5-p2 (protected branch hook declined)',
+  it('cherry lists the commits of limit..head not in upstream by patch-id, oldest first', async () => {
+    const { cwd, heads, branch } = await stack();
+    // main gets a copy of the second commit's patch
+    await git(cwd, 'checkout', '--quiet', 'main');
+    await git(cwd, 'cherry-pick', heads[1]!);
+    assert.deepEqual(await cliStackGit.cherry(cwd, 'main', branch), [heads[0], heads[2]]);
+    assert.deepEqual(await cliStackGit.cherry(cwd, 'main', branch, heads[0]!), [heads[2]]);
+    await git(cwd, 'reset', '--quiet', '--hard', 'origin/main');
+  });
+
+  it('checkout switches to a branch', async () => {
+    const { cwd, branch } = await stack();
+    await git(cwd, 'checkout', '--quiet', 'main');
+    await cliStackGit.checkout(cwd, branch);
+    assert.equal(await git(cwd, 'branch', '--show-current'), branch);
+    await git(cwd, 'checkout', '--quiet', 'main');
+  });
+
+  it('pushLeased pushes every branch in one atomic push, each only while origin has the head it expects', async () => {
+    const { cwd, heads, branch } = await stack();
+    const second = `${branch}-b`;
+    await git(cwd, 'push', '--quiet', 'origin', `${heads[0]}:refs/heads/${branch}`);
+    await git(cwd, 'branch', second, heads[1]!);
+    // the branch on origin at heads[0]; the second not on origin yet
+    assert.equal(await cliStackGit.pushLeased(cwd, [{ branch, expected: heads[0]! }, { branch: second }]), 'pushed');
+    assert.equal(await git(cwd, 'ls-remote', 'origin', `refs/heads/${branch}`).then((l) => l.split(/\s+/)[0]), heads[2]);
+    assert.equal(await git(cwd, 'ls-remote', 'origin', `refs/heads/${second}`).then((l) => l.split(/\s+/)[0]), heads[1]);
+  });
+
+  it('pushLeased pushes nothing when origin moved off one expected head', async () => {
+    const { cwd, heads, branch } = await stack();
+    const second = `${branch}-b`;
+    await git(cwd, 'push', '--quiet', 'origin', `${heads[0]}:refs/heads/${branch}`, `${heads[0]}:refs/heads/${second}`);
+    await git(cwd, 'branch', second, heads[2]!);
+    // someone pushed heads[1] to the first branch after perc looked
+    await git(cwd, 'push', '--quiet', 'origin', `${heads[1]}:refs/heads/${branch}`);
+    assert.equal(await cliStackGit.pushLeased(cwd, [{ branch, expected: heads[0]! }, { branch: second, expected: heads[0]! }]), 'stale');
+    assert.equal(await git(cwd, 'ls-remote', 'origin', `refs/heads/${branch}`).then((l) => l.split(/\s+/)[0]), heads[1]);
+    assert.equal(await git(cwd, 'ls-remote', 'origin', `refs/heads/${second}`).then((l) => l.split(/\s+/)[0]), heads[0]);
+  });
+
+  it('pushLeased throws a one-line error when the push fails for another reason', async () => {
+    const { cwd, branch } = await stack();
+    await assert.rejects(cliStackGit.pushLeased(cwd, [{ branch: `${branch}-missing` }]), (e: Error) => {
+      assert.match(e.message, /^git push to origin failed: /);
+      assert.ok(!e.message.includes('\n'), e.message);
+      return true;
     });
+    await assert.rejects(cliStackGit.pushLeased(cwd, [{ branch: '-x' }]), { message: 'git: ref must not start with "-": -x' });
   });
 
-  it('reads a rejection that is not a stale lease as refused', () => {
-    const stderr = [' ! [rejected]        HEAD -> percolator/t5-p2 (fetch first)', "error: failed to push some refs to 'o'"].join('\n');
-    assert.deepEqual(pushRefusal(stderr), { refused: 'HEAD -> percolator/t5-p2 (fetch first)' });
+  it('authored gives each commit of a range by sha its author name, email, author date and subject', async () => {
+    const { cwd, heads, branch } = await stack();
+    const a = await cliStackGit.authored(cwd, `${heads[0]}..${branch}`);
+    assert.deepEqual([...a.keys()], [heads[2], heads[1]]);
+    const [name, email, date] = (await git(cwd, 'log', '-1', '--format=%an|%ae|%ad', '--date=raw', heads[1]!)).split('|');
+    assert.equal(a.get(heads[1]!), [name, email, date, 'two'].join('\x1f'));
+    await assert.rejects(cliStackGit.authored(cwd, '-x'), { message: 'git: ref must not start with "-": -x' });
   });
 
-  it('is undefined for a failure that is not a refusal', () => {
-    assert.equal(pushRefusal("fatal: 'origin' does not appear to be a git repository"), undefined);
+  it('pushLeased redacts credentials in the push URL from its error', async () => {
+    const { cwd, branch } = await stack();
+    await git(cwd, 'config', 'remote.origin.pushurl', 'https://perc:s3cret@127.0.0.1:1/o/r.git');
+    try {
+      await assert.rejects(cliStackGit.pushLeased(cwd, [{ branch }]), (e: Error) => {
+        assert.ok(!e.message.includes('s3cret'), e.message);
+        assert.match(e.message, /^git push to origin failed: /);
+        return true;
+      });
+    } finally {
+      await git(cwd, 'config', '--unset', 'remote.origin.pushurl');
+    }
   });
 });

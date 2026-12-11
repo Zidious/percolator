@@ -89,8 +89,8 @@ Generated from `src/config/schema.ts` by `pnpm schema`; do not edit. [Configurat
 | `prompt` | string or object | Task prompt for an agent node: inline text, or { from: &lt;ground&gt;, file: … }; {{run_id}}, {{worktree}} and the other task variables are filled in; default: carry out the stage contract (bindings) or the node's purpose (hooks). |
 | `prompt.from` | string | Name of the ground the prompt file comes from. |
 | `prompt.file` | string | Prompt file inside the ground. |
-| `builtin` | string | Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or percolator.stack or percolator.stack_seed or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes). |
-| `command` | list of string | Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in), or the program for agent: command. |
+| `builtin` | string | Builtin to run: github.intake or github.open_pr or github.comment or github.open_issues or percolator.report or github.release or github.pr_review or github.pr_reply or github.private_fork_pr or percolator.route_rules or percolator.route or percolator.fan_out or percolator.seed or stack.init or stack.open or stack.rebase or stack.push or stack.promote or github.pr_comment (builtin nodes). |
+| `command` | list of string | Argv array, never a shell string: the script for a script node ({run_dir}, {outputs_dir}, {worktree} filled in, and {layer}: the layer branch under layers: each, else the branch checked out), or the program for agent: command. |
 | `before` | string | Hook point: run this node before a stage, or before all; at most one of before/after. |
 | `after` | string | Hook point: run this node after a stage, or after all; at most one of before/after. |
 | `once` | boolean | Skip the hook once it has passed in this run, so a loop does not re-run it; default false. |

@@ -333,183 +333,6 @@ test('open_pr rerun keeps one notes section', async () => {
   }
 });
 
-// --- a PR of a stack (part k of n) ---
-
-import { readStack, writeStack } from '../../src/stack/file.ts';
-import type { StackFile } from '../../src/stack/file.ts';
-import { FakeStackGit } from '../helpers/fake-stack-git.ts';
-
-const PARENT = 'r1';
-const stackFile = (): StackFile => ({
-  version: 1,
-  parent: PARENT,
-  pipeline: 'feature',
-  ticket: issue.url,
-  issue: 7,
-  repo: REPO,
-  base: 'main',
-  followed: true,
-  prs: [1, 2, 3].map((k) => ({
-    k,
-    title: ['Add the key', 'Cut it', 'Watch it'][k - 1]!,
-    runId: `${PARENT}-p${k}`,
-    branch: `percolator/${PARENT}-p${k}`,
-    base: k === 1 ? 'main' : `percolator/${PARENT}-p${k - 1}`,
-    end: `end${k}`,
-    state: 'pending' as const,
-  })),
-});
-
-async function stackSetup(k: number, firstPr: 'ready' | 'draft' = 'ready') {
-  const s = await setup({ prBody: [{ step: 'pr-description', text: 'Adds X.\n' }] });
-  const parentDir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-pr-parent-'));
-  await writeStack(parentDir, stackFile());
-  const git = new FakeStackGit();
-  git.refs.set('HEAD', 'headsha');
-  git.refs.set(k === 1 ? 'origin/main' : `percolator/${PARENT}-p${k - 1}`, 'basesha');
-  const gh = new FakeGh({ readFile: readBody });
-  const h = githubOpenPr({
-    gh, runDir: s.runDir, worktree: '/wt', branch: `percolator/${PARENT}-p${k}`,
-    base: k === 1 ? 'origin/main' : `percolator/${PARENT}-p${k - 1}`, push: async () => {},
-    runId: `${PARENT}-p${k}`,
-    stack: { parentDir, parent: PARENT, k, n: 3, firstPr, git },
-  });
-  const cleanup = async () => { await rm(s.runDir); await rm(parentDir); };
-  return { s, gh, h, git, parentDir, cleanup };
-}
-
-test('PR 1 of 3 opens ready against the base with Ref', async () => {
-  const t = await stackSetup(1);
-  try {
-    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
-    const [, args] = t.gh.calls.find((c) => c.method === 'createPr')!.args as [string, { base: string; draft?: boolean; title: string }];
-    assert.equal(args.base, 'main');
-    assert.notEqual(args.draft, true);
-    assert.equal(args.title, 'Fix it (1/3): Add the key');
-    const body = t.gh.prs[0]!.body;
-    assert.ok(body.startsWith('Part 1 of 3 · Ref #7'), body);
-    assert.ok(body.endsWith(`<!-- percolator:stack run=${PARENT} k=1 n=3 -->\n`), body);
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('PR 2 of 3 opens as a draft against PR 1\'s branch', async () => {
-  const t = await stackSetup(2);
-  try {
-    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
-    const [, args] = t.gh.calls.find((c) => c.method === 'createPr')!.args as [string, { base: string; draft?: boolean }];
-    assert.equal(args.base, `percolator/${PARENT}-p1`);
-    assert.equal(args.draft, true);
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('PR 3 of 3 says Closes', async () => {
-  const t = await stackSetup(3);
-  try {
-    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
-    assert.ok(t.gh.prs[0]!.body.startsWith('Part 3 of 3 · Closes #7'));
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('first_pr: draft opens PR 1 as a draft', async () => {
-  const t = await stackSetup(1, 'draft');
-  try {
-    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
-    assert.equal(t.gh.prs[0]!.draft, true);
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('a resume edits the open PR instead of opening another', async () => {
-  const t = await stackSetup(2);
-  try {
-    await t.h(step, t.s.ctx, t.s.io);
-    assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
-    assert.equal(t.gh.calls.filter((c) => c.method === 'createPr').length, 1);
-    assert.equal(t.gh.calls.filter((c) => c.method === 'editPr').length, 1);
-    assert.equal(t.gh.prs.length, 1);
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('stack.json records the PR\'s number, url, state, head and onto', async () => {
-  const t = await stackSetup(2);
-  try {
-    await t.h(step, t.s.ctx, t.s.io);
-    const pr = (await readStack(t.parentDir))!.prs[1]!;
-    assert.deepEqual(
-      { number: pr.number, url: pr.url, state: pr.state, head: pr.head, onto: pr.onto },
-      { number: 1, url: `https://${REPO}/pull/1`, state: 'draft', head: 'headsha', onto: 'basesha' },
-    );
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('the description is saved in the parent run dir under the PR\'s number', async () => {
-  const t = await stackSetup(1);
-  try {
-    await t.h(step, t.s.ctx, t.s.io);
-    assert.equal(await fs.readFile(path.join(t.parentDir, 'stack-prs', '1.md'), 'utf8'), 'Adds X.');
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('a cherry-pick still in progress escalates and opens nothing', async () => {
-  const t = await stackSetup(1);
-  try {
-    t.git.inProgressState = 'cherry-pick';
-    const out = await t.h(step, t.s.ctx, t.s.io);
-    assert.equal(out.status, 'escalate');
-    assert.equal(
-      out.reason,
-      'github.open_pr: a cherry-pick is still in progress in /wt; finish it (git cherry-pick --continue), then perc resume r1-p1',
-    );
-    assert.equal(t.gh.calls.filter((c) => c.method === 'createPr').length, 0);
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('a stack PR whose parent has no stack.json escalates, naming the parent run', async () => {
-  const t = await stackSetup(1);
-  try {
-    await fs.rm(path.join(t.parentDir, 'stack.json'));
-    const out = await t.h(step, t.s.ctx, t.s.io);
-    assert.equal(out.status, 'escalate');
-    assert.equal(
-      out.reason,
-      `github.open_pr: ${path.join(t.parentDir, 'stack.json')} does not exist; restore it or delete run ${PARENT}`,
-    );
-  } finally {
-    await t.cleanup();
-  }
-});
-
-test('a cherry-pick in progress in a run with no id still tells what to resume', async () => {
-  const s = await setup({ prBody: [{ step: 'pr-description', text: 'Adds X.\n' }] });
-  try {
-    const git = new FakeStackGit();
-    git.inProgressState = 'cherry-pick';
-    const h = githubOpenPr({
-      gh: new FakeGh({ readFile: readBody }), runDir: s.runDir, worktree: '/wt', branch: 'percolator/x', base: 'origin/main',
-      push: async () => {}, stack: { parentDir: s.runDir, parent: PARENT, k: 1, n: 3, firstPr: 'ready', git },
-    });
-    const out = await h(step, s.ctx, s.io);
-    assert.equal(out.reason, 'github.open_pr: a cherry-pick is still in progress in /wt; finish it (git cherry-pick --continue), then resume the run');
-  } finally {
-    await rm(s.runDir);
-  }
-});
-
 // --- a createPr answer that is no PR URL ---
 
 class OddUrlGh extends FakeGh {
@@ -521,41 +344,34 @@ class OddUrlGh extends FakeGh {
   hide = false;
 }
 
-function oddStackSetup(hide: boolean) {
-  return stackSetup(1).then((t) => {
-    const gh = new OddUrlGh({ readFile: readBody });
-    gh.hide = hide;
-    const h = githubOpenPr({
-      gh, runDir: t.s.runDir, worktree: '/wt', branch: `percolator/${PARENT}-p1`, base: 'origin/main', push: async () => {},
-      runId: `${PARENT}-p1`, stack: { parentDir: t.parentDir, parent: PARENT, k: 1, n: 3, firstPr: 'ready', git: t.git },
-    });
-    return { ...t, gh, h };
-  });
+async function oddSetup(hide: boolean) {
+  const s = await setup({ prBody: [{ step: 'pr-description', text: 'Adds X.\n' }] });
+  const gh = new OddUrlGh({ readFile: readBody });
+  gh.hide = hide;
+  const h = githubOpenPr({ gh, runDir: s.runDir, worktree: '/wt', branch: 'percolator/r1', base: 'origin/main', push: async () => {}, runId: 'r1' });
+  return { s, gh, h };
 }
 
-test('a createPr answer without a PR URL: the PR is looked up by its branch and its number stored', async () => {
-  const t = await oddStackSetup(false);
+test('a createPr answer without a PR URL: the PR is looked up by its branch and its URL written', async () => {
+  const t = await oddSetup(false);
   try {
     assert.equal((await t.h(step, t.s.ctx, t.s.io)).status, 'pass');
-    const pr = (await readStack(t.parentDir))!.prs[0]!;
-    assert.deepEqual({ number: pr.number, url: pr.url }, { number: 1, url: `https://${REPO}/pull/1` });
-    assert.equal(await fs.readFile(path.join(t.parentDir, 'stack-prs', '1.md'), 'utf8'), 'Adds X.');
+    assert.equal(await fs.readFile(path.join(t.s.io.outputsDir, 'pr_url.md'), 'utf8'), `https://${REPO}/pull/1\n`);
   } finally {
-    await t.cleanup();
+    await rm(t.s.runDir);
   }
 });
 
-test('a createPr answer without a PR URL and no PR on the branch escalates and stores nothing', async () => {
-  const t = await oddStackSetup(true);
+test('a createPr answer without a PR URL and no PR on the branch escalates', async () => {
+  const t = await oddSetup(true);
   try {
     const out = await t.h(step, t.s.ctx, t.s.io);
     assert.equal(out.status, 'escalate');
     assert.equal(
       out.reason,
-      `github.open_pr: gh pr create printed "created (a warning gh printed)", not a PR URL, and no open PR has the branch percolator/${PARENT}-p1; check the repository's PRs, then perc resume ${PARENT}-p1`,
+      `github.open_pr: gh pr create printed "created (a warning gh printed)", not a PR URL, and no open PR has the branch percolator/r1; check the repository's PRs, then perc resume r1`,
     );
-    assert.equal((await readStack(t.parentDir))!.prs[0]!.number, undefined);
   } finally {
-    await t.cleanup();
+    await rm(t.s.runDir);
   }
 });

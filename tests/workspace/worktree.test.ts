@@ -96,6 +96,33 @@ test('refuses a dir that is a different worktree or a plain folder', async () =>
   }
 });
 
+test("a stacked run's worktree may be on one of its layer branches or detached, never on another branch", async () => {
+  const { root, repo, cleanup } = await setup();
+  try {
+    const dir = path.join(root, 'wt', 'r1');
+    await ensureWorktree({ repoRoot: repo, dir, branch: 'perc/t1', base: 'main' });
+    await git(dir, 'branch', 'perc/t1-l1');
+    await git(dir, 'branch', 'perc/t1-l2');
+    const layers = ['perc/t1-l1', 'perc/t1-l2'];
+    await git(dir, 'checkout', '--quiet', 'perc/t1-l2');
+    assert.deepEqual(await ensureWorktree({ repoRoot: repo, dir, branch: 'perc/t1', base: 'main', layers }), { created: false });
+    await git(dir, 'checkout', '--quiet', '--detach');
+    assert.deepEqual(await ensureWorktree({ repoRoot: repo, dir, branch: 'perc/t1', base: 'main', layers }), { created: false });
+    // without layers, a detached worktree is still refused
+    await assert.rejects(
+      ensureWorktree({ repoRoot: repo, dir, branch: 'perc/t1', base: 'main' }),
+      (e: Error) => e.message === `worktree ${dir} is on (detached), expected perc/t1`,
+    );
+    await git(dir, 'checkout', '--quiet', '-b', 'perc/other');
+    await assert.rejects(
+      ensureWorktree({ repoRoot: repo, dir, branch: 'perc/t1', base: 'main', layers }),
+      (e: Error) => e.message === `worktree ${dir} is on perc/other, expected perc/t1 or one of its layer branches`,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
 test('rejects option-like or invalid branch names', async () => {
   const { root, repo, cleanup } = await setup();
   try {

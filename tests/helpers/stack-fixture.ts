@@ -8,12 +8,13 @@ import { readStack, writeStack } from '../../src/stack/file.ts';
 import type { StackFile, StackPr } from '../../src/stack/file.ts';
 import { runDir, stepDir } from '../../src/workspace/run-dir.ts';
 import { FakeGh } from './fake-gh.ts';
+import { FakeGhStack } from './fake-gh-stack.ts';
 import { FakeStackGit } from './fake-stack-git.ts';
 
 export const REPO = 'github.com/o/r';
 export const PARENT = 't5-20260101-000000-abcd';
 export const EVENT = 't5-stack-restack-20260102-000000-ef01';
-export const branchOf = (k: number): string => `percolator/${PARENT}-p${k}`;
+export const branchOf = (k: number): string => `percolator/${PARENT}-l${k}`;
 export const urlOf = (k: number): string => `https://github.com/o/r/pull/${10 + k}`;
 
 export type StackFx = {
@@ -22,10 +23,11 @@ export type StackFx = {
   eventDir: string;
   gh: FakeGh;
   git: FakeStackGit;
+  ghStack: FakeGhStack;
   /** the options both event builtins take, for an event run on PR k */
   opts(k: number): {
-    gh: FakeGh; git: FakeStackGit; home: string; runDir: string; worktree: string; repo: string;
-    inputs: Record<string, string>; runId: string; base: string;
+    gh: FakeGh; git: FakeStackGit; ghStack: FakeGhStack; home: string; runDir: string; worktree: string; repo: string;
+    inputs: Record<string, string>; runId: string;
   };
   /** runs a handler as step `id`; `read(key)` reads one of its outputs */
   run(h: StepHandler, id: string): Promise<{ outcome: NodeOutcome; read(key: string): Promise<string> }>;
@@ -36,9 +38,9 @@ export type StackFx = {
 };
 
 /**
- * A followed stack of three PRs (#11 ready on main, #12 and #13 drafts on the branch below), each recorded with the
- * head Percolator pushed (`head<k>`) and the commit it was built on (`base0`, `head1`, `head2`); origin has every
- * branch at its recorded head and main at `main0`.
+ * A followed stack of three layers (#11 ready on main, #12 and #13 drafts on the layer below), each recorded with the
+ * head Percolator pushed (`head<k>`); origin and the local layer branches have every layer at its recorded head, and
+ * origin has main at `main0`.
  */
 export async function stackFixture(): Promise<StackFx> {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-stack-event-'));
@@ -54,28 +56,32 @@ export async function stackFixture(): Promise<StackFx> {
   const pr = (k: number): StackPr => ({
     k,
     title: `Part ${k}`,
-    runId: `${PARENT}-p${k}`,
     branch: branchOf(k),
-    base: k === 1 ? 'main' : branchOf(k - 1),
-    end: `end${k}`,
+    criteria: [k],
     number: 10 + k,
     url: urlOf(k),
     state: k === 1 ? 'ready' : 'draft',
-    onto: k === 1 ? 'base0' : `head${k - 1}`,
     head: `head${k}`,
   });
   const stack: StackFile = {
-    version: 1, parent: PARENT, pipeline: 'feature', ticket: `${REPO}#5`, issue: 5, repo: REPO, base: 'main',
+    version: 2, parent: PARENT, pipeline: 'feature', ticket: `${REPO}#5`, issue: 5, repo: REPO, base: 'main',
     prs: [pr(1), pr(2), pr(3)], followed: true,
   };
   await writeStack(parentDir, stack);
   const gh = new FakeGh();
   for (const p of stack.prs) {
-    gh.prs.push({ number: p.number!, url: p.url!, repo: REPO, base: p.base, head: p.branch, title: p.title, body: '', headSha: p.head!, ...(p.k > 1 ? { draft: true } : {}) });
+    const base = p.k === 1 ? 'main' : branchOf(p.k - 1);
+    gh.prs.push({ number: p.number!, url: p.url!, repo: REPO, base, head: p.branch, title: p.title, body: '', headSha: p.head!, ...(p.k > 1 ? { draft: true } : {}) });
   }
   const git = new FakeStackGit();
   git.refs.set('origin/main', 'main0');
-  for (const p of stack.prs) git.refs.set(`origin/${p.branch}`, p.head!);
+  for (const p of stack.prs) {
+    git.refs.set(`origin/${p.branch}`, p.head!);
+    git.refs.set(p.branch, p.head!);
+    // each layer sits on the one below it
+    if (p.k > 1) git.ancestors.add(`head${p.k - 1}..${p.head}`);
+  }
+  const ghStack = new FakeGhStack();
   const worktree = path.join(home, 'wt-event');
   const file = path.join(eventDir, 'stack-rebase.json');
   return {
@@ -84,9 +90,8 @@ export async function stackFixture(): Promise<StackFx> {
     eventDir,
     gh,
     git,
-    opts: (k) => ({
-      gh, git, home, runDir: eventDir, worktree, repo: REPO, inputs: { pr: urlOf(k) }, runId: EVENT, base: `origin/${branchOf(k)}`,
-    }),
+    ghStack,
+    opts: (k) => ({ gh, git, ghStack, home, runDir: eventDir, worktree, repo: REPO, inputs: { pr: urlOf(k) }, runId: EVENT }),
     run: async (h, id) => {
       const sd = stepDir(eventDir, id, 1);
       const outputsDir = path.join(sd, 'outputs');

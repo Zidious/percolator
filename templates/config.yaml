@@ -77,6 +77,7 @@ profiles:
           #   findings: plan_review        # one tick box per "## " section; [agree] ones start ticked in the panel
           #   show: [plan_review, plan]    # posted in the gate comment, and tabs in the panel
           #   verify_only: true            # after a fix, plan-advice checks only the ticked concerns
+        outputs: { plan: [layers] }         # plan also writes layers.md, the layers a stack opens as PRs
         stack:                              # a big change opens as stacked PRs, each on the one below it, each with its own run
           first_pr: ready                   # PR 1 opens ready for review (or draft); PRs 2… always open as drafts
           promote: ask                      # a draft at the bottom of the stack becomes ready once you approve on the ticket (or auto)

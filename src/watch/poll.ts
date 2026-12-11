@@ -76,7 +76,7 @@ export async function pollTriggers(o: {
   log: (s: string) => void;
   /** run dirs whose broken stack.json this watcher already logged */
   stacksLogged?: Set<string>;
-  /** when the watcher started: a stack cut after it never seeds its failed checks */
+  /** when the watcher started: a stack opened after it never seeds its failed checks */
   watchStarted?: Date;
 }): Promise<Firing[]> {
   const { repo, gh, ledger } = o;
