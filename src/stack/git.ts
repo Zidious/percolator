@@ -32,6 +32,11 @@ export interface StackGit {
   cherryPick(cwd: string, commits: string[]): Promise<{ conflicts: string[] }>;
   /** The commits that the commits of `range` were cherry-picked from (their `-x` lines), newest first. */
   pickedFrom(cwd: string, range: string): Promise<string[]>;
+  /**
+   * Each commit of `range` (newest first) → its author name, email, author date and subject, joined by `\x1f`: what a
+   * rebase keeps when a conflict resolution changes the patch.
+   */
+  authored(cwd: string, range: string): Promise<Map<string, string>>;
   inProgress(cwd: string): Promise<'cherry-pick' | 'rebase' | undefined>;
   /** The files a stopped cherry-pick or rebase left unmerged. */
   unmerged(cwd: string): Promise<string[]>;
@@ -119,6 +124,17 @@ export const cliStackGit: StackGit = {
     assertRef(range);
     const out = await runGit(['log', '--format=%B', range], cwd);
     return [...out.matchAll(/^\(cherry picked from commit ([0-9a-f]{40})\)$/gm)].map((m) => m[1]!);
+  },
+  async authored(cwd, range) {
+    assertRef(range);
+    const out = await runGit(['log', '--date=raw', '--format=%H%x1f%an%x1f%ae%x1f%ad%x1f%s', range, '--'], cwd);
+    const map = new Map<string, string>();
+    for (const line of out.split('\n')) {
+      if (line === '') continue;
+      const [sha, ...rest] = line.split('\x1f');
+      map.set(sha!, rest.join('\x1f'));
+    }
+    return map;
   },
   async inProgress(cwd) {
     if ((await exists(await gitPath(cwd, 'rebase-merge'))) || (await exists(await gitPath(cwd, 'rebase-apply')))) return 'rebase';

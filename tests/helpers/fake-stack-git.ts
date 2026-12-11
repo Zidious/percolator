@@ -34,6 +34,12 @@ export class FakeStackGit implements StackGit {
     this.record('cherryPick', cwd, commits);
     return { conflicts: this.conflicts.shift() ?? [] };
   }
+  /** what `authored` returns, keyed by the range it is asked for; unset = none */
+  authors = new Map<string, Map<string, string>>();
+  async authored(cwd: string, range: string): Promise<Map<string, string>> {
+    this.record('authored', cwd, range);
+    return this.authors.get(range) ?? new Map();
+  }
   /** what `pickedFrom` returns, keyed by the range it is asked for; unset = [] */
   picked = new Map<string, string[]>();
   async pickedFrom(cwd: string, range: string): Promise<string[]> {

@@ -744,14 +744,15 @@ test("with a stack-rebase.json from before it recorded origin's heads, a commit 
   assert.equal(await git(root, 'show', `origin/${l1}:hand.txt`), 'theirs');
 });
 
-test('a retried push carries only what arrived since the carry, not a hand commit resolve already rewrote (real git)', async (t) => {
+test('a retried push carries only what arrived since the carry, not a hand commit resolve already rewrote, and keeps it (real git)', async (t) => {
   const { fx, root, other, l1 } = await oneLayer(t);
-  // stack.rebase fast-forwarded l1 to a hand commit X; resolve then rewrote X as X'
+  // stack.rebase fast-forwarded l1 to a hand commit X; resolve then rewrote X as X' (its author, date and subject kept,
+  // as a rebase stopped on a conflict keeps them)
   const taken = await pushByHand(other, l1, 'x.txt');
   await git(root, 'fetch', '--quiet', 'origin');
   await git(root, 'reset', '--quiet', '--hard', `origin/${l1}`);
   await fs.writeFile(path.join(root, 'x.txt'), 'resolved');
-  await git(root, 'commit', '--quiet', '-a', '--amend', '-m', 'x resolved');
+  await git(root, 'commit', '--quiet', '-a', '--amend', '--no-edit');
   await fx.writeRebaseFile({ number: 11, k: 1, before: { [l1]: taken }, trunkBefore: taken, state: 'rebased', origin: { [l1]: taken } });
   // someone pushes Y just before perc's push: the lease refuses it
   let y = '';
@@ -765,6 +766,20 @@ test('a retried push carries only what arrived since the carry, not a hand commi
   await git(root, 'fetch', '--quiet', 'origin');
   assert.equal(await git(root, 'show', `origin/${l1}:y.txt`), 'theirs');
   assert.equal(await git(root, 'show', `origin/${l1}:x.txt`), 'resolved');
-  // X's patch changed, which the loss check cannot tell from a drop: the owner is told, as for any rewritten hand commit
+  // X' is X resolved (same author, date and subject), not a drop
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+});
+
+test('a hand commit dropped by the restack escalates though a commit of perc with its subject but not its author date is on the branch (real git)', async (t) => {
+  const { fx, root, other, l1, push } = await oneLayer(t);
+  const taken = await pushByHand(other, l1, 'x.txt');
+  await git(root, 'fetch', '--quiet', 'origin');
+  // the restack dropped X; perc committed its own change with the same subject, at another time
+  await commitFile(root, 'other.txt', 'mine');
+  await git(root, 'commit', '--quiet', '--amend', '-m', 'by hand', '--date=2001-01-01T00:00:00Z');
+  await fx.writeRebaseFile({ number: 11, k: 1, before: { [l1]: taken }, trunkBefore: taken, state: 'rebased', origin: { [l1]: taken } });
+
+  const r = await push();
   assert.equal(r.outcome.reason, `stack.push: the push to ${l1} (PR #11) dropped ${taken.slice(0, 7)} that were on GitHub; restore them, then perc resume ${EVENT}`);
 });

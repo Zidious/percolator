@@ -57,7 +57,8 @@ export async function carryForeign(
  * (`before`) since the head perc last pushed (`head`) are checked: perc's own commits are the restack's to rewrite, and
  * a layer perc never pushed has nothing to check. Such a commit is kept when its patch is in the new `origin/<branch>`
  * or in `origin/<trunk>` (squash-merged), or a commit of the new `origin/<branch>` above `since` (the lower layer's head
- * before the restack; the trunk without one) was picked from it (carried with a conflict resolved by hand).
+ * before the restack; the trunk without one) was picked from it (carried with a conflict resolved by hand) or has its
+ * author name, email, author date and subject (rebased with a conflict resolved).
  */
 export async function lostCommits(
   git: StackGit,
@@ -69,6 +70,13 @@ export async function lostCommits(
   const offTrunk = new Set(await git.cherry(cwd, `origin/${o.trunk}`, o.before, o.head));
   const candidates = offBranch.filter((c) => offTrunk.has(c));
   if (candidates.length === 0) return [];
-  const picked = new Set(await git.pickedFrom(cwd, `${o.since ?? `origin/${o.trunk}`}..origin/${o.branch}`));
-  return candidates.filter((c) => !picked.has(c));
+  const above = `${o.since ?? `origin/${o.trunk}`}..origin/${o.branch}`;
+  const picked = new Set(await git.pickedFrom(cwd, above));
+  const left = candidates.filter((c) => !picked.has(c));
+  if (left.length === 0) return [];
+  // a commit rebased with a conflict resolved (taken in by a fast-forward, so with no -x line) keeps its author, author
+  // date and subject; a drop, or a rewrite that changed them, does not
+  const mine = await git.authored(cwd, `${o.head}..${o.before}`);
+  const kept = new Set((await git.authored(cwd, above)).values());
+  return left.filter((c) => !kept.has(mine.get(c) ?? ''));
 }

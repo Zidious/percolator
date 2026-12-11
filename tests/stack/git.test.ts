@@ -199,6 +199,15 @@ describe('cliStackGit', () => {
     await assert.rejects(cliStackGit.pushLeased(cwd, [{ branch: '-x' }]), { message: 'git: ref must not start with "-": -x' });
   });
 
+  it('authored gives each commit of a range by sha its author name, email, author date and subject', async () => {
+    const { cwd, heads, branch } = await stack();
+    const a = await cliStackGit.authored(cwd, `${heads[0]}..${branch}`);
+    assert.deepEqual([...a.keys()], [heads[2], heads[1]]);
+    const [name, email, date] = (await git(cwd, 'log', '-1', '--format=%an|%ae|%ad', '--date=raw', heads[1]!)).split('|');
+    assert.equal(a.get(heads[1]!), [name, email, date, 'two'].join('\x1f'));
+    await assert.rejects(cliStackGit.authored(cwd, '-x'), { message: 'git: ref must not start with "-": -x' });
+  });
+
   it('pushLeased redacts credentials in the push URL from its error', async () => {
     const { cwd, branch } = await stack();
     await git(cwd, 'config', 'remote.origin.pushurl', 'https://perc:s3cret@127.0.0.1:1/o/r.git');
