@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import type { Hc } from '../herdr/hc.ts';
 
 /** `<runDir>/driver.json`: which process drives the run, so a foreground drive (no driver terminal) is seen too. */
 export type DriverLock = { pid: number; host: string; terminal: string | null; startedAt: string };
@@ -54,19 +55,36 @@ export async function otherLiveLock(dir: string, l: Liveness = {}): Promise<Driv
   return lock;
 }
 
+/**
+ * A lock from this host naming a driver terminal that hc no longer lists live: its driver died with that terminal (a
+ * Herdr restart), and its pid may since belong to another process, so it is not a drive. A lock from another host
+ * names that host's terminal, which this host cannot see: it is never taken for one left behind.
+ */
+export async function leftByDeadTerminal(lock: DriverLock, hc: Pick<Hc, 'list'>): Promise<boolean> {
+  if (lock.terminal === null || lock.host !== os.hostname()) return false;
+  return !(await hc.list()).some((t) => t.address === lock.terminal);
+}
+
+/** `otherLiveLock`, unless it was left by a dead driver terminal (`leftByDeadTerminal`). */
+export async function otherDrivingLock(dir: string, hc: Pick<Hc, 'list'>, l: Liveness = {}): Promise<DriverLock | undefined> {
+  const lock = await otherLiveLock(dir, l);
+  return lock === undefined || (await leftByDeadTerminal(lock, hc)) ? undefined : lock;
+}
+
 export function drivenByProcess(runId: string, lock: DriverLock): string {
   const where = lock.host === os.hostname() ? '' : ` on ${lock.host}`;
   return `run ${runId} is already being driven by process ${lock.pid}${where}`;
 }
 
 /**
- * Create `driver.json` exclusively (`wx`); a lock whose pid is dead on this host (or unreadable) is replaced,
- * a live one held by another process throws `drivenByProcess`. Returns the release function (call it in `finally`).
+ * Create `driver.json` exclusively (`wx`); a lock whose pid is dead on this host, left by a dead driver terminal, or
+ * unreadable is replaced, a live one held by another process throws `drivenByProcess`. Returns the release function
+ * (call it in `finally`).
  */
 export async function acquireDriverLock(
   dir: string,
   runId: string,
-  o: Liveness & { terminal?: string; now: () => Date },
+  o: Liveness & { hc: Pick<Hc, 'list'>; terminal?: string; now: () => Date },
 ): Promise<() => Promise<void>> {
   const pid = o.pid ?? process.pid;
   const lock: DriverLock = { pid, host: os.hostname(), terminal: o.terminal ?? null, startedAt: o.now().toISOString() };
@@ -77,7 +95,7 @@ export async function acquireDriverLock(
       handle = await fs.open(file, 'wx');
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      const other = await otherLiveLock(dir, o);
+      const other = await otherDrivingLock(dir, o.hc, liveness(o));
       if (other !== undefined) throw new Error(drivenByProcess(runId, other));
       await fs.rm(file, { force: true });
       continue;

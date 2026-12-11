@@ -5,7 +5,7 @@ import { mappingKeys, mappingsFingerprint } from '../grounds/mappings.ts';
 import { validate } from '../validate.ts';
 import type { ValidateResult } from '../validate.ts';
 import { runDir } from '../workspace/run-dir.ts';
-import { drivenByProcess, liveness, otherLiveLock } from './lock.ts';
+import { drivenByProcess, liveness, otherDrivingLock } from './lock.ts';
 import { readRunMeta } from './meta.ts';
 import type { RunMeta } from './meta.ts';
 import { prUrl } from './outputs.ts';
@@ -61,7 +61,7 @@ export async function checkResumable(
     throw new Error(`run ${runId} is already being driven by terminal ${meta.driver}`);
   }
   // a foreground drive has no driver terminal: driver.json is its only trace
-  const lock = await otherLiveLock(dir, liveness(deps));
+  const lock = await otherDrivingLock(dir, deps.hc, liveness(deps));
   if (lock !== undefined) throw new Error(drivenByProcess(runId, lock));
 
   const v = await validate({

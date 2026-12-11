@@ -4,7 +4,7 @@ import type { Terminal } from '../herdr/hc.ts';
 import { foreignTerminal } from '../runtime/herdr-runtime.ts';
 import { exists } from '../util/fs.ts';
 import { runDir } from '../workspace/run-dir.ts';
-import { liveness, otherLiveLock } from './lock.ts';
+import { liveness, otherDrivingLock } from './lock.ts';
 import { checkResumable } from './resumable.ts';
 import { listRuns, readRunMeta } from './meta.ts';
 import type { FanOutMeta, RunListing, RunMeta } from './meta.ts';
@@ -13,16 +13,12 @@ import type { DriverDeps } from './prepare.ts';
 
 /**
  * Whether the run at `dir`, whose driver terminal is `driver` (`hc.get` of it), is being driven now: that terminal is
- * live, or another live process holds its `driver.json` (a foreground drive, perc resume/answer --foreground). A lock
- * naming a terminal that is no longer live was left by a driver that died with it (a Herdr restart), and its pid may
- * since belong to another process: that is not a drive.
+ * live, or another live process holds its `driver.json` (a foreground drive, perc resume/answer --foreground), unless
+ * that lock was left by a dead driver terminal (`otherDrivingLock`).
  */
 export async function drivenNow(dir: string, driver: Terminal | undefined, deps: Pick<DriverDeps, 'hc' | 'pid' | 'pidAlive'>): Promise<boolean> {
   if (driver?.state === 'live') return true;
-  const lock = await otherLiveLock(dir, liveness(deps));
-  if (lock === undefined) return false;
-  if (lock.terminal === null) return true;
-  return (await deps.hc.list()).some((t) => t.address === lock.terminal);
+  return (await otherDrivingLock(dir, deps.hc, liveness(deps))) !== undefined;
 }
 
 /**

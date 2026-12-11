@@ -58,6 +58,7 @@ export async function drive(runId: string, deps: DriverDeps, { inDriverTerminal 
   const now = deps.now ?? (() => new Date());
   const release = await acquireDriverLock(dir, runId, {
     ...liveness(deps),
+    hc: deps.hc,
     ...(deps.selfTerminal !== undefined ? { terminal: deps.selfTerminal } : {}),
     now,
   });
