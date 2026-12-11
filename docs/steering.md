@@ -23,7 +23,7 @@ stateDiagram-v2
 | **Your turn · \<step\> has questions** | An agent asked you something. | `perc answer <id> --answer 1="…" --na 2`. Your answers go to the same agent in its terminal. If that terminal has closed, the step runs again with them. |
 | **Your turn · review findings at cap** | Review used all its rounds. | `perc answer <id> --agree 1,3` for one more round on those findings, or `perc answer <id>` with none ticked to deliver as is. |
 | **Paused · \<step\>** | A loop hit its cap, a step timed out, or a step couldn't go on. The run's message says why and what to fix. | Fix what it names, then `perc resume <id>`. |
-| **A stacked PR was closed** | A pull request of a stack was closed without merging while ones above it are open. | `perc stack <id> onto-base`, `drop` or `replan`, or reply `/percolator stack <id> …` on the issue. |
+| **A stacked PR was closed** | A pull request of a stack was closed without merging while ones above it are open. | `perc stack <id> drop` or `replan`, or reply `/percolator stack <id> …` on the issue. |
 | **Failed · \<step\>** | A step failed with no loop to go back through. | Read the step's record, then start a new run with the `perc run …` line it prints. |
 | **Stalled · driver stopped** | The process driving the run exited. | `perc resume <id>` |
 | **agent blocked** | The agent is asking something in its terminal. | Answer it in that terminal. |

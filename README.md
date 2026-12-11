@@ -17,6 +17,7 @@ Percolator is a deterministic software factory. Point `perc` at a GitHub issue a
 
 - **Node 24** or later, and **git**, on Windows, Linux or macOS.
 - **[`gh`](https://cli.github.com)**, logged in (`gh auth login`). Percolator reads issues and opens pull requests through it.
+- **The `gh stack` extension**, 0.3.0 or later, for stacked pull requests, which the example config's `feature` pipeline opens: `gh extension install github/gh-stack`.
 - **`hc`**, Herdr's terminal CLI. Every step runs in a terminal it starts.
 - **The agent CLIs your config names**, such as `claude` or `codex`.
 - Optional: **the [Herdr](https://herdr.dev) app**, for a workspace per run and the Percolator panel. Without it, set `runtime: { space: false }` in your profile.
