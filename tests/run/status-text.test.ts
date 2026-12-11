@@ -68,6 +68,11 @@ test('historyLines gives a layers: each step one line per layer it ran on, the l
   assert.deepEqual(historyLines(history, [], { 'verify/1': [2, 3] }), ['  rebase a1 pass', '  verify l2 a1 pass', '  verify l3 a1 fail', '  push a1 pass']);
 });
 
+test('historyLines says a step another step did instead was done by it', () => {
+  const deliver: StepRecord = { ...rec('deliver', 1, 'skipped', '3 stacked PRs'), doneBy: 'stack-open' };
+  assert.deepEqual(historyLines([rec('stack-open', 1, 'pass'), deliver], []), ['  stack-open a1 pass', '  deliver  done by stack-open (3 stacked PRs)']);
+});
+
 test('historyLines gives no session log line when the log is not found', () => {
   const timeline = [entry('groom', 1, { id: 'u-1', log: null, earlier: [], subagents: [] })];
   assert.deepEqual(historyLines([rec('groom', 1, 'pass')], timeline), ['  groom a1 pass']);

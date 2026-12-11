@@ -2487,6 +2487,23 @@ test('status --json marks a skipped step and says why', async () => {
   }
 });
 
+test('a step another step did instead is skipped with doneBy naming that step', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.status = 'completed';
+      s.history.push({ ...rec('review', 1, 'skipped'), skipReason: '3 stacked PRs', doneBy: 'implement' });
+    });
+    const run = (await e.status(m)) as Readable;
+    const review = run.steps.find((s) => s.id === 'review')!;
+    assert.deepEqual([review.status, review.skipReason, review.doneBy], ['skipped', '3 stacked PRs', 'implement']);
+    assert.equal(run.steps.find((s) => s.id === 'plan')!.doneBy, undefined);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 // ---- #41: wording of the cap, paused and findings messages ----
 
 test('#41 a cap whose step wrote no findings says where the run goes back, not "with the open findings"', async () => {

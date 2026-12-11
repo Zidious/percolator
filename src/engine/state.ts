@@ -13,6 +13,8 @@ export type StepRecord = {
   outputs: Record<string, string>;
   /** why the guard did not hold; set only on skipped */
   skipReason?: string;
+  /** skipped only: the step that did this one's work instead (a `skipRestDone` pass), so it reads as done, not skipped */
+  doneBy?: string;
   /** the round, when the step ran in a round granted at a findings loop's cap (`RunContext.verify`) */
   verifyRound?: number;
   /** the gate, when the step ran in the round after the owner's fix at that verify_only gate (`gateVerifyOf`) */

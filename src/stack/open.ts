@@ -101,7 +101,8 @@ export function stackOpen(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
       await writeFileAtomic(path.join(io.outputsDir, 'stack_prs.md'), prList(stack));
       const collected = await collectOutputs(io.outputsDir, runDir);
       if ('error' in collected) return escalate(`stack.open: ${collected.error}; remove one of them, then perc resume ${runId}`);
-      return { status: 'pass', outputs: collected.outputs, skipRest: 'stack: opened as stacked PRs' };
+      // the deliver steps after it are its work: done by stack-open, not skipped
+      return { status: 'pass', outputs: collected.outputs, skipRest: `${n} stacked PRs`, skipRestDone: true };
     } catch (err) {
       if (err instanceof GhStackError && err.kind === 'disabled') {
         return escalate(`stack.open: stacked pull requests are off for ${meta.repo}; turn them on in the repository's settings, then perc resume ${runId}`);

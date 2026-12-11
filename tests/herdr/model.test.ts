@@ -2401,6 +2401,17 @@ test('a skipped step is dim and not failed', () => {
   assert.ok(narrow.some((r) => r.step.id === 'nudge'));
 });
 
+test('a step another step did instead reads as done by it, not skipped', () => {
+  const base = skippedRun();
+  const run = {
+    ...base,
+    steps: base.steps.map((s) => (s.id === 'post' ? { ...s, skipReason: '3 stacked PRs', doneBy: 'stack-open' } : s)),
+  } as unknown as Readable;
+  const row = pipelineRows(run, { narrow: false, unfolded: [] }).find((r) => r.step.id === 'post')!;
+  assert.equal(row.state, 'past');
+  assert.equal(stageNote(run, row, 0), 'Done by stack-open · 3 stacked PRs');
+});
+
 test("a skipped step's row says why", () => {
   const run = skippedRun();
   const rows = pipelineRows(run, { narrow: false, unfolded: [] });

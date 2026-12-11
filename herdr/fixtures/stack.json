@@ -35,7 +35,7 @@
         { "id": "layer-checks", "stage": "implement", "role": "node", "kind": "script", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T09:40:00.000Z", "endedAt": "2026-12-04T09:46:00.000Z" },
         { "id": "review", "stage": "review", "role": "core", "kind": "agent", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T09:46:00.000Z", "endedAt": "2026-12-04T09:58:00.000Z" },
         { "id": "stack-open", "stage": "deliver", "role": "node", "kind": "builtin", "status": "pass", "attempts": 1, "outputs": {}, "startedAt": "2026-12-04T09:58:00.000Z", "endedAt": "2026-12-04T09:59:00.000Z" },
-        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin", "exit": true, "status": "skipped", "attempts": 1, "skipReason": "the stack is open", "outputs": {}, "startedAt": "2026-12-04T09:59:00.000Z", "endedAt": "2026-12-04T09:59:00.000Z" }
+        { "id": "deliver", "stage": "deliver", "role": "core", "kind": "builtin", "exit": true, "status": "skipped", "attempts": 1, "skipReason": "3 stacked PRs", "doneBy": "stack-open", "outputs": {}, "startedAt": "2026-12-04T09:59:00.000Z", "endedAt": "2026-12-04T09:59:00.000Z" }
       ],
       "loops": [
         { "id": "review", "from": "review", "to": "implement", "max": 3, "atCap": "continue", "round": 0 }

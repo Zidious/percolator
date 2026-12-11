@@ -66,7 +66,10 @@ export const historyLines = (history: StepRecord[], timeline: TimelineJson[], la
   const liveId = last?.kind === 'attempt' && last.endedAt === undefined ? last.session?.id : undefined;
   return [
     ...history.flatMap((h) => {
-      if (h.status === 'skipped') return [`  ${h.stepId}  skipped${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}`];
+      if (h.status === 'skipped') {
+        const what = h.doneBy !== undefined ? `done by ${h.doneBy}` : 'skipped';
+        return [`  ${h.stepId}  ${what}${h.skipReason !== undefined ? ` (${h.skipReason})` : ''}`];
+      }
       const t = timeline.find((x) => x.kind === 'attempt' && x.step === h.stepId && x.attempt === h.attempt && x.endedAt !== undefined);
       // a `layers: each` step: the layers it ran on, bottom first; each passed but the last, which ended the attempt
       const ks = layers[`${h.stepId}/${h.attempt}`] ?? [];

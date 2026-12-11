@@ -141,7 +141,8 @@ test('three layers: one submit, the PRs recorded, each PR titled and described, 
     const r = await fx.run();
     const id = fx.meta.runId;
     assert.equal(r.status, 'pass');
-    assert.equal(r.skipRest, 'stack: opened as stacked PRs');
+    // the steps after it (deliver) are done by stack-open, not skipped by a guard
+    assert.deepEqual([r.skipRest, r.skipRestDone], ['3 stacked PRs', true]);
     assert.deepEqual(stackCalls(fx, 'submit'), [{ method: 'submit', cwd: fx.meta.worktree, args: [] }]);
 
     const stack = (await readStack(fx.dir))!;

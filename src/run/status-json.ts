@@ -64,6 +64,8 @@ export type StepJson = RunGraphStep & {
   attempts: number;
   /** skipped only: why the step's guard did not hold */
   skipReason?: string;
+  /** skipped only: the step that did this one's work instead */
+  doneBy?: string;
   startedAt?: string;
   endedAt?: string;
   outputs: Record<string, string>;

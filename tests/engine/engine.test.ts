@@ -1335,6 +1335,18 @@ test('a pass with skipRest skips every later step and completes', async () => {
   assert.equal(saved.at(-1)!.status, 'completed');
 });
 
+test("a pass with skipRest done records every later step as done by that step, not as a guard that did not hold", async () => {
+  const g = graph({ stack: { after: 'implement', builtin: 'percolator.stack' } });
+  const rt = new FakeRuntime({ stack: [{ status: 'pass', outputs: {}, skipRest: '3 stacked PRs', skipRestDone: true }] });
+  const { save } = saver();
+  const s = await runGraph(g, newState(init), { runtime: rt, save, now: () => 'T' });
+  assert.equal(s.status, 'completed');
+  for (const id of ['review', 'deliver']) {
+    const r = s.history.find((h) => h.stepId === id)!;
+    assert.deepEqual([r.status, r.skipReason, r.doneBy], ['skipped', '3 stacked PRs', 'stack']);
+  }
+});
+
 test('skipRest on a fail is ignored', async () => {
   const g = graph({ stack: { after: 'implement', builtin: 'percolator.stack' } });
   const rt = new FakeRuntime({ stack: [{ status: 'fail', outputs: {}, skipRest: SKIP_REST }] });

@@ -595,7 +595,8 @@ const sentBack = (run, step) => {
 function pipeState(run, step) {
   if (step.id === run.currentStep && run.status !== 'completed') return 'active';
   if (FAILED.has(step.status) && !sentBack(run, step)) return 'failed';
-  if (step.status === 'skipped') return 'skipped';
+  // a step another step did instead (stack-open delivers as stacked PRs) is past, not skipped
+  if (step.status === 'skipped') return step.doneBy ? 'past' : 'skipped';
   return step.status === 'pending' ? 'future' : 'past';
 }
 
@@ -678,14 +679,19 @@ export function pipelineMarks(rows, stopSel) {
 /** Why a skipped step did not run: `Skipped: <reason>`, else `Skipped`. */
 const skippedNote = (s) => (s.skipReason ? `Skipped: ${s.skipReason}` : 'Skipped');
 
+/** A step another step did instead: `Done by <step> · <reason>`, else null. */
+const doneByNote = (s) => (s.doneBy ? [`Done by ${s.doneBy}`, s.skipReason].filter(Boolean).join(' · ') : null);
+
 /** A guarded step that has not run: its guard. */
 const guardNote = (row) => (row.when && row.state === 'future' ? `when ${row.when}` : '');
 
-/** The muted note beside a hook row: why it was skipped; else where it runs, the round when a loop went back to it
+/** The muted note beside a hook row: why it was skipped, or which step did it instead; else where it runs, the round when a loop went back to it
  *  (past round 1), its latest gate decision, how long it took (or has waited), its guard before it runs. */
 export function hookNote(run, row, now) {
   const s = row.step;
   if (row.state === 'skipped') return skippedNote(s);
+  const done = doneByNote(s);
+  if (done) return done;
   const waited = s.status === 'waiting' && s.startedAt ? `waiting ${ago(s.startedAt, now)}` : '';
   const decision = decisionNote(stepAttempts(run, s.id).at(-1)?.decision);
   const n = roundAt(run, s.id);
@@ -695,11 +701,13 @@ export function hookNote(run, row, now) {
 }
 
 /** The muted note beside a stage row: past round 1 of a loop back to it, its round and latest time; why it was
- *  skipped; its guard before it runs; how long it took once it ran. */
+ *  skipped, or which step did it instead; its guard before it runs; how long it took once it ran. */
 export function stageNote(run, row, now) {
   const round = roundNote(run, row.step.id, now);
   if (round) return round;
   if (row.state === 'skipped') return skippedNote(row.step);
+  const done = doneByNote(row.step);
+  if (done) return done;
   const guard = guardNote(row);
   if (guard) return sentence(guard);
   return row.state === 'past' ? took(row.step, now) : '';
