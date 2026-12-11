@@ -213,6 +213,22 @@ describe('linked runs', { concurrency: true }, () => {
     }
   });
 
+  test("a running child whose lock is held on another host (naming that host's terminal) is left to that host's driver", async () => {
+    const e = await setupRunEnv({ extra: HOTFIX });
+    try {
+      const parent = await prepareParent(e);
+      const child = await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps);
+      const dir = path.join(e.home, '.percolator', 'runs', 'child-1');
+      // the child is driven on host B: its terminal is not in this host's Herdr, and its pid cannot be checked from here
+      e.deps.hc.terminals.get(child.driver)!.state = 'finished';
+      await fs.writeFile(path.join(dir, 'driver.json'), JSON.stringify({ pid: 4242, host: `${os.hostname()}-b`, terminal: 'w9:t9', startedAt: new Date().toISOString() }));
+      assert.deepEqual(await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps), child);
+      assert.equal(runCalls(e).length, 1);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
   test("a live terminal named like the child's driver but not labelled with it is not its driver", async () => {
     const e = await setupRunEnv({ extra: HOTFIX });
     try {
