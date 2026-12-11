@@ -89,6 +89,9 @@ export function versionAtLeast(found: string, min: string): boolean {
 
 const KINDS: Record<number, GhStackErrorKind> = { 3: 'conflict', 5: 'invalid-args', 6: 'ambiguous', 7: 'rebase-in-progress', 8: 'locked', 9: 'disabled' };
 
+/** gh's env, plus git's: gh stack runs plain git (fetch, push), which GH_PROMPT_DISABLED does not silence. */
+const ENV = { ...GH_ENV, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+
 function noDash(values: string[]): void {
   for (const v of values) if (v === '') throw new Error('gh stack: refusing an empty branch name');
   for (const v of values) if (v.startsWith('-')) throw new Error(`gh stack: refusing "${v}", a branch name must not start with "-"`);
@@ -104,7 +107,7 @@ export function cliGhStack(o: { exec?: Exec; bin?: string; sleep?: (ms: number) 
   async function run(cwd: string, args: string[]): Promise<string> {
     const sub = args[1] ?? 'stack';
     for (let attempt = 0; ; attempt++) {
-      const r = await exec(bin, args, { cwd, env: { ...GH_ENV, GIT_EDITOR: 'true' } });
+      const r = await exec(bin, args, { cwd, env: { ...ENV, GIT_EDITOR: 'true' } });
       if (r.code === 0) return r.stdout;
       const kind = KINDS[r.code] ?? 'failed';
       const stderr = redactUrls(r.stderr);
@@ -126,7 +129,7 @@ export function cliGhStack(o: { exec?: Exec; bin?: string; sleep?: (ms: number) 
   return {
     async version() {
       try {
-        const r = await exec(bin, ['stack', '--version'], { env: { ...GH_ENV } });
+        const r = await exec(bin, ['stack', '--version'], { env: { ...ENV } });
         if (r.code !== 0) return undefined;
         return /(\d+\.\d+\.\d+)/.exec(r.stdout)?.[1];
       } catch {

@@ -58,6 +58,20 @@ test('passes argv without a shell', async () => {
   assert.equal(rec.calls[3]!.opts?.env?.GIT_EDITOR, 'true');
 });
 
+test('runs gh stack and its git children without credential prompts', async () => {
+  const rec = new ExecRecorder();
+  rec.respond(() => true, { stdout: 'gh stack version 0.3.0\n' });
+  const gh = cliGhStack({ exec: rec.exec });
+  await gh.push('/w');
+  await gh.version();
+  for (const c of rec.calls) {
+    assert.equal(c.opts?.env?.GIT_TERMINAL_PROMPT, '0', c.args.join(' '));
+    assert.equal(c.opts?.env?.GCM_INTERACTIVE, 'never', c.args.join(' '));
+    assert.equal(c.opts?.env?.GH_PROMPT_DISABLED, '1', c.args.join(' '));
+  }
+  assert.equal(rec.calls.length, 2);
+});
+
 test('refuses a branch starting with -', async () => {
   const rec = new ExecRecorder();
   await assert.rejects(cliGhStack({ exec: rec.exec }).init('/w', 'main', ['-x']), /-x/);
