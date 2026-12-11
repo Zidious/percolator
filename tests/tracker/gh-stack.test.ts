@@ -21,6 +21,13 @@ test('parses a view with PRs', () => {
   assert.ok(v.branches[0]!.head);
 });
 
+test('parses a view that omits a base and a PR url, as gh stack does with omitempty', () => {
+  const v = parseStackView(fixture('gh-stack-view-omitted.json'));
+  assert.equal(v.branches[0]!.base, undefined);
+  assert.deepEqual(v.branches[0]!.pr, { number: 201, state: 'OPEN' });
+  assert.equal(v.branches[1]!.base, '1111111111111111111111111111111111111111');
+});
+
 test('refuses a view that is not a stack', () => {
   assert.throws(() => parseStackView('{}'), (e: Error) => e.message.includes('gh stack view --json'));
 });

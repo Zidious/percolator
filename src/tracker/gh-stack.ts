@@ -23,8 +23,9 @@ export class GhStackError extends Error {
 }
 
 export type StackViewBranch = {
-  name: string; base: string; head?: string; isCurrent: boolean; isMerged: boolean; isQueued: boolean; needsRebase: boolean;
-  pr?: { number: number; url: string; state: string };
+  /** gh stack omits base and pr.url when empty (`omitempty`) */
+  name: string; base?: string; head?: string; isCurrent: boolean; isMerged: boolean; isQueued: boolean; needsRebase: boolean;
+  pr?: { number: number; url?: string; state: string };
 };
 export type StackView = { trunk: string; currentBranch?: string; branches: StackViewBranch[] };
 
@@ -48,13 +49,13 @@ const viewSchema = z.object({
   currentBranch: z.string().optional(),
   branches: z.array(z.object({
     name: z.string(),
-    base: z.string(),
+    base: z.string().optional(),
     head: z.string().optional(),
     isCurrent: z.boolean(),
     isMerged: z.boolean(),
     isQueued: z.boolean(),
     needsRebase: z.boolean(),
-    pr: z.object({ number: z.number(), url: z.string(), state: z.string() }).optional(),
+    pr: z.object({ number: z.number(), url: z.string().optional(), state: z.string() }).optional(),
   })),
 });
 
