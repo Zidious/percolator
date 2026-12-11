@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
+import { skillVersion } from '../src/skill/skill.ts';
+import { versionAtLeast } from '../src/tracker/gh-stack.ts';
 import { EXITS, EXIT_KINDS } from '../src/tracker/index.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -204,4 +207,49 @@ test('the config skill can configure stacked PRs on gh stack', async () => {
   }
   assert.doesNotMatch(stack, /stack\.md|commit: <sha>|onto-base/, 'the section must not describe the old stack.md cutting');
   assert.doesNotMatch(stack, /lowest changed/, 'a restack checks every open layer, not from the lowest changed one up');
+});
+
+/** sha256 of the skill text per skill version; a change to SKILL.md needs a bump and a new entry. */
+const SKILL_TEXT: Record<string, string> = {
+  '1.0.0': 'b029ecf6e2ee39b0baefa824d8e7969eb08662b5872537918a2eb75987f7108d',
+};
+
+/** sha256 hex of the skill text, line endings as LF and the frontmatter's version line left out. */
+function skillTextHash(text: string): string {
+  return createHash('sha256').update(text.replace(/\r\n/g, '\n').replace(/^version: .*\n/m, '')).digest('hex');
+}
+
+/** The guard's failure message, or `undefined` when the text matches the hash pinned for its version. */
+function checkSkillVersion(text: string, pins: Record<string, string>): string | undefined {
+  const hash = skillTextHash(text);
+  if (pins[skillVersion(text, 'SKILL.md')] === hash) return undefined;
+  return `skills/percolator-config/SKILL.md changed without a version bump: raise version: in its frontmatter and add the new version's hash to SKILL_TEXT in tests/skills.test.ts (got ${hash})`;
+}
+
+const shippedSkill = () => fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
+
+test('the skill text matches the hash pinned for its version', async () => {
+  const text = await shippedSkill();
+  assert.equal(checkSkillVersion(text, SKILL_TEXT), undefined, checkSkillVersion(text, SKILL_TEXT));
+});
+
+test('an edit without a version bump fails and says to bump the skill version', async () => {
+  const pins = { ...SKILL_TEXT, '1.0.0': skillTextHash(await shippedSkill()) };
+  assert.match(checkSkillVersion(`${await shippedSkill()}\nextra\n`, pins) ?? '', /changed without a version bump: raise version: in its frontmatter/);
+});
+
+test('a bump with its pinned hash passes', async () => {
+  const t = `${(await shippedSkill()).replace('version: 1.0.0', 'version: 1.0.1')}\nextra\n`;
+  assert.equal(checkSkillVersion(t, { ...SKILL_TEXT, '1.0.1': skillTextHash(t) }), undefined);
+});
+
+test('the hash ignores CRLF and the version line', async () => {
+  const shipped = await shippedSkill();
+  assert.equal(skillTextHash(shipped.replace(/\n/g, '\r\n')), skillTextHash(shipped));
+  assert.equal(skillTextHash(shipped.replace(/^version: .*$/m, 'version: 9.9.9')), skillTextHash(shipped));
+});
+
+test('the current version is the highest pinned', async () => {
+  const current = skillVersion(await shippedSkill(), 'SKILL.md');
+  for (const k of Object.keys(SKILL_TEXT)) assert.ok(versionAtLeast(current, k), `${k} is pinned but the skill is at ${current}`);
 });
