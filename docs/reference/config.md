@@ -108,6 +108,7 @@ Generated from `src/config/schema.ts` by `pnpm schema`; do not edit. [Configurat
 | `resolve` | boolean | github.pr_reply builtin only: resolve the review threads of the items that were applied. |
 | `when` | [Guard](#guard) | Run this node only when the guard holds: { output\|input: key, is\|in\|lt\|lte\|gt\|gte: value } or { not: guard }; otherwise it is skipped. Not together with when_output. |
 | `stdout` | string | Script nodes only: write the script standard output to this output key. |
+| `layers` | `each` \| `top` | Agent and script nodes only: each runs the node once per layer of a stack, bottom up; top (default) runs it once on the whole change. |
 | `escalation` | boolean | Accepted but not used yet; has no effect. |
 | `required` | boolean | Locks the node (in bindings, the whole stage binding): later layers may only restate it unchanged; default false. |
 
@@ -145,6 +146,7 @@ Generated from `src/config/schema.ts` by `pnpm schema`; do not edit. [Configurat
 
 | Key | Type | Description |
 |---|---|---|
+| `max_prs` | integer | The most layers a stack may have; default 5. |
 | `base` | string | Branch PR 1 targets and the run works from; default runtime.base, else the repo's default branch. |
 | `first_pr` | `ready` \| `draft` | How PR 1 opens: ready or draft; default ready. PRs 2… always open as drafts. |
 | `promote` | `ask` \| `auto` | Opening a draft for review once the PR below it merged: ask (a gate on the ticket) or auto; default ask. |

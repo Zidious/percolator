@@ -595,6 +595,25 @@ test('stdout only applies to script nodes', async () => {
   });
 });
 
+test('layers only applies to agent and script nodes', async () => {
+  await withYaml('nodes:\n  g:\n    kind: gate\n    after: plan\n    layers: each\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.g.layers: "layers" only applies to agent and script nodes (this node is kind "gate")`);
+  });
+  await withYaml('nodes:\n  b:\n    builtin: github.comment\n    after: plan\n    layers: each\n', async (file) => {
+    const err = await loadFragment(file).catch((e) => e);
+    assert.ok(err instanceof ConfigError);
+    assert.equal(err.message, `${file}:5: nodes.b.layers: "layers" only applies to agent and script nodes (this node is kind "builtin")`);
+  });
+  await withYaml('nodes:\n  a:\n    agent: claude\n    after: plan\n    layers: each\n', async (file) => {
+    assert.equal((await loadFragment(file)).nodes?.a?.layers, 'each');
+  });
+  await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    layers: top\n', async (file) => {
+    assert.equal((await loadFragment(file)).nodes?.a?.layers, 'top');
+  });
+});
+
 test('in needs at least one value', async () => {
   await withYaml('nodes:\n  a:\n    command: [x]\n    after: plan\n    when: { output: a, in: [] }\n', async (file) => {
     const err = await loadFragment(file).catch((e) => e);
