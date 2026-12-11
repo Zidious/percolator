@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type { PipelineSpec } from '../config/pipelines.ts';
 import { isFinished, loadState } from '../engine/state.ts';
@@ -10,6 +11,7 @@ import { exists, writeFileAtomic } from '../util/fs.ts';
 import { splitSections } from '../util/sections.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
 import { drivenNow, startLinkedRun } from './child.ts';
+import { pidAlive } from './lock.ts';
 import { prUrl } from './outputs.ts';
 import { readRunMeta } from './meta.ts';
 import type { RunMeta } from './meta.ts';
@@ -112,12 +114,64 @@ export async function resumeFanOutParent(meta: RunMeta, deps: DriverDeps): Promi
       await sleep(PARENT_POLL_MS);
       if (!(await waiting())) return undefined;
     }
-    await checkResumable(parentId, deps);
-    await launchDriver(parent, deps);
+    // two slices resumed together may both get here: only the one holding the claim starts the parent
+    const release = await claimWake(dir, deps);
+    if (release === undefined) return undefined;
+    try {
+      // the slice that held the claim before this one may have started it already
+      if (!(await waiting()) || (await drivenNow(dir, await deps.hc.get(parent.driver), deps))) return undefined;
+      await checkResumable(parentId, deps);
+      await launchDriver(parent, deps);
+    } finally {
+      await release();
+    }
   } catch (err) {
     return `run ${parentId} waits on ${meta.runId} but cannot be resumed: ${errText(err)}`;
   }
   return `resumed run ${parentId}, which was waiting on ${meta.runId}`;
+}
+
+/** A claim older than this was left by a slice that died holding it. */
+const WAKE_CLAIM_STALE_MS = 60_000;
+
+/**
+ * Claim the right to start the fan-out parent at `dir` (`<dir>/waking.json`, created exclusively). Returns its release
+ * function, or undefined when another slice holds it. A claim whose process is dead on this host, or older than
+ * `WAKE_CLAIM_STALE_MS`, is replaced.
+ */
+async function claimWake(dir: string, deps: Pick<DriverDeps, 'pid' | 'pidAlive'>): Promise<(() => Promise<void>) | undefined> {
+  const file = path.join(dir, 'waking.json');
+  const pid = deps.pid ?? process.pid;
+  for (;;) {
+    try {
+      await fs.writeFile(file, JSON.stringify({ pid, host: os.hostname() }), { flag: 'wx' });
+      return () => fs.rm(file, { force: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    if (!(await wakeClaimStale(file, deps))) return undefined;
+    await fs.rm(file, { force: true });
+  }
+}
+
+async function wakeClaimStale(file: string, deps: Pick<DriverDeps, 'pidAlive'>): Promise<boolean> {
+  let raw: string;
+  try {
+    if (Date.now() - (await fs.stat(file)).mtimeMs > WAKE_CLAIM_STALE_MS) return true;
+    raw = await fs.readFile(file, 'utf8');
+  } catch (err) {
+    // released meanwhile: claim it again
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    throw err;
+  }
+  let claim: { pid?: unknown; host?: unknown };
+  try {
+    claim = JSON.parse(raw) as typeof claim;
+  } catch {
+    // still being written by the slice that created it
+    return false;
+  }
+  return claim.host === os.hostname() && Number.isInteger(claim.pid) && !(deps.pidAlive ?? pidAlive)(claim.pid as number);
 }
 
 /**
