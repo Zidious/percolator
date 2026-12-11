@@ -10,6 +10,7 @@ import { exists, writeFileAtomic } from '../util/fs.ts';
 import { splitSections } from '../util/sections.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
 import { startLinkedRun } from './child.ts';
+import { liveness, otherLiveLock } from './lock.ts';
 import { prUrl } from './outputs.ts';
 import { readRunMeta } from './meta.ts';
 import type { RunMeta } from './meta.ts';
@@ -71,11 +72,11 @@ export function percolatorSeed(o: { runDir: string; meta: RunMeta; home: string;
 
 /** Why a fan-out pauses once its only unfinished slices are `paused` ones; `pausedSlices` reads it back. */
 const slicesPaused = (runId: string, paused: readonly string[]): string =>
-  `percolator.fan_out: slice(s) ${paused.join(', ')} paused; answer each (perc status <id>), then perc resume ${runId}`;
+  `percolator.fan_out: slice(s) ${paused.join(', ')} paused; answer or resume each (perc status <id>); run ${runId} resumes once none is paused`;
 
 /** The slices a fan-out paused on, from its run's `pausedReason`; undefined when it paused for another reason. */
-function pausedSlices(reason: string | undefined): string[] | undefined {
-  const m = /^percolator\.fan_out: slice\(s\) (.+) paused; answer each \(perc status <id>\), then perc resume \S+$/.exec(reason ?? '');
+export function pausedSlices(reason: string | undefined): string[] | undefined {
+  const m = /^percolator\.fan_out: slice\(s\) (.+) paused; answer or resume each \(perc status <id>\); run \S+ resumes once none is paused$/.exec(reason ?? '');
   return m === null ? undefined : m[1]!.split(', ');
 }
 
@@ -83,27 +84,45 @@ function pausedSlices(reason: string | undefined): string[] | undefined {
  * Slice `meta` is running again (answered or resumed): resume its fan-out parent when the parent paused only on its
  * paused slices, this one among them, and none of its slices is still paused. A parent whose driver is live is left
  * to it. Returns the line to print: the parent resumed, or why it cannot be; undefined when there is nothing to do.
+ * Never throws: a problem with the parent must not stop the slice's own drive.
  */
 export async function resumeFanOutParent(meta: RunMeta, deps: DriverDeps): Promise<string | undefined> {
   const parentId = meta.fanOut?.parent;
   if (parentId === undefined) return undefined;
-  const dir = runDirOf(deps.home, parentId);
-  if (!(await exists(path.join(dir, 'run.json')))) return undefined;
-  const state = await loadState(dir);
-  if (state.status !== 'paused' || !(pausedSlices(state.pausedReason)?.includes(meta.runId) ?? false)) return undefined;
-  for (const c of (await readFanOut(dir))?.children ?? []) {
-    const d = runDirOf(deps.home, c.id);
-    if ((await exists(path.join(d, 'run.json'))) && (await loadState(d)).status === 'paused') return undefined;
-  }
-  const parent = await readRunMeta(dir);
-  if ((await deps.hc.get(parent.driver))?.state === 'live') return undefined;
   try {
+    const dir = runDirOf(deps.home, parentId);
+    if (!(await exists(path.join(dir, 'run.json')))) return undefined;
+    const state = await loadState(dir);
+    if (state.status !== 'paused' || !(pausedSlices(state.pausedReason)?.includes(meta.runId) ?? false)) return undefined;
+    if (await anySlicePaused(dir, deps.home)) return undefined;
+    const parent = await readRunMeta(dir);
+    // still driven, in its terminal or in the foreground: that driver re-checks its slices before it exits
+    if ((await deps.hc.get(parent.driver))?.state === 'live' || (await otherLiveLock(dir, liveness(deps))) !== undefined) return undefined;
     await checkResumable(parentId, deps);
     await launchDriver(parent, deps);
   } catch (err) {
     return `run ${parentId} waits on ${meta.runId} but cannot be resumed: ${errText(err)}`;
   }
   return `resumed run ${parentId}, which was waiting on ${meta.runId}`;
+}
+
+/**
+ * A fan-out parent at `dir` just saved `state` paused on its paused slices: whether none of them is paused any more
+ * (one was resumed before the parent had saved itself paused, so it did not resume the parent). The slice saves
+ * itself running before it looks at the parent, and the parent saves itself paused before it looks here, so one of
+ * the two always sees the other.
+ */
+export async function slicesResumed(dir: string, home: string, state: RunState): Promise<boolean> {
+  return state.status === 'paused' && pausedSlices(state.pausedReason) !== undefined && !(await anySlicePaused(dir, home));
+}
+
+/** Whether any slice of the fan-out parent at `dir` is paused. */
+async function anySlicePaused(dir: string, home: string): Promise<boolean> {
+  for (const c of (await readFanOut(dir))?.children ?? []) {
+    const d = runDirOf(home, c.id);
+    if ((await exists(path.join(d, 'run.json'))) && (await loadState(d)).status === 'paused') return true;
+  }
+  return false;
 }
 
 /**

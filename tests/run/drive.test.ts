@@ -3,6 +3,7 @@ import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { loadState, newState, saveState } from '../../src/engine/state.ts';
+import type { RunState } from '../../src/engine/state.ts';
 import { main } from '../../src/cli.ts';
 import { drive, stackTask } from '../../src/run/drive.ts';
 import { checkResumable } from '../../src/run/resumable.ts';
@@ -1305,12 +1306,52 @@ test('#129 resuming a paused slice resumes its fan-out parent, which paused only
     const paused = await drive(meta.runId, e.deps);
     assert.equal(paused.status, 'paused');
     assert.match(paused.pausedReason ?? '', new RegExp(`slice\\(s\\) ${slice} paused`));
+    // it resumes by itself once its slices are: no hand resume to tell the owner about
+    assert.ok(!e.out.includes(`resume with: perc resume ${meta.runId}`), e.out.join('\n'));
     assert.deepEqual(driverRuns(e), [slice]);
     // the owner resumes the slice: its driver starts, and so does the parent's
     e.onSleep.fn = async () => {};
     await drive(slice, e.deps);
     assert.deepEqual(driverRuns(e), [slice, meta.runId]);
     assert.ok(e.out.includes(`resumed run ${meta.runId}, which was waiting on ${slice}`), e.out.join('\n'));
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('#129 a slice resumed while its fan-out parent is still pausing on it keeps the parent waiting', async () => {
+  const { e, meta, sliceDir } = await epicRun();
+  try {
+    const slice = `${meta.runId}-s1`;
+    const sliceState = path.join(sliceDir(1), 'state.json');
+    let slicePolls = 0;
+    e.onSleep.fn = async () => {
+      if (!(await exists(sliceState))) return;
+      slicePolls++;
+      // first poll: s1 pauses; once it is running again: it completes, and so does s2 once started
+      if (slicePolls === 1) {
+        await saveState(sliceDir(1), { ...(await loadState(sliceDir(1))), status: 'paused', pausedReason: 'escalate: implement' });
+        return;
+      }
+      for (const i of [1, 2]) {
+        if (await exists(path.join(sliceDir(i), 'state.json'))) await saveState(sliceDir(i), { ...(await loadState(sliceDir(i))), status: 'completed' });
+      }
+    };
+    // the owner answers s1 after the parent's fan-out read it paused, before the parent saved itself paused: the slice
+    // saves itself running and finds its parent not yet paused, so it does not resume it
+    const out = e.deps.out;
+    let raced = false;
+    e.deps.out = (s) => {
+      out(s);
+      if (raced || !s.startsWith('implement: escalate')) return;
+      raced = true;
+      const st = JSON.parse(fsSync.readFileSync(sliceState, 'utf8')) as RunState;
+      fsSync.writeFileSync(sliceState, JSON.stringify({ ...st, status: 'running' }));
+    };
+    const end = await drive(meta.runId, e.deps);
+    assert.ok(raced);
+    assert.equal(end.status, 'completed', `${end.pausedReason}\n${e.out.join('\n')}`);
+    assert.deepEqual(driverRuns(e).filter((r) => r === meta.runId), []);
   } finally {
     await e.cleanup();
   }

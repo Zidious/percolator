@@ -21,7 +21,7 @@ import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { ensureWorktree } from '../workspace/worktree.ts';
 import { numberFindings } from './answer.ts';
 import { builtinHandlers } from './builtins.ts';
-import { resumeFanOutParent } from './fan-out.ts';
+import { pausedSlices, resumeFanOutParent, slicesResumed } from './fan-out.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
 import { gatesWaitingOn } from './meta.ts';
@@ -177,23 +177,29 @@ async function driveHeld(
       return outcome;
     },
   };
-  const end = await runGraph(v.graph, state, {
-    runtime: logged,
-    save,
-    now: () => now().toISOString(),
-    inputs: meta.inputs,
-    readOutput: (rel) => fs.readFile(path.join(dir, rel), 'utf8'),
-  });
+  const walk = (s: RunState) =>
+    runGraph(v.graph, s, {
+      runtime: logged,
+      save,
+      now: () => now().toISOString(),
+      inputs: meta.inputs,
+      readOutput: (rel) => fs.readFile(path.join(dir, rel), 'utf8'),
+    });
+  let end = await walk(state);
+  // a slice resumed while this run was pausing on it found it not yet paused and left it: wait on the slices again
+  while (await slicesResumed(dir, deps.home, end)) {
+    deps.out(`${end.currentStep}: no slice is paused any more; waiting on them again`);
+    end.status = 'running';
+    end = await walk(end);
+  }
 
   if (end.status === 'paused') {
     // the findings file is split once, here, so perc status and perc answer number the same items
     if (await numberFindings(dir, end)) await saveState(dir, end);
     deps.out(`run ${runId} paused at ${end.currentStep}: ${unnamed(end.pausedReason ?? '', end.currentStep ?? '')}`);
-    deps.out(
-      end.asking !== undefined
-        ? `answer with: perc answer ${runId} (perc status ${runId} lists them)`
-        : `resume with: perc resume ${runId}`,
-    );
+    if (end.asking !== undefined) deps.out(`answer with: perc answer ${runId} (perc status ${runId} lists them)`);
+    // paused on its slices, it resumes by itself once they are (its reason says so)
+    else if (pausedSlices(end.pausedReason) === undefined) deps.out(`resume with: perc resume ${runId}`);
     return end;
   }
   await sweepTerminals(deps.hc, runId, { exceptRole: 'driver' });

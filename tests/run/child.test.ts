@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
@@ -169,6 +170,23 @@ describe('linked runs', { concurrency: true }, () => {
       await assert.rejects(startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps), {
         message: 'linked run child-1 cannot be resumed: run child-1 was started with a different graph (its config or the Percolator version changed since); start a new run',
       });
+      assert.equal(runCalls(e).length, 1);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('a running child driven in the foreground (a live driver.json lock, no live terminal) is left to that process', async () => {
+    const e = await setupRunEnv({ extra: HOTFIX });
+    try {
+      const parent = await prepareParent(e);
+      const child = await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps);
+      const dir = path.join(e.home, '.percolator', 'runs', 'child-1');
+      // perc resume --foreground child-1: its old driver terminal is finished, another process holds the lock
+      e.deps.hc.terminals.get(child.driver)!.state = 'finished';
+      await fs.writeFile(path.join(dir, 'driver.json'), JSON.stringify({ pid: 4242, host: os.hostname(), terminal: null, startedAt: new Date().toISOString() }));
+      const deps = { ...e.deps, pidAlive: (pid: number) => pid === 4242 };
+      assert.deepEqual(await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, deps), child);
       assert.equal(runCalls(e).length, 1);
     } finally {
       await e.cleanup();
