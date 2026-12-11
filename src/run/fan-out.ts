@@ -11,8 +11,11 @@ import { splitSections } from '../util/sections.ts';
 import { runDir as runDirOf } from '../workspace/run-dir.ts';
 import { startLinkedRun } from './child.ts';
 import { prUrl } from './outputs.ts';
+import { readRunMeta } from './meta.ts';
 import type { RunMeta } from './meta.ts';
+import { launchDriver } from './prepare.ts';
 import type { DriverDeps } from './prepare.ts';
+import { checkResumable } from './resumable.ts';
 
 /** `<parent run dir>/fanout.json`: the slices a fan-out split, in order, with their child run ids. Written once. */
 export type FanOutFile = { children: { index: number; id: string; title: string }[] };
@@ -64,6 +67,43 @@ export function percolatorSeed(o: { runDir: string; meta: RunMeta; home: string;
       return escalate(`percolator.seed: ${errText(err)}`);
     }
   };
+}
+
+/** Why a fan-out pauses once its only unfinished slices are `paused` ones; `pausedSlices` reads it back. */
+const slicesPaused = (runId: string, paused: readonly string[]): string =>
+  `percolator.fan_out: slice(s) ${paused.join(', ')} paused; answer each (perc status <id>), then perc resume ${runId}`;
+
+/** The slices a fan-out paused on, from its run's `pausedReason`; undefined when it paused for another reason. */
+function pausedSlices(reason: string | undefined): string[] | undefined {
+  const m = /^percolator\.fan_out: slice\(s\) (.+) paused; answer each \(perc status <id>\), then perc resume \S+$/.exec(reason ?? '');
+  return m === null ? undefined : m[1]!.split(', ');
+}
+
+/**
+ * Slice `meta` is running again (answered or resumed): resume its fan-out parent when the parent paused only on its
+ * paused slices, this one among them, and none of its slices is still paused. A parent whose driver is live is left
+ * to it. Returns the line to print: the parent resumed, or why it cannot be; undefined when there is nothing to do.
+ */
+export async function resumeFanOutParent(meta: RunMeta, deps: DriverDeps): Promise<string | undefined> {
+  const parentId = meta.fanOut?.parent;
+  if (parentId === undefined) return undefined;
+  const dir = runDirOf(deps.home, parentId);
+  if (!(await exists(path.join(dir, 'run.json')))) return undefined;
+  const state = await loadState(dir);
+  if (state.status !== 'paused' || !(pausedSlices(state.pausedReason)?.includes(meta.runId) ?? false)) return undefined;
+  for (const c of (await readFanOut(dir))?.children ?? []) {
+    const d = runDirOf(deps.home, c.id);
+    if ((await exists(path.join(d, 'run.json'))) && (await loadState(d)).status === 'paused') return undefined;
+  }
+  const parent = await readRunMeta(dir);
+  if ((await deps.hc.get(parent.driver))?.state === 'live') return undefined;
+  try {
+    await checkResumable(parentId, deps);
+    await launchDriver(parent, deps);
+  } catch (err) {
+    return `run ${parentId} waits on ${meta.runId} but cannot be resumed: ${errText(err)}`;
+  }
+  return `resumed run ${parentId}, which was waiting on ${meta.runId}`;
 }
 
 /**
@@ -144,9 +184,7 @@ export function fanOut(o: {
         if (children.every((c) => isFinished(status[c.id]) || (status[c.id] === undefined && launched.has(c.id)))) break;
         // a paused slice waits for its owner: once none is running, nothing moves until they answer it
         const paused = children.filter((c) => status[c.id] === 'paused').map((c) => c.id);
-        if (paused.length > 0 && !children.some((c) => status[c.id] === 'running')) {
-          return escalate(`percolator.fan_out: slice(s) ${paused.join(', ')} paused; answer each (perc status <id>), then perc resume ${runId}`);
-        }
+        if (paused.length > 0 && !children.some((c) => status[c.id] === 'running')) return escalate(slicesPaused(runId, paused));
         await sleep(o.pollMs ?? 5000);
       }
       const lines: string[] = [];

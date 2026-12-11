@@ -5,7 +5,7 @@ import type { RunContext } from '../../src/engine/runtime.ts';
 import { loadState, saveState } from '../../src/engine/state.ts';
 import type { RunState } from '../../src/engine/state.ts';
 import { startLinkedRun } from '../../src/run/child.ts';
-import { fanOut, percolatorSeed, readFanOut } from '../../src/run/fan-out.ts';
+import { fanOut, percolatorSeed, readFanOut, resumeFanOutParent } from '../../src/run/fan-out.ts';
 import { readRunMeta } from '../../src/run/meta.ts';
 import type { RunMeta } from '../../src/run/meta.ts';
 import { prepareRun } from '../../src/run/prepare.ts';
@@ -318,6 +318,86 @@ test('a slice deleted while the fan-out waits is not started again; the fan-out 
       reason: `percolator.fan_out: slice(s) ${sid(fx, 2)} deleted while running; perc resume ${fx.parent.runId} to start it again`,
     });
     assert.deepEqual(fx.drivers(), [sid(fx, 1), sid(fx, 2)]);
+  } finally {
+    await fx.e.cleanup();
+  }
+});
+
+/** Two slices started, both paused, and the parent paused on them as its fan-out leaves it. */
+async function pausedOnSlices(fx: Fx): Promise<RunMeta[]> {
+  fx.sleeps.push(async () => {
+    await fx.setStatus(sid(fx, 1), 'paused');
+    await fx.setStatus(sid(fx, 2), 'paused');
+  });
+  const outcome = await run(fx);
+  assert.equal(outcome.status, 'escalate');
+  await saveState(fx.dir, { ...(await loadState(fx.dir)), status: 'paused', currentStep: 'implement', pausedReason: outcome.reason! });
+  const slices = [await readRunMeta(runDir(fx.e.home, sid(fx, 1))), await readRunMeta(runDir(fx.e.home, sid(fx, 2)))];
+  for (const t of fx.e.deps.hc.terminals.values()) t.state = 'finished';
+  fx.e.deps.hc.calls.length = 0;
+  return slices;
+}
+
+test('#129 a resumed slice resumes its parent only once none of its slices is still paused', async () => {
+  const fx = await setup('## One\n\nx\n\n## Two\n\ny\n', 2);
+  try {
+    const [s1, s2] = await pausedOnSlices(fx);
+    await fx.setStatus(s1!.runId, 'running');
+    assert.equal(await resumeFanOutParent(s1!, fx.e.deps), undefined);
+    assert.deepEqual(fx.drivers(), []);
+    await fx.setStatus(s2!.runId, 'running');
+    assert.equal(await resumeFanOutParent(s2!, fx.e.deps), `resumed run ${fx.parent.runId}, which was waiting on ${s2!.runId}`);
+    assert.deepEqual(fx.drivers(), [fx.parent.runId]);
+  } finally {
+    await fx.e.cleanup();
+  }
+});
+
+test('#129 a resumed slice leaves a parent paused for another reason', async () => {
+  const fx = await setup('## One\n\nx\n\n## Two\n\ny\n', 2);
+  try {
+    const [s1, s2] = await pausedOnSlices(fx);
+    await fx.setStatus(s1!.runId, 'running');
+    await fx.setStatus(s2!.runId, 'running');
+    await saveState(fx.dir, { ...(await loadState(fx.dir)), pausedReason: 'escalate: implement' });
+    assert.equal(await resumeFanOutParent(s2!, fx.e.deps), undefined);
+    // a parent still running, or one not waiting on this slice, is left alone too
+    await saveState(fx.dir, { ...(await loadState(fx.dir)), pausedReason: `percolator.fan_out: slice(s) ${s1!.runId} paused; answer each (perc status <id>), then perc resume ${fx.parent.runId}` });
+    assert.equal(await resumeFanOutParent(s2!, fx.e.deps), undefined);
+    await fx.setStatus(fx.parent.runId, 'running');
+    assert.equal(await resumeFanOutParent(s1!, fx.e.deps), undefined);
+    assert.deepEqual(fx.drivers(), []);
+  } finally {
+    await fx.e.cleanup();
+  }
+});
+
+test("#129 a resumed slice does not start its parent's driver a second time", async () => {
+  const fx = await setup('## One\n\nx\n\n## Two\n\ny\n', 2);
+  try {
+    const [s1, s2] = await pausedOnSlices(fx);
+    await fx.setStatus(s1!.runId, 'running');
+    await fx.setStatus(s2!.runId, 'running');
+    fx.e.deps.hc.add({ name: fx.parent.driver, labels: { 'percolator.run': fx.parent.runId, 'percolator.role': 'driver' } });
+    assert.equal(await resumeFanOutParent(s2!, fx.e.deps), undefined);
+    assert.deepEqual(fx.drivers(), []);
+  } finally {
+    await fx.e.cleanup();
+  }
+});
+
+test('#129 a parent that cannot be resumed is named, with why', async () => {
+  const fx = await setup('## One\n\nx\n\n## Two\n\ny\n', 2);
+  try {
+    const [s1, s2] = await pausedOnSlices(fx);
+    await fx.setStatus(s1!.runId, 'running');
+    await fx.setStatus(s2!.runId, 'running');
+    await saveState(fx.dir, { ...(await loadState(fx.dir)), graphFingerprint: 'other' });
+    assert.equal(
+      await resumeFanOutParent(s2!, fx.e.deps),
+      `run ${fx.parent.runId} waits on ${s2!.runId} but cannot be resumed: run ${fx.parent.runId} was started with a different graph (its config or the Percolator version changed since); start a new run`,
+    );
+    assert.deepEqual(fx.drivers(), []);
   } finally {
     await fx.e.cleanup();
   }

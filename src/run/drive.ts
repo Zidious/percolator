@@ -21,6 +21,7 @@ import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { ensureWorktree } from '../workspace/worktree.ts';
 import { numberFindings } from './answer.ts';
 import { builtinHandlers } from './builtins.ts';
+import { resumeFanOutParent } from './fan-out.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
 import { gatesWaitingOn } from './meta.ts';
@@ -162,6 +163,9 @@ async function driveHeld(
     await fs.rm(attentionFile, { force: true });
   };
   await save(state);
+  // saved running first, so a fan-out parent resumed here waits on this slice instead of pausing on it again
+  const woke = await resumeFanOutParent(meta, deps);
+  if (woke !== undefined) deps.out(woke);
   // one line per step start and end, so the driver's terminal shows where the run is
   // each wrapper answers only its own steps (groom; the router's choose agent and pick gate) and passes the rest on
   const reusing = reusePriorGroom(skipDecidedRoute(runtime, dir, v.pipeline), dir);
