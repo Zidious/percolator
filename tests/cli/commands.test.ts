@@ -17,5 +17,5 @@ test('the help is built from COMMANDS: each usage line, then its description lin
   }
   assert.ok(USAGE.includes("\n  subagent <run-id> <agent-id>\n      write a readable view of one of a run's sub-agents and print its path\n"));
   assert.ok(USAGE.startsWith('usage: perc <command> [options]\n\ncommands:\n'));
-  assert.ok(USAGE.endsWith('\noptions:\n  -h, --help   show this help\n'));
+  assert.ok(USAGE.endsWith("\noptions:\n  -h, --help     show this help\n      --version  print perc's version\n"));
 });

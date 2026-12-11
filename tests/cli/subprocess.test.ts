@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
@@ -55,7 +56,13 @@ test('perc validate keeps its exit code when stdout is closed', async () => {
 });
 
 test('perc skill prints the skill and the schema path from a checkout', async () => {
-  const { stdout } = await execFileP(process.execPath, ['src/cli.ts', 'skill'], { cwd: root });
+  // an empty home, so stubs installed in the real one are not reported
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-skill-home-'));
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  delete env['CLAUDE_CONFIG_DIR'];
+  const { stdout } = await execFileP(process.execPath, ['src/cli.ts', 'skill'], { cwd: root, env }).finally(() =>
+    fs.rm(home, { recursive: true, force: true }),
+  );
   const skill = await fs.readFile(path.join(root, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
   const schema = path.join(root, 'schema', 'percolator.schema.json');
   assert.equal(stdout, `${skill}\nThe config schema, with a description of every key: ${schema}\n`);
