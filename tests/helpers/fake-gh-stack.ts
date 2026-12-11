@@ -80,10 +80,6 @@ export class FakeGhStack implements GhStack {
     await this.record('rebaseAbort', cwd, []);
   }
 
-  async push(cwd: string): Promise<void> {
-    await this.record('push', cwd, []);
-  }
-
   async submit(cwd: string): Promise<void> {
     await this.record('submit', cwd, []);
   }

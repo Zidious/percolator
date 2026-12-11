@@ -38,7 +38,7 @@ export interface GhStack {
   rebase(cwd: string, o?: { upstack?: boolean; branch?: string; noTrunk?: boolean }): Promise<void>;
   rebaseContinue(cwd: string): Promise<void>;
   rebaseAbort(cwd: string): Promise<void>;
-  push(cwd: string): Promise<void>;
+  // no push: perc pushes the layers itself (StackGit.pushLeased), leased on the heads its carry took in
   /** always --auto: never opens the editor */
   submit(cwd: string): Promise<void>;
   /** fallback only (spec: if rebase does not drop squash-merged commits) */
@@ -160,9 +160,6 @@ export function cliGhStack(o: { exec?: Exec; bin?: string; sleep?: (ms: number) 
     },
     async rebaseAbort(cwd) {
       await run(cwd, ['stack', 'rebase', '--abort']);
-    },
-    async push(cwd) {
-      await run(cwd, ['stack', 'push', ...REMOTE]);
     },
     async submit(cwd) {
       await run(cwd, ['stack', 'submit', '--auto', ...REMOTE]);

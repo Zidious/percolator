@@ -45,6 +45,8 @@ test('a clean restack runs one full gh stack rebase and compares every open laye
     });
     assert.deepEqual(await fx.rebaseFile(), {
       number: 12, k: 2, before: { [branchOf(1)]: 'head1', [branchOf(2)]: 'head2', [branchOf(3)]: 'head3' }, trunkBefore: 'main0', state: 'rebased',
+      // what the carry's fetch saw on origin: stack.push pushes only while origin still has it
+      origin: { [branchOf(1)]: 'head1', [branchOf(2)]: 'head2', [branchOf(3)]: 'head3' },
     });
   } finally {
     await fx.cleanup();

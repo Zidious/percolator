@@ -165,4 +165,51 @@ describe('cliStackGit', () => {
     assert.equal(await git(cwd, 'branch', '--show-current'), branch);
     await git(cwd, 'checkout', '--quiet', 'main');
   });
+
+  it('pushLeased pushes every branch in one atomic push, each only while origin has the head it expects', async () => {
+    const { cwd, heads, branch } = await stack();
+    const second = `${branch}-b`;
+    await git(cwd, 'push', '--quiet', 'origin', `${heads[0]}:refs/heads/${branch}`);
+    await git(cwd, 'branch', second, heads[1]!);
+    // the branch on origin at heads[0]; the second not on origin yet
+    assert.equal(await cliStackGit.pushLeased(cwd, [{ branch, expected: heads[0]! }, { branch: second }]), 'pushed');
+    assert.equal(await git(cwd, 'ls-remote', 'origin', `refs/heads/${branch}`).then((l) => l.split(/\s+/)[0]), heads[2]);
+    assert.equal(await git(cwd, 'ls-remote', 'origin', `refs/heads/${second}`).then((l) => l.split(/\s+/)[0]), heads[1]);
+  });
+
+  it('pushLeased pushes nothing when origin moved off one expected head', async () => {
+    const { cwd, heads, branch } = await stack();
+    const second = `${branch}-b`;
+    await git(cwd, 'push', '--quiet', 'origin', `${heads[0]}:refs/heads/${branch}`, `${heads[0]}:refs/heads/${second}`);
+    await git(cwd, 'branch', second, heads[2]!);
+    // someone pushed heads[1] to the first branch after perc looked
+    await git(cwd, 'push', '--quiet', 'origin', `${heads[1]}:refs/heads/${branch}`);
+    assert.equal(await cliStackGit.pushLeased(cwd, [{ branch, expected: heads[0]! }, { branch: second, expected: heads[0]! }]), 'stale');
+    assert.equal(await git(cwd, 'ls-remote', 'origin', `refs/heads/${branch}`).then((l) => l.split(/\s+/)[0]), heads[1]);
+    assert.equal(await git(cwd, 'ls-remote', 'origin', `refs/heads/${second}`).then((l) => l.split(/\s+/)[0]), heads[0]);
+  });
+
+  it('pushLeased throws a one-line error when the push fails for another reason', async () => {
+    const { cwd, branch } = await stack();
+    await assert.rejects(cliStackGit.pushLeased(cwd, [{ branch: `${branch}-missing` }]), (e: Error) => {
+      assert.match(e.message, /^git push to origin failed: /);
+      assert.ok(!e.message.includes('\n'), e.message);
+      return true;
+    });
+    await assert.rejects(cliStackGit.pushLeased(cwd, [{ branch: '-x' }]), { message: 'git: ref must not start with "-": -x' });
+  });
+
+  it('pushLeased redacts credentials in the push URL from its error', async () => {
+    const { cwd, branch } = await stack();
+    await git(cwd, 'config', 'remote.origin.pushurl', 'https://perc:s3cret@127.0.0.1:1/o/r.git');
+    try {
+      await assert.rejects(cliStackGit.pushLeased(cwd, [{ branch }]), (e: Error) => {
+        assert.ok(!e.message.includes('s3cret'), e.message);
+        assert.match(e.message, /^git push to origin failed: /);
+        return true;
+      });
+    } finally {
+      await git(cwd, 'config', '--unset', 'remote.origin.pushurl');
+    }
+  });
 });

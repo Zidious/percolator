@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { updateStack, updateStackPr } from '../../src/stack/file.ts';
 import { cliStackGit } from '../../src/stack/git.ts';
+import type { StackGit } from '../../src/stack/git.ts';
 import { carryForeign } from '../../src/stack/guard.ts';
 import { stackPush } from '../../src/stack/push.ts';
 import { git, makeRepo } from '../helpers/git-repo.ts';
@@ -11,33 +12,100 @@ import { EVENT, branchOf, stackFixture } from '../helpers/stack-fixture.ts';
 import type { StackFx } from '../helpers/stack-fixture.ts';
 
 const calls = (fx: StackFx, method: string): unknown[][] => fx.git.calls.filter((c) => c.method === method).map((c) => c.args.slice(1));
-const pushes = (fx: StackFx) => fx.ghStack.calls.filter((c) => c.method === 'push');
+/** the leased pushes of a run: FakeStackGit's, or those a real-git test's `spied` recorded */
+const spiedPushes = new WeakMap<StackFx, { cwd: string; branches: { branch: string; expected?: string }[] }[]>();
+const pushes = (fx: StackFx) => spiedPushes.get(fx) ?? fx.git.calls.filter((c) => c.method === 'pushLeased').map((c) => ({ cwd: c.args[0] as string, branches: c.args[1] as { branch: string; expected?: string }[] }));
 
-/** What gh stack push does in these tests: origin gets the local heads of layers 2 and 3. */
+/**
+ * Real git whose leased pushes are recorded for `pushes(fx)`; `before(branches)` runs first, and may push by itself
+ * and throw (perc dying after its push), or return to let the real push go on.
+ */
+function spied(fx: StackFx, before: (cwd: string, branches: { branch: string; expected?: string }[]) => Promise<void> | void = () => {}): StackGit {
+  const list: { cwd: string; branches: { branch: string; expected?: string }[] }[] = [];
+  spiedPushes.set(fx, list);
+  return {
+    ...cliStackGit,
+    async pushLeased(cwd, branches) {
+      list.push({ cwd, branches });
+      await before(cwd, branches);
+      return cliStackGit.pushLeased(cwd, branches);
+    },
+  };
+}
+
+/** The local heads of layers 2 and 3 moved (a restack): the push gives them to origin. */
 function pushMoves(fx: StackFx): void {
   fx.git.refs.set(branchOf(2), 'new2abcdef');
   fx.git.refs.set(branchOf(3), 'new3abcdef');
-  fx.ghStack.on('push', () => {
-    fx.git.refs.set(`origin/${branchOf(2)}`, 'new2abcdef');
-    fx.git.refs.set(`origin/${branchOf(3)}`, 'new3abcdef');
-  });
 }
 
 /** stack.rebase ran in this run (it carries; stack.push then only guards), recording no heads. */
 const restacked = (fx: StackFx, k: number) => fx.writeRebaseFile({ number: 10 + k, k, before: {}, trunkBefore: 'main0', state: 'rebased' });
 
-test('pushes the stack once and records the head of every open layer, lower ones too', async () => {
+test('pushes the open layers in one leased push, each expecting the origin head the carry took in, and records every head', async () => {
   const fx = await stackFixture();
   try {
     for (const k of [1, 2, 3]) fx.git.refs.set(branchOf(k), `new${k}abcdef`);
-    fx.ghStack.on('push', () => {
-      for (const k of [1, 2, 3]) fx.git.refs.set(`origin/${branchOf(k)}`, `new${k}abcdef`);
+    await fx.writeRebaseFile({
+      number: 12, k: 2, before: {}, trunkBefore: 'main0', state: 'rebased', origin: { [branchOf(1)]: 'head1', [branchOf(2)]: 'head2', [branchOf(3)]: 'head3' },
     });
     const r = await fx.run(stackPush(fx.opts(2)), 'push');
     assert.equal(r.outcome.status, 'pass');
-    assert.deepEqual(pushes(fx).map((c) => c.cwd), [fx.opts(2).worktree]);
+    assert.deepEqual(fx.ghStack.calls, []);
+    assert.deepEqual(pushes(fx), [{ cwd: fx.opts(2).worktree, branches: [1, 2, 3].map((k) => ({ branch: branchOf(k), expected: `head${k}` })) }]);
     assert.equal(await r.read('pushed'), `${branchOf(1)} at new1abc\n${branchOf(2)} at new2abc\n${branchOf(3)} at new3abc\n`);
     assert.deepEqual((await fx.stack()).prs.map((p) => p.head), ['new1abcdef', 'new2abcdef', 'new3abcdef']);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+/** stack.rebase carried every layer at its recorded head, then restacked them all (new<k>, each on the one below). */
+async function restackedAll(fx: StackFx): Promise<void> {
+  for (const k of [1, 2, 3]) fx.git.refs.set(branchOf(k), `new${k}`);
+  fx.git.ancestors.add('new1..new2');
+  fx.git.ancestors.add('new2..new3');
+  await fx.writeRebaseFile({
+    number: 12, k: 2, before: {}, trunkBefore: 'main0', state: 'rebased', origin: { [branchOf(1)]: 'head1', [branchOf(2)]: 'head2', [branchOf(3)]: 'head3' },
+  });
+}
+
+test('a hand push landing after the carry is carried when the leased push is refused, then pushed once more, never overwritten', async () => {
+  const fx = await stackFixture();
+  try {
+    await restackedAll(fx);
+    const b3 = branchOf(3);
+    fx.git.ancestors.add('head3..late3');
+    fx.git.cherries.set(`${b3}..late3`, ['late3']);
+    fx.git.onPush = (n) => {
+      if (n === 1) fx.git.refs.set(`origin/${b3}`, 'late3');
+    };
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.reason, undefined);
+    assert.equal(r.outcome.status, 'pass');
+    assert.deepEqual(calls(fx, 'cherryPick'), [[['late3']]]);
+    assert.deepEqual(pushes(fx).map((p) => p.branches.find((b) => b.branch === b3)!.expected), ['head3', 'late3']);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test('a leased push refused twice escalates and records nothing', async () => {
+  const fx = await stackFixture();
+  try {
+    await restackedAll(fx);
+    const b3 = branchOf(3);
+    fx.git.ancestors.add('head3..late3');
+    fx.git.ancestors.add('head3..later3');
+    fx.git.onPush = (n) => fx.git.refs.set(`origin/${b3}`, n === 1 ? 'late3' : 'later3');
+    const before = await fx.stack();
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(
+      r.outcome.reason,
+      `stack.push: GitHub moved ${b3} again while perc pushed the stack of PR #12; check the layers with gh stack view, then perc resume ${EVENT}`,
+    );
+    assert.equal(pushes(fx).length, 2);
+    assert.deepEqual(await fx.stack(), before);
   } finally {
     await fx.cleanup();
   }
@@ -160,12 +228,12 @@ test('a skipped restack pushes nothing', async () => {
   }
 });
 
-test('an unexpected gh stack failure escalates with the run to resume', async () => {
+test('an unexpected push failure escalates with the run to resume', async () => {
   const fx = await stackFixture();
   try {
-    fx.ghStack.fail('push', 'failed');
+    fx.git.pushFails = 'git push to origin failed: remote: denied';
     const r = await fx.run(stackPush(fx.opts(2)), 'push');
-    assert.equal(r.outcome.reason, `stack.push: gh stack push failed (exit 1): fake failed; fix the cause, then perc resume ${EVENT}`);
+    assert.equal(r.outcome.reason, `stack.push: git push to origin failed: remote: denied; fix the cause, then perc resume ${EVENT}`);
   } finally {
     await fx.cleanup();
   }
@@ -218,19 +286,16 @@ test('a layer above a lower layer of several commits that was squash-merged lose
   await updateStackPr(fx.parentDir, 2, { head: head2 });
   const s = await fx.stack();
   await updateStack(fx.parentDir, () => ({ ...s, prs: s.prs.filter((p) => p.k < 3) }));
-  fx.ghStack.on('push', async (cwd) => {
-    await git(cwd, 'push', '--quiet', '--force', 'origin', l2);
-  });
 
-  const r = await fx.run(stackPush({ ...fx.opts(2), git: cliStackGit, worktree: root }), 'push');
+  const r = await fx.run(stackPush({ ...fx.opts(2), git: spied(fx), worktree: root }), 'push');
   assert.equal(r.outcome.reason, undefined);
   assert.equal(r.outcome.status, 'pass');
   assert.equal((await fx.stack()).prs[1]!.head, await git(root, 'rev-parse', l2));
 });
 
 /**
- * Layer 1 alone, which perc pushed at `head` (f.txt `mine`), with a second clone `other`; gh stack push force-pushes
- * the local layer branch. `push()` runs stack.push on PR 1 from `root`.
+ * Layer 1 alone, which perc pushed at `head` (f.txt `mine`), with a second clone `other`. `push()` runs stack.push on
+ * PR 1 from `root` with real git.
  */
 async function oneLayer(t: { after(fn: () => Promise<void>): void }) {
   const fx = await stackFixture();
@@ -248,10 +313,8 @@ async function oneLayer(t: { after(fn: () => Promise<void>): void }) {
   await git(path.dirname(root), 'clone', '--quiet', env.origin, other);
   const s = await fx.stack();
   await updateStack(fx.parentDir, () => ({ ...s, prs: s.prs.filter((p) => p.k === 1).map((p) => ({ ...p, head })) }));
-  fx.ghStack.on('push', async (cwd) => {
-    await git(cwd, 'push', '--quiet', '--force', 'origin', l1);
-  });
-  const push = () => fx.run(stackPush({ ...fx.opts(1), git: cliStackGit, worktree: root }), 'push');
+  const stackGit = spied(fx);
+  const push = () => fx.run(stackPush({ ...fx.opts(1), git: stackGit, worktree: root }), 'push');
   return { fx, root, other, l1, head, push };
 }
 
@@ -338,8 +401,8 @@ test('in a run without stack.rebase, a layer force-pushed on GitHub escalates an
 });
 
 /**
- * Layers 1 and 2, which perc pushed at `head1` and `head2` (l2 on l1), with a second clone `other`. gh stack rebase
- * restacks l2 onto the local l1 (from `head1`), and gh stack push force-pushes both layers. `push()` runs stack.push on PR 2.
+ * Layers 1 and 2, which perc pushed at `head1` and `head2` (l2 on l1), with a second clone `other`. A test's gh stack
+ * rebase hook restacks l2 onto the local l1 (from `head1`). `push()` runs stack.push on PR 2 with real git.
  */
 async function twoLayers(t: { after(fn: () => Promise<void>): void }) {
   const fx = await stackFixture();
@@ -360,27 +423,26 @@ async function twoLayers(t: { after(fn: () => Promise<void>): void }) {
   const s = await fx.stack();
   const heads = [head1, head2];
   await updateStack(fx.parentDir, () => ({ ...s, prs: s.prs.filter((p) => p.k < 3).map((p) => ({ ...p, head: heads[p.k - 1]! })) }));
-  let crash: string[] | undefined;
-  /** stack-push.json as it was during the last gh stack push */
+  let crash = false;
+  /** stack-push.json as it was during the last push */
   let marker = '';
-  fx.ghStack.on('push', async (cwd) => {
+  const stackGit = spied(fx, async (cwd, branches) => {
     marker = await fs.readFile(path.join(fx.eventDir, 'stack-push.json'), 'utf8');
-    await git(cwd, 'push', '--quiet', '--force', 'origin', ...(crash ?? [l1, l2]));
-    if (crash !== undefined) {
-      crash = undefined;
-      throw new Error('perc died');
-    }
+    if (!crash) return;
+    if ((await cliStackGit.pushLeased(cwd, branches)) === 'stale') return;
+    crash = false;
+    throw new Error('perc died');
   });
-  /** the next gh stack push pushes `branches` (both layers by default), then perc dies before it records anything */
-  const crashAfterPush = (branches: string[] = [l1, l2]) => {
-    crash = branches;
+  /** the next push that goes through lands, then perc dies before it records anything */
+  const crashAfterPush = () => {
+    crash = true;
   };
   /** perc died after recording the heads, before it cleared stack-push.json */
   const crashAfterRecording = () => fs.writeFile(path.join(fx.eventDir, 'stack-push.json'), marker);
   const restack = async (cwd: string) => {
     await git(cwd, 'rebase', '--quiet', '--onto', l1, head1, l2);
   };
-  const push = () => fx.run(stackPush({ ...fx.opts(2), git: cliStackGit, worktree: root }), 'push');
+  const push = () => fx.run(stackPush({ ...fx.opts(2), git: stackGit, worktree: root }), 'push');
   return { fx, root, other, l1, l2, head1, head2, restack, crashAfterPush, crashAfterRecording, push };
 }
 
@@ -417,11 +479,20 @@ test('a later stack.push in the same run, after a layer\'s patch changed, passes
   assert.equal(r.outcome.status, 'pass');
 });
 
-test('a resume after a push that landed checks what origin had before it too, though a hand push arrived on top since (real git)', async (t) => {
+/** `other` adds a commit writing `file` on top of origin's layer 1. */
+async function pushOnTop(other: string, l1: string, file: string): Promise<void> {
+  await git(other, 'fetch', '--quiet', 'origin');
+  await git(other, 'checkout', '--quiet', '-B', l1, `origin/${l1}`);
+  await commitFile(other, file, 'theirs');
+  await git(other, 'push', '--quiet', 'origin', l1);
+}
+
+test('a commit pushed by hand after the carry is never overwritten: the refused push carries it, and a resume after that push landed keeps it and a hand push on top (real git)', async (t) => {
   const { fx, root, other, l1, l2, head1, crashAfterPush, push } = await twoLayers(t);
   await git(root, 'checkout', '--quiet', l1);
   await commitFile(root, 'fix.txt', 'fixed');
-  // someone pushes x.txt to layer 1 during the restack, after the carry: the push that lands drops it, then perc dies
+  // someone pushes x.txt to layer 1 during the restack, after the carry: the push is refused and carries it, lands,
+  // then perc dies
   let theirs = '';
   fx.ghStack.on('rebase', async (cwd) => {
     await git(cwd, 'rebase', '--quiet', '--onto', l1, head1, l2);
@@ -429,21 +500,24 @@ test('a resume after a push that landed checks what origin had before it too, th
   });
   crashAfterPush();
   assert.equal((await push()).outcome.status, 'escalate');
+  assert.equal(pushes(fx).length, 2);
   // then a hand push on top of the push that landed
-  await git(other, 'fetch', '--quiet', 'origin');
-  await git(other, 'checkout', '--quiet', '-B', l1, `origin/${l1}`);
-  await commitFile(other, 'y.txt', 'theirs');
-  await git(other, 'push', '--quiet', 'origin', l1);
+  await pushOnTop(other, l1, 'y.txt');
 
   const r = await push();
-  assert.equal(r.outcome.reason, `stack.push: the push to ${l1} (PR #11) dropped ${theirs.slice(0, 7)} that were on GitHub; restore them, then perc resume ${EVENT}`);
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  await git(root, 'fetch', '--quiet', 'origin');
+  for (const b of [l1, l2]) {
+    for (const f of ['x.txt', 'y.txt', 'fix.txt']) assert.ok(await git(root, 'show', `origin/${b}:${f}`), `${b} ${f}`);
+  }
 });
 
-test('after two pushes that landed and two crashes, a commit origin had before the first push and that push dropped is still reported (real git)', async (t) => {
+test('after two pushes that landed and two crashes, every commit pushed by hand meanwhile is on GitHub (real git)', async (t) => {
   const { fx, root, other, l1, l2, crashAfterPush, push } = await twoLayers(t);
   await git(root, 'checkout', '--quiet', l1);
   await commitFile(root, 'fix.txt', 'fixed');
-  // someone pushes x.txt to layer 1 during the first restack, after the carry: the first push drops it, then perc dies
+  // someone pushes x.txt to layer 1 during the first restack, after the carry; the push carrying it lands, then perc dies
   let theirs = '';
   fx.ghStack.on('rebase', async (cwd) => {
     await git(cwd, 'rebase', '--quiet', l1, l2);
@@ -452,34 +526,15 @@ test('after two pushes that landed and two crashes, a commit origin had before t
   crashAfterPush();
   assert.equal((await push()).outcome.status, 'escalate');
   // a hand push on top of the first push; the resume carries it, its push lands, and perc dies again
-  await git(other, 'fetch', '--quiet', 'origin');
-  await git(other, 'checkout', '--quiet', '-B', l1, `origin/${l1}`);
-  await commitFile(other, 'y.txt', 'theirs');
-  await git(other, 'push', '--quiet', 'origin', l1);
+  await pushOnTop(other, l1, 'y.txt');
   crashAfterPush();
   assert.equal((await push()).outcome.status, 'escalate');
-  await git(root, 'fetch', '--quiet', 'origin');
-  assert.equal(await git(root, 'show', `origin/${l1}:y.txt`), 'theirs');
-
-  const r = await push();
-  assert.equal(r.outcome.reason, `stack.push: the push to ${l1} (PR #11) dropped ${theirs.slice(0, 7)} that were on GitHub; restore them, then perc resume ${EVENT}`);
-});
-
-test('a resume after a push that reached only layer 1 carries a hand push to layer 2 instead of taking it for a force-push (real git)', async (t) => {
-  const { root, other, l1, l2, crashAfterPush, push } = await twoLayers(t);
-  await git(root, 'checkout', '--quiet', l1);
-  await commitFile(root, 'fix.txt', 'fixed');
-  await git(root, 'rebase', '--quiet', l1, l2);
-  crashAfterPush([l1]);
-  assert.equal((await push()).outcome.status, 'escalate');
-  await pushByHand(other, l2, 'hand.txt');
 
   const r = await push();
   assert.equal(r.outcome.reason, undefined);
-  assert.equal(r.outcome.status, 'pass');
   await git(root, 'fetch', '--quiet', 'origin');
-  assert.equal(await git(root, 'show', `origin/${l2}:hand.txt`), 'theirs');
-  assert.equal(await git(root, 'show', `origin/${l2}:fix.txt`), 'fixed');
+  for (const f of ['x.txt', 'y.txt', 'fix.txt']) assert.ok(await git(root, 'show', `origin/${l2}:${f}`), f);
+  assert.equal((await fx.stack()).prs[1]!.head, await git(root, 'rev-parse', `origin/${l2}`));
 });
 
 test('a restack before the push goes back to the PR\'s branch (real git)', async (t) => {
@@ -496,7 +551,7 @@ test('a restack before the push goes back to the PR\'s branch (real git)', async
   assert.equal(await git(root, 'rev-parse', '--abbrev-ref', 'HEAD'), l2);
 });
 
-test('in a run without stack.rebase, a resume after a crash between gh stack push and recording the heads passes and records them (real git)', async (t) => {
+test('in a run without stack.rebase, a resume after a crash between the push and recording the heads passes and records them (real git)', async (t) => {
   const { fx, root, l1, l2, crashAfterPush, push } = await twoLayers(t);
   // the stack-checks fix stage: a fix on layer 1, and layer 2 restacked onto it
   await git(root, 'checkout', '--quiet', l1);
@@ -514,9 +569,9 @@ test('in a run without stack.rebase, a resume after a crash between gh stack pus
   assert.deepEqual((await fx.stack()).prs.map((p) => p.head), [await git(root, 'rev-parse', l1), await git(root, 'rev-parse', l2)]);
 });
 
-test('a resume after a gh stack push that pushed nothing carries what was pushed by hand meanwhile (real git)', async (t) => {
+test('a resume after a push that pushed nothing carries what was pushed by hand meanwhile (real git)', async (t) => {
   const { fx, root, other, l1, head, push } = await oneLayer(t);
-  // gh stack push failed before it pushed anything, and someone pushed to the PR before the resume
+  // the push failed before it pushed anything, and someone pushed to the PR before the resume
   await fs.writeFile(path.join(fx.eventDir, 'stack-push.json'), JSON.stringify({ before: { [l1]: head }, heads: { [l1]: head } }));
   await pushByHand(other, l1, 'hand.txt');
 
@@ -569,7 +624,7 @@ test('in a run without stack.rebase, a hand push after our push landed and befor
   await git(root, 'rebase', '--quiet', l1, l2);
   crashAfterPush();
   assert.equal((await push()).outcome.status, 'escalate');
-  // perc died after gh stack push; someone pushes to layer 2 before the resume
+  // perc died after the push; someone pushes to layer 2 before the resume
   await pushByHand(other, l2, 'hand.txt');
 
   const r = await push();
@@ -619,7 +674,7 @@ test('in a run without stack.rebase, a restack after a carry that conflicts esca
   assert.deepEqual(pushes(fx), []);
 });
 
-test('a resume after a crash between gh stack push and recording the heads passes and records them (real git)', async (t) => {
+test('a resume after a crash between the push and recording the heads passes and records them (real git)', async (t) => {
   const { fx, root, other, l1, head, push } = await oneLayer(t);
   // the trunk moved; stack.rebase restacked layer 1 onto it
   const trunkBefore = await git(root, 'rev-parse', 'origin/main');
@@ -630,7 +685,7 @@ test('a resume after a crash between gh stack push and recording the heads passe
   await git(root, 'fetch', '--quiet', 'origin');
   await git(root, 'rebase', '--quiet', 'origin/main');
   await fx.writeRebaseFile({ number: 11, k: 1, before: { [l1]: head }, trunkBefore, state: 'rebased' });
-  // gh stack push ran, then perc died before stack.json took the new head
+  // the push ran, then perc died before stack.json took the new head
   await git(root, 'push', '--quiet', '--force', 'origin', l1);
   assert.equal((await fx.stack()).prs[0]!.head, head);
 
@@ -640,7 +695,22 @@ test('a resume after a crash between gh stack push and recording the heads passe
   assert.equal((await fx.stack()).prs[0]!.head, await git(root, 'rev-parse', l1));
 });
 
-test('a push that drops a commit pushed by hand after the restack escalates (real git)', async (t) => {
+test('a commit pushed by hand after stack.rebase carried is carried when the push is refused and kept on GitHub (real git)', async (t) => {
+  const { fx, root, other, l1, head, push } = await oneLayer(t);
+  await fx.writeRebaseFile({ number: 11, k: 1, before: { [l1]: head }, trunkBefore: head, state: 'rebased', origin: { [l1]: head } });
+  await commitFile(root, 'fix.txt', 'fixed');
+  await pushByHand(other, l1, 'hand.txt');
+
+  const r = await push();
+  assert.equal(r.outcome.reason, undefined);
+  assert.equal(r.outcome.status, 'pass');
+  assert.equal(pushes(fx).length, 2);
+  await git(root, 'fetch', '--quiet', 'origin');
+  assert.equal(await git(root, 'show', `origin/${l1}:hand.txt`), 'theirs');
+  assert.equal(await git(root, 'show', `origin/${l1}:fix.txt`), 'fixed');
+});
+
+test('with a stack-rebase.json from before it recorded origin\'s heads, a push that drops a commit pushed by hand after the restack escalates (real git)', async (t) => {
   const { fx, other, l1, head, push } = await oneLayer(t);
   // stack.rebase ran (and carried) before the commit was pushed by hand: stack.push does not carry it
   await fx.writeRebaseFile({ number: 11, k: 1, before: { [l1]: head }, trunkBefore: head, state: 'rebased' });

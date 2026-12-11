@@ -47,6 +47,8 @@ export type StackRebaseFile = {
   /** branch → head before the restack */
   before?: Record<string, string>;
   trunkBefore?: string;
+  /** branch → its head on origin that the carry took in: stack.push pushes only while origin still has it */
+  origin?: Record<string, string>;
 };
 
 const REBASE_FILE = 'stack-rebase.json';
@@ -149,26 +151,36 @@ const carryConflict = (c: RestackCtx, layer: StackPr, files: string[], builtin: 
 /**
  * The carry phase (of `builtin`, which names it in an escalation): what someone else pushed onto each of `layers` is
  * picked onto its local branch, then the worktree goes back to the PR's branch (carrying checks out each layer it
- * carries onto; the restack and the stages after it run on the PR's branch). Undefined when it went through, else the
- * escalation.
+ * carries onto; the restack and the stages after it run on the PR's branch). When it went through: each layer's head
+ * on origin that it took in (`origin`, what stack.push expects there when it pushes), else the escalation.
  */
-export async function carryPhase(c: RestackCtx, layers: StackPr[], builtin: string): Promise<NodeOutcome | undefined> {
+export async function carryPhase(
+  c: RestackCtx,
+  layers: StackPr[],
+  builtin: string,
+): Promise<{ stop: NodeOutcome } | { origin: Record<string, string> }> {
+  const origin: Record<string, string> = {};
   for (const layer of layers) {
     const below = headBelow(c.stack, layer);
     const carried = await carryForeign(c.git, c.wt, layer, { trunk: c.stack.base, ...(below !== undefined ? { below } : {}) });
     if ('rewritten' in carried) {
-      return escalate(
-        `${builtin}: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub without ${carried.lost.join(', ')}; restore them there, then perc resume ${c.runId}`,
-      );
+      return {
+        stop: escalate(
+          `${builtin}: ${layer.branch} (PR #${layer.number}) was force-pushed on GitHub without ${carried.lost.join(', ')}; restore them there, then perc resume ${c.runId}`,
+        ),
+      };
     }
-    if ('conflicts' in carried) return carryConflict(c, layer, carried.conflicts, builtin);
+    if ('conflicts' in carried) return { stop: carryConflict(c, layer, carried.conflicts, builtin) };
+    // what the carry's fetch saw
+    const seen = await c.git.revParse(c.wt, `origin/${layer.branch}`);
+    if (seen !== undefined) origin[layer.branch] = seen;
   }
   await c.git.checkout(c.wt, c.pr.branch);
-  return undefined;
+  return { origin };
 }
 
 /** The plan phase: records each layer's head and the trunk's before the restack, written as `planned` before anything is rebased. */
-async function planPhase(c: RestackCtx, layers: StackPr[]): Promise<Planned | NodeOutcome> {
+async function planPhase(c: RestackCtx, layers: StackPr[], origin: Record<string, string>): Promise<Planned | NodeOutcome> {
   const before: Record<string, string> = {};
   for (const layer of layers) {
     const head = await c.git.revParse(c.wt, layer.branch);
@@ -176,7 +188,7 @@ async function planPhase(c: RestackCtx, layers: StackPr[]): Promise<Planned | No
   }
   const trunkBefore = await c.git.revParse(c.wt, `origin/${c.stack.base}`);
   if (trunkBefore === undefined) return noTrunk(c);
-  const planned: Planned = { number: c.pr.number, k: c.pr.k, before, trunkBefore };
+  const planned: Planned = { number: c.pr.number, k: c.pr.k, before, trunkBefore, origin };
   // written before the stack is rebased, so a re-run can tell what ran
   await writeRebaseFile(c.runDir, { ...planned, state: 'planned' });
   return planned;
@@ -282,9 +294,9 @@ export function stackRebase(o: StackEventOptions): StepHandler {
           });
         }
         const layers = openLayers(stack);
-        const stopped = await carryPhase(c, layers, 'stack.rebase');
-        if (stopped !== undefined) return stopped;
-        const plan = await planPhase(c, layers);
+        const carried = await carryPhase(c, layers, 'stack.rebase');
+        if ('stop' in carried) return carried.stop;
+        const plan = await planPhase(c, layers, carried.origin);
         if ('status' in plan) return plan as NodeOutcome;
         planned = plan;
       }

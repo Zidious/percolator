@@ -21,7 +21,8 @@ export async function carryForeign(
   o: { trunk: string; below?: string },
 ): Promise<{ carried: string[] } | { conflicts: string[] } | { rewritten: string; lost: string[] }> {
   await git.fetch(cwd);
-  const remote = await git.remoteHead(cwd, pr.branch);
+  // what that fetch saw (its commits are here), which stack.push then expects on origin when it pushes
+  const remote = await git.revParse(cwd, `origin/${pr.branch}`);
   if (pr.head === undefined || remote === undefined) return { carried: [] };
   const local = await git.revParse(cwd, pr.branch);
   if (local === undefined || local === remote) return { carried: [] };

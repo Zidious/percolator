@@ -60,18 +60,24 @@ test("stack.promote follows the stack's parent pipeline: promote auto readies wi
   }
 });
 
-test("stack.push pushes through the driver's gh stack from the run's worktree", async () => {
+test("stack.push pushes the layers with git from the run's worktree, not through gh stack", async () => {
   const fx = await stackFixture();
   const env = await makeRepo();
   try {
+    for (const k of [1, 2, 3]) {
+      await git(env.root, 'checkout', '-q', '-b', branchOf(k));
+      await git(env.root, 'commit', '-q', '--allow-empty', '-m', `layer ${k}`);
+    }
     const event = { ...meta, runId: EVENT, repo: REPO, worktree: env.root, inputs: { pr: urlOf(2) } };
     const h = builtinHandlers({
       deps: { ...deps, gh: fx.gh, ghStack: fx.ghStack, home: fx.home }, meta: event, v: v({}), dir: fx.eventDir, runId: EVENT, now, gate,
     });
-    // stack.rebase ran in this run, so stack.push carries nothing (the repo has no layer branches to check out)
-    await fx.writeRebaseFile({ number: 12, k: 2, before: {}, trunkBefore: 'main0', state: 'rebased' });
-    await fx.run(h['stack.push'], 'push');
-    assert.deepEqual(fx.ghStack.calls.map((c) => [c.method, c.cwd]), [['push', env.root]]);
+    // stack.rebase ran in this run and saw no layer on origin yet
+    await fx.writeRebaseFile({ number: 12, k: 2, before: {}, trunkBefore: 'main0', state: 'rebased', origin: {} });
+    const r = await fx.run(h['stack.push'], 'push');
+    assert.equal(r.outcome.reason, undefined);
+    assert.deepEqual(fx.ghStack.calls, []);
+    for (const k of [1, 2, 3]) assert.equal(await git(env.origin, 'rev-parse', branchOf(k)), await git(env.root, 'rev-parse', branchOf(k)));
   } finally {
     await env.cleanup();
     await fx.cleanup();

@@ -44,6 +44,11 @@ export interface StackGit {
   setBranch(cwd: string, branch: string, sha: string): Promise<void>;
   /** Each commit as `<sha7> <subject>`, in the order given. */
   describe(cwd: string, commits: string[]): Promise<string[]>;
+  /**
+   * One atomic push of each local branch to origin, each only while origin still has the head perc `expected` (none:
+   * the branch is not on origin): `stale` when origin moved off one of them, and then nothing was pushed.
+   */
+  pushLeased(cwd: string, branches: { branch: string; expected?: string }[]): Promise<'pushed' | 'stale'>;
 }
 
 // `--` cannot protect rev arguments, so a value that git would read as an option is refused.
@@ -86,7 +91,8 @@ const UNCHANGED = /^\s*\d+:\s+[0-9a-f]+\s+=\s+\d+:/;
 
 export const cliStackGit: StackGit = {
   async fetch(cwd) {
-    await runGit(['fetch', '--quiet', 'origin'], cwd);
+    // --prune: origin/<branch> of a branch deleted on GitHub must not stay behind as its head
+    await runGit(['fetch', '--quiet', '--prune', 'origin'], cwd);
   },
   async revParse(cwd, ref) {
     assertRef(ref);
@@ -156,5 +162,17 @@ export const cliStackGit: StackGit = {
     const out = await runGit(['log', '--no-walk=unsorted', '--format=%H %s', ...commits, '--'], cwd);
     const subjects = new Map(out.split('\n').filter(Boolean).map((l) => [l.slice(0, 40), l.slice(41)] as const));
     return commits.map((c) => `${c.slice(0, 7)} ${subjects.get(c) ?? ''}`.trimEnd());
+  },
+  async pushLeased(cwd, branches) {
+    for (const b of branches) {
+      assertRef(b.branch);
+      if (b.expected !== undefined) assertRef(b.expected);
+    }
+    const leases = branches.map((b) => `--force-with-lease=refs/heads/${b.branch}:${b.expected ?? ''}`);
+    const refspecs = branches.map((b) => `refs/heads/${b.branch}:refs/heads/${b.branch}`);
+    const { code, stderr } = await runGitStatus(['push', '--quiet', '--atomic', ...leases, 'origin', '--', ...refspecs], cwd);
+    if (code === 0) return 'pushed';
+    if (/\(stale info\)|\(fetch first\)/.test(stderr)) return 'stale';
+    throw new Error(`git push to origin failed: ${oneLine(stderr)}`);
   },
 };

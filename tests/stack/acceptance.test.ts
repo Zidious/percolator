@@ -201,13 +201,6 @@ function emulateGhStack(e: Env): void {
     await git(cwd, 'fetch', '-q', 'origin');
     await restack(cwd, layers, merged());
   });
-  e.ghStack.on('push', async (cwd) => {
-    const done = merged();
-    for (const b of layers.filter((x) => !done.has(x))) {
-      await git(cwd, 'push', '-q', '--force', 'origin', `${b}:refs/heads/${b}`);
-      prOf(b)!.headSha = await git(cwd, 'rev-parse', b);
-    }
-  });
 }
 
 /**
@@ -336,6 +329,11 @@ async function runFeature(e: Env): Promise<{ meta: RunMeta; state: RunState }> {
 }
 
 async function poll(e: Env, ledger: Ledger): Promise<Firing[]> {
+  // GitHub's view of each open PR's head: what the bare origin has (stack.push pushes there with git)
+  for (const pr of e.deps.gh.prs.filter((p) => p.repo === REPO && p.state !== 'MERGED')) {
+    const head = (await git(e.bare, 'for-each-ref', '--format=%(objectname)', `refs/heads/${pr.head}`)).trim();
+    if (head !== '') pr.headSha = head;
+  }
   const v = await validate({ configFile: e.configFile, cwd: e.root, home: e.home, profile: 'work', pipeline: 'feature' });
   const logs: string[] = [];
   const firings = await pollStacks({
@@ -498,7 +496,6 @@ describe('stack acceptance', { concurrency: true }, () => {
       for (const id of ['rebase', 'resolve', 'verify', 'push', 'promote']) assert.equal(statusOf(ev.state, id), 'pass', id);
       // the restack did not change #202's own patch: review was skipped
       assert.equal(statusOf(ev.state, 'review'), 'skipped');
-      assert.deepEqual(stackCalls(e, 'push').map((c) => c.cwd), [ev.meta.worktree]);
 
       // #202 on origin: main (with #201 squashed into it) plus its own commits, none of #201's; #203 on top of it
       assert.deepEqual(await subjects(e, `main..${b2}`), ['Fix the cut', TITLES[1]]);

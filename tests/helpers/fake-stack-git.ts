@@ -70,6 +70,29 @@ export class FakeStackGit implements StackGit {
     this.record('describe', cwd, commits);
     return commits.map((c) => `${c.slice(0, 7)} subject of ${c}`);
   }
+  /** runs at the start of each pushLeased (a push by someone else landing just then); `n` counts from 1 */
+  onPush?: (n: number) => void;
+  /** the next pushLeased throws this, once */
+  pushFails?: string;
+  /**
+   * As origin would: `stale` (nothing moves) when an `origin/<branch>` ref is not the head expected (absent: no ref),
+   * else every `origin/<branch>` gets the local branch's head.
+   */
+  async pushLeased(cwd: string, branches: { branch: string; expected?: string }[]): Promise<'pushed' | 'stale'> {
+    this.record('pushLeased', cwd, branches);
+    this.onPush?.(this.calls.filter((c) => c.method === 'pushLeased').length);
+    if (this.pushFails !== undefined) {
+      const why = this.pushFails;
+      this.pushFails = undefined;
+      throw new Error(why);
+    }
+    if (branches.some((b) => this.refs.get(`origin/${b.branch}`) !== b.expected)) return 'stale';
+    for (const b of branches) {
+      const local = this.refs.get(b.branch);
+      if (local !== undefined) this.refs.set(`origin/${b.branch}`, local);
+    }
+    return 'pushed';
+  }
   async remoteHead(cwd: string, branch: string): Promise<string | undefined> {
     this.record('remoteHead', cwd, branch);
     return this.refs.get(`origin/${branch}`);

@@ -85,7 +85,7 @@ test('retries a locked stack, then gives up', async () => {
   const waits: number[] = [];
   const gh = cliGhStack({ exec: rec.exec, lockRetries: 3, lockWaitMs: 7, sleep: async (ms) => { waits.push(ms); } });
   await assert.rejects(
-    gh.push('/w'),
+    gh.submit('/w'),
     (e: unknown) => e instanceof GhStackError && e.kind === 'locked' && e.message.includes('locked by another gh stack') && e.message.includes('try again'),
   );
   assert.deepEqual(waits, [7, 7, 7]);
@@ -149,7 +149,7 @@ test('retries a locked stack until it is free', async () => {
   let n = 0;
   const exec: Exec = async () => (++n <= 2 ? { code: 8, stdout: '', stderr: 'locked' } : { code: 0, stdout: 'ok', stderr: '' });
   const waits: number[] = [];
-  await cliGhStack({ exec, lockRetries: 3, lockWaitMs: 7, sleep: async (ms) => { waits.push(ms); } }).push('/w');
+  await cliGhStack({ exec, lockRetries: 3, lockWaitMs: 7, sleep: async (ms) => { waits.push(ms); } }).submit('/w');
   assert.equal(n, 3);
   assert.deepEqual(waits, [7, 7]);
 });

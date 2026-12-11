@@ -14,7 +14,7 @@ import { carryPhase, headBelow, openLayers, passWith, readRebaseFile, sha7, stac
 import type { StackEventOptions } from './rebase.ts';
 
 /**
- * `<event run dir>/stack-push.json`, written just before gh stack push and removed once stack.json has the pushed
+ * `<event run dir>/stack-push.json`, written just before each push and removed once stack.json has the pushed
  * heads: each open layer's head on origin before the first push of this step (`before`, kept across resumes) and in
  * stack.json then (`heads`).
  */
@@ -32,10 +32,12 @@ async function readPushMarker(runDir: string): Promise<PushMarker | undefined> {
 }
 
 /**
- * Restacks, from the lowest open layer whose layer above does not contain its head, every layer above it, onto the
- * local heads and never onto the trunk (moving onto the trunk is stack-restack's job): a carry, or a fix committed
- * on a lower layer, or such a restack aborted by the owner, leaves the layers above on its old head. The worktree then
- * goes back to `prBranch`. Undefined when nothing needed it or it went through, else the escalation.
+ * Restacks from the lowest open layer whose layer above does not contain its head, onto the local heads and never onto
+ * the trunk (moving onto the trunk is stack-restack's job): a carry, or a fix committed on a lower layer, or such a
+ * restack aborted by the owner, leaves the layers above on its old head. `gh stack rebase --upstack --no-trunk --
+ * <that layer>` rebases that layer onto its own parent first (skipped when the parent is the trunk), then every layer
+ * above it. The worktree then goes back to `prBranch`. Undefined when nothing needed it or it went through, else the
+ * escalation.
  */
 async function restackOffBelow(o: StackEventOptions, git: StackGit, layers: StackPr[], prBranch: string): Promise<NodeOutcome | undefined> {
   const wt = o.worktree;
@@ -59,12 +61,15 @@ async function restackOffBelow(o: StackEventOptions, git: StackGit, layers: Stac
 }
 
 /**
- * `stack.push`: pushes the stack of the run's PR (input `pr`) with one `gh stack push` (carrying first what someone
- * else pushed, as stack.rebase does, and restacking the layers above any layer they are off, when the run has no
- * stack.rebase), then checks that no open layer (every one, lower ones too) lost a commit origin had before, and
- * records each layer's head in stack.json so the event that started the run stops firing. A resume after its gh stack
- * push reached a layer carries onto it only what arrived on top of that push, and checks against what origin had
- * before that push too (stack-push.json, cleared once stack.json has the heads). Never pushes a rebase or cherry-pick still in progress, nor a restack stack.rebase skipped.
+ * `stack.push`: pushes every open layer of the stack of the run's PR (input `pr`) in one atomic `git push`, each with
+ * a lease on the origin head the last carry took in (stack.rebase's, or its own when the run has no stack.rebase:
+ * carrying what someone else pushed and restacking the layers above any layer they are off). Not `gh stack push`: its
+ * lease is its own fetch just before it pushes, so a commit pushed after perc's carry would be overwritten. A push
+ * refused because origin moved carries once more and pushes again; refused twice, it escalates. Then it checks that no
+ * open layer (every one, lower ones too) lost a commit origin had before, and records each layer's head in stack.json
+ * so the event that started the run stops firing. A resume after its push landed carries only what arrived on top of
+ * it, and checks against what origin had before that push too (stack-push.json, cleared once stack.json has the
+ * heads). Never pushes a rebase or cherry-pick still in progress, nor a restack stack.rebase skipped.
  */
 export function stackPush(o: StackEventOptions): StepHandler {
   const git = o.git ?? cliStackGit;
@@ -83,7 +88,7 @@ export function stackPush(o: StackEventOptions): StepHandler {
       if (file?.skip === true) return passWith(io, o.runDir, o.runId, { pushed: 'nothing to push' });
 
       const layers = openLayers(stack);
-      // a resume after an earlier gh stack push of this step: stack.json may hold some of the heads it pushed already
+      // a resume after an earlier push of this step: stack.json may hold some of the heads it pushed already
       const marker = await readPushMarker(o.runDir);
       const recorded = (layer: StackPr): string | undefined => (marker === undefined ? layer.head : marker.heads[layer.branch]);
       // the layers that push reached: origin moved off what it had onto the local branch (with commits on top, maybe)
@@ -96,39 +101,71 @@ export function stackPush(o: StackEventOptions): StepHandler {
         if (local === undefined || remote === undefined || remote === marker.before[layer.branch]) continue;
         if (await git.isAncestor(wt, local, remote)) landedOn.set(layer.branch, local);
       }
-      if (file === undefined) {
-        // no stack.rebase in this run (stack-checks): nothing carried what someone pushed meanwhile, so carry it here;
-        // onto a layer our earlier push reached, only what arrived on top of that push
+      // carries what someone else pushed (onto a layer our earlier push reached, only what arrived on top of that push),
+      // restacks the layers above any layer it moved, and gives the origin heads it took in, or the escalation
+      const carry = async (): Promise<{ stop: NodeOutcome } | { origin: Record<string, string> }> => {
         const carryFrom: StackPr[] = [];
         for (const layer of layers) {
           const head = landedOn.get(layer.branch) ?? recorded(layer);
           const { head: _recorded, ...rest } = layer;
           carryFrom.push(head === undefined ? rest : { ...rest, head });
         }
-        const stopped = await carryPhase({ git, wt, runDir: o.runDir, runId: o.runId, stack, pr }, carryFrom, 'stack.push');
-        if (stopped !== undefined) return stopped;
+        const carried = await carryPhase({ git, wt, runDir: o.runDir, runId: o.runId, stack, pr }, carryFrom, 'stack.push');
+        if ('stop' in carried) return carried;
         const restacked = await restackOffBelow(o, git, layers, pr.branch);
-        if (restacked !== undefined) return restacked;
+        return restacked !== undefined ? { stop: restacked } : carried;
+      };
+      // what origin had when what it had was last taken in: the push goes through only while origin still has it
+      let origin = file?.origin;
+      if (file === undefined) {
+        // no stack.rebase in this run (stack-checks): nothing carried what someone pushed meanwhile, so carry it here
+        const carried = await carry();
+        if ('stop' in carried) return carried.stop;
+        origin = carried.origin;
       }
-      await git.fetch(wt);
-      const before: Record<string, string> = {};
+      if (origin === undefined) {
+        // a stack.rebase from before it recorded what it took in
+        await git.fetch(wt);
+        origin = {};
+        for (const layer of layers) {
+          const seen = await git.revParse(wt, `origin/${layer.branch}`);
+          if (seen !== undefined) origin[layer.branch] = seen;
+        }
+      }
       const heads: Record<string, string> = {};
-      // what each push must keep: what origin has now and, where our earlier push landed, what origin had before it
-      const keep: Record<string, string[]> = {};
       for (const layer of layers) {
         const head = recorded(layer);
         if (head !== undefined) heads[layer.branch] = head;
-        const remote = await git.remoteHead(wt, layer.branch);
-        if (remote === undefined) continue;
-        before[layer.branch] = remote;
-        const earlier = landedOn.has(layer.branch) ? marker?.before[layer.branch] : undefined;
-        keep[layer.branch] = earlier !== undefined && earlier !== remote ? [earlier, remote] : [remote];
       }
-      // written before the push, so a resume after it knows what origin and stack.json had; on a resume, origin's heads
-      // from before the first push are kept, so a later resume still checks what that push may have dropped
-      const marked: PushMarker = { before: { ...before, ...marker?.before }, heads };
-      await writeFileAtomic(path.join(o.runDir, PUSH_FILE), JSON.stringify(marked, null, 2));
-      await o.ghStack.push(wt);
+      for (let attempt = 1; ; attempt++) {
+        // written before the push, so a resume after it knows what origin and stack.json had; on a resume, origin's
+        // heads from before the first push are kept, so a later resume still checks what that push may have dropped
+        const marked: PushMarker = { before: { ...origin, ...marker?.before }, heads };
+        await writeFileAtomic(path.join(o.runDir, PUSH_FILE), JSON.stringify(marked, null, 2));
+        const expected = origin;
+        const leased = layers.map((l) => (expected[l.branch] === undefined ? { branch: l.branch } : { branch: l.branch, expected: expected[l.branch]! }));
+        if ((await git.pushLeased(wt, leased)) === 'pushed') break;
+        // someone pushed after the carry: carry that too, once
+        await git.fetch(wt);
+        if (attempt === 2) {
+          const moved: string[] = [];
+          for (const l of layers) if ((await git.revParse(wt, `origin/${l.branch}`)) !== expected[l.branch]) moved.push(l.branch);
+          return escalate(
+            `stack.push: GitHub moved ${moved.join(', ') || 'a layer'} again while perc pushed the stack of PR #${pr.number}; check the layers with gh stack view, then perc resume ${o.runId}`,
+          );
+        }
+        const carried = await carry();
+        if ('stop' in carried) return carried.stop;
+        origin = carried.origin;
+      }
+      // what each push had to keep: what origin had and, where our earlier push landed, what origin had before it
+      const keep: Record<string, string[]> = {};
+      for (const layer of layers) {
+        const seen = origin[layer.branch];
+        if (seen === undefined) continue;
+        const earlier = landedOn.has(layer.branch) ? marker?.before[layer.branch] : undefined;
+        keep[layer.branch] = earlier !== undefined && earlier !== seen ? [earlier, seen] : [seen];
+      }
       await git.fetch(wt);
       for (const layer of layers) {
         const since = headBelow(stack, layer, file?.before ?? marker?.heads);
