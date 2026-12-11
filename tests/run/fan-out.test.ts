@@ -441,14 +441,18 @@ test('#129 a resumed slice leaves a live parent that picked its slices up itself
   }
 });
 
-test("#129 the parent's last check stays paused, instead of throwing, when a slice cannot be read", async () => {
+test("#129 the parent's last check stays paused, instead of throwing, when a slice cannot be read, and says so", async () => {
   const fx = await setup('## One\n\nx\n\n## Two\n\ny\n', 2);
   try {
     const [s1, s2] = await pausedOnSlices(fx);
     await fx.setStatus(s2!.runId, 'running');
     // a sibling with run.json but no state.json
     await fs.rm(path.join(runDir(fx.e.home, s1!.runId), 'state.json'));
-    assert.equal(await slicesResumed(fx.dir, fx.e.home, await loadState(fx.dir)), false);
+    const out: string[] = [];
+    assert.equal(await slicesResumed(fx.parent.runId, fx.dir, fx.e.home, await loadState(fx.dir), (l) => out.push(l)), false);
+    const id = fx.parent.runId;
+    assert.equal(out.length, 1);
+    assert.match(out[0]!, new RegExp(`^run ${id} could not check its slices: .*state\\.json.*; perc resume ${id} once none of them is paused$`));
   } finally {
     await fx.e.cleanup();
   }
