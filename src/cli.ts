@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { installStub, isSkillAgent, SKILL_AGENTS, sharedBy, staleStubs } from './skill/install.ts';
 import type { StaleStub } from './skill/install.ts';
 import { readSkill, schemaPath } from './skill/skill.ts';
+import { percVersion } from './version.ts';
 import { initConfig } from './config/init.ts';
 import { configShow, configShowText } from './config/show.ts';
 import { writeJsonSchema } from './config/json-schema.ts';
@@ -212,7 +213,8 @@ commands:
 ${COMMANDS.flatMap((c) => (c.usage === undefined ? [] : [`  ${c.usage[0]}`, ...c.usage.slice(1).map((l) => `      ${l}`)])).join('\n')}
 
 options:
-  -h, --help   show this help
+  -h, --help     show this help
+      --version  print perc's version
 `;
 
 type Options = Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>;
@@ -717,6 +719,10 @@ export async function main(argv: string[], io: Io, deps: Partial<DriverDeps> = {
   const [command, ...rest] = argv;
   if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
     io.stdout(USAGE);
+    return 0;
+  }
+  if (command === '--version') {
+    io.stdout(`${await percVersion()}\n`);
     return 0;
   }
   try {

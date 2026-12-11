@@ -60,3 +60,9 @@ test('perc skill prints the skill and the schema path from a checkout', async ()
   const schema = path.join(root, 'schema', 'percolator.schema.json');
   assert.equal(stdout, `${skill}\nThe config schema, with a description of every key: ${schema}\n`);
 });
+
+test('perc --version prints the version and exits 0', async () => {
+  const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')) as { version: string };
+  const { stdout } = await execFileP(process.execPath, ['src/cli.ts', '--version'], { cwd: root });
+  assert.equal(stdout, `${pkg.version}\n`);
+});
