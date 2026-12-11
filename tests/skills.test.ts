@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
+import { stubText } from '../src/skill/install.ts';
 import { skillVersion } from '../src/skill/skill.ts';
 import { versionAtLeast } from '../src/tracker/gh-stack.ts';
 import { EXITS, EXIT_KINDS } from '../src/tracker/index.ts';
@@ -209,22 +210,25 @@ test('the config skill can configure stacked PRs on gh stack', async () => {
   assert.doesNotMatch(stack, /lowest changed/, 'a restack checks every open layer, not from the lowest changed one up');
 });
 
-/** sha256 of the skill text per skill version; a change to SKILL.md needs a bump and a new entry. */
+/** sha256 of the skill text and stub template per skill version; a change to either needs a bump and a new entry. */
 const SKILL_TEXT: Record<string, string> = {
-  '1.0.0': 'b029ecf6e2ee39b0baefa824d8e7969eb08662b5872537918a2eb75987f7108d',
+  '1.0.0': '17de25059aa949cf699ab5db27e4f4c315f36f3e22f52cff0dec50c931f44dde',
 };
 
-/** sha256 hex of the skill text, line endings as LF and the frontmatter's version line left out. */
-function skillTextHash(text: string): string {
-  return createHash('sha256').update(text.replace(/\r\n/g, '\n').replace(/^version: .*\n/m, '')).digest('hex');
+/** sha256 hex of the skill text, line endings as LF and the frontmatter's version line left out, followed by the rendered stub template. */
+function skillTextHash(text: string, stub = shippedStub()): string {
+  return createHash('sha256').update(text.replace(/\r\n/g, '\n').replace(/^version: .*\n/m, '')).update(stub.replace(/\r\n/g, '\n')).digest('hex');
 }
 
-/** The guard's failure message, or `undefined` when the text matches the hash pinned for its version. */
-function checkSkillVersion(text: string, pins: Record<string, string>): string | undefined {
-  const hash = skillTextHash(text);
+/** The guard's failure message, or `undefined` when the text and stub template match the hash pinned for the skill's version. */
+function checkSkillVersion(text: string, pins: Record<string, string>, stub = shippedStub()): string | undefined {
+  const hash = skillTextHash(text, stub);
   if (pins[skillVersion(text, 'SKILL.md')] === hash) return undefined;
-  return `skills/percolator-config/SKILL.md changed without a version bump: raise version: in its frontmatter and add the new version's hash to SKILL_TEXT in tests/skills.test.ts (got ${hash})`;
+  return `skills/percolator-config/SKILL.md or the stub template (stubText in src/skill/install.ts) changed without a version bump: raise version: in the skill's frontmatter and add the new version's hash to SKILL_TEXT in tests/skills.test.ts (got ${hash})`;
 }
+
+/** The stub template rendered with fixed inputs, so a change to its wording changes the hash. */
+const shippedStub = () => stubText({ name: 'n', description: 'd' }, '0.0.0');
 
 const shippedSkill = () => fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
 
@@ -235,7 +239,7 @@ test('the skill text matches the hash pinned for its version', async () => {
 
 test('an edit without a version bump fails and says to bump the skill version', async () => {
   const pins = { ...SKILL_TEXT, '1.0.0': skillTextHash(await shippedSkill()) };
-  assert.match(checkSkillVersion(`${await shippedSkill()}\nextra\n`, pins) ?? '', /changed without a version bump: raise version: in its frontmatter/);
+  assert.match(checkSkillVersion(`${await shippedSkill()}\nextra\n`, pins) ?? '', /changed without a version bump: raise version: in the skill's frontmatter/);
 });
 
 test('a bump with its pinned hash passes', async () => {
@@ -243,9 +247,16 @@ test('a bump with its pinned hash passes', async () => {
   assert.equal(checkSkillVersion(t, { ...SKILL_TEXT, '1.0.1': skillTextHash(t) }), undefined);
 });
 
+test('a stub template change without a version bump fails and names the stub template', async () => {
+  const shipped = await shippedSkill();
+  const variantStub = `${shippedStub()}\nreworded\n`;
+  assert.match(checkSkillVersion(shipped, SKILL_TEXT, variantStub) ?? '', /SKILL\.md or the stub template \(stubText in src\/skill\/install\.ts\) changed without a version bump/);
+});
+
 test('the hash ignores CRLF and the version line', async () => {
   const shipped = await shippedSkill();
   assert.equal(skillTextHash(shipped.replace(/\n/g, '\r\n')), skillTextHash(shipped));
+  assert.equal(skillTextHash(shipped, shippedStub().replace(/\n/g, '\r\n')), skillTextHash(shipped));
   assert.equal(skillTextHash(shipped.replace(/^version: .*$/m, 'version: 9.9.9')), skillTextHash(shipped));
 });
 
