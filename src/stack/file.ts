@@ -29,8 +29,13 @@ export type StackPr = {
   number?: number;
   url?: string;
   state: StackPrState;
-  /** head Percolator last pushed */
+  /** head Percolator last pushed: what a carry starts from and a push checks it lost nothing of */
   head?: string;
+  /**
+   * the top PR's head the watcher saw after a push by hand (which starts no run), so it is seen once; never moves
+   * `head`, so the next carry still takes the push in and the next push still checks it. Cleared by perc's next push.
+   */
+  seen?: string;
   checks?: 'pass' | 'fail';
   promote?: 'asked' | 'approved' | 'declined';
   /** the event run that asked (promote: 'asked'); asked again when that run is deleted */
@@ -86,7 +91,7 @@ function badPr(p: unknown): boolean {
   if (!Array.isArray(p.criteria) || p.criteria.some((c) => !isNum(c))) return true;
   if (!isStr(p.state) || !PR_STATES.has(p.state)) return true;
   if (p.number !== undefined && !isNum(p.number)) return true;
-  if (!optStr(p.url) || !optStr(p.head) || !optStr(p.promoteRun)) return true;
+  if (!optStr(p.url) || !optStr(p.head) || !optStr(p.seen) || !optStr(p.promoteRun)) return true;
   if (p.checks !== undefined && p.checks !== 'pass' && p.checks !== 'fail') return true;
   return p.promote !== undefined && p.promote !== 'asked' && p.promote !== 'approved' && p.promote !== 'declined';
 }
@@ -263,6 +268,21 @@ export async function updateStackPr(runDirPath: string, k: number, patch: Partia
   return updateStack(runDirPath, (s) => {
     if (!s.prs.some((p) => p.k === k)) throw new StackFileError(`${path.join(runDirPath, STACK_FILE)} lists no PR ${k}; restore the file or delete the run`);
     return { ...s, prs: s.prs.map((p) => (p.k === k ? { ...p, ...patch } : p)) };
+  });
+}
+
+/** Records the head perc pushed to PR `k`: what a later carry starts from; what the watcher saw before it is past. */
+export async function recordPushed(runDirPath: string, k: number, head: string): Promise<StackFile> {
+  return updateStack(runDirPath, (s) => {
+    if (!s.prs.some((p) => p.k === k)) throw new StackFileError(`${path.join(runDirPath, STACK_FILE)} lists no PR ${k}; restore the file or delete the run`);
+    return {
+      ...s,
+      prs: s.prs.map((p) => {
+        if (p.k !== k) return p;
+        const { seen: _seen, ...rest } = p;
+        return { ...rest, head };
+      }),
+    };
   });
 }
 

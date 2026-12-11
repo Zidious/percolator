@@ -216,6 +216,13 @@ test('a push by hand to the top open PR starts nothing: its new head is only rec
   assert.deepEqual(kinds(actions(closed, obs(closed, { 2: { headRefOid: 'head2b' }, 3: { state: 'CLOSED' } }))), ['record-head']);
 });
 
+test('a head already seen is recorded once and fires nothing, on the top PR or a PR below it', () => {
+  const s = stack([pr(1), pr(2, { seen: 'head2b' }), pr(3, { seen: 'head3b' })]);
+  assert.deepEqual(actions(s, obs(s, { 2: { headRefOid: 'head2b' }, 3: { headRefOid: 'head3b' } })), []);
+  // a push after the one seen is new again
+  assert.deepEqual(kinds(actions(s, obs(s, { 2: { headRefOid: 'head2b' }, 3: { headRefOid: 'head3c' } }))), ['record-head']);
+});
+
 test('a PR with no recorded head is never updated', () => {
   const s = stack([pr(1), pr(2, { head: undefined }), pr(3)]);
   assert.deepEqual(actions(s, obs(s, { 2: { headRefOid: 'head2b' } })), []);

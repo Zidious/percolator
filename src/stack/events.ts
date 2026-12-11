@@ -22,7 +22,7 @@ export type StackAction =
   | { kind: 'ask-closed'; k: number }
   /** the top open PR was closed with nothing open above it: record it closed and keep following the rest */
   | { kind: 'mark-closed'; k: number }
-  /** the top open PR was pushed by hand: nothing above it to restack, so its new head is only recorded */
+  /** the top open PR was pushed by hand: nothing above it to restack, so the head is only recorded as `seen` */
   | { kind: 'record-head'; k: number; head: string }
   /** closedAsk pending: no event fires */
   | { kind: 'wait-closed' }
@@ -114,9 +114,11 @@ export function stackActions(o: {
     if (open.some((a) => a.k > p.k)) return [o.closed === 'ask' ? { kind: 'ask-closed', k: p.k } : { kind: 'end', reason: 'closed' }];
     if (p.state !== 'closed') actions.push({ kind: 'mark-closed', k: p.k });
   }
+  // what GitHub had for a PR last time: perc's push, or a push by hand to the top PR the watcher saw since
+  const known = (p: StackPr): string | undefined => p.seen ?? p.head;
   const top = open.at(-1)!;
   const topHead = view(top)!.headRefOid;
-  if (top.head !== undefined && topHead !== top.head) actions.push({ kind: 'record-head', k: top.k, head: topHead });
+  if (top.head !== undefined && topHead !== known(top)) actions.push({ kind: 'record-head', k: top.k, head: topHead });
 
   // merged: on the bottom open PR, keyed by the highest PR merged below it, until its run ended (GitHub merges stacked
   // PRs only into the base, so a PR merged above an open one starts nothing)
@@ -140,10 +142,10 @@ export function stackActions(o: {
     actions.push(event('base_moved', bottom, `:${obs.baseHead}`, `PR #${bottom.number} conflicts with ${stack.base} at ${obs.baseHead}`));
   }
 
-  // updated: an open PR below the top whose head is not the one Percolator last pushed (a push by hand to it)
+  // updated: an open PR below the top whose head is not the one known (a push by hand to it)
   for (const p of open.slice(0, -1)) {
     const head = view(p)!.headRefOid;
-    if (p.head !== undefined && head !== p.head) actions.push(event('updated', p, `:${head}`, `PR #${p.number} changed to ${head}`));
+    if (p.head !== undefined && head !== known(p)) actions.push(event('updated', p, `:${head}`, `PR #${p.number} changed to ${head}`));
   }
 
   for (const p of open) {

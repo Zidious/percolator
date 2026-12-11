@@ -228,15 +228,16 @@ test('one event run per stack: with a stack-restack run live on PR 1, a push by 
   await fx.e.cleanup();
 });
 
-test('a push by hand to the top open PR starts no run: its head is recorded in stack.json, so it fires no more', async () => {
+test('a push by hand to the top open PR starts no run: it is recorded as seen in stack.json, head kept, so it fires no more', async () => {
   const fx = await setup();
   fx.ghPr(13).headSha = 'head3b';
   const on = spec({ ...SPEC_ON, updated: 'stack-restack' });
   // held back while a run is live on the stack
   assert.deepEqual(await poll(fx, { spec: on, live: true, blocking: (pr) => pr === 11 }), []);
-  assert.equal((await readStack(fx.dir))!.prs[2]!.head, 'head3');
+  assert.equal((await readStack(fx.dir))!.prs[2]!.seen, undefined);
   assert.deepEqual(await poll(fx, { spec: on }), []);
-  assert.equal((await readStack(fx.dir))!.prs[2]!.head, 'head3b');
+  const top = (await readStack(fx.dir))!.prs[2]!;
+  assert.deepEqual([top.head, top.seen], ['head3', 'head3b']);
   assert.deepEqual((await readStackSeen(fx.dir))!.pending, []);
   assert.deepEqual(fx.ledger.fired, {});
   assert.deepEqual(await poll(fx, { spec: on }), []);

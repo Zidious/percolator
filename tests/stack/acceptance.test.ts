@@ -602,10 +602,14 @@ describe('stack acceptance', { concurrency: true }, () => {
     try {
       const { meta } = await runFeature(e);
       const [b1, b2, b3] = branches(e);
+      const ours3 = (await readStack(runDir(e.home, meta.runId)))!.prs[2]!.head;
       const pushed3 = await handPush(e, b3!, { 'hand-3.txt': 'by hand 3\n' }, 'Hand fix on l3');
       const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
       assert.deepEqual(await poll(e, ledger), []);
-      assert.equal((await readStack(runDir(e.home, meta.runId)))!.prs[2]!.head, pushed3);
+      // seen, not head: head stays what perc last pushed, so a later carry and loss check start from it
+      const top = (await readStack(runDir(e.home, meta.runId)))!.prs[2]!;
+      assert.deepEqual([top.head, top.seen], [ours3, pushed3]);
+      assert.deepEqual(await poll(e, ledger), []);
       // then #202 gets a hand push, and l1 one too before the restack runs
       const pushed2 = await handPush(e, b2!, { 'hand-2.txt': 'by hand 2\n' }, 'Hand fix on l2');
       const firing = (await poll(e, ledger)).find((f) => f.key === `stack:${REPO}:feature:${meta.runId}:updated:#202:${pushed2}`)!;
@@ -617,6 +621,66 @@ describe('stack acceptance', { concurrency: true }, () => {
       for (const [f, text] of [['hand-1.txt', 'by hand 1'], ['hand-2.txt', 'by hand 2'], ['hand-3.txt', 'by hand 3']]) {
         assert.equal(await git(e.bare, 'show', `${b3}:${f}`), text);
       }
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('an amend force-pushed to the top PR, then a hand push to #202: the restack escalates instead of pushing over the amend', async () => {
+    const e = await setup();
+    try {
+      const { meta } = await runFeature(e);
+      const [, b2, b3] = branches(e);
+      // the owner amends l3's commit and force-pushes it
+      const hand = path.join(e.root, '.worktrees', 'amend');
+      await git(e.root, 'fetch', '-q', 'origin');
+      await git(e.root, 'worktree', 'add', '-q', '--detach', hand, `origin/${b3}`);
+      await write(hand, 'three.txt', 'amended\n');
+      await git(hand, 'commit', '-q', '-a', '--amend', '-m', `${TITLES[2]} (amended)`);
+      const amended = await git(hand, 'rev-parse', 'HEAD');
+      await git(hand, 'push', '-q', '--force', 'origin', `HEAD:refs/heads/${b3}`);
+      await git(e.root, 'worktree', 'remove', '--force', hand);
+      prOf(e, 203).headSha = amended;
+      const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
+      assert.deepEqual(await poll(e, ledger), []);
+      const pushed2 = await handPush(e, b2!, { 'hand-2.txt': 'by hand 2\n' }, 'Hand fix on l2');
+      const firing = (await poll(e, ledger)).find((f) => f.key === `stack:${REPO}:feature:${meta.runId}:updated:#202:${pushed2}`)!;
+      assert.ok(firing);
+      const ev = await driveFiring(e, firing);
+      assert.match(
+        ev.state.pausedReason ?? '',
+        new RegExp(`^stack\\.rebase: ${b3} \\(PR #203\\) was force-pushed on GitHub without [0-9a-f]{7} ${TITLES[2]}; restore them there, then perc resume ${ev.meta.runId}$`),
+      );
+      assert.equal(await git(e.bare, 'rev-parse', b3!), amended);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('a hand push to the top PR that a later restack drops escalates after the push', async () => {
+    const e = await setup();
+    try {
+      const { meta } = await runFeature(e);
+      const [, b2, b3] = branches(e);
+      const pushed3 = await handPush(e, b3!, { 'hand-3.txt': 'by hand 3\n' }, 'Hand fix on l3');
+      const ledger: Ledger = { version: 1, fired: {}, lastPoll: {} };
+      assert.deepEqual(await poll(e, ledger), []);
+      const pushed2 = await handPush(e, b2!, { 'hand-2.txt': 'by hand 2\n' }, 'Hand fix on l2');
+      const firing = (await poll(e, ledger)).find((f) => f.key === `stack:${REPO}:feature:${meta.runId}:updated:#202:${pushed2}`)!;
+      assert.ok(firing);
+      // verify on l3 drops the hand commit from it
+      e.scripts.event = {
+        verify: async (t) => {
+          if ((await git(t.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')) !== b3) return;
+          const x = (await git(t.cwd, 'log', '--format=%H', '--grep=^Hand fix on l3$', '-n', '1')).trim();
+          await git(t.cwd, 'rebase', '-q', '--onto', `${x}~1`, x);
+        },
+      };
+      const ev = await driveFiring(e, firing);
+      assert.equal(
+        ev.state.pausedReason,
+        `stack.push: the push to ${b3} (PR #203) dropped ${pushed3.slice(0, 7)} that were on GitHub; restore them, then perc resume ${ev.meta.runId}`,
+      );
     } finally {
       await e.cleanup();
     }

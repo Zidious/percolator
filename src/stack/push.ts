@@ -5,7 +5,7 @@ import type { StepHandler } from '../runtime/herdr-runtime.ts';
 import { escalate } from '../tracker/exits/latest.ts';
 import { GhStackError } from '../tracker/gh-stack.ts';
 import { writeFileAtomic } from '../util/fs.ts';
-import { stackFailure, updateStackPr } from './file.ts';
+import { recordPushed, stackFailure } from './file.ts';
 import type { StackPr } from './file.ts';
 import { cliStackGit } from './git.ts';
 import type { StackGit } from './git.ts';
@@ -192,7 +192,7 @@ export function stackPush(o: StackEventOptions): StepHandler {
       for (const layer of layers) {
         const head = await git.revParse(wt, layer.branch);
         if (head === undefined) return escalate(`stack.push: ${wt} has no branch ${layer.branch}; check the stack with gh stack view, then perc resume ${o.runId}`);
-        await updateStackPr(found.runDir, layer.k, { head });
+        await recordPushed(found.runDir, layer.k, head);
         pushed.push(`${layer.branch} at ${sha7(head)}`);
       }
       // stack.json has every pushed head: a later push of this run starts from it

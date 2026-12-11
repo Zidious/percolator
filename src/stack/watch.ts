@@ -150,8 +150,9 @@ async function pollStack(o: PollStacksOptions, dir: string, stack: StackFile): P
       };
     }
     if (a.kind === 'record-head') {
-      // a run on the stack pushes and records every layer itself: the head is left to it
-      if (!stackBlocked) await updateStackPr(dir, a.k, { head: a.head });
+      // seen, never head: head stays perc's last push, which the next carry and loss check start from; a run on
+      // the stack pushes and records every layer itself, so the head is left to it
+      if (!stackBlocked) await updateStackPr(dir, a.k, { seen: a.head });
       continue;
     }
     // a replan's run prepared but not launched blocks the ticket itself, so its answer is still read (and only a

@@ -60,6 +60,25 @@ test('pushes the open layers in one leased push, each expecting the origin head 
   }
 });
 
+test("a push clears what the watcher saw on the top PR: perc's push is the head now", async () => {
+  const fx = await stackFixture();
+  try {
+    for (const k of [1, 2, 3]) fx.git.refs.set(branchOf(k), `new${k}abcdef`);
+    await updateStackPr(fx.parentDir, 3, { seen: 'hand3' });
+    fx.git.refs.set(`origin/${branchOf(3)}`, 'hand3');
+    await fx.writeRebaseFile({
+      number: 12, k: 2, before: {}, trunkBefore: 'main0', state: 'rebased', origin: { [branchOf(1)]: 'head1', [branchOf(2)]: 'head2', [branchOf(3)]: 'hand3' },
+    });
+    fx.git.ancestors.add('head3..hand3');
+    const r = await fx.run(stackPush(fx.opts(2)), 'push');
+    assert.equal(r.outcome.reason, undefined);
+    const top = (await fx.stack()).prs[2]!;
+    assert.deepEqual([top.head, top.seen], ['new3abcdef', undefined]);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
 /** stack.rebase carried every layer at its recorded head, then restacked them all (new<k>, each on the one below). */
 async function restackedAll(fx: StackFx): Promise<void> {
   for (const k of [1, 2, 3]) fx.git.refs.set(branchOf(k), `new${k}`);
