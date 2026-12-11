@@ -111,13 +111,13 @@ profiles:
           on:                               # what perc watch starts on each event of the stack, with input pr
             merged: stack-restack           # the PR below merged
             base_moved: stack-restack       # the bottom PR conflicts with the base
-            updated: stack-restack          # the PR below got new commits
+            updated: stack-restack          # a PR got new commits by hand: restacks only the PRs above it (a push to the top PR starts nothing)
             checks_failed: stack-checks     # a check failed on a PR of the stack
             closed: ask                     # a PR closed without merging: asks on the ticket what to do with the ones above
         triggers:
           - { stack: true }                 # perc watch follows the stacks of this pipeline's runs
 
-      stack-restack:                        # restacks every open layer of a stack, with gh stack; perc watch starts it with input pr
+      stack-restack:                        # restacks the open layers of a stack, with gh stack; perc watch starts it with input pr
         description: Restack the open PRs of a stack onto their new base, review what changed, push and promote
         inputs:
           pr: { required: true, description: A PR of a stack (its URL) }
@@ -149,7 +149,7 @@ profiles:
             command: [pnpm, test]           # your repo's tests; {layer} in the argv names the layer's branch
             layers: each                    # on every open layer of the stack, bottom up
             on_fail: { back_to: resolve, max_rounds: 3 }
-          push: { builtin: stack.push }     # gh stack push; a push that would drop a commit someone else pushed pauses the run for you
+          push: { builtin: stack.push }     # pushes every open layer at once; it never overwrites a commit someone else pushed
           promote: { builtin: stack.promote }   # readies a draft at the bottom of the stack, asking first
 
       stack-checks:                         # perc watch starts it when a check fails on a stacked PR

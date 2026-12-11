@@ -320,13 +320,15 @@ test('the template says the gh stack extension is needed and how to install it',
   assert.doesNotMatch(text, /lease|retarget/i);
 });
 
-test("the template's stack-restack comments say verify covers every open layer and what the push pauses for", async () => {
+test("the template's stack-restack comments say verify covers every open layer, that the push never overwrites a hand push, and what a hand push restacks", async () => {
   const text = await fs.readFile(TEMPLATE, 'utf8');
   assert.doesNotMatch(text, /lowest changed/);
   assert.match(text, /layers: each +# on every open layer of the stack, bottom up/);
   assert.doesNotMatch(text, /force-push someone made to a layer pauses/);
   assert.match(text, /when: \{ output: patch_changed, is: "true" \} +# skipped when no layer's own patch changed/);
-  assert.match(text, /push: \{ builtin: stack\.push \} +# gh stack push; .*a push that would drop a commit someone else pushed pauses the run for you/);
+  assert.doesNotMatch(text, /# gh stack push/);
+  assert.match(text, /push: \{ builtin: stack\.push \} +# pushes every open layer at once; it never overwrites a commit someone else pushed/);
+  assert.match(text, /updated: stack-restack +# a PR got new commits by hand: restacks only the PRs above it \(a push to the top PR starts nothing\)/);
 });
 
 test("the template's stack-restack pipeline rebases, resolves, reviews what changed, verifies, pushes and promotes", async () => {
