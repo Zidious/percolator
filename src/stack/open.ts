@@ -50,6 +50,15 @@ export function stackOpen(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
       const prOf = (view: StackView, branch: string) => view.branches.find((x) => x.name === branch)?.pr;
       let view = await o.deps.ghStack.view(wt);
       if (stack.prs.some((p) => prOf(view, p.branch) === undefined)) {
+        // GitHub opens no PR for a branch with no commits over its base, and submit --auto still exits 0
+        for (const [i, p] of stack.prs.entries()) {
+          const below = i === 0 ? `origin/${stack.base}` : stack.prs[i - 1]!.branch;
+          if ((await runGit(['rev-list', '--count', `${below}..${p.branch}`, '--'], wt)).trim() === '0') {
+            return escalate(
+              `stack.open: layer ${p.k} (${p.branch}) has no commits of its own; GitHub won't open a PR for it. Move its change in, or merge it into a neighbour in layers.md, then perc resume ${runId}`,
+            );
+          }
+        }
         await o.deps.ghStack.submit(wt);
         view = await o.deps.ghStack.view(wt);
       }

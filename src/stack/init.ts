@@ -62,6 +62,11 @@ export function stackInit(o: { deps: DriverDeps; meta: RunMeta; spec: PipelineSp
       }
       if (stack === undefined) {
         const base = meta.base.replace(/^origin\//, '');
+        // gh stack init starts a new branch at the LOCAL base, which may be stale; it adopts one that exists, unmoved
+        for (const b of branches) {
+          const exists = (await runGit(['branch', '--list', '--', b], meta.worktree)) !== '';
+          if (!exists) await runGit(['branch', '--no-track', '--', b, `origin/${base}`], meta.worktree);
+        }
         try {
           await o.deps.ghStack.init(meta.worktree, base, branches);
         } catch (err) {

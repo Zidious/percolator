@@ -153,11 +153,12 @@ function emulateGhStack(e: Env): void {
   const merged = () => new Set(layers.filter((b) => prOf(b)?.state === 'MERGED'));
   e.ghStack.on('init', async (cwd, args) => {
     const asked = args[1] as string[];
-    if ((await git(cwd, 'branch', '--list', asked[0]!)) !== '') {
+    if (layers.length > 0) {
       throw new GhStackError('exists', 5, '', `gh stack init failed (exit 5): current branch "${asked[0]}" is already part of a stack`);
     }
     layers = asked;
-    for (const b of layers) await git(cwd, 'branch', b);
+    // adopts a branch that exists, unmoved; creates a missing one at the local base
+    for (const b of layers) if ((await git(cwd, 'branch', '--list', b)) === '') await git(cwd, 'branch', b, args[0] as string);
     await git(cwd, 'checkout', '-q', layers.at(-1)!);
     if (e.crashInit) {
       e.crashInit = false;

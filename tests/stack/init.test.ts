@@ -37,9 +37,11 @@ async function setup(layers: string | null, meta: Partial<RunMeta> = {}): Promis
   const env = await fakeRunEnv();
   const repo = await makeRepo();
   const ghStack = new FakeGhStack();
-  // gh stack init creates the layer branches at HEAD
+  // as gh stack init does: adopts a layer branch that exists, unmoved, and creates a missing one at the LOCAL base
   ghStack.on('init', async (cwd, args) => {
-    for (const b of args[1] as string[]) await git(cwd, 'branch', b);
+    for (const b of args[1] as string[]) {
+      if ((await git(cwd, 'branch', '--list', b)) === '') await git(cwd, 'branch', b, args[0] as string);
+    }
   });
   const m = await fakeRunDir(env.home, { repoRoot: repo.root, worktree: repo.root, ...meta }, 'running');
   const dir = runDir(env.home, m.runId);
@@ -120,6 +122,27 @@ test('three layers: gh stack init creates the layer branches, stack.json records
       followed: true,
     });
     assert.equal(await fx.branch(), want[0]);
+  } finally {
+    await fx.cleanup();
+  }
+});
+
+test("the layer branches start at origin's base even when the local base is stale, which stays where it was", async () => {
+  const fx = await setup(layersMd(2));
+  try {
+    const root = fx.meta.worktree;
+    const stale = await git(root, 'rev-parse', 'main');
+    // main moved on GitHub; the local main was never updated
+    await git(root, 'commit', '-q', '--allow-empty', '-m', 'moved on GitHub');
+    await git(root, 'push', '-q', 'origin', 'main');
+    await git(root, 'reset', '-q', '--hard', stale);
+    const current = await git(root, 'rev-parse', 'origin/main');
+    assert.notEqual(current, stale);
+    const r = await fx.run();
+    assert.equal(r.status, 'pass', r.reason);
+    for (const b of await fx.branches()) assert.equal(await git(root, 'rev-parse', b), current, b);
+    assert.equal(await git(root, 'rev-parse', 'main'), stale);
+    assert.equal(await git(root, 'status', '--porcelain'), '');
   } finally {
     await fx.cleanup();
   }

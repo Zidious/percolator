@@ -41,7 +41,7 @@ type Fx = {
  * A run of feature on #5 whose worktree is a real repo on the top layer of a three-layer stack; gh stack submit opens
  * #201–#203 as drafts. `stack: null`: the run did not stack; `numbered`: an earlier attempt recorded the PRs.
  */
-async function setup(o: { stack?: null; numbered?: boolean; notes?: string; crashAfterSubmit?: boolean; prBody?: string } = {}): Promise<Fx> {
+async function setup(o: { stack?: null; numbered?: boolean; notes?: string; crashAfterSubmit?: boolean; prBody?: string; empty?: number } = {}): Promise<Fx> {
   const gh = new FakeGh({ readFile: (f) => readFileSync(f, 'utf8') });
   const env = await fakeRunEnv({ gh });
   const repo = await makeRepo();
@@ -50,8 +50,11 @@ async function setup(o: { stack?: null; numbered?: boolean; notes?: string; cras
   const dir = runDir(env.home, m.runId);
   const branches = [1, 2, 3].map((k) => layerBranch(m.runId, k));
   if (o.stack !== null) {
-    for (const b of branches) await git(repo.root, 'branch', b);
-    await git(repo.root, 'checkout', branches[2]!);
+    // each layer with a commit of its own, but layer `empty`
+    for (const [i, b] of branches.entries()) {
+      await git(repo.root, 'checkout', '-q', '-b', b);
+      if (o.empty !== i + 1) await git(repo.root, 'commit', '-q', '--allow-empty', '-m', `layer ${i + 1}`);
+    }
     const stack: StackFile = {
       version: 2, parent: m.runId, pipeline: 'feature', ticket: `${REPO}#5`, issue: 5, repo: REPO, base: 'main', followed: true,
       prs: TITLES.map((title, i) => ({
@@ -147,8 +150,8 @@ test('three layers: one submit, the PRs recorded, each PR titled and described, 
       [202, `https://${REPO}/pull/202`, 'draft'],
       [203, `https://${REPO}/pull/203`, 'draft'],
     ]);
-    const head = (await git(fx.meta.worktree, 'rev-parse', 'HEAD')).trim();
-    assert.deepEqual(stack.prs.map((p) => p.head), [head, head, head]);
+    const heads = await Promise.all(stack.prs.map(async (p) => (await git(fx.meta.worktree, 'rev-parse', p.branch)).trim()));
+    assert.deepEqual(stack.prs.map((p) => p.head), heads);
     assert.ok(stack.openedAt !== undefined && !Number.isNaN(Date.parse(stack.openedAt)), stack.openedAt);
 
     assert.deepEqual(ghCalls(fx, 'editPr').map((a) => [a[0], a[1], a[3]]), [[REPO, 201, TITLES[0]], [REPO, 202, TITLES[1]], [REPO, 203, TITLES[2]]]);
@@ -242,6 +245,23 @@ test('a rebase in progress in the worktree escalates before anything is submitte
   }
 });
 
+for (const k of [1, 2]) {
+  test(`a layer ${k} with no commits of its own escalates before anything is submitted`, async () => {
+    const fx = await setup({ empty: k });
+    try {
+      const r = await fx.run();
+      assert.equal(r.status, 'escalate');
+      assert.equal(
+        r.reason,
+        `stack.open: layer ${k} (${layerBranch(fx.meta.runId, k)}) has no commits of its own; GitHub won't open a PR for it. Move its change in, or merge it into a neighbour in layers.md, then perc resume ${fx.meta.runId}`,
+      );
+      assert.deepEqual(stackCalls(fx, 'submit'), []);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+}
+
 test('a layer gh stack view still lists without a PR after submit escalates, naming the branch', async () => {
   const fx = await setup({ numbered: true });
   try {
@@ -282,14 +302,7 @@ test("each layer's head is recorded from git, not from gh stack view", async () 
   try {
     const wt = fx.meta.worktree;
     const [b1, b2, b3] = [1, 2, 3].map((k) => layerBranch(fx.meta.runId, k));
-    // each layer has its own commit
-    for (const [i, b] of [b1!, b2!, b3!].entries()) {
-      await git(wt, 'checkout', '-q', b);
-      if (i > 0) await git(wt, 'merge', '-q', '--ff-only', [b1, b2][i - 1]!);
-      await fs.writeFile(path.join(wt, `l${i + 1}.txt`), `${i + 1}\n`);
-      await git(wt, 'add', '.');
-      await git(wt, 'commit', '-q', '-m', `layer ${i + 1}`);
-    }
+    // each layer has its own commit (setup)
     for (const b of fx.ghStack.views.get(wt)!.branches) b.head = 'f'.repeat(40);
     assert.equal((await fx.run()).status, 'pass');
     const heads = await Promise.all([b1!, b2!, b3!].map(async (b) => (await git(wt, 'rev-parse', b)).trim()));
