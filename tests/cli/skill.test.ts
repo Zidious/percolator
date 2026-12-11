@@ -145,7 +145,11 @@ test("#88 the help of skill install names the agent's personal skills folder, wh
 
 const schemaLine = `The config schema, with a description of every key: ${path.resolve(import.meta.dirname, '..', '..', 'schema', 'percolator.schema.json')}\n`;
 const today = async () => `${await fs.readFile(skillPath(), 'utf8')}\n${schemaLine}`;
-const old = stubText({ name: 'percolator-config', description: 'old' });
+const old = stubText({ name: 'percolator-config', description: 'old' }, '1.0.0');
+/** A stub as 0.1.0-beta.3 wrote it: no version line. */
+const legacy = (text: string) => text.replace(/^<!-- percolator:skill-version .* -->\n/m, '');
+const aheadNotice = (file: string, installed: string, shipped: string) =>
+  `${file} was installed for percolator-config skill ${installed}, newer than the skill ${shipped} this perc ships: a later perc ships an updated skill. Tell the user to upgrade perc to get it; do not reinstall this stub.\n`;
 const notice = (file: string, agent: string, readers = '') =>
   `${file} is out of date for this perc: tell the user to run \`perc skill install --agent ${agent}\` to refresh it${readers}; do not run it yourself.\n`;
 async function put(file: string, text: string) {
@@ -271,4 +275,45 @@ test('#88 perc skill checks no claude stub under a relative CLAUDE_CONFIG_DIR, a
   const { code, out, err } = await run(['skill'], home, { CLAUDE_CONFIG_DIR: 'cfg' });
   assert.deepEqual({ code, err }, { code: 0, err: '' });
   assert.equal(out, `${notice(gemini, 'gemini')}\n${await today()}`);
+});
+
+test('perc skill install writes a stub recording the skill version', async () => {
+  const home = await tmpHome();
+  const file = stubFile(home, '.claude');
+  assert.equal((await run(['skill', 'install', '--agent', 'claude'], home)).code, 0);
+  assert.ok((await fs.readFile(file, 'utf8')).includes('<!-- percolator:skill-version 1.0.0 -->'));
+  assert.equal((await run(['skill', 'install', '--agent', 'claude'], home)).out, `${file} is up to date\n`);
+});
+
+test('perc skill tells the user to upgrade perc for a stub newer than this perc', async () => {
+  const home = await tmpHome();
+  const file = stubFile(home, '.claude');
+  await put(file, stubText({ name: 'percolator-config', description: 'old' }, '2.0.0'));
+  const before = await snapshot(file);
+  const { code, out, err } = await run(['skill'], home);
+  assert.deepEqual({ code, err }, { code: 0, err: '' });
+  assert.equal(out, `${aheadNotice(file, '2.0.0', '1.0.0')}\n${await today()}`);
+  assert.ok(!out.split('\n\n')[0]!.includes('perc skill install'), out);
+  assert.deepEqual(await snapshot(file), before);
+});
+
+test('perc skill names an unversioned stub from 0.1.0-beta.3 as out of date', async () => {
+  const home = await tmpHome();
+  const file = stubFile(home, '.claude');
+  assert.equal((await run(['skill', 'install', '--agent', 'claude'], home)).code, 0);
+  await fs.writeFile(file, legacy(await fs.readFile(file, 'utf8')));
+  const { code, out } = await run(['skill'], home);
+  assert.equal(code, 0);
+  assert.equal(out, `${notice(file, 'claude')}\n${await today()}`);
+});
+
+test('perc skill lists ahead and stale stubs in folder order', async () => {
+  const home = await tmpHome();
+  const claude = stubFile(home, '.claude');
+  const gemini = stubFile(home, '.gemini');
+  await put(claude, stubText({ name: 'percolator-config', description: 'old' }, '2.0.0'));
+  await put(gemini, old);
+  const { code, out } = await run(['skill'], home);
+  assert.equal(code, 0);
+  assert.equal(out, `${aheadNotice(claude, '2.0.0', '1.0.0')}${notice(gemini, 'gemini')}\n${await today()}`);
 });

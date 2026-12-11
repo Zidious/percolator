@@ -14,7 +14,7 @@ import {
   stubState,
   stubText,
 } from '../../src/skill/install.ts';
-import { readSkill, skillFrontmatter, skillPath } from '../../src/skill/skill.ts';
+import { readSkill, skillFrontmatter, skillPath, skillVersion } from '../../src/skill/skill.ts';
 import { UsageError } from '../../src/util/errors.ts';
 
 const roots: string[] = [];
@@ -27,7 +27,13 @@ after(async () => {
   for (const r of roots) await fs.rm(r, { recursive: true, force: true });
 });
 
-const realStub = async () => stubText(skillFrontmatter(await readSkill(), skillPath()));
+const realStub = async () => {
+  const text = await readSkill();
+  return stubText(skillFrontmatter(text, skillPath()), skillVersion(text, skillPath()));
+};
+/** A stub as 0.1.0-beta.3 wrote it: no version line. */
+const legacy = (text: string) => text.replace(/^<!-- percolator:skill-version .* -->\n/m, '');
+const fm = { name: 'percolator-config', description: 'd' };
 const target = (home: string) => path.join(home, '.claude', 'skills', 'percolator-config', 'SKILL.md');
 const foreignError = (file: string) => ({
   message: `${file} is a percolator-config skill perc did not write; remove it (or its folder) and rerun perc skill install, or keep it and skip the install`,
@@ -109,7 +115,7 @@ test("#88 skillDir and sharedBy follow CLAUDE_CONFIG_DIR for claude only", () =>
 
 test("the stub's frontmatter is valid YAML with the real name and description", async () => {
   const fm = skillFrontmatter(await readSkill(), skillPath());
-  const text = stubText(fm);
+  const text = stubText(fm, '1.0.0');
   assert.ok(text.startsWith('---\nname: percolator-config\ndescription: "'));
   const body = text.slice('---\n'.length, text.indexOf('\n---\n'));
   assert.deepEqual(parse(body), { name: 'percolator-config', description: fm.description });
@@ -117,6 +123,11 @@ test("the stub's frontmatter is valid YAML with the real name and description", 
   assert.equal(after.split('\n')[0], STUB_MARKER);
   assert.ok(text.includes('Run `perc skill` and follow what it prints'));
   assert.ok(!text.includes('\r'));
+});
+
+test('the stub records the shipped skill version on the line after the marker', async () => {
+  const lines = (await realStub()).split('\n');
+  assert.equal(lines[lines.indexOf(STUB_MARKER) + 1], '<!-- percolator:skill-version 1.0.0 -->');
 });
 
 test('install writes the stub and reports a change', async () => {
@@ -148,7 +159,7 @@ test('install rewrites its own stub from an older perc', async () => {
   const home = await tmp();
   const file = target(home);
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, stubText({ name: 'percolator-config', description: 'old' }));
+  await fs.writeFile(file, legacy(stubText({ name: 'percolator-config', description: 'old' }, '1.0.0')));
   const r = await installStub('claude', home, {});
   assert.equal(r.changed, true);
   assert.equal(await fs.readFile(file, 'utf8'), await realStub());
@@ -186,12 +197,14 @@ test('install fills an existing folder that has no SKILL.md', async () => {
   assert.equal(r.changed, true);
 });
 
-test('install reads name and description from the skill file it is given', async () => {
+test('install reads name, description and version from the skill file it is given', async () => {
   const home = await tmp();
   const skill = path.join(await tmp(), 'SKILL.md');
-  await fs.writeFile(skill, '---\nname: percolator-config\ndescription: Use when testing\n---\n');
+  await fs.writeFile(skill, '---\nname: percolator-config\ndescription: Use when testing\nversion: 2.3.4\n---\n');
   const r = await installStub('claude', home, {}, skill);
-  assert.ok((await fs.readFile(r.file, 'utf8')).includes('description: "Use when testing"'));
+  const text = await fs.readFile(r.file, 'utf8');
+  assert.ok(text.includes('description: "Use when testing"'));
+  assert.ok(text.includes('<!-- percolator:skill-version 2.3.4 -->'));
 });
 
 test('install refuses a percolator-config link to a folder that no longer exists and writes nothing', async () => {
@@ -215,7 +228,7 @@ async function put(file: string, text: string) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, text);
 }
-const old = stubText({ name: 'percolator-config', description: 'old' });
+const old = stubText({ name: 'percolator-config', description: 'old' }, '1.0.0');
 async function danglingLink(home: string): Promise<string> {
   const gone = path.join(home, 'gone', 'percolator-config');
   await fs.mkdir(gone, { recursive: true });
@@ -239,6 +252,58 @@ test('stubState classifies missing, foreign, current and stale', async () => {
   assert.equal(await stubState(f, stub), 'stale');
 });
 
+test('stubState reads a higher recorded version as ahead', async () => {
+  const home = await tmp();
+  const f = target(home);
+  const stub = await realStub();
+  await put(f, stubText(skillFrontmatter(await readSkill(), skillPath()), '1.0.1'));
+  assert.equal(await stubState(f, stub), 'ahead');
+  await fs.writeFile(f, stubText({ name: 'percolator-config', description: 'old' }, '2.0.0'));
+  assert.equal(await stubState(f, stub), 'ahead');
+});
+
+test('stubState compares versions numerically', async () => {
+  const home = await tmp();
+  const f = target(home);
+  await put(f, stubText(fm, '10.0.0'));
+  assert.equal(await stubState(f, stubText(fm, '9.0.0')), 'ahead');
+});
+
+test('stubState reads a lower version, no version and different text at the same version as stale', async () => {
+  const home = await tmp();
+  const f = target(home);
+  const stub = await realStub();
+  await put(f, stubText(skillFrontmatter(await readSkill(), skillPath()), '0.9.0'));
+  assert.equal(await stubState(f, stub), 'stale');
+  await fs.writeFile(f, legacy(stub));
+  assert.equal(await stubState(f, stub), 'stale');
+  await fs.writeFile(f, old);
+  assert.equal(await stubState(f, stub), 'stale');
+});
+
+test('install rewrites an ahead stub as it does a stale one', async () => {
+  const home = await tmp();
+  await put(target(home), stubText({ name: 'percolator-config', description: 'old' }, '2.0.0'));
+  assert.deepEqual(await installStub('claude', home, {}), { file: target(home), changed: true });
+  assert.equal(await fs.readFile(target(home), 'utf8'), await realStub());
+});
+
+test('staleStubs reports an ahead stub with both versions', async () => {
+  const home = await tmp();
+  await put(stubAt(home, '.claude'), stubText({ name: 'percolator-config', description: 'old' }, '2.0.0'));
+  assert.deepEqual(await staleStubs(home, {}), [
+    { file: stubAt(home, '.claude'), agents: ['claude'], kind: 'ahead', installed: '2.0.0', shipped: '1.0.0' },
+  ]);
+});
+
+test('staleStubs reports nothing when the shipped skill has no version', async () => {
+  const home = await tmp();
+  await put(stubAt(home, '.claude'), old);
+  const skill = path.join(await tmp(), 'SKILL.md');
+  await fs.writeFile(skill, '---\nname: percolator-config\ndescription: d\n---\nbody\n');
+  assert.deepEqual(await staleStubs(home, {}, skill), []);
+});
+
 test('stubState reports a dangling percolator-config link', async () => {
   const home = await tmp();
   await danglingLink(home);
@@ -254,22 +319,22 @@ test('staleStubs reports nothing in an empty home', async () => {
 test('staleStubs reports a stale stub in one folder', async () => {
   const home = await tmp();
   await put(stubAt(home, '.claude'), old);
-  assert.deepEqual(await staleStubs(home, {}), [{ file: stubAt(home, '.claude'), agents: ['claude'] }]);
+  assert.deepEqual(await staleStubs(home, {}), [{ file: stubAt(home, '.claude'), agents: ['claude'], kind: 'stale' }]);
 });
 
 test('staleStubs reports the shared folder once with every agent that reads it', async () => {
   const home = await tmp();
   await put(stubAt(home, '.agents'), old);
-  assert.deepEqual(await staleStubs(home, {}), [{ file: stubAt(home, '.agents'), agents: ['codex', 'copilot', 'cursor'] }]);
+  assert.deepEqual(await staleStubs(home, {}), [{ file: stubAt(home, '.agents'), agents: ['codex', 'copilot', 'cursor'], kind: 'stale' }]);
 });
 
 test('staleStubs reports every stale folder once, in order', async () => {
   const home = await tmp();
   for (const f of ['.gemini', '.agents', '.claude']) await put(stubAt(home, f), old);
   assert.deepEqual(await staleStubs(home, {}), [
-    { file: stubAt(home, '.claude'), agents: ['claude'] },
-    { file: stubAt(home, '.agents'), agents: ['codex', 'copilot', 'cursor'] },
-    { file: stubAt(home, '.gemini'), agents: ['gemini'] },
+    { file: stubAt(home, '.claude'), agents: ['claude'], kind: 'stale' },
+    { file: stubAt(home, '.agents'), agents: ['codex', 'copilot', 'cursor'], kind: 'stale' },
+    { file: stubAt(home, '.gemini'), agents: ['gemini'], kind: 'stale' },
   ]);
 });
 
@@ -300,7 +365,7 @@ test('staleStubs skips folders it cannot read and checks the rest', async () => 
   await fs.mkdir(stubAt(home, '.claude'), { recursive: true });
   await put(path.join(home, '.gemini', 'skills'), 'not a folder\n');
   await put(stubAt(home, '.agents'), old);
-  assert.deepEqual(await staleStubs(home, {}), [{ file: stubAt(home, '.agents'), agents: ['codex', 'copilot', 'cursor'] }]);
+  assert.deepEqual(await staleStubs(home, {}), [{ file: stubAt(home, '.agents'), agents: ['codex', 'copilot', 'cursor'], kind: 'stale' }]);
 });
 
 test('staleStubs follows a linked folder to a current stub', async () => {
@@ -339,12 +404,12 @@ test('#88 staleStubs looks for the claude stub under an absolute CLAUDE_CONFIG_D
   const file = path.join(cfg, 'skills', 'percolator-config', 'SKILL.md');
   await put(file, old);
   await put(stubAt(home, '.claude'), old);
-  assert.deepEqual(await staleStubs(home, { CLAUDE_CONFIG_DIR: cfg }), [{ file, agents: ['claude'] }]);
+  assert.deepEqual(await staleStubs(home, { CLAUDE_CONFIG_DIR: cfg }), [{ file, agents: ['claude'], kind: 'stale' }]);
 });
 
 test('#88 staleStubs skips claude under a relative CLAUDE_CONFIG_DIR and checks the rest', async () => {
   const home = await tmp();
   await put(stubAt(home, '.claude'), old);
   await put(stubAt(home, '.gemini'), old);
-  assert.deepEqual(await staleStubs(home, { CLAUDE_CONFIG_DIR: 'cfg' }), [{ file: stubAt(home, '.gemini'), agents: ['gemini'] }]);
+  assert.deepEqual(await staleStubs(home, { CLAUDE_CONFIG_DIR: 'cfg' }), [{ file: stubAt(home, '.gemini'), agents: ['gemini'], kind: 'stale' }]);
 });

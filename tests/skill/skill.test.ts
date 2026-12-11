@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { readSkill, skillFrontmatter, skillPath } from '../../src/skill/skill.ts';
+import { readSkill, skillFrontmatter, skillPath, skillVersion } from '../../src/skill/skill.ts';
 
 test('skillPath is the shipped SKILL.md beside src/ and dist/', () => {
   assert.equal(skillPath(), path.resolve(import.meta.dirname, '..', '..', 'skills', 'percolator-config', 'SKILL.md'));
@@ -51,4 +51,14 @@ test('skillFrontmatter names the file when the frontmatter is not YAML', () => {
   assert.throws(() => skillFrontmatter('---\nname: x\ndescription: a: b\n---\nbody', 'F'), {
     message: 'F: its frontmatter has no name or description line; restore it from the Percolator package',
   });
+});
+
+test("skillVersion reads the shipped skill's version", async () => {
+  assert.equal(skillVersion(await readSkill(), skillPath()), '1.0.0');
+});
+
+test('skillVersion names the file when the version is missing or not major.minor.patch', () => {
+  const expected = { message: 'F: its frontmatter has no version line (major.minor.patch); restore it from the Percolator package' };
+  assert.throws(() => skillVersion('---\nname: x\ndescription: d\nversion: 1.0\n---\nbody', 'F'), expected);
+  assert.throws(() => skillVersion('---\nname: x\ndescription: d\n---\nbody', 'F'), expected);
 });

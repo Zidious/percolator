@@ -3,7 +3,8 @@ import path from 'node:path';
 import { UsageError } from '../util/errors.ts';
 import { exists, writeFileAtomic } from '../util/fs.ts';
 import { claudeHome, foldCase, toPosix } from '../util/paths.ts';
-import { readSkill, skillFrontmatter, skillPath } from './skill.ts';
+import { versionAtLeast } from '../tracker/gh-stack.ts';
+import { readSkill, skillFrontmatter, skillPath, skillVersion } from './skill.ts';
 
 export const SKILL_AGENTS = ['claude', 'codex', 'copilot', 'cursor', 'gemini'] as const;
 export type SkillAgent = (typeof SKILL_AGENTS)[number];
@@ -59,12 +60,18 @@ export function sharedBy(agent: SkillAgent, home: string, env: NodeJS.ProcessEnv
 
 export const STUB_MARKER = '<!-- percolator:skill-stub -->';
 
-export function stubText(fm: { name: string; description: string }): string {
+const SKILL_VERSION_LINE = /^<!-- percolator:skill-version (\d+\.\d+\.\d+) -->$/m;
+
+/** The skill version a stub records, or `undefined` when its line is missing or malformed. */
+export const stubVersion = (text: string): string | undefined => SKILL_VERSION_LINE.exec(text)?.[1];
+
+export function stubText(fm: { name: string; description: string }, version: string): string {
   return `---
 name: ${fm.name}
 description: ${JSON.stringify(fm.description)}
 ---
 ${STUB_MARKER}
+<!-- percolator:skill-version ${version} -->
 
 # ${fm.name}
 
@@ -87,18 +94,39 @@ async function isDanglingLink(p: string): Promise<boolean> {
 
 const stubIn = (skills: string) => path.join(skills, 'percolator-config', 'SKILL.md');
 
-export type StubState = 'missing' | 'dangling' | 'foreign' | 'current' | 'stale';
+export type StubState = 'missing' | 'dangling' | 'foreign' | 'current' | 'ahead' | 'stale';
+
+/** The state of the stub at `file` and, when one was read, its text. */
+async function stubCheck(
+  file: string,
+  stub: string,
+): Promise<{ state: Exclude<StubState, 'ahead'> } | { state: 'ahead'; installed: string }> {
+  if (await isDanglingLink(path.dirname(file))) return { state: 'dangling' };
+  if (!(await exists(file))) return { state: 'missing' };
+  const current = await fs.readFile(file, 'utf8');
+  if (!current.includes(STUB_MARKER)) return { state: 'foreign' };
+  if (current === stub) return { state: 'current' };
+  const recorded = stubVersion(current);
+  const shipped = stubVersion(stub);
+  if (recorded !== undefined && shipped !== undefined && !versionAtLeast(shipped, recorded)) {
+    return { state: 'ahead', installed: recorded };
+  }
+  return { state: 'stale' };
+}
 
 /**
- * How the installed stub at `file` compares with `stub`. Reads only: a path that cannot be lstat-ed
- * counts as missing, and an error reading a file that exists is thrown.
+ * How the installed stub at `file` compares with `stub`: `ahead` when it records a higher skill version,
+ * `stale` when it differs otherwise. Reads only: a path that cannot be lstat-ed counts as missing, and an
+ * error reading a file that exists is thrown.
  */
 export async function stubState(file: string, stub: string): Promise<StubState> {
-  if (await isDanglingLink(path.dirname(file))) return 'dangling';
-  if (!(await exists(file))) return 'missing';
-  const current = await fs.readFile(file, 'utf8');
-  if (!current.includes(STUB_MARKER)) return 'foreign';
-  return current === stub ? 'current' : 'stale';
+  return (await stubCheck(file, stub)).state;
+}
+
+/** The stub this perc writes for the skill in `skillFile`. */
+async function shippedStub(skillFile: string): Promise<string> {
+  const text = await readSkill(skillFile);
+  return stubText(skillFrontmatter(text, skillFile), skillVersion(text, skillFile));
 }
 
 /** Write the stub into the agent's skills folder; never touches a skill perc did not write. */
@@ -109,7 +137,7 @@ export async function installStub(
   skillFile: string = skillPath(),
 ): Promise<{ file: string; changed: boolean }> {
   const file = stubIn(skillDir(agent, home, env));
-  const stub = stubText(skillFrontmatter(await readSkill(skillFile), skillFile));
+  const stub = await shippedStub(skillFile);
   const state = await stubState(file, stub);
   if (state === 'dangling') {
     throw new Error(
@@ -127,11 +155,14 @@ export async function installStub(
   return { file, changed: true };
 }
 
-export type StaleStub = { file: string; agents: SkillAgent[] };
+export type StaleStub =
+  | { file: string; agents: SkillAgent[]; kind: 'stale' }
+  | { file: string; agents: SkillAgent[]; kind: 'ahead'; installed: string; shipped: string };
 
 /**
- * Every installed stub perc wrote that differs from the one this perc would write, one per folder.
- * Writes nothing; a folder it cannot read is skipped.
+ * Every installed stub perc wrote that differs from the one this perc would write, one per folder:
+ * `ahead` when it records a higher skill version, `stale` otherwise. Writes nothing; a folder it cannot
+ * read is skipped.
  */
 export async function staleStubs(
   home: string,
@@ -139,8 +170,11 @@ export async function staleStubs(
   skillFile: string = skillPath(),
 ): Promise<StaleStub[]> {
   let stub: string;
+  let shipped: string;
   try {
-    stub = stubText(skillFrontmatter(await readSkill(skillFile), skillFile));
+    const text = await readSkill(skillFile);
+    shipped = skillVersion(text, skillFile);
+    stub = stubText(skillFrontmatter(text, skillFile), shipped);
   } catch {
     return [];
   }
@@ -151,8 +185,9 @@ export async function staleStubs(
     const agents = sharedBy(agent, home, env);
     if (agents[0] !== agent) continue;
     const file = stubIn(dir);
-    const state = await stubState(file, stub).catch(() => undefined);
-    if (state === 'stale') stale.push({ file, agents });
+    const check = await stubCheck(file, stub).catch(() => undefined);
+    if (check?.state === 'stale') stale.push({ file, agents, kind: 'stale' });
+    if (check?.state === 'ahead') stale.push({ file, agents, kind: 'ahead', installed: check.installed, shipped });
   }
   return stale;
 }

@@ -10,6 +10,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 test('percolator-config skill has frontmatter and drives perc', async () => {
   const text = await fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
   assert.ok(text.startsWith('---\nname: percolator-config\ndescription: '), 'frontmatter must open with name and description');
+  assert.match(text.slice(0, text.indexOf('\n---\n')), /^version: \d+\.\d+\.\d+$/m, 'frontmatter must carry the skill version');
   assert.ok(text.includes('perc init'), 'skill must tell the agent to run perc init');
   assert.ok(text.includes('perc validate'), 'skill must tell the agent to run perc validate');
 });
