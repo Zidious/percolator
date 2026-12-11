@@ -1291,6 +1291,31 @@ test('a fan-out slice asking questions is answered by its own id, and its own dr
   }
 });
 
+test('#129 resuming a paused slice resumes its fan-out parent, which paused only because of it', async () => {
+  const { e, meta, sliceDir } = await epicRun();
+  try {
+    const slice = `${meta.runId}-s1`;
+    // s1 pauses (its driver gone); with max_parallel 1 nothing else runs, so the parent pauses on it
+    e.onSleep.fn = async () => {
+      if (!(await exists(path.join(sliceDir(1), 'state.json')))) return;
+      const child = JSON.parse(await fs.readFile(path.join(sliceDir(1), 'run.json'), 'utf8')) as RunMeta;
+      e.deps.hc.terminals.get(child.driver)!.state = 'finished';
+      await saveState(sliceDir(1), { ...(await loadState(sliceDir(1))), status: 'paused', pausedReason: 'escalate: implement' });
+    };
+    const paused = await drive(meta.runId, e.deps);
+    assert.equal(paused.status, 'paused');
+    assert.match(paused.pausedReason ?? '', new RegExp(`slice\\(s\\) ${slice} paused`));
+    assert.deepEqual(driverRuns(e), [slice]);
+    // the owner resumes the slice: its driver starts, and so does the parent's
+    e.onSleep.fn = async () => {};
+    await drive(slice, e.deps);
+    assert.deepEqual(driverRuns(e), [slice, meta.runId]);
+    assert.ok(e.out.includes(`resumed run ${meta.runId}, which was waiting on ${slice}`), e.out.join('\n'));
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('stackTask: the layers stage and its cap, and once stack.json exists the build stage and its layers; nothing without a stack', () => {
   const graph = { stack: { layersStage: 'plan', buildStage: 'implement' } };
   assert.deepEqual(stackTask({ stack: { max_prs: 3 } }, graph, undefined), { layersStage: 'plan', maxPrs: 3 });
