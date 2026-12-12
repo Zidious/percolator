@@ -21,6 +21,7 @@ import { materializeGrounds, runDir } from '../workspace/run-dir.ts';
 import { ensureWorktree } from '../workspace/worktree.ts';
 import { numberFindings } from './answer.ts';
 import { builtinHandlers } from './builtins.ts';
+import { pausedSlices, resumeFanOutParent, slicesResumed } from './fan-out.ts';
 import { unnamed } from './next-steps.ts';
 import { acquireDriverLock, liveness } from './lock.ts';
 import { gatesWaitingOn } from './meta.ts';
@@ -57,6 +58,7 @@ export async function drive(runId: string, deps: DriverDeps, { inDriverTerminal 
   const now = deps.now ?? (() => new Date());
   const release = await acquireDriverLock(dir, runId, {
     ...liveness(deps),
+    hc: deps.hc,
     ...(deps.selfTerminal !== undefined ? { terminal: deps.selfTerminal } : {}),
     now,
   });
@@ -162,6 +164,9 @@ async function driveHeld(
     await fs.rm(attentionFile, { force: true });
   };
   await save(state);
+  // saved running first, so a fan-out parent resumed here waits on this slice instead of pausing on it again
+  const woke = await resumeFanOutParent(meta, deps);
+  if (woke !== undefined) deps.out(woke);
   // one line per step start and end, so the driver's terminal shows where the run is
   // each wrapper answers only its own steps (groom; the router's choose agent and pick gate) and passes the rest on
   const reusing = reusePriorGroom(skipDecidedRoute(runtime, dir, v.pipeline), dir);
@@ -173,23 +178,33 @@ async function driveHeld(
       return outcome;
     },
   };
-  const end = await runGraph(v.graph, state, {
-    runtime: logged,
-    save,
-    now: () => now().toISOString(),
-    inputs: meta.inputs,
-    readOutput: (rel) => fs.readFile(path.join(dir, rel), 'utf8'),
-  });
+  const walk = (s: RunState) =>
+    runGraph(v.graph, s, {
+      runtime: logged,
+      save,
+      now: () => now().toISOString(),
+      inputs: meta.inputs,
+      readOutput: (rel) => fs.readFile(path.join(dir, rel), 'utf8'),
+    });
+  let end = await walk(state);
+  // a slice resumed while this run was pausing on it found it not yet paused and left it: wait on the slices again
+  while (await slicesResumed(runId, dir, deps.home, end, deps.out)) {
+    deps.out(`${end.currentStep}: no slice is paused any more; waiting on them again`);
+    // saved running before it waits again, so perc status and the panel stop showing it paused
+    end.status = 'running';
+    delete end.pausedReason;
+    delete end.pausedCap;
+    await save(end);
+    end = await walk(end);
+  }
 
   if (end.status === 'paused') {
     // the findings file is split once, here, so perc status and perc answer number the same items
     if (await numberFindings(dir, end)) await saveState(dir, end);
     deps.out(`run ${runId} paused at ${end.currentStep}: ${unnamed(end.pausedReason ?? '', end.currentStep ?? '')}`);
-    deps.out(
-      end.asking !== undefined
-        ? `answer with: perc answer ${runId} (perc status ${runId} lists them)`
-        : `resume with: perc resume ${runId}`,
-    );
+    if (end.asking !== undefined) deps.out(`answer with: perc answer ${runId} (perc status ${runId} lists them)`);
+    // paused on its slices, it resumes by itself once they are (its reason says so)
+    else if (pausedSlices(end.pausedReason) === undefined) deps.out(`resume with: perc resume ${runId}`);
     return end;
   }
   await sweepTerminals(deps.hc, runId, { exceptRole: 'driver' });

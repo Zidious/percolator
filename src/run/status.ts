@@ -16,7 +16,7 @@ import type { Waiting } from '../tracker/gate-store.ts';
 import { latest, prUrl, readLatest } from './outputs.ts';
 import { readRunGraph } from './graph-file.ts';
 import type { RunGraphLoop, RunGraphStep } from './graph-file.ts';
-import { liveness, lockIsLive, pidAlive, readDriverLock } from './lock.ts';
+import { leftByDeadTerminal, liveness, lockIsLive, pidAlive, readDriverLock } from './lock.ts';
 import type { DriverLock } from './lock.ts';
 import { readFanOut } from './fan-out.ts';
 import type { FanOutFile } from './fan-out.ts';
@@ -68,6 +68,8 @@ export async function driverLiveness(dir: string, meta: RunMeta, deps: DriverDep
   if (hcError !== undefined && lock === undefined) return { alive: null, hcError };
   const out: DriverLiveness = { alive: false, ...(hcError !== undefined ? { hcError } : {}) };
   if (lock === undefined || !lockIsLive(lock, liveness(deps))) return out;
+  // with hc down, a lock naming a terminal cannot be told from one its dead terminal left: trust it
+  if (hcError === undefined && (await leftByDeadTerminal(lock, deps.hc).catch(() => false))) return out;
   return { ...out, alive: lock.host === os.hostname() ? true : null, lock };
 }
 

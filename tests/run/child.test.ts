@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, test } from 'node:test';
 import { loadState, saveState } from '../../src/engine/state.ts';
@@ -169,6 +170,57 @@ describe('linked runs', { concurrency: true }, () => {
       await assert.rejects(startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps), {
         message: 'linked run child-1 cannot be resumed: run child-1 was started with a different graph (its config or the Percolator version changed since); start a new run',
       });
+      assert.equal(runCalls(e).length, 1);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('a running child driven in the foreground (a live driver.json lock, no live terminal) is left to that process', async () => {
+    const e = await setupRunEnv({ extra: HOTFIX });
+    try {
+      const parent = await prepareParent(e);
+      const child = await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps);
+      const dir = path.join(e.home, '.percolator', 'runs', 'child-1');
+      // perc resume --foreground child-1: its old driver terminal is finished, another process holds the lock
+      e.deps.hc.terminals.get(child.driver)!.state = 'finished';
+      await fs.writeFile(path.join(dir, 'driver.json'), JSON.stringify({ pid: 4242, host: os.hostname(), terminal: null, startedAt: new Date().toISOString() }));
+      const deps = { ...e.deps, pidAlive: (pid: number) => pid === 4242 };
+      assert.deepEqual(await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, deps), child);
+      assert.equal(runCalls(e).length, 1);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test('a lock left by the dead driver terminal (its pid reused) is not a foreground drive: the child is relaunched', async () => {
+    const e = await setupRunEnv({ extra: HOTFIX });
+    try {
+      const parent = await prepareParent(e);
+      const child = await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps);
+      const dir = path.join(e.home, '.percolator', 'runs', 'child-1');
+      // Herdr restarted: the driver terminal is gone, its driver.json is left behind and pid 4242 belongs to another process
+      const term = e.deps.hc.terminals.get(child.driver)!;
+      term.state = 'finished';
+      await fs.writeFile(path.join(dir, 'driver.json'), JSON.stringify({ pid: 4242, host: os.hostname(), terminal: term.address, startedAt: new Date().toISOString() }));
+      const deps = { ...e.deps, pidAlive: (pid: number) => pid === 4242 };
+      assert.deepEqual(await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, deps), child);
+      assert.equal(runCalls(e).length, 2);
+    } finally {
+      await e.cleanup();
+    }
+  });
+
+  test("a running child whose lock is held on another host (naming that host's terminal) is left to that host's driver", async () => {
+    const e = await setupRunEnv({ extra: HOTFIX });
+    try {
+      const parent = await prepareParent(e);
+      const child = await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps);
+      const dir = path.join(e.home, '.percolator', 'runs', 'child-1');
+      // the child is driven on host B: its terminal is not in this host's Herdr, and its pid cannot be checked from here
+      e.deps.hc.terminals.get(child.driver)!.state = 'finished';
+      await fs.writeFile(path.join(dir, 'driver.json'), JSON.stringify({ pid: 4242, host: `${os.hostname()}-b`, terminal: 'w9:t9', startedAt: new Date().toISOString() }));
+      assert.deepEqual(await startLinkedRun({ parent, pipeline: 'hotfix', ticket: parent.ticket!, runId: 'child-1' }, e.deps), child);
       assert.equal(runCalls(e).length, 1);
     } finally {
       await e.cleanup();

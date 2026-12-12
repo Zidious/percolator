@@ -373,7 +373,7 @@ test('status <id> of a gate that waits only locally says how to answer it', asyn
   }
 });
 
-test('status during a foreground drive reports the driver pid, not a dead driver', async () => {
+serialTest('status during a foreground drive reports the driver pid, not a dead driver', async () => {
   const e = await setup();
   try {
     let during: { code: number; out: string; err: string } | undefined;
@@ -385,7 +385,8 @@ test('status during a foreground drive reports the driver pid, not a dead driver
       }
       return false;
     };
-    const r = await e.perc(runArgv(e, '--foreground'));
+    // a foreground drive outside any hc terminal; one inside a terminal the fake hc does not list would read as left behind
+    const r = await withTerminalId(undefined, () => e.perc(runArgv(e, '--foreground')));
     assert.equal(r.code, 0, r.err);
     assert.equal(during?.code, 0, during?.err);
     assert.equal(during!.out.split('\n')[7], `  detail driver pid ${process.pid}`);
@@ -513,7 +514,7 @@ test('status --json rejects extra positionals', async () => {
   }
 });
 
-test('resume is refused while a foreground drive holds the run', async () => {
+serialTest('resume is refused while a foreground drive holds the run', async () => {
   const e = await setup();
   try {
     let during: { code: number; out: string; err: string } | undefined;
@@ -526,7 +527,8 @@ test('resume is refused while a foreground drive holds the run', async () => {
       }
       return false;
     };
-    const r = await e.perc(runArgv(e, '--foreground'), { ...e.deps, pid: 4242, pidAlive: (p) => p === 4242 });
+    // a foreground drive outside any hc terminal; one inside a terminal the fake hc does not list would read as left behind
+    const r = await withTerminalId(undefined, () => e.perc(runArgv(e, '--foreground'), { ...e.deps, pid: 4242, pidAlive: (p) => p === 4242 }));
     assert.equal(r.code, 0, r.err);
     assert.equal(during?.code, 1);
     assert.equal(during!.err, `run ${id} is already being driven by process 4242\n`);
@@ -568,6 +570,28 @@ serialTest('a stale driver lock (dead pid on this host) is replaced, then remove
     assert.equal(r.code, 0, r.err);
     assert.deepEqual(held, { pid: 4242, host: os.hostname(), terminal: null, startedAt: NOW.toISOString() });
     assert.equal(await exists(lockFile), false);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+serialTest('a lock left by its dead driver terminal (its pid reused) is replaced on resume', async () => {
+  const e = await setup();
+  try {
+    const meta = await e.prepare();
+    const lockFile = path.join(e.dir(meta.runId), 'driver.json');
+    // Herdr restarted: the driver terminal is gone, its driver.json is left behind and pid 5555 belongs to another process
+    await writeJson(lockFile, { pid: 5555, host: os.hostname(), terminal: 'w9:t9', startedAt: NOW.toISOString() });
+    let held: unknown;
+    e.onWait.fn = async (t) => {
+      if (t.labels['percolator.step'] === 'plan' && held === undefined) held = JSON.parse(await fs.readFile(lockFile, 'utf8'));
+      return false;
+    };
+    const r = await withTerminalId(undefined, () =>
+      e.perc(['resume', meta.runId, '--foreground'], { ...e.deps, pid: 4242, pidAlive: (p) => p === 4242 || p === 5555 }),
+    );
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(held, { pid: 4242, host: os.hostname(), terminal: null, startedAt: NOW.toISOString() });
   } finally {
     await e.cleanup();
   }

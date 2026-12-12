@@ -159,6 +159,20 @@ test('deleteRun refuses a foreground driver on this host', async () => {
   }
 });
 
+test('deleteRun deletes a run whose lock was left by its dead driver terminal (its pid reused)', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    // Herdr restarted: the driver terminal is gone, its driver.json is left behind and pid 4242 belongs to another process
+    await fs.writeFile(path.join(e.dir(m), 'driver.json'), JSON.stringify({ pid: 4242, host: os.hostname(), terminal: 'w9:t9', startedAt: NOW.toISOString() }));
+    e.deps.pidAlive = () => true;
+    await del(e, m);
+    await assertDeleted(e, m);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('deleteRun refuses a driver on another host', async () => {
   const e = await setup();
   try {

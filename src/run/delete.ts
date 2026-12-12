@@ -14,7 +14,7 @@ import { isInside } from '../util/paths.ts';
 import { runDir } from '../workspace/run-dir.ts';
 import { WORKTREES_DIR, removeWorktree, worktreeDirty } from '../workspace/worktree.ts';
 import { liveness } from './lock.ts';
-import { lockIsLive, readDriverLock } from './lock.ts';
+import { leftByDeadTerminal, lockIsLive, readDriverLock } from './lock.ts';
 import type { DriverLock } from './lock.ts';
 import { listRuns, readRunMeta } from './meta.ts';
 import type { RunListing, RunMeta } from './meta.ts';
@@ -108,7 +108,7 @@ function drivenBy(id: string, lock: DriverLock): string {
 /** A live `driver.json` lock: a foreground drive, one on another host, or the drive inside the driver terminal. */
 async function liveLock(dir: string, deps: DriverDeps): Promise<DriverLock | undefined> {
   const lock = await readDriverLock(dir);
-  return lock !== undefined && lockIsLive(lock, liveness(deps)) ? lock : undefined;
+  return lock !== undefined && lockIsLive(lock, liveness(deps)) && !(await leftByDeadTerminal(lock, deps.hc)) ? lock : undefined;
 }
 
 /** The live driver terminal, only when it is labelled for this run; a terminal merely named like it is never ours. */
