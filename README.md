@@ -22,7 +22,7 @@ Percolator is a deterministic software factory. Point `perc` at a GitHub issue a
 - **The agent CLIs your config names**, such as `claude` or `codex`.
 - Optional: **the [Herdr](https://herdr.dev) app**, for a workspace per run and the Percolator panel. Without it, set `runtime: { space: false }` in your profile.
 
-Install it with `npm install -g percolator-cli@beta` (or `pnpm add -g percolator-cli@beta`). Percolator is in beta.
+Install it with `npm install -g percolator-cli@beta` (or `pnpm add -g percolator-cli@beta`). Percolator is in beta. `perc --version` shows which version you have.
 
 ## Quick start
 

@@ -680,3 +680,18 @@ test('#41 validate labels a stage loop that asks at its cap "ask", not "continue
   assert.ok(lines.includes('review → implement (max 3, ask)'), r.out);
   assert.ok(lines.includes('approve-groom → groom (max 3, escalate)'));
 });
+
+const pkgVersion = async () =>
+  (JSON.parse(await fs.readFile(path.resolve(import.meta.dirname, '..', '..', 'package.json'), 'utf8')) as { version: string }).version;
+
+test("--version prints package.json's version and exits 0", async () => {
+  const r = await run(['--version']);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, `${await pkgVersion()}\n`);
+  assert.equal(r.err, '');
+});
+
+test('--help lists --version', async () => {
+  const r = await run(['--help']);
+  assert.ok(r.out.includes("      --version  print perc's version"), r.out);
+});

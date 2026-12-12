@@ -14,16 +14,28 @@ export async function readSkill(file: string = skillPath()): Promise<string> {
   return fs.readFile(file, 'utf8');
 }
 
+/** The parsed YAML frontmatter, or `undefined` when there is none or it is not YAML. */
+function frontmatterOf(text: string): Record<string, unknown> | undefined {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
+  try {
+    return block === undefined ? undefined : (parse(block) as Record<string, unknown> | undefined);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The skill's own `version` (major.minor.patch) from its frontmatter. */
+export function skillVersion(text: string, file: string): string {
+  const version = frontmatterOf(text)?.['version'];
+  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error(`${file}: its frontmatter has no version line (major.minor.patch); restore it from the Percolator package`);
+  }
+  return version;
+}
+
 /** The `name` and `description` of the YAML frontmatter. */
 export function skillFrontmatter(text: string, file: string): { name: string; description: string } {
-  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
-  let fm: unknown;
-  try {
-    fm = block === undefined ? undefined : parse(block);
-  } catch {
-    fm = undefined;
-  }
-  const { name, description } = (fm ?? {}) as { name?: unknown; description?: unknown };
+  const { name, description } = (frontmatterOf(text) ?? {}) as { name?: unknown; description?: unknown };
   if (typeof name !== 'string' || typeof description !== 'string') {
     throw new Error(`${file}: its frontmatter has no name or description line; restore it from the Percolator package`);
   }

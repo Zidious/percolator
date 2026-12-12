@@ -21,7 +21,7 @@ profiles:
 
 ## Let an agent edit it
 
-`perc skill install --agent <agent>` gives your agent the `percolator-config` skill (`claude`, `codex`, `copilot`, `cursor` or `gemini`). Ask it for the change you want: it edits the YAML and runs `perc validate` until the config is clean. For any other agent, tell it to run `perc skill` and follow what it prints. After you upgrade perc, `perc skill` names any installed stub that is out of date and the install command that refreshes it.
+`perc skill install --agent <agent>` gives your agent the `percolator-config` skill (`claude`, `codex`, `copilot`, `cursor` or `gemini`). Ask it for the change you want: it edits the YAML and runs `perc validate` until the config is clean. For any other agent, tell it to run `perc skill` and follow what it prints. After you upgrade perc, `perc skill` names any installed stub that is out of date and the install command that refreshes it; if a stub was installed by a newer perc than the one on your PATH, it says to upgrade perc instead.
 
 ## Profiles
 

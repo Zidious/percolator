@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { installStub, isSkillAgent, SKILL_AGENTS, sharedBy, staleStubs } from './skill/install.ts';
 import type { StaleStub } from './skill/install.ts';
 import { readSkill, schemaPath } from './skill/skill.ts';
+import { percVersion } from './version.ts';
 import { initConfig } from './config/init.ts';
 import { configShow, configShowText } from './config/show.ts';
 import { writeJsonSchema } from './config/json-schema.ts';
@@ -212,7 +213,8 @@ commands:
 ${COMMANDS.flatMap((c) => (c.usage === undefined ? [] : [`  ${c.usage[0]}`, ...c.usage.slice(1).map((l) => `      ${l}`)])).join('\n')}
 
 options:
-  -h, --help   show this help
+  -h, --help     show this help
+      --version  print perc's version
 `;
 
 type Options = Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>;
@@ -273,6 +275,9 @@ async function runValidate(args: string[], io: Io, ghStack: GhStack): Promise<nu
 /** `a, b and c`. */
 const andList = (xs: readonly string[]) => `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;
 
+const aheadStubNotice = (s: Extract<StaleStub, { kind: 'ahead' }>) =>
+  `${s.file} was installed for percolator-config skill ${s.installed}, newer than the skill ${s.shipped} this perc ships: a later perc ships an updated skill. Tell the user to upgrade perc to get it; do not reinstall this stub.`;
+
 const staleStubNotice = (s: StaleStub) =>
   `${s.file} is out of date for this perc: tell the user to run \`perc skill install --agent ${s.agents[0]}\` to refresh it${
     s.agents.length > 1 ? ` (${andList(s.agents)} read it)` : ''
@@ -281,7 +286,7 @@ const staleStubNotice = (s: StaleStub) =>
 async function runSkill(args: string[], io: Io, home: string, env: NodeJS.ProcessEnv): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === undefined) {
-    const notes = (await staleStubs(home, env)).map((s) => `${staleStubNotice(s)}\n`).join('');
+    const notes = (await staleStubs(home, env)).map((s) => `${s.kind === 'ahead' ? aheadStubNotice(s) : staleStubNotice(s)}\n`).join('');
     io.stdout(
       `${notes ? `${notes}\n` : ''}${await readSkill()}\nThe config schema, with a description of every key: ${schemaPath()}\n`,
     );
@@ -717,6 +722,10 @@ export async function main(argv: string[], io: Io, deps: Partial<DriverDeps> = {
   const [command, ...rest] = argv;
   if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
     io.stdout(USAGE);
+    return 0;
+  }
+  if (command === '--version') {
+    io.stdout(`${await percVersion()}\n`);
     return 0;
   }
   try {
