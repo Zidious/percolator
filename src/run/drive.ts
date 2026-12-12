@@ -169,7 +169,7 @@ async function driveHeld(
   if (woke !== undefined) deps.out(woke);
   // one line per step start and end, so the driver's terminal shows where the run is
   // each wrapper answers only its own steps (groom; the router's choose agent and pick gate) and passes the rest on
-  const reusing = reusePriorGroom(skipDecidedRoute(runtime, dir, v.pipeline), dir);
+  const reusing = reusePriorGroom(skipDecidedRoute(runtime, dir, v.pipeline), dir, v.graph);
   const logged: Runtime = {
     executeStep: async (step, ctx) => {
       deps.out(`${step.id}: started`);

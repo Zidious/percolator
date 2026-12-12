@@ -660,6 +660,60 @@ test('an approved groomed ticket from an earlier run is reused: no groom agent, 
   }
 });
 
+const GROOMED = (nodes: string[]) =>
+  [
+    TRACKER,
+    '    pipelines:',
+    '      groomed:',
+    '        stages: [intake, groom, plan, deliver]',
+    '        exit: pr',
+    '        nodes:',
+    ...nodes.map((n) => `          ${n}`),
+    '        bindings:',
+    '          groom: { agent: command, command: [groom-agent] }',
+    "          plan: { command: [plan-script, '{outputs_dir}'] }",
+  ].join('\n');
+
+const prepareGroomed = (e: Env) =>
+  prepareRun({ ticket: '#5', pipeline: 'groomed', repoDir: e.root, configFile: e.configFile, profile: 'work' }, e.deps);
+
+test('a pipeline with its own gate after groom reuses an approved groomed ticket from an earlier approve-groom', async () => {
+  const e = await setup(GROOMED(['groom-ok: { kind: gate, after: groom }']));
+  try {
+    e.deps.gh.addComment(REPO, 5, 'perc-bot', priorGate('old-run', '# Reused\n\nthe approved ticket'));
+    e.deps.gh.addComment(REPO, 5, 'alice', '/percolator approve');
+    const meta = await prepareGroomed(e);
+    // only used if the gate (wrongly) posts a new comment: the run then ends and the asserts say why
+    e.decisions.push('/percolator approve');
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed');
+    assert.equal(runs(e, 'groom').length, 0);
+    assert.equal(gateComments(e).length, 1);
+    const approval = state.history.find((h) => h.stepId === 'groom-ok')!.outputs['approval']!;
+    assert.match(await fs.readFile(path.join(e.runDir(meta), approval), 'utf8'), /^Approved earlier by @alice: /);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('with an approved prior groom, a gate that goes back to plan still asks', async () => {
+  const e = await setup(GROOMED(['groom-ok: { kind: gate, after: groom }', 'sign-off: { kind: gate, after: plan, on_fail: { back_to: plan, max_rounds: 2 } }']));
+  try {
+    e.deps.gh.addComment(REPO, 5, 'perc-bot', priorGate('old-run', '# Reused\n\nthe approved ticket'));
+    e.deps.gh.addComment(REPO, 5, 'alice', '/percolator approve');
+    const meta = await prepareGroomed(e);
+    e.decisions.push('/percolator approve');
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed');
+    assert.equal(runs(e, 'groom').length, 0);
+    const asked = gateComments(e);
+    assert.equal(asked.length, 2, asked.map((c) => c.body).join('\n'));
+    assert.match(asked[1]!.body, /step `sign-off`/);
+  } finally {
+    await e.cleanup();
+  }
+});
+
 test('an unapproved groomed ticket from an earlier run is given to groom to refine', async () => {
   const e = await setup();
   try {

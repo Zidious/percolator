@@ -6,8 +6,11 @@ import { test } from 'node:test';
 import type { RunContext } from '../../src/engine/runtime.ts';
 import { contractsFor } from '../../src/graph/build.ts';
 import type { Step } from '../../src/graph/build.ts';
+import { buildGraph } from '../../src/graph/build.ts';
+import type { Graph } from '../../src/graph/build.ts';
 import { FEATURE } from '../../src/graph/core.ts';
-import { reusePriorGroom } from '../../src/run/reuse-groom.ts';
+import { mergeLayers, mergePipelines } from '../../src/graph/merge.ts';
+import { groomGates, reusePriorGroom } from '../../src/run/reuse-groom.ts';
 import { priorGroomFile } from '../../src/tracker/intake.ts';
 import { FakeRuntime } from '../helpers/fake-runtime.ts';
 
@@ -16,6 +19,24 @@ const mk = (id: string, stage: Step['stage'], role: Step['role'], slotLast = fal
   ({ id, name: id, stage, role, slotLast, def: {} }) as unknown as Step;
 const ctx = (executed: Record<string, number> = {}) =>
   ({ state: { executed }, graph: { contracts: contractsFor(FEATURE, 'feature') } }) as unknown as RunContext;
+
+const BINDINGS = {
+  intake: { builtin: 'github.intake' },
+  groom: { agent: 'claude' },
+  plan: { agent: 'claude' },
+  deliver: { builtin: 'github.open_pr' },
+} as const;
+// the feature pipeline, whose core gate (approve-groom) is still seeded in this layer
+const featureGraph = (): Graph =>
+  buildGraph(
+    mergeLayers([{ source: 'test', fragment: { bindings: { ...BINDINGS, implement: { agent: 'claude' }, review: { agent: 'claude' } } } }]),
+  );
+const named = (nodes: Record<string, unknown>, stages = ['intake', 'groom', 'plan', 'deliver']): Graph =>
+  buildGraph(
+    mergePipelines([
+      { source: 'test', fragment: { pipelines: { groomed: { stages, exit: 'pr', nodes, bindings: BINDINGS } } as never } },
+    ]).groomed!,
+  );
 
 const PRIOR = {
   text: '# The ticket\n\nbody',
@@ -35,17 +56,31 @@ async function withRun(fn: (runDir: string) => Promise<void>): Promise<void> {
 test('without prior-groom.json every step goes to the inner runtime', () =>
   withRun(async (runDir) => {
     const inner = new FakeRuntime();
-    const rt = reusePriorGroom(inner, runDir);
+    const rt = reusePriorGroom(inner, runDir, featureGraph());
     await rt.executeStep(mk('groom', 'groom', 'slot', true), ctx());
     await rt.executeStep(mk('approve-groom', 'groom', 'hook'), ctx());
     assert.deepEqual(inner.calls, ['groom', 'approve-groom']);
   }));
 
+test('groomGates: a gate after groom and a gate with on_fail back_to groom, not one going back to plan', () => {
+  const g = named({
+    'groom-ok': { kind: 'gate', after: 'groom' },
+    recheck: { kind: 'gate', after: 'plan', on_fail: { back_to: 'groom', max_rounds: 2 } },
+    'sign-off': { kind: 'gate', after: 'plan' },
+  });
+  assert.deepEqual([...groomGates(g)].sort(), ['groom-ok', 'recheck']);
+});
+
+test('groomGates: none without a groom stage', () => {
+  const g = named({ ok: { kind: 'gate', after: 'plan' } }, ['intake', 'plan', 'deliver']);
+  assert.deepEqual([...groomGates(g)], []);
+});
+
 test('an approved prior groom: the last groom slot passes with it as groomed_ticket, without an agent', () =>
   withRun(async (runDir) => {
     await fs.writeFile(priorGroomFile(runDir), JSON.stringify(PRIOR));
     const inner = new FakeRuntime();
-    const rt = reusePriorGroom(inner, runDir);
+    const rt = reusePriorGroom(inner, runDir, featureGraph());
     const first = await rt.executeStep(mk('groom.0', 'groom', 'slot'), ctx());
     assert.deepEqual(first, { status: 'pass', outputs: {} });
     const out = await rt.executeStep(mk('groom', 'groom', 'slot', true), ctx({ groom: 2 }));
@@ -58,7 +93,7 @@ test('an approved prior groom: approve-groom passes with the earlier approval an
   withRun(async (runDir) => {
     await fs.writeFile(priorGroomFile(runDir), JSON.stringify(PRIOR));
     const inner = new FakeRuntime();
-    const out = await reusePriorGroom(inner, runDir).executeStep(mk('approve-groom', 'groom', 'hook'), ctx());
+    const out = await reusePriorGroom(inner, runDir, featureGraph()).executeStep(mk('approve-groom', 'groom', 'hook'), ctx());
     assert.deepEqual(out, { status: 'pass', outputs: { approval: 'steps/approve-groom/1/outputs/approval.md' } });
     assert.equal(
       await fs.readFile(path.join(runDir, 'steps', 'approve-groom', '1', 'outputs', 'approval.md'), 'utf8'),
@@ -71,7 +106,7 @@ test('an approved prior groom: other steps, groom hooks included, still run', ()
   withRun(async (runDir) => {
     await fs.writeFile(priorGroomFile(runDir), JSON.stringify(PRIOR));
     const inner = new FakeRuntime();
-    const rt = reusePriorGroom(inner, runDir);
+    const rt = reusePriorGroom(inner, runDir, featureGraph());
     await rt.executeStep(mk('lint-ticket', 'groom', 'hook'), ctx());
     await rt.executeStep(mk('plan', 'plan', 'slot', true), ctx());
     assert.deepEqual(inner.calls, ['lint-ticket', 'plan']);
