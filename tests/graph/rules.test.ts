@@ -57,7 +57,7 @@ test('required_nodes missing is a violation', () => {
 });
 
 test('required_nodes present passes', () => {
-  assert.deepEqual(checkRules(m({}, [{ required_nodes: ['approve-groom'] }])), []);
+  assert.deepEqual(checkRules(m({}, [{ required_nodes: ['approve-groom'] }], { 'approve-groom': { kind: 'gate', after: 'groom' } })), []);
 });
 
 test('clean config has no violations', () => {
@@ -125,9 +125,9 @@ test('allowed_agents: [] says no agent is allowed and what to change instead', (
   assert.equal(v[0]!.message, 'uses agent "claude", but allowed_agents (from rules:0) allows no agents; use a non-agent node here or change that rule');
 });
 
-test('required_nodes with a position on a core node is reported at the rule entry', () => {
+test('required_nodes with a position the declared approve-groom does not have is reported at the node', () => {
   const v = mergeLayers([
-    { source: 'repo:base', fragment: {} },
+    { source: 'repo:base', fragment: { nodes: { 'approve-groom': { kind: 'gate', after: 'groom' } } } },
     {
       source: 'r.yaml',
       fragment: { rules: { required_nodes: [{ name: 'approve-groom', after: 'plan' }] } },
@@ -135,11 +135,8 @@ test('required_nodes with a position on a core node is reported at the rule entr
     },
   ]);
   const [only] = checkRules(v);
-  assert.equal(
-    only!.message,
-    'requires approve-groom after plan, but it is built in and attached after groom; change or remove this required_nodes entry',
-  );
-  assert.deepEqual(only!.where, { file: 'r.yaml', line: 4, path: 'rules.required_nodes.0' });
+  assert.equal(only!.message, 'required after plan by required_nodes (from r.yaml:3), but it is attached after groom; attach it after plan');
+  assert.deepEqual(only!.where, { file: 'repo:base', path: 'nodes.approve-groom' });
 });
 
 test('allowed_agents only: an agent node without model is fine', () => {
@@ -176,11 +173,11 @@ test('on_fail.max_rounds over the ceiling is a violation, on extension nodes too
   assert.deepEqual(v[0]!.where, { file: 'repo:base', path: 'nodes.lint.on_fail' });
 });
 
-test('max_rounds_ceiling does not flag the core approve-groom gate', () => {
-  const merged = m({ review: { agent: 'claude', max_rounds: 2 } }, [{ max_rounds_ceiling: 2 }]);
-  assert.equal(merged.nodes['approve-groom']!.source, 'core');
-  assert.equal(merged.nodes['approve-groom']!.value.on_fail!.max_rounds, 3);
-  assert.deepEqual(checkRules(merged), []);
+test('max_rounds_ceiling flags a declared approve-groom like any gate, and not its absence', () => {
+  const review = { review: { agent: 'claude', max_rounds: 2 } };
+  assert.deepEqual(checkRules(m(review, [{ max_rounds_ceiling: 2 }])), []);
+  const v = checkRules(m(review, [{ max_rounds_ceiling: 2 }], { 'approve-groom': { kind: 'gate', after: 'groom', on_fail: { back_to: 'groom', max_rounds: 3 } } }));
+  assert.deepEqual(v.map((x) => x.target), ['nodes.approve-groom.on_fail']);
 });
 
 test('max_rounds_ceiling still flags a non-core node with on_fail.max_rounds above it', () => {

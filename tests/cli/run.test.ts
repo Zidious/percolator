@@ -17,7 +17,7 @@ import { FakeGh } from '../helpers/fake-gh.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import type { FakeTerminal } from '../helpers/fake-hc.ts';
 import { git } from '../helpers/git-repo.ts';
-import { ENTRY, NOW, setupRunEnv } from '../helpers/run-env.ts';
+import { ENTRY, GROOM_GATE_NODE, NOW, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
 import { concurrentTests } from '../helpers/concurrent.ts';
 
@@ -34,7 +34,7 @@ const BINDINGS = [
   "      review: { command: [review-script, '{outputs_dir}'] }",
   '      deliver: { builtin: github.open_pr }',
 ];
-const TRACKER = '    tracker: { kind: github, approvers: [alice] }';
+const TRACKER = `    tracker: { kind: github, approvers: [alice] }\n    nodes:\n${GROOM_GATE_NODE}`;
 const NL = String.fromCharCode(10);
 const OUTPUT: Record<string, string> = { groom: 'groomed_ticket', plan: 'plan', implement: 'summary', review: 'findings' };
 

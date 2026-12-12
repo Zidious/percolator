@@ -38,6 +38,7 @@ profiles:
       deliver: { builtin: github.open_pr }
     nodes:
       lint: { command: [echo, lint], after: implement }
+      approve-groom: { kind: gate, after: groom }
     rules:
       allowed_agents: [claude]
     pipelines:
@@ -112,16 +113,8 @@ function featureValues(): ConfigValue[] {
       pipeline: 'feature',
     }),
     v({ key: 'bindings.deliver', value: { builtin: 'github.open_pr' }, ...work, line: 19 }),
-    v({
-      key: 'nodes.approve-groom',
-      value: { kind: 'gate', after: 'groom', required: true, on_fail: { back_to: 'groom', max_rounds: 3 } },
-      source: 'core',
-      file: null,
-      locked: true,
-      lockedBy: 'core',
-      pipeline: 'feature',
-    }),
     v({ key: 'nodes.lint', value: { command: ['echo', 'lint'], after: 'implement' }, ...work, line: 21 }),
+    v({ key: 'nodes.approve-groom', value: { kind: 'gate', after: 'groom' }, ...work, line: 22 }),
     v({ key: 'nodes.repo-check', value: { command: ['echo', 'hi'], after: 'plan' }, source: REPO, file: repoFile, line: 2, locked: false, pipeline: 'feature' }),
   ];
 }
@@ -129,19 +122,19 @@ function featureValues(): ConfigValue[] {
 function bugfixValues(): ConfigValue[] {
   const work = { source: 'profile:work', file: configFile, locked: false, pipeline: 'bugfix' } as const;
   return [
-    v({ key: 'pipelines.bugfix.stages', value: ['intake', 'fix', 'deliver'], ...work, line: 26 }),
-    v({ key: 'pipelines.bugfix.exit', value: 'pr', ...work, line: 27 }),
-    v({ key: 'pipelines.bugfix.bindings.intake', value: { builtin: 'github.intake' }, ...work, line: 29 }),
-    v({ key: 'pipelines.bugfix.bindings.fix', value: { agent: 'claude', prompt: 'Fix the bug the ticket describes.' }, ...work, line: 30 }),
+    v({ key: 'pipelines.bugfix.stages', value: ['intake', 'fix', 'deliver'], ...work, line: 27 }),
+    v({ key: 'pipelines.bugfix.exit', value: 'pr', ...work, line: 28 }),
+    v({ key: 'pipelines.bugfix.bindings.intake', value: { builtin: 'github.intake' }, ...work, line: 30 }),
+    v({ key: 'pipelines.bugfix.bindings.fix', value: { agent: 'claude', prompt: 'Fix the bug the ticket describes.' }, ...work, line: 31 }),
     v({ key: 'pipelines.bugfix.bindings.deliver', value: { builtin: 'github.open_pr' }, source: 'core', file: null, locked: false, pipeline: 'bugfix' }),
-    v({ key: 'pipelines.bugfix.rules', value: { allowed_agents: ['claude'] }, ...work, line: 31 }),
+    v({ key: 'pipelines.bugfix.rules', value: { allowed_agents: ['claude'] }, ...work, line: 32 }),
   ];
 }
 
 function profileValues(): ConfigValue[] {
   const work = { source: 'profile:work', file: configFile, locked: false } as const;
   return [
-    v({ key: 'rules', value: { allowed_agents: ['claude'] }, ...work, line: 22 }),
+    v({ key: 'rules', value: { allowed_agents: ['claude'] }, ...work, line: 23 }),
     v({ key: 'use.0', value: { from: 'policy', file: 'graph.yaml', as: 'graph', applies_to: ['*'], required: false }, ...work, line: 14 }),
     v({
       key: 'grounds.policy',
@@ -285,24 +278,24 @@ test('configShowText prints the groups of show', async () => {
       'pipeline bugfix',
       '  settings',
       '    pipelines.bugfix.stages = ["intake","fix","deliver"]',
-      `      ${at(26)}`,
-      '    pipelines.bugfix.exit = "pr"',
       `      ${at(27)}`,
+      '    pipelines.bugfix.exit = "pr"',
+      `      ${at(28)}`,
       '  stages',
       '    pipelines.bugfix.bindings.intake = {"builtin":"github.intake"}',
-      `      ${at(29)}`,
-      '    pipelines.bugfix.bindings.fix = {"agent":"claude","prompt":"Fix the bug the ticket describes."}',
       `      ${at(30)}`,
+      '    pipelines.bugfix.bindings.fix = {"agent":"claude","prompt":"Fix the bug the ticket describes."}',
+      `      ${at(31)}`,
       '    pipelines.bugfix.bindings.deliver = {"builtin":"github.open_pr"}',
       '      core',
       '  rules',
       '    pipelines.bugfix.rules = {"allowed_agents":["claude"]}',
-      `      ${at(31)}`,
+      `      ${at(32)}`,
       '',
       'profile',
       '  rules (every pipeline)',
       '    rules = {"allowed_agents":["claude"]}',
-      `      ${at(22)}`,
+      `      ${at(23)}`,
       '  mappings',
       '    use.0 = {"from":"policy","file":"graph.yaml","as":"graph","applies_to":["*"],"required":false}',
       `      ${at(14)}`,
@@ -328,7 +321,8 @@ test('configShowText marks the default pipeline, core values and locks', async (
   assert.ok(text.includes('pipeline feature (default)\n  stages\n'), text);
   assert.ok(text.includes(`      ${GROUND}  ${groundFile()}:2  locked by ${GROUND}\n`), text);
   const nodes = configShowText(await show({ key: 'nodes.approve-groom' }));
-  assert.ok(nodes.includes('\n      core  locked by core\n'), nodes);
+  assert.ok(nodes.includes(`\n      profile:work  ${configFile}:22\n`), nodes);
+  assert.doesNotMatch(nodes, /locked by core/);
 });
 
 test("the panel reads configShow's JSON: readConfig takes it and configFlow draws each pipeline's stages", async () => {

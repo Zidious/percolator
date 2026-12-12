@@ -62,6 +62,7 @@ test('validate shows approvers, what runs each step and the stages a mapping app
       '    nodes:',
       '      lint: { command: [pnpm, lint], after: implement }',
       '      sign-off: { kind: gate, after: plan }',
+      '      approve-groom: { kind: gate, after: groom }',
       '',
     ].join('\n'),
   );
@@ -142,7 +143,7 @@ test('validate prints rule violations and exits 1', async () => {
   const r = await run(['validate', '--config', cfg, '--profile', 'work']);
   assert.equal(r.code, 1);
   assert.equal(r.out, '');
-  const fix = `allowed_agents (from ${cfg}:21) allows: codex; use one of those`;
+  const fix = `allowed_agents (from ${cfg}:22) allows: codex; use one of those`;
   assert.equal(
     r.err,
     [
@@ -176,6 +177,8 @@ async function pipelinesConfig(): Promise<string> {
       '        exit: pr',
       '        bindings:',
       '          implement: { agent: claude, model: opus }',
+      '    nodes:',
+      '      approve-groom: { kind: gate, after: groom }',
       '',
     ].join('\n'),
   );

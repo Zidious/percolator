@@ -19,7 +19,7 @@ import { FakeGh } from '../helpers/fake-gh.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
 import type { FakeTerminal } from '../helpers/fake-hc.ts';
 import { git } from '../helpers/git-repo.ts';
-import { NOW, setupRunEnv } from '../helpers/run-env.ts';
+import { GROOM_GATE_NODE, NOW, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
 import { concurrentTests } from '../helpers/concurrent.ts';
 
@@ -35,7 +35,8 @@ const BINDINGS = [
   "      review: { command: [review-script, '{outputs_dir}'] }",
   '      deliver: { builtin: github.open_pr }',
 ];
-const TRACKER = '    tracker: { kind: github, approvers: [alice] }';
+const NO_GATE = '    tracker: { kind: github, approvers: [alice] }';
+const TRACKER = `${NO_GATE}\n    nodes:\n${GROOM_GATE_NODE}`;
 const SCRIPT_OUTPUT: Record<string, string> = { plan: 'plan', implement: 'summary', review: 'findings', triage: 'triage' };
 
 type Env = RunEnv & {
@@ -132,6 +133,20 @@ test('drive runs a ticket to a PR', async () => {
     assert.equal(swept.includes(meta.driver), false);
     assert.deepEqual([...e.deps.hc.terminals.keys()], [meta.driver]);
     assert.equal(e.out.at(-1), `run ${meta.runId} completed: ${pr.url}`);
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a config without approve-groom runs groom then plan without waiting', async () => {
+  const e = await setup();
+  try {
+    await e.writeConfig(NO_GATE, BINDINGS);
+    const meta = await e.prepare();
+    const state = await drive(meta.runId, e.deps);
+    assert.equal(state.status, 'completed');
+    assert.deepEqual(state.history.slice(0, 3).map((h) => h.stepId), ['intake', 'groom', 'plan']);
+    assert.equal(gateComments(e).length, 0);
   } finally {
     await e.cleanup();
   }

@@ -54,6 +54,8 @@ profiles:
       implement: ${agent('pass')}
       review: ${agent('findings')}
       deliver: { builtin: github.open_pr }
+    nodes:
+      approve-groom: { kind: gate, after: groom }
     pipelines:
       dry-feature:
         default: true

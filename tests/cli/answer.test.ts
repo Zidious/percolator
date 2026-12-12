@@ -12,7 +12,7 @@ import { gateItem, writeItems } from '../../src/tracker/gate-items.ts';
 import type { Preset } from '../../src/tracker/gate-items.ts';
 import { FakeGh } from '../helpers/fake-gh.ts';
 import { FakeHc } from '../helpers/fake-hc.ts';
-import { ENTRY, NOW, setupRunEnv } from '../helpers/run-env.ts';
+import { ENTRY, GROOM_GATE_NODE, NOW, setupRunEnv } from '../helpers/run-env.ts';
 import type { RunEnv } from '../helpers/run-env.ts';
 import { concurrentTests } from '../helpers/concurrent.ts';
 
@@ -28,7 +28,7 @@ const BINDINGS = [
   "      review: { command: [review-script, '{outputs_dir}'] }",
   '      deliver: { builtin: github.open_pr }',
 ];
-const TRACKER = '    tracker: { kind: github, approvers: [alice] }';
+const TRACKER = `    tracker: { kind: github, approvers: [alice] }\n    nodes:\n${GROOM_GATE_NODE}`;
 const STEPS = ['intake', 'groom', 'approve-groom', 'plan', 'implement', 'review', 'deliver'];
 
 type Env = RunEnv & {

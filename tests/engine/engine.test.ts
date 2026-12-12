@@ -27,7 +27,7 @@ function graph(nodes: GraphFragment['nodes'] = {}, bindings: GraphFragment['bind
             deliver: { builtin: 'github.open_pr' },
             ...bindings,
           },
-          nodes,
+          nodes: { 'approve-groom': { kind: 'gate', after: 'groom', required: true, on_fail: { back_to: 'groom', max_rounds: 3 } }, ...nodes },
         },
       },
     ]),

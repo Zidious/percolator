@@ -10,6 +10,9 @@ import { graphFingerprint } from '../../src/engine/engine.ts';
 import type { Pipeline } from '../../src/config/schema.ts';
 import type { GraphFragment } from '../../src/config/schema.ts';
 
+/** The groom gate a config declares; its back-edge is explicit, so it builds whatever groom is bound to. */
+const GROOM_GATE = { kind: 'gate', after: 'groom', required: true, on_fail: { back_to: 'groom', max_rounds: 3 } } as const;
+
 function full(extra: Pick<GraphFragment, 'nodes'> = {}, bindings: GraphFragment['bindings'] = {}) {
   return mergeLayers([
     {
@@ -24,7 +27,7 @@ function full(extra: Pick<GraphFragment, 'nodes'> = {}, bindings: GraphFragment[
           deliver: { builtin: 'github.open_pr' },
           ...bindings,
         },
-        ...extra,
+        nodes: { 'approve-groom': GROOM_GATE, ...extra.nodes },
       },
     },
   ]);
@@ -279,7 +282,7 @@ test('on_fail edge jumps after its own step', () => {
 test('max_rounds_ceiling clamps the core gate cap; no ceiling leaves 3', () => {
   const withRules = (ceilings: number[]) =>
     mergeLayers([
-      { source: 'a', fragment: { bindings: full().bindings as never, rules: { max_rounds_ceiling: ceilings[0]! } } },
+      { source: 'a', fragment: { bindings: full().bindings as never, nodes: { 'approve-groom': GROOM_GATE }, rules: { max_rounds_ceiling: ceilings[0]! } } },
       ...(ceilings[1] ? [{ source: 'b', fragment: { rules: { max_rounds_ceiling: ceilings[1] } } }] : []),
     ]);
   assert.equal(buildGraph(withRules([2])).backEdges['approve-groom']!.maxRounds, 2);
@@ -342,6 +345,7 @@ test('steps carry the source and lock of their binding', () => {
           review: { agent: 'claude' },
           deliver: { builtin: 'github.open_pr' },
         },
+        nodes: { 'approve-groom': { kind: 'gate', after: 'groom', on_fail: { back_to: 'groom', max_rounds: 3 } } },
       },
     },
   ]);
@@ -349,7 +353,7 @@ test('steps carry the source and lock of their binding', () => {
   const byId = (id: string) => g.steps.find((s) => s.id === id)!;
   assert.deepEqual({ source: byId('plan').source, locked: byId('plan').locked }, { source: 'profile:p', locked: true });
   assert.deepEqual({ source: byId('intake').source, locked: byId('intake').locked }, { source: 'profile:p', locked: false });
-  assert.deepEqual({ source: byId('approve-groom').source, locked: byId('approve-groom').locked }, { source: 'core', locked: true });
+  assert.deepEqual({ source: byId('approve-groom').source, locked: byId('approve-groom').locked }, { source: 'profile:p', locked: false });
 });
 
 test('mappingsFor matches *, stage (slots only), node name and step id', () => {
@@ -1377,6 +1381,7 @@ test('feature stacks after plan when plan lists layers', () => {
             review: { agent: 'claude' },
             deliver: { builtin: 'github.open_pr' },
           },
+          nodes: { 'approve-groom': GROOM_GATE },
           pipelines: { feature: { outputs: { plan: ['layers'] }, stack: {} } },
         },
       },

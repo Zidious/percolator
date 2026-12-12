@@ -35,10 +35,12 @@ const FEATURE_BINDINGS = [
   '      review: { agent: claude }',
   '      deliver: { builtin: github.open_pr }',
 ];
+// after the pipelines, so the lines the tests name do not move
+const GROOM_GATE = ['    nodes:', '      approve-groom: { kind: gate, after: groom }'];
 
 async function config(name: string, pipelines: string[]): Promise<string> {
   const cfg = path.join(tmp, `${name}.yaml`);
-  await fs.writeFile(cfg, ['version: 1', 'profiles:', '  default:', ...FEATURE_BINDINGS, '    pipelines:', ...pipelines, ''].join('\n'));
+  await fs.writeFile(cfg, ['version: 1', 'profiles:', '  default:', ...FEATURE_BINDINGS, '    pipelines:', ...pipelines, ...GROOM_GATE, ''].join('\n'));
   return cfg;
 }
 

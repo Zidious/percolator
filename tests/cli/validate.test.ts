@@ -43,6 +43,51 @@ test('e2e fixture validates and lists steps (relative ground paths resolve again
   assert.equal('violations' in r, false);
 });
 
+const groomConfig = (nodes: string, rules = '') => `version: 1
+profiles:
+  work:
+    match: { path: "*" }
+    pipelines:
+      feature:
+        bindings:
+          intake: { builtin: github.intake }
+          groom: { agent: claude }
+          plan: { agent: claude }
+          implement: { agent: claude }
+          review: { agent: claude }
+          deliver: { builtin: github.open_pr }
+${nodes}${rules}`;
+
+test('a feature with groom and no approve-groom validates and goes from groom to plan', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-cfg-'));
+  try {
+    const cfg = path.join(dir, 'config.yaml');
+    await fs.writeFile(cfg, groomConfig(''));
+    const r = await validate({ ...opts(), configFile: cfg });
+    const ids = r.graph.steps.map((s) => s.id);
+    assert.equal(ids[ids.indexOf('groom') + 1], 'plan');
+    assert.equal(ids.includes('approve-groom'), false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('approve-groom over max_rounds_ceiling is a rule violation', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-cfg-'));
+  try {
+    const cfg = path.join(dir, 'config.yaml');
+    const nodes = '        nodes:\n          approve-groom: { kind: gate, after: groom, on_fail: { back_to: groom, max_rounds: 5 } }\n';
+    await fs.writeFile(cfg, groomConfig(nodes, '    rules:\n      max_rounds_ceiling: 3\n'));
+    const err = await validate({ ...opts(), configFile: cfg }).catch((e) => e);
+    assert.ok(err instanceof RuleViolationError, String(err));
+    const v = err.violations.find((x) => x.target === 'nodes.approve-groom.on_fail');
+    assert.ok(v, JSON.stringify(err.violations));
+    assert.match(v.message, /allows 5 rounds, over max_rounds_ceiling 3 .*; set on_fail\.max_rounds to 3 or less/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('a config file that does not exist is a usage error naming it and perc init', async () => {
   const configFile = path.join(tmpHome, 'no-such', 'config.yaml');
   await assert.rejects(validate({ ...opts(), configFile }), (e: unknown) => {
@@ -195,7 +240,7 @@ test('rule violations are thrown as one RuleViolationError against the config fi
       ['bindings.groom', 'bindings.plan', 'bindings.implement', 'bindings.review'],
     );
     assert.equal(err.line, 12);
-    const fix = `allowed_agents (from ${cfg}:21) allows: codex; use one of those`;
+    const fix = `allowed_agents (from ${cfg}:22) allows: codex; use one of those`;
     assert.deepEqual(err.message.split('\n'), [
       `${cfg}:12: profiles.work.bindings.groom: uses agent "claude", but ${fix}`,
       `${cfg}:13: profiles.work.bindings.plan: uses agent "claude", but ${fix}`,
@@ -235,6 +280,7 @@ profiles:
       deliver: { command: [echo, deliver] }
     nodes:
       lint: ${extra.lint ?? '{ agent: claude, after: implement }'}
+      approve-groom: { kind: gate, after: groom }
 `;
 
 test('every node prompt file is resolved inside its ground before start, all problems at once', async () => {

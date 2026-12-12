@@ -287,6 +287,19 @@ test("the template's feature pipeline stacks big changes and perc watch follows 
   });
 });
 
+test('the template pauses after groom at approve-groom: a reject goes back to groom, 3 rounds', async () => {
+  await withTemplate(async (tmp, configFile) => {
+    const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });
+    const ids = r.graph.steps.map((s) => s.id);
+    const groom = r.graph.regionStart['groom']!;
+    assert.equal(r.graph.steps[groom]!.id, 'groom');
+    assert.equal(ids[groom + 1], 'approve-groom');
+    const edge = r.graph.backEdges['approve-groom']!;
+    assert.deepEqual([edge.toStepIndex, edge.maxRounds, edge.onCap], [groom, 3, 'escalate']);
+    assert.notEqual(r.graph.steps.find((s) => s.id === 'approve-groom')!.source, 'core');
+  });
+});
+
 test("the template's layer-checks node runs and fixes the tests on every layer, after implement", async () => {
   await withTemplate(async (tmp, configFile) => {
     const r = await validate({ configFile, cwd: tmp, profile: 'default', home: tmp });

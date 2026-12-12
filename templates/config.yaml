@@ -47,7 +47,8 @@ profiles:
               End each question you escalate with "Recommended: <your recommendation>".
           deliver: { builtin: github.open_pr }
         nodes:
-          layer-checks:                     # runs once per layer of a stack, bottom up (once when the run does not stack)
+          approve-groom: { kind: gate, after: groom }   # you approve the groomed ticket before planning; a reject sends it back to groom (3 rounds)
+          layer-checks:                  # runs once per layer of a stack, bottom up (once when the run does not stack)
             after: implement
             agent: claude
             model: sonnet

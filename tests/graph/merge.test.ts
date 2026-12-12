@@ -73,11 +73,16 @@ test('a later layer may add a new node while others are locked', () => {
   assert.ok(m.nodes.sec && m.nodes.extra);
 });
 
-test('core groom gate is present and locked', () => {
-  const n = mergeLayers([]).nodes['approve-groom']!;
-  assert.equal(n.locked, true);
-  assert.equal(n.source, 'core');
-  assert.deepEqual(n.value, CORE_GROOM_GATE.def);
+test('feature has no approve-groom unless a layer declares it', () => {
+  assert.deepEqual(mergeLayers([{ source: 'profile:p', fragment: {} }]).nodes, {});
+});
+
+test('a declared approve-groom is an ordinary node of its layer', () => {
+  const def = { kind: 'gate', after: 'groom', on_fail: { back_to: 'groom', max_rounds: 5 } } as const;
+  const n = mergeLayers([L('profile:p', { nodes: { 'approve-groom': structuredClone(def) } })]).nodes['approve-groom']!;
+  assert.equal(n.source, 'profile:p');
+  assert.equal(n.locked, false);
+  assert.deepEqual(n.value, def);
 });
 
 test('rules from all layers are kept with sources', () => {
@@ -110,34 +115,10 @@ test('redefining a locked node with a deep-equal value is a no-op', () => {
   assert.equal(m.nodes.sec!.source, 'ground:co');
 });
 
-test('redefining the core gate differently is a LockViolation naming core', () => {
-  assert.throws(
-    () => mergeLayers([L('profile:work', { nodes: { 'approve-groom': { kind: 'gate', after: 'groom' } } })]),
-    {
-      message:
-        'profile:work: nodes.approve-groom: locked by Percolator core (required: true); remove this node: approve-groom is built in',
-    },
-  );
-});
-
 test('core constants', () => {
   assert.deepEqual(CORE_STAGES, ['intake', 'groom', 'plan', 'implement', 'review', 'deliver']);
   assert.deepEqual(STAGE_CONTRACTS.deliver.requiredOutputs, ['pr_url']);
   assert.equal(CORE_GROOM_GATE.name, 'approve-groom');
-});
-
-test('mutating a merged core gate does not corrupt later merges or the constant', () => {
-  const first = mergeLayers([]);
-  first.nodes['approve-groom']!.value.required = false;
-  first.nodes['approve-groom']!.value.on_fail!.max_rounds = 99;
-  const second = mergeLayers([]);
-  assert.deepEqual(second.nodes['approve-groom']!.value, {
-    kind: 'gate',
-    after: 'groom',
-    required: true,
-    on_fail: { back_to: 'groom', max_rounds: 3 },
-  });
-  assert.equal(CORE_GROOM_GATE.def.required, true);
 });
 
 test('merged values do not alias layer inputs', () => {
@@ -268,8 +249,10 @@ test('rules are marked global or pipeline', () => {
   assert.deepEqual(r.feature!.rules.map((x) => [x.source, x.scope]), [['a', 'global']]);
 });
 
-test('the groom gate is only in feature', () => {
-  const r = mergePipelines([L('a', { pipelines: { hotfix: { stages: ['intake', 'groom', 'deliver'] } } })]);
+test('a top-level approve-groom is feature\'s node, not another pipeline\'s', () => {
+  const r = mergePipelines([
+    L('a', { nodes: { 'approve-groom': { kind: 'gate', after: 'groom' } }, pipelines: { hotfix: { stages: ['intake', 'groom', 'deliver'] } } }),
+  ]);
   assert.equal('approve-groom' in r.feature!.nodes, true);
   assert.equal('approve-groom' in r.hotfix!.nodes, false);
 });
@@ -369,16 +352,15 @@ const SIX = {
   deliver: { builtin: 'github.open_pr' },
 };
 
-test('locking feature with required: true alone keeps the approve-groom gate', () => {
+test('locking feature with required: true alone keeps the core stages and adds no gate', () => {
   const m = mergePipelines([L('p', { bindings: SIX, pipelines: { feature: { required: true } } })]);
-  assert.ok('approve-groom' in m.feature!.nodes);
+  assert.deepEqual(m.feature!.nodes, {});
   assert.deepEqual(m.feature!.header.value.stages, CORE_STAGES);
-  assert.ok(buildGraph(m.feature!).steps.some((s) => s.id === 'approve-groom'));
+  assert.equal(buildGraph(m.feature!).steps.some((s) => s.id === 'approve-groom'), false);
 });
 
-test('locking feature with required + description keeps the core stages and the gate', () => {
+test('locking feature with required + description keeps the core stages', () => {
   const m = mergePipelines([L('p', { bindings: SIX, pipelines: { feature: { required: true, description: 'Features' } } })]);
-  assert.ok('approve-groom' in m.feature!.nodes);
   assert.equal(m.feature!.header.value.description, 'Features');
   assert.deepEqual(m.feature!.header.value.stages, CORE_STAGES);
 });
@@ -481,7 +463,6 @@ test('sourced values carry their layer index', () => {
   assert.equal(feature.bindings.plan!.layer, 0);
   assert.equal(feature.bindings.implement!.layer, 1);
   assert.equal(feature.nodes.audit!.layer, 1);
-  assert.equal(feature.nodes[CORE_GROOM_GATE.name]!.layer, -1);
   assert.equal(feature.header.layer, -1);
   assert.equal(m.docs!.header.layer, 0);
   assert.deepEqual(m.docs!.rules.map((r) => [r.scope, r.layer]), [['global', 0], ['pipeline', 1]]);

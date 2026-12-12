@@ -266,7 +266,7 @@ function built(nodes: GraphFragment['nodes'], bindings: GraphFragment['bindings'
             deliver: { builtin: 'github.open_pr' },
             ...bindings,
           },
-          nodes,
+          nodes: { 'approve-groom': { kind: 'gate', after: 'groom', required: true, on_fail: { back_to: 'groom', max_rounds: 3 } }, ...nodes },
         },
       },
     ]),

@@ -21,6 +21,12 @@ export const SCRIPT_BINDINGS = [
   '      deliver: { builtin: github.open_pr }',
 ];
 
+/**
+ * The groom approval gate as a node line under a profile-level `    nodes:`; core no longer seeds it.
+ * It names its back-edge because most test configs bind groom to a script, which a bare gate cannot go back to.
+ */
+export const GROOM_GATE_NODE = '      approve-groom: { kind: gate, after: groom, on_fail: { back_to: groom, max_rounds: 3 } }';
+
 export type RunEnv = {
   root: string;
   home: string;
@@ -102,7 +108,7 @@ async function homeEnv(root: string, o: EnvOptions): Promise<Omit<RunEnv, 'bare'
   await fs.mkdir(path.join(cfgDir, 'team', 'policies'), { recursive: true });
   await fs.writeFile(path.join(cfgDir, 'team', 'policies', 'sdlc.md'), 'be careful\n');
   const configFile = path.join(cfgDir, 'config.yaml');
-  const writeConfig = (extra = o.extra ?? '', bindings = o.bindings ?? SCRIPT_BINDINGS) =>
+  const writeConfig = (extra = o.extra ?? `    nodes:\n${GROOM_GATE_NODE}`, bindings = o.bindings ?? SCRIPT_BINDINGS) =>
     fs.writeFile(
       configFile,
       [

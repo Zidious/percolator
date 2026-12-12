@@ -26,10 +26,18 @@ const BINDINGS = {
   plan: { agent: 'claude' },
   deliver: { builtin: 'github.open_pr' },
 } as const;
-// the feature pipeline, whose core gate (approve-groom) is still seeded in this layer
+// the feature pipeline, with its approve-groom gate declared
 const featureGraph = (): Graph =>
   buildGraph(
-    mergeLayers([{ source: 'test', fragment: { bindings: { ...BINDINGS, implement: { agent: 'claude' }, review: { agent: 'claude' } } } }]),
+    mergeLayers([
+      {
+        source: 'test',
+        fragment: {
+          bindings: { ...BINDINGS, implement: { agent: 'claude' }, review: { agent: 'claude' } },
+          nodes: { 'approve-groom': { kind: 'gate', after: 'groom', required: true, on_fail: { back_to: 'groom', max_rounds: 3 } } },
+        },
+      },
+    ]),
   );
 const named = (nodes: Record<string, unknown>, stages = ['intake', 'groom', 'plan', 'deliver']): Graph =>
   buildGraph(

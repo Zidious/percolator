@@ -18,3 +18,4 @@ profiles:
       lint:
         command: [echo, lint]
         after: implement
+      approve-groom: { kind: gate, after: groom }

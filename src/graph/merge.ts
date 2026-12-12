@@ -4,7 +4,7 @@ import { locate, place } from '../config/locate.ts';
 import type { Locator, Where } from '../config/locate.ts';
 import type { NodeDef, Pipeline, Rules, Stage } from '../config/schema.ts';
 import type { Layer } from '../grounds/mappings.ts';
-import { CORE_GROOM_GATE, FEATURE } from './core.ts';
+import { FEATURE } from './core.ts';
 import type { PipelineHeader } from './core.ts';
 
 /** `layer`: index of the layer that last set the value (`-1` for core). */
@@ -72,8 +72,7 @@ export function withPrefix(locator: Locator | undefined, name: string): Locator 
 
 /**
  * Merges layers into one entry per pipeline. Top-level bindings and nodes belong to feature; top-level
- * rules apply to every pipeline; `pipelines.<p>` merges per pipeline. The core groom gate is seeded into
- * feature only, and kept only while feature has a groom stage.
+ * rules apply to every pipeline; `pipelines.<p>` merges per pipeline. Core seeds no nodes.
  */
 export function mergePipelines(layers: Layer[]): Record<string, MergedPipeline> {
   const { name: _n, ...featureHeader } = FEATURE;
@@ -82,10 +81,7 @@ export function mergePipelines(layers: Layer[]): Record<string, MergedPipeline> 
     (out[name] ??= {
       name,
       bindings: {},
-      nodes:
-        name === 'feature'
-          ? { [CORE_GROOM_GATE.name]: { value: structuredClone(CORE_GROOM_GATE.def) as NodeDef, source: 'core', layer: -1, locked: true } }
-          : {},
+      nodes: {},
       rules: [],
       stagesHistory: [],
       header: { value: name === 'feature' ? (structuredClone(featureHeader) as PipelineHeader) : {}, source: 'core', layer: -1, locked: false },
@@ -134,8 +130,6 @@ export function mergePipelines(layers: Layer[]): Record<string, MergedPipeline> 
     }
   }
   for (const p of Object.values(out)) p.rules.unshift(...structuredClone(globalRules));
-  const feature = out.feature!;
-  if (!(feature.header.value.stages ?? FEATURE.stages ?? []).includes('groom')) delete feature.nodes[CORE_GROOM_GATE.name];
   return out;
 }
 
