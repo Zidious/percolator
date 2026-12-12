@@ -175,6 +175,30 @@ test('a no-op restatement does not transfer the lock; a later change still names
   );
 });
 
+test('a ground that locks approve-groom refuses a profile that changes it', () => {
+  assert.throws(
+    () =>
+      mergeLayers([
+        L('ground:co', { nodes: { 'approve-groom': { kind: 'gate', after: 'groom', required: true } } }),
+        L('profile:work', { nodes: { 'approve-groom': { kind: 'gate', after: 'groom', on_fail: { back_to: 'groom', max_rounds: 2 } } } }),
+      ]),
+    (err: unknown) => {
+      assert.ok(err instanceof LockViolation);
+      assert.equal(
+        err.message,
+        'profile:work: nodes.approve-groom: locked by ground:co (required: true); remove this node or restate it exactly',
+      );
+      return true;
+    },
+  );
+});
+
+test('a ground that locks approve-groom accepts an exact restatement', () => {
+  const node = { kind: 'gate', after: 'groom', required: true } as const;
+  const m = mergeLayers([L('ground:co', { nodes: { 'approve-groom': node } }), L('profile:work', { nodes: { 'approve-groom': node } })]);
+  assert.equal(m.nodes['approve-groom']!.locked, true);
+});
+
 test('lock violation names both files and lines', () => {
   const ground: Layer = {
     source: 'ground:co',

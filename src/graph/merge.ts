@@ -34,10 +34,7 @@ export class LockViolation extends ConfigError {
     lock: Where;
   }) {
     const subject = o.noun === 'mapping' ? `mapping ${o.target} is ` : '';
-    const message =
-      o.lockedBy === 'core'
-        ? `${subject}locked by Percolator core (required: true); remove this ${o.noun}: ${o.target.replace(/^nodes\./, '')} is built in`
-        : `${subject}locked by ${place(o.lock)} (required: true); remove this ${o.noun} or restate it exactly`;
+    const message = `${subject}locked by ${place(o.lock)} (required: true); remove this ${o.noun} or restate it exactly`;
     super(message, o.attempt.file, o.attempt.line, o.attempt.path);
     this.name = 'LockViolation';
     this.target = o.target;

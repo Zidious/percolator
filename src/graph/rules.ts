@@ -3,7 +3,7 @@ import { formatIssue, locate, place, slotKey } from '../config/locate.ts';
 import type { Locator, Where } from '../config/locate.ts';
 import { effectiveKind } from '../config/schema.ts';
 import type { NodeDef, Stage } from '../config/schema.ts';
-import { CORE_GROOM_GATE, CORE_STAGES, DEFAULT_MAX_ROUNDS } from './core.ts';
+import { CORE_STAGES, DEFAULT_MAX_ROUNDS } from './core.ts';
 import type { Merged, MergedPipeline } from './merge.ts';
 
 /** `message` is the body only; `where` is the offending key's file, line and path (see formatIssue). */
@@ -13,7 +13,6 @@ type Entry = {
   target: string;
   node: NodeDef;
   stage?: Stage;
-  core?: boolean;
   /** the last slot node of its stage: where a stage loop's max_rounds is read */
   last?: boolean;
   source: string;
@@ -39,7 +38,7 @@ function entries(merged: Merged | MergedPipeline, stages: readonly string[]): En
   }
   for (const name of Object.keys(merged.nodes).sort()) {
     const { value, source, locator } = merged.nodes[name]!;
-    out.push({ target: `nodes.${name}`, node: value, core: source === 'core', source, ...(locator ? { locator } : {}) });
+    out.push({ target: `nodes.${name}`, node: value, source, ...(locator ? { locator } : {}) });
   }
   // a router's choose agent is an agent node too, run in its route stage
   if ('header' in merged && merged.header.value.choose !== undefined) {
@@ -60,13 +59,11 @@ function position(p: { before?: string; after?: string }): string {
 const isAgent = (n: NodeDef) => effectiveKind(n) === 'agent';
 
 /**
- * Whether a top-level required_nodes entry concerns a pipeline with these stages: not when it names the
- * core groom gate (only feature with a groom stage has it) or attaches to a stage the pipeline lacks.
- * Entries that concern no pipeline of the profile are reported once, by checkGlobalStages.
+ * Whether a top-level required_nodes entry concerns a pipeline with these stages: not when it attaches
+ * to a stage the pipeline lacks. Entries that concern no pipeline of the profile are reported once, by
+ * checkGlobalStages.
  */
 export function appliesTo(req: string | { name: string; before?: string; after?: string }, stages: readonly string[]): boolean {
-  const name = typeof req === 'string' ? req : req.name;
-  if (name === CORE_GROOM_GATE.name) return false;
   if (typeof req === 'string') return true;
   const at = req.before ?? req.after;
   return at === undefined || at === 'all' || stages.includes(at);
@@ -175,10 +172,7 @@ export function checkRules(merged: Merged | MergedPipeline, stages: readonly str
       const exceededEarlier = (rounds: number) =>
         sets.slice(0, idx).some((s) => s.value.max_rounds_ceiling !== undefined && rounds > s.value.max_rounds_ceiling);
       for (const e of all) {
-        const { target, node, stage, core, last } = e;
-        // Only nodes whose merged source is 'core' (never keyed by name) are exempt. The ceiling is
-        // enforced on the core gate by buildGraph clamping its back-edge, not here.
-        if (core) continue;
+        const { target, node, stage, last } = e;
         if (stage === 'review' && last === true) {
           const rounds = node.max_rounds ?? DEFAULT_MAX_ROUNDS;
           if (rounds > ceiling && !exceededEarlier(rounds)) {
@@ -233,16 +227,7 @@ export function checkRules(merged: Merged | MergedPipeline, stages: readonly str
       if (typeof req === 'string') continue;
       const want = position(req);
       const got = position(have.value);
-      if (want !== got && have.source === 'core') {
-        // a built-in node is locked, so the only thing the user can change is this rule entry
-        out.push({
-          rule: 'required_nodes',
-          source,
-          target: `nodes.${name}`,
-          message: `requires ${name} ${want}, but it is built in and attached ${got}; change or remove this required_nodes entry`,
-          where: locate(ruleLocator, source, `rules.required_nodes.${k}`),
-        });
-      } else if (want !== got) {
+      if (want !== got) {
         out.push({
           rule: 'required_nodes',
           source,

@@ -125,6 +125,35 @@ test('allowed_agents: [] says no agent is allowed and what to change instead', (
   assert.equal(v[0]!.message, 'uses agent "claude", but allowed_agents (from rules:0) allows no agents; use a non-agent node here or change that rule');
 });
 
+function globalRequire(required: NonNullable<Rules['required_nodes']>, nodes: GraphFragment['nodes'] = {}) {
+  const merged = mergePipelines([
+    { source: 'repo:base', fragment: { bindings: {}, nodes } },
+    { source: 'ground:co', fragment: { rules: { required_nodes: required } } },
+  ]);
+  return checkRules(merged.feature!, ['intake', 'groom', 'plan', 'implement', 'review', 'deliver']);
+}
+
+test('required_nodes: [approve-groom] reports it missing', () => {
+  const v = globalRequire(['approve-groom']);
+  assert.equal(v.length, 1);
+  assert.equal(v[0]!.rule, 'required_nodes');
+  assert.equal(v[0]!.target, 'nodes.approve-groom');
+  assert.equal(v[0]!.message, 'node "approve-groom" is required by required_nodes but is not defined; add it under nodes:');
+});
+
+test('required_nodes: [approve-groom] passes with the node', () => {
+  assert.deepEqual(globalRequire(['approve-groom'], { 'approve-groom': { kind: 'gate', after: 'groom' } }), []);
+});
+
+test('a positioned approve-groom requirement is checked like any node', () => {
+  const v = globalRequire([{ name: 'approve-groom', after: 'plan' }], { 'approve-groom': { kind: 'gate', after: 'groom' } });
+  assert.equal(v.length, 1);
+  assert.equal(
+    v[0]!.message,
+    'required after plan by required_nodes (from ground:co), but it is attached after groom; attach it after plan',
+  );
+});
+
 test('required_nodes with a position the declared approve-groom does not have is reported at the node', () => {
   const v = mergeLayers([
     { source: 'repo:base', fragment: { nodes: { 'approve-groom': { kind: 'gate', after: 'groom' } } } },
@@ -404,7 +433,7 @@ test("allowed_models and require_skills '*' cover the choose agent of a router",
   );
 });
 
-test('a global required_nodes entry for the core groom gate is skipped in pipelines without it', () => {
+test('a global positioned approve-groom entry is skipped in a pipeline without the groom stage and checked in one with it', () => {
   const r = mergePipelines([
     {
       source: 'profile:default',
@@ -415,7 +444,10 @@ test('a global required_nodes entry for the core groom gate is skipped in pipeli
     },
   ]);
   assert.deepEqual(checkRules(r.docs!, ['intake', 'deliver']), []);
-  assert.deepEqual(checkRules(r.feature!), []);
+  assert.deepEqual(
+    checkRules(r.feature!).map((x) => [x.rule, x.target]),
+    [['required_nodes', 'nodes.approve-groom']],
+  );
 });
 
 test('a global required_nodes entry attached to a stage a pipeline lacks is skipped there', () => {

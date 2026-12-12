@@ -1,4 +1,4 @@
-import { CORE_GROOM_GATE, FEATURE } from '../graph/core.ts';
+import { FEATURE } from '../graph/core.ts';
 import type { PipelineHeader } from '../graph/core.ts';
 import type { MergedPipeline } from '../graph/merge.ts';
 import { appliesTo } from '../graph/rules.ts';
@@ -75,8 +75,7 @@ export function checkGlobalStages(merged: Record<string, MergedPipeline>, specs:
         (s) => merged[s.name]?.nodes[name] !== undefined || appliesTo(req, s.stages ?? FEATURE.stages ?? []),
       );
       if (concerned) continue;
-      // the core gate's entry is wrong whatever its stage; another entry's stage is what no pipeline has
-      const positioned = typeof req !== 'string' && name !== CORE_GROOM_GATE.name;
+      const positioned = typeof req !== 'string';
       const point = positioned && req.before !== undefined ? 'before' : 'after';
       const at = positioned ? (req.before ?? req.after) : undefined;
       out.push({

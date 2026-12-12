@@ -131,7 +131,7 @@ test('a top-level require_skills stage must belong to some pipeline of the profi
 test('a top-level required_nodes entry that concerns no pipeline of the profile is reported once', () => {
   const locator = {
     file: 'c.yaml',
-    lines: { 'profiles.work.rules.required_nodes.1': 9, 'profiles.work.rules.required_nodes.2.after': 10 },
+    lines: { 'profiles.work.rules.required_nodes.1.after': 9, 'profiles.work.rules.required_nodes.2.after': 10 },
     prefix: 'profiles.work',
   };
   const merged = mergePipelines([
@@ -142,7 +142,7 @@ test('a top-level required_nodes entry that concerns no pipeline of the profile 
         rules: {
           required_nodes: [
             { name: 'audit', after: 'triage' },
-            'approve-groom',
+            { name: 'approve-groom', after: 'groom' },
             { name: 'scan', after: 'tirage' },
           ],
         },
@@ -155,8 +155,8 @@ test('a top-level required_nodes entry that concerns no pipeline of the profile 
     [
       [
         'rules.required_nodes.1',
-        'node "approve-groom" is required by required_nodes, but no pipeline in profile "work" has it; remove this required_nodes entry',
-        { file: 'c.yaml', line: 9, path: 'profiles.work.rules.required_nodes.1' },
+        'names stage "groom", which no pipeline in profile "work" has; use one of their stages or all',
+        { file: 'c.yaml', line: 9, path: 'profiles.work.rules.required_nodes.1.after' },
       ],
       [
         'rules.required_nodes.2',

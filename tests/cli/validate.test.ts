@@ -72,6 +72,20 @@ test('a feature with groom and no approve-groom validates and goes from groom to
   }
 });
 
+test('required_nodes: [approve-groom] without the node is a rule violation', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-cfg-'));
+  try {
+    const cfg = path.join(dir, 'config.yaml');
+    await fs.writeFile(cfg, groomConfig('', '    rules:\n      required_nodes: [approve-groom]\n'));
+    const err = await validate({ ...opts(), configFile: cfg }).catch((e) => e);
+    assert.ok(err instanceof RuleViolationError, String(err));
+    assert.equal(err.violations.length, 1, JSON.stringify(err.violations));
+    assert.equal(err.violations[0].message, 'node "approve-groom" is required by required_nodes but is not defined; add it under nodes:');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('approve-groom over max_rounds_ceiling is a rule violation', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-cfg-'));
   try {
