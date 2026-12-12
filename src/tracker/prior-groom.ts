@@ -18,7 +18,7 @@ export function parseCommand(body: string, self?: string): Command | undefined {
 export type PriorDecision = { decision: 'approve' | 'reject'; by: string; url: string; feedback?: string };
 export type PriorGroom = { text: string; gateUrl: string; decision?: PriorDecision };
 
-const GROOM_GATE = /^<!-- percolator:gate run=(\S+) step=approve-groom round=(\d+) -->/;
+const GATE = /^<!-- percolator:gate run=(\S+) step=(\S+) round=(\d+) -->/;
 const NOTE = /^<!-- percolator:decision run=(\S+) step=(\S+) round=(\d+) decision=(approve|reject) -->\n(?:Approved|Rejected) locally by @(\S+) via `perc (?:approve|reject)`(?:: ([\s\S]*?))?\.?\n?$/;
 const SECTION = '### groomed_ticket\n\n';
 const END = /\n\n(?:### |Reply `\/percolator approve)/;
@@ -34,7 +34,8 @@ function groomedText(body: string): string | undefined {
 }
 
 /**
- * The newest groomed ticket an earlier run posted on the issue (comments oldest first), with the decision
+ * The newest groomed ticket an earlier run posted on the issue (comments oldest first) in any gate comment
+ * carrying a groomed_ticket section, whatever the gate's step is called, with the decision
  * on it: the first `/percolator approve|reject` by an approver after it, or the gate's own note of a local
  * decision. A decision posted after a newer gate comment belongs to that newer one. A gate comment edited in
  * place records its own decision (approval line, rejected round); a later `/percolator approve` is only a
@@ -42,12 +43,12 @@ function groomedText(body: string): string | undefined {
  */
 export function findPriorGroom(comments: readonly IssueComment[], approvers: readonly string[]): PriorGroom | undefined {
   const allowed = new Set(approvers.map((a) => a.toLowerCase()));
-  let current: (PriorGroom & { run: string; round: string; edited: boolean; lateApprove: boolean }) | undefined;
+  let current: (PriorGroom & { run: string; step: string; round: string; edited: boolean; lateApprove: boolean }) | undefined;
   for (const c of comments) {
     const body = c.body.replace(/\r\n/g, '\n');
     const gc = parseGateComment(body);
     if (gc) {
-      if (gc.stepId !== 'approve-groom') continue;
+      if (!gc.outputs.includes(SECTION)) continue;
       const text = groomedText(gc.outputs);
       if (text === undefined) {
         current = undefined;
@@ -62,19 +63,20 @@ export function findPriorGroom(comments: readonly IssueComment[], approvers: rea
             : undefined;
       // an edited comment keeps its round-1 createdAt: only in round 1 is a later approve this round's
       const lateApprove = gc.round === 1 && gc.rejected.length === 0;
-      current = { text, gateUrl: c.url, run: gc.runId, round: String(gc.round), edited: true, lateApprove, ...(decision ? { decision } : {}) };
+      current = { text, gateUrl: c.url, run: gc.runId, step: gc.stepId, round: String(gc.round), edited: true, lateApprove, ...(decision ? { decision } : {}) };
       continue;
     }
-    const g = GROOM_GATE.exec(body);
+    const g = GATE.exec(body);
     if (g) {
+      if (!body.includes(SECTION)) continue;
       const text = groomedText(body);
-      current = text === undefined ? undefined : { text, gateUrl: c.url, run: g[1]!, round: g[2]!, edited: false, lateApprove: true };
+      current = text === undefined ? undefined : { text, gateUrl: c.url, run: g[1]!, step: g[2]!, round: g[3]!, edited: false, lateApprove: true };
       continue;
     }
     if (current === undefined || current.decision !== undefined) continue;
     const note = NOTE.exec(body);
     if (note) {
-      if (!current.edited && note[1] === current.run && note[2] === 'approve-groom' && note[3] === current.round) {
+      if (!current.edited && note[1] === current.run && note[2] === current.step && note[3] === current.round) {
         current.decision = {
           decision: note[4] as 'approve' | 'reject',
           by: note[5]!,
@@ -93,6 +95,6 @@ export function findPriorGroom(comments: readonly IssueComment[], approvers: rea
     }
   }
   if (current === undefined) return undefined;
-  const { run: _run, round: _round, edited: _edited, lateApprove: _lateApprove, ...prior } = current;
+  const { run: _run, step: _step, round: _round, edited: _edited, lateApprove: _lateApprove, ...prior } = current;
   return prior;
 }

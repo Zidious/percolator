@@ -14,10 +14,10 @@ const c = (author: string, body: string): IssueComment => ({
   url: `https://github.com/o/r/issues/2#issuecomment-${++n}`,
 });
 
-const gate = (run: string, text: string, round = 1, extra = '') =>
+const gate = (run: string, text: string, round = 1, extra = '', step = 'approve-groom') =>
   [
-    `<!-- percolator:gate run=${run} step=approve-groom round=${round} -->`,
-    `**Percolator** needs approval to continue run \`${run}\` (step \`approve-groom\`).`,
+    `<!-- percolator:gate run=${run} step=${step} round=${round} -->`,
+    `**Percolator** needs approval to continue run \`${run}\` (step \`${step}\`).`,
     '',
     '### groomed_ticket',
     '',
@@ -34,8 +34,8 @@ const edited = (run: string, text: string, extra: Partial<GateComment>) =>
 
 ${text}`, rejected: [], ...extra });
 
-const note = (run: string, round: number, decision: 'approve' | 'reject', by: string) =>
-  `<!-- percolator:decision run=${run} step=approve-groom round=${round} decision=${decision} -->
+const note = (run: string, round: number, decision: 'approve' | 'reject', by: string, step = 'approve-groom') =>
+  `<!-- percolator:decision run=${run} step=${step} round=${round} decision=${decision} -->
 ${decision === 'approve' ? 'Approved' : 'Rejected'} locally by @${by} via \`perc ${decision}\`.
 `;
 
@@ -147,9 +147,49 @@ test('an old multi-comment run followed by an edited comment: the newest wins', 
   assert.deepEqual(findPriorGroom([old, oldNote, g], ['bot']), { text: 'two', gateUrl: g.url });
 });
 
-test('an edited comment for another gate step is not a groomed ticket', () => {
+test('an edited comment from any step that carries a groomed_ticket section is a groomed ticket', () => {
   const g = c('bot', edited('r1', 'the plan', { stepId: 'approve-plan' }));
-  assert.equal(findPriorGroom([g], ['bot']), undefined);
+  assert.deepEqual(findPriorGroom([g], ['bot']), { text: 'the plan', gateUrl: g.url });
+});
+
+test('an edited comment from a renamed gate carrying a groomed ticket is a prior groom', () => {
+  const g = c('bot', edited('r1', 'x', { stepId: 'groom-ok', approvedBy: 'alice' }));
+  assert.deepEqual(findPriorGroom([g], ['bot']), {
+    text: 'x',
+    gateUrl: g.url,
+    decision: { decision: 'approve', by: 'alice', url: g.url },
+  });
+});
+
+test('a legacy comment from a renamed gate, decided by its local note', () => {
+  const g = c('bot', gate('r1', 'x', 1, '', 'groom-ok'));
+  const n1 = c('bot', note('r1', 1, 'approve', 'bob', 'groom-ok'));
+  assert.deepEqual(findPriorGroom([g, n1], ['alice']), {
+    text: 'x',
+    gateUrl: g.url,
+    decision: { decision: 'approve', by: 'bob', url: n1.url },
+  });
+});
+
+test('a note for another step does not decide a legacy groom gate', () => {
+  const g = c('bot', gate('r1', 'x', 1, '', 'groom-ok'));
+  const other = c('bot', note('r1', 1, 'approve', 'bob', 'approve-plan'));
+  assert.deepEqual(findPriorGroom([g, other], ['alice']), { text: 'x', gateUrl: g.url });
+});
+
+test('a later gate comment without a groomed_ticket section keeps the earlier groom', () => {
+  const g = c('bot', edited('r1', 'the ticket', { approvedBy: 'gabe' }));
+  const plan = c('bot', renderGateComment({ runId: 'r1', stepId: 'approve-plan', round: 1, outputs: '### plan\n\nthe plan', rejected: [] }));
+  assert.deepEqual(findPriorGroom([g, plan], ['bot']), {
+    text: 'the ticket',
+    gateUrl: g.url,
+    decision: { decision: 'approve', by: 'gabe', url: g.url },
+  });
+});
+
+test('a truncated ticket from a renamed gate hides an older groom', () => {
+  const cut = 'the tick\n… (truncated; full text in steps/groom/1/outputs/groomed_ticket.md of run r1)';
+  assert.equal(findPriorGroom([c('bot', gate('r0', 'old')), c('bot', edited('r1', cut, { stepId: 'groom-ok' }))], ['bot']), undefined);
 });
 
 test('a legacy decision note does not decide an edited comment', () => {
