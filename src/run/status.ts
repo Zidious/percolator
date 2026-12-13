@@ -5,7 +5,7 @@ import { STAGES } from '../config/schema.ts';
 import type { RunState, StepRecord } from '../engine/state.ts';
 import { isFinished, isLive, loadState } from '../engine/state.ts';
 import { latestOutputs } from '../engine/engine.ts';
-import { CORE_GROOM_GATE, PICK_GATE } from '../graph/core.ts';
+import { PICK_GATE } from '../graph/core.ts';
 import { openedIssues } from '../tracker/exits/issues.ts';
 import { readWaiting } from '../tracker/gate-store.ts';
 import { defaultReply, followStage, gateItem, outputBefore, questionRecommendation, readItems, withoutTag } from '../tracker/gate-items.ts';
@@ -151,7 +151,6 @@ async function historySteps(dir: string, state: RunState, waiting: Waiting | und
 }
 
 async function isGateStep(dir: string, stepId: string, state: RunState): Promise<boolean> {
-  if (stepId === CORE_GROOM_GATE.name) return true;
   for (const h of state.history) {
     if (h.stepId !== stepId) continue;
     const at = path.join(dir, 'steps', stepId, String(h.attempt));

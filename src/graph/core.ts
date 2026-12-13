@@ -1,5 +1,5 @@
 import { STAGES } from '../config/schema.ts';
-import type { NodeDef, Pipeline, Stage } from '../config/schema.ts';
+import type { Pipeline, Stage } from '../config/schema.ts';
 
 function deepFreeze<T>(o: T): T {
   if (o !== null && typeof o === 'object' && !Object.isFrozen(o)) {
@@ -18,12 +18,6 @@ export const STAGE_CONTRACTS: Readonly<Record<Stage, { readonly requiredOutputs:
   implement: { requiredOutputs: ['summary'] },
   review: { requiredOutputs: ['findings'] },
   deliver: { requiredOutputs: ['pr_url'] },
-});
-
-/** Frozen: mergeLayers clones it per call, so callers can never mutate the core lock. */
-export const CORE_GROOM_GATE: Readonly<{ name: 'approve-groom'; def: Readonly<NodeDef> }> = deepFreeze({
-  name: 'approve-groom' as const,
-  def: { kind: 'gate', after: 'groom', required: true, on_fail: { back_to: 'groom', max_rounds: 3 } } as NodeDef,
 });
 
 /** Rounds a stage loop (review, or a stage whose last slot node sets max_rounds) runs before it asks the owner. */

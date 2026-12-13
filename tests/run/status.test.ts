@@ -1173,8 +1173,9 @@ test('steps from history only', async () => {
       );
     });
     await writeJson(path.join(e.dir(m), 'steps', 'check', '1', 'decision.json'), { decision: 'approve', by: 'a', via: 'local' });
+    await writeJson(path.join(e.dir(m), 'steps', 'approve-groom', '1', 'decision.json'), { decision: 'approve', by: 'a', via: 'local' });
     e.liveDriver(m);
-    const pass = (id: string, stage: string, role: string, kind: string) => ({ id, stage, role, kind, ...done() });
+    const pass =(id: string, stage: string, role: string, kind: string) => ({ id, stage, role, kind, ...done() });
     assert.deepEqual(
       await e.status(m),
       expected(m, {
@@ -1221,6 +1222,53 @@ test('history only: a waiting gate with no history record yet is still a step', 
         graph: 'history',
       }),
     );
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('a configured gate with another name shows as a gate before it decides', async () => {
+  const e = await setup();
+  try {
+    await e.writeConfig('    nodes:\n      sign-off: { kind: gate, after: groom, on_fail: { back_to: groom, max_rounds: 3 } }');
+    const m = await e.prepare();
+    await e.edit(m, (s) => {
+      s.currentStep = 'sign-off';
+      s.history.push(rec('intake', 1, 'pass'), rec('groom', 1, 'pass', { groomed_ticket: rel('groom', 1, 'groomed_ticket') }));
+    });
+    await writeJson(path.join(e.dir(m), 'waiting.json'), {
+      stepId: 'sign-off',
+      stepDir: path.join(e.dir(m), 'steps', 'sign-off', '1'),
+      since: NOW.toISOString(),
+      commentUrl: URL,
+    });
+    const r = (await e.status(m)) as Readable;
+    assert.deepEqual(r.steps.find((s) => s.id === 'sign-off'), {
+      id: 'sign-off',
+      stage: 'groom',
+      role: 'node',
+      kind: 'gate',
+      status: 'waiting',
+      attempts: 0,
+      outputs: {},
+    });
+  } finally {
+    await e.cleanup();
+  }
+});
+
+test('history only: a step is a gate by its records, not its name', async () => {
+  const e = await setup();
+  try {
+    const m = await e.prepare();
+    await fs.rm(path.join(e.dir(m), 'graph.json'));
+    await e.edit(m, (s) => {
+      s.currentStep = 'plan';
+      s.history.push(rec('intake', 1, 'pass'), rec('groom', 1, 'pass'), rec('approve-groom', 1, 'pass'));
+    });
+    e.liveDriver(m);
+    const r = (await e.status(m)) as Readable;
+    assert.equal(r.steps.find((s) => s.id === 'approve-groom')?.kind, 'agent');
   } finally {
     await e.cleanup();
   }

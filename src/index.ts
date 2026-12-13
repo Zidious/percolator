@@ -19,7 +19,7 @@ export { resolveMappings } from './grounds/mappings.ts';
 export { collectLayers, mergeMappings } from './grounds/layers.ts';
 export type { ResolvedMapping, Layer } from './grounds/mappings.ts';
 
-export { CORE_STAGES, STAGE_CONTRACTS, CORE_GROOM_GATE } from './graph/core.ts';
+export { CORE_STAGES, STAGE_CONTRACTS } from './graph/core.ts';
 export { mergeLayers, LockViolation } from './graph/merge.ts';
 export type { Merged, Sourced } from './graph/merge.ts';
 export { checkRules, RuleViolationError } from './graph/rules.ts';

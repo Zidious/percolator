@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HEADER_KEYS, mergeLayers, mergePipelines, LockViolation } from '../../src/graph/merge.ts';
 import { PipelineSchema } from '../../src/config/schema.ts';
-import { CORE_STAGES, STAGE_CONTRACTS, CORE_GROOM_GATE } from '../../src/graph/core.ts';
+import { CORE_STAGES, STAGE_CONTRACTS } from '../../src/graph/core.ts';
 import type { Layer } from '../../src/grounds/mappings.ts';
 import { buildGraph } from '../../src/graph/build.ts';
 
@@ -118,7 +118,6 @@ test('redefining a locked node with a deep-equal value is a no-op', () => {
 test('core constants', () => {
   assert.deepEqual(CORE_STAGES, ['intake', 'groom', 'plan', 'implement', 'review', 'deliver']);
   assert.deepEqual(STAGE_CONTRACTS.deliver.requiredOutputs, ['pr_url']);
-  assert.equal(CORE_GROOM_GATE.name, 'approve-groom');
 });
 
 test('merged values do not alias layer inputs', () => {
@@ -139,8 +138,6 @@ test('core constants are frozen', () => {
   assert.ok(Object.isFrozen(CORE_STAGES));
   assert.ok(Object.isFrozen(STAGE_CONTRACTS));
   assert.ok(Object.isFrozen(STAGE_CONTRACTS.plan.requiredOutputs));
-  assert.ok(Object.isFrozen(CORE_GROOM_GATE.def));
-  assert.ok(Object.isFrozen(CORE_GROOM_GATE.def.on_fail));
 });
 
 const LOCKED = { agent: 'claude', skill: 'co:review', required: true };
