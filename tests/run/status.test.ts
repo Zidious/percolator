@@ -1175,7 +1175,7 @@ test('steps from history only', async () => {
     await writeJson(path.join(e.dir(m), 'steps', 'check', '1', 'decision.json'), { decision: 'approve', by: 'a', via: 'local' });
     await writeJson(path.join(e.dir(m), 'steps', 'approve-groom', '1', 'decision.json'), { decision: 'approve', by: 'a', via: 'local' });
     e.liveDriver(m);
-    const pass =(id: string, stage: string, role: string, kind: string) => ({ id, stage, role, kind, ...done() });
+    const pass = (id: string, stage: string, role: string, kind: string) => ({ id, stage, role, kind, ...done() });
     assert.deepEqual(
       await e.status(m),
       expected(m, {
