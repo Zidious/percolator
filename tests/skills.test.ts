@@ -24,14 +24,16 @@ test('percolator-config skill covers local development, the tracker kind and the
   assert.ok(text.includes('## Local development'), 'skill must have a local development section');
   assert.ok(text.includes('node src/cli.ts'), 'local development must say how to run perc from a checkout');
   assert.ok(text.includes('tracker: { kind: github, approvers:'), 'approvers must be shown with the required tracker kind');
-  assert.ok(text.includes('approve-groom'), 'skill must explain the built-in approval gate');
+  assert.ok(text.includes('approve-groom'), 'the skill shows approve-groom as an ordinary gate');
+  assert.ok(text.includes('required_nodes: [approve-groom]'), 'the skill shows how to enforce approve-groom');
+  assert.ok(!text.includes('built into `feature`'), 'approve-groom is not built into feature');
 });
 
 test('percolator-config skill keeps the rules agents needed most', async () => {
   const text = await fs.readFile(path.join(ROOT, 'skills', 'percolator-config', 'SKILL.md'), 'utf8');
   const cannot = text.split('## What the config cannot do')[1]?.split('\n## ')[0];
   assert.ok(cannot !== undefined, 'skill must have a "What the config cannot do" section');
-  assert.ok(cannot.includes('approve-groom'), 'the cannot-do section must say the groom approval stays');
+  assert.ok(!cannot.includes('approve-groom'), 'the groom approval can be turned off, so the cannot-do section does not list it');
   assert.ok(text.includes('extends:'), 'skill must show extends for "same as my normal setup, except…"');
   assert.ok(text.includes('perc validate --config <file> --profile <name>'), 'validate must always name the profile');
   assert.ok(text.includes('do not change git settings'), 'skill must forbid working around a failed ground fetch');
@@ -141,10 +143,6 @@ test('the config skill is right about outputs, names and the feature pipeline', 
   assert.ok(ddAlert.includes('ticket: none'), 'the dd-alert example runs without a ticket, as in the template');
   const cannot = section('What the config cannot do');
   assert.ok(
-    cannot.includes('a `feature` whose own `stages` leave out `groom` has no `approve-groom` gate'),
-    'redefining feature without groom drops the gate',
-  );
-  assert.ok(
     cannot.includes('a `feature` with its own `stages` gets no default intake or exit binding'),
     'a redefined feature binds every stage itself',
   );
@@ -213,6 +211,7 @@ test('the config skill can configure stacked PRs on gh stack', async () => {
 /** sha256 of the skill text and stub template per skill version; a change to either needs a bump and a new entry. */
 const SKILL_TEXT: Record<string, string> = {
   '1.0.0': '17de25059aa949cf699ab5db27e4f4c315f36f3e22f52cff0dec50c931f44dde',
+  '1.0.1': 'e6d8f772f773058905cc710b1e8d74ef7ae5aff349f803f711b9888898341569',
 };
 
 /** sha256 hex of the skill text, line endings as LF and the frontmatter's version line left out, followed by the rendered stub template. */

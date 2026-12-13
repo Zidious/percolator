@@ -368,6 +368,13 @@ test("the config fixture's exit help lists every exit kind", () => {
   for (const h of helps) assert.equal(h, EXIT_KINDS.join(', '));
 });
 
+test('the config fixture declares approve-groom in the profile, not core', () => {
+  const entry = readFixture('config.json').values.find((e: any) => e.key === 'nodes.approve-groom');
+  assert.ok(entry, 'the fixture has an approve-groom node');
+  assert.equal(entry.source, 'profile:work');
+  assert.equal(entry.locked, false);
+});
+
 test('the stack fixture has an opened stack with a restack run on a PR, and a stack still building its layers', () => {
   const fx = readFixture('stack.json');
   assert.equal(fx.schema, 4);

@@ -281,7 +281,7 @@ test('perc skill install writes a stub recording the skill version', async () =>
   const home = await tmpHome();
   const file = stubFile(home, '.claude');
   assert.equal((await run(['skill', 'install', '--agent', 'claude'], home)).code, 0);
-  assert.ok((await fs.readFile(file, 'utf8')).includes('<!-- percolator:skill-version 1.0.0 -->'));
+  assert.ok((await fs.readFile(file, 'utf8')).includes('<!-- percolator:skill-version 1.0.1 -->'));
   assert.equal((await run(['skill', 'install', '--agent', 'claude'], home)).out, `${file} is up to date\n`);
 });
 
@@ -292,7 +292,7 @@ test('perc skill tells the user to upgrade perc for a stub newer than this perc'
   const before = await snapshot(file);
   const { code, out, err } = await run(['skill'], home);
   assert.deepEqual({ code, err }, { code: 0, err: '' });
-  assert.equal(out, `${aheadNotice(file, '2.0.0', '1.0.0')}\n${await today()}`);
+  assert.equal(out, `${aheadNotice(file, '2.0.0', '1.0.1')}\n${await today()}`);
   assert.ok(!out.split('\n\n')[0]!.includes('perc skill install'), out);
   assert.deepEqual(await snapshot(file), before);
 });
@@ -315,5 +315,5 @@ test('perc skill lists ahead and stale stubs in folder order', async () => {
   await put(gemini, old);
   const { code, out } = await run(['skill'], home);
   assert.equal(code, 0);
-  assert.equal(out, `${aheadNotice(claude, '2.0.0', '1.0.0')}${notice(gemini, 'gemini')}\n${await today()}`);
+  assert.equal(out, `${aheadNotice(claude, '2.0.0', '1.0.1')}${notice(gemini, 'gemini')}\n${await today()}`);
 });

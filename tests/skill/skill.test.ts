@@ -54,7 +54,7 @@ test('skillFrontmatter names the file when the frontmatter is not YAML', () => {
 });
 
 test("skillVersion reads the shipped skill's version", async () => {
-  assert.equal(skillVersion(await readSkill(), skillPath()), '1.0.0');
+  assert.equal(skillVersion(await readSkill(), skillPath()), '1.0.1');
 });
 
 test('skillVersion names the file when the version is missing or not major.minor.patch', () => {

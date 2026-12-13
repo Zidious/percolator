@@ -148,6 +148,14 @@ test("the Herdr recipe describes the panel's stack rows as stackRows builds them
   assert.doesNotMatch(recipe, /→ <base>|↳ PR \d of \d|PR run/);
 });
 
+test('no doc calls the groom approval built in', async () => {
+  for (const file of await pages()) {
+    const text = await fs.readFile(file, 'utf8');
+    assert.doesNotMatch(text, /built-in approval/i, rel(file));
+    assert.doesNotMatch(text, /approval is built in/i, rel(file));
+  }
+});
+
 test('the docs explain stacked PRs on gh stack', async () => {
   const pipelines = await fs.readFile(path.join(ROOT, 'docs', 'pipelines.md'), 'utf8');
   const stack = pipelines.split('\n## Stacked PRs')[1]?.split('\n## ')[0] ?? '';

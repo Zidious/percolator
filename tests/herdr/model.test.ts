@@ -2986,7 +2986,7 @@ test('configFlow draws feature as six stages with the gate and hooks after the s
   assert.equal(groom.who, 'Claude · opus');
   assert.equal(groom.detail, 'Groom the ticket into acceptance criteria.');
   assert.equal(groom.after[0].who, 'Approval gate');
-  assert.equal(groom.after[0].locked, true);
+  assert.equal(groom.after[0].locked, false);
   assert.deepEqual(implement.after.map((h) => h.name), ['lint', 'repo-check']);
   assert.deepEqual(implement.after.map((h) => h.color), ['ansi5', 'ansi3']);
   assert.equal(implement.after[0].who, 'pnpm lint');

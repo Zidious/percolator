@@ -19,7 +19,7 @@ pipelines:
 - `inputs` are values a run takes with `--input <name>=<value>`; prompts read them as `{{input_<name>}}`.
 - `ticket` is `required` (the default), `optional` or `none`. A `ticket: none` pipeline runs on its inputs alone, and its gates are answered with `perc approve` or `perc reject`.
 - `default: true` marks the pipeline `perc run` uses without `--pipeline`.
-- Only `feature` has the built-in approval after groom. Add a gate node anywhere else you want to decide.
+- The init config's `feature` has an `approve-groom` gate after groom. Remove it to skip the approval, change it like any gate, or copy it into another pipeline with groom, where an approved groomed ticket is reused too.
 
 `perc validate` checks every pipeline of the profile, and `perc pipelines` lists the ones a repo can use. Every key is in the [config reference](reference/config.md#pipeline).
 

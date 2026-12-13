@@ -168,17 +168,12 @@
       "key": "nodes.approve-groom",
       "value": {
         "kind": "gate",
-        "after": "groom",
-        "required": true,
-        "on_fail": {
-          "back_to": "groom",
-          "max_rounds": 3
-        }
+        "after": "groom"
       },
-      "source": "core",
-      "file": null,
-      "locked": true,
-      "lockedBy": "core",
+      "source": "profile:work",
+      "file": "/home/you/.percolator/config.yaml",
+      "line": 21,
+      "locked": false,
       "pipeline": "feature",
       "help": "One named node: a hook (with before/after), a gate or a node rules require."
     },

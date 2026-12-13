@@ -1,7 +1,7 @@
 ---
 name: percolator-config
 description: "Use when the user wants to create or modify a Percolator config (perc): agents, models and effort per stage, prompts, pipelines and their inputs and exits, triage routers, triggers that start runs (perc watch), fan-out of a stage over slices, which repos a profile matches, approvers, extra steps or commands before/after a stage, test or audit loops, gates, grounds and policies, rules, or the review round cap; also when they ask to make runs cheaper or to turn off the approval."
-version: 1.0.0
+version: 1.0.1
 ---
 
 # Configuring Percolator
@@ -71,7 +71,9 @@ nodes:
 
 The command runs in the run's worktree; a non-zero exit is a fail, and the stage it loops back to sees what failed. `stdout: <key>` saves what it prints as that output. `max_rounds` counts failed rounds, the first run included: `2` means one retry, then the run pauses and asks the owner. Add `once: true` if it should not re-run after it has passed. A hook sits on a stage's edge: `after: implement` and `before: review` both place a node between implement and review, so pick the one that reads best (nodes on one hook point run in YAML order).
 
-**A human sign-off after a stage**: `nodes: { sign-off: { kind: gate, after: plan } }`. The run waits there like at `approve-groom`. A rejection sends the feedback back to the stage the gate follows (or the nearest earlier stage with an agent), 3 rounds at most; give the gate `on_fail: { back_to: <stage>, max_rounds: <n> }` to send it elsewhere. A gate needs a stage to go back to, so not `before: intake`, `before: all`, `after: all` or after the exit stage, unless it has `on_fail`.
+**A human sign-off after a stage**: `nodes: { sign-off: { kind: gate, after: plan } }`. The run waits there, as it does at `approve-groom`, a gate of the same kind in the init config. A rejection sends the feedback back to the stage the gate follows (or the nearest earlier stage with an agent), 3 rounds at most; give the gate `on_fail: { back_to: <stage>, max_rounds: <n> }` to send it elsewhere. A gate needs a stage to go back to, so not `before: intake`, `before: all`, `after: all` or after the exit stage, unless it has `on_fail`.
+
+**The groom approval is a gate you own.** To skip it, delete `approve-groom` from `feature`'s nodes. To retune it, give it `on_fail: { back_to: groom, max_rounds: <n> }`. To use it elsewhere, copy it into another pipeline that has groom; an approved groomed ticket from an earlier run on the issue is reused there too. To make sure it stays, set `rules.required_nodes: [approve-groom]`, or `required: true` on the node in a ground.
 
 **A gate where the owner ticks findings** (an advisor's concerns, review comments to act on) instead of retyping them in a reject. The recommended config carries this one commented out:
 
@@ -175,7 +177,6 @@ pipelines:
 - `ticket: none` takes no issue: the run starts with `perc run --pipeline <name> --input …`, and its gates are answered with `perc approve`/`perc reject` or the panel.
 - `default: true` marks the pipeline `perc run` uses without `--pipeline`; at most one per profile.
 - A stage named `review` loops back to the stage before it (3 rounds unless `max_rounds`); any other stage does when its binding sets `max_rounds`.
-- `approve-groom` is built into `feature` only; another pipeline gets a gate only as a node with `kind: gate`.
 
 ## Exits
 
@@ -346,7 +347,6 @@ pipelines:
 
 ## What the config cannot do
 
-- **Turn off the groom approval and keep groom.** Every `feature` run pauses at `approve-groom` after `groom`; it is built in and no key removes it while `groom` is a stage. The gate belongs to groom: a `feature` whose own `stages` leave out `groom` has no `approve-groom` gate. Offer instead: `tracker.approvers` to let others approve, a `/percolator approve <run-id>` comment, or a pipeline without groom for tickets that need no grooming.
 - **Remove or change a locked target** (`required: true` in a ground). Tell the user to change the ground or ask its owner.
 - **Set `effort` on codex or command.**
 - **Give one gate its own approvers.** `tracker.approvers` applies to all gates of the profile.

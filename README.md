@@ -43,7 +43,7 @@ Install it with `npm install -g percolator-cli@beta` (or `pnpm add -g percolator
 A run walks its pipeline's stages in order. The example config's `feature` pipeline runs:
 
 1. **intake** reads the issue.
-2. **groom** sharpens the ticket, then the run **waits for your approval**. Rejecting with feedback grooms it again.
+2. **groom** sharpens the ticket, then the run **waits for your approval** at the `approve-groom` gate of the default config. Rejecting with feedback grooms it again.
 3. **plan** writes the plan.
 4. **implement** makes the change on its own branch.
 5. **review** checks it and sends it back to implement until it passes, 3 rounds at most. After that, you pick which findings still get fixed.

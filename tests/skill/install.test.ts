@@ -127,7 +127,7 @@ test("the stub's frontmatter is valid YAML with the real name and description", 
 
 test('the stub records the shipped skill version on the line after the marker', async () => {
   const lines = (await realStub()).split('\n');
-  assert.equal(lines[lines.indexOf(STUB_MARKER) + 1], '<!-- percolator:skill-version 1.0.0 -->');
+  assert.equal(lines[lines.indexOf(STUB_MARKER) + 1], '<!-- percolator:skill-version 1.0.1 -->');
 });
 
 test('install writes the stub and reports a change', async () => {
@@ -256,7 +256,7 @@ test('stubState reads a higher recorded version as ahead', async () => {
   const home = await tmp();
   const f = target(home);
   const stub = await realStub();
-  await put(f, stubText(skillFrontmatter(await readSkill(), skillPath()), '1.0.1'));
+  await put(f, stubText(skillFrontmatter(await readSkill(), skillPath()), '1.0.2'));
   assert.equal(await stubState(f, stub), 'ahead');
   await fs.writeFile(f, stubText({ name: 'percolator-config', description: 'old' }, '2.0.0'));
   assert.equal(await stubState(f, stub), 'ahead');
@@ -292,7 +292,7 @@ test('staleStubs reports an ahead stub with both versions', async () => {
   const home = await tmp();
   await put(stubAt(home, '.claude'), stubText({ name: 'percolator-config', description: 'old' }, '2.0.0'));
   assert.deepEqual(await staleStubs(home, {}), [
-    { file: stubAt(home, '.claude'), agents: ['claude'], kind: 'ahead', installed: '2.0.0', shipped: '1.0.0' },
+    { file: stubAt(home, '.claude'), agents: ['claude'], kind: 'ahead', installed: '2.0.0', shipped: '1.0.1' },
   ]);
 });
 

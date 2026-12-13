@@ -17,7 +17,7 @@ flowchart LR
 
 ## The run graph
 
-A pipeline is a list of stages. The graph adds what you configured around them: hooks (extra steps before or after a stage), gates (where the run waits for you) and loops (a stage sending work back to an earlier one, with a cap on rounds). This is the `feature` pipeline from the example config:
+A pipeline is a list of stages. The graph adds what you configured around them: hooks (extra steps before or after a stage), gates (where the run waits for you) and loops (a stage sending work back to an earlier one, with a cap on rounds). This is the `feature` pipeline from the example config, where `approve-groom` is a gate node:
 
 ```mermaid
 flowchart LR
