@@ -229,6 +229,28 @@ test('core gate back-edge goes to groom region, max 3, escalates', () => {
   });
 });
 
+test('a gate after groom keeps its own on_fail rounds', () => {
+  const g = buildGraph(full({ nodes: { 'groom-ok': { kind: 'gate', after: 'groom', on_fail: { back_to: 'groom', max_rounds: 2 } } } }));
+  assert.equal(g.backEdges['groom-ok']!.maxRounds, 2);
+  assert.equal(g.backEdges['groom-ok']!.toStepIndex, g.regionStart.groom);
+});
+
+test('an approve-groom with on_fail is not clamped to the ceiling in the graph', () => {
+  const g = buildGraph(
+    mergeLayers([
+      {
+        source: 'a',
+        fragment: {
+          bindings: full().bindings as never,
+          nodes: { 'approve-groom': { kind: 'gate', after: 'groom', on_fail: { back_to: 'groom', max_rounds: 5 } } },
+          rules: { max_rounds_ceiling: 3 },
+        },
+      },
+    ]),
+  );
+  assert.equal(g.backEdges['approve-groom']!.maxRounds, 5);
+});
+
 test('slotLast is true only for the last node of each slot; hooks never', () => {
   const g = buildGraph(full({ nodes: { tm: { after: 'plan', agent: 'claude' } } }));
   assert.deepEqual(
@@ -277,18 +299,6 @@ test('on_fail edge jumps after its own step', () => {
     full({ nodes: { qa: { before: 'deliver', kind: 'script', command: ['qa'], on_fail: { back_to: 'implement', max_rounds: 2 } } } }),
   );
   assert.equal(g.backEdges['qa']!.jumpAfterIndex, g.steps.findIndex((s) => s.id === 'qa'));
-});
-
-test('max_rounds_ceiling clamps the core gate cap; no ceiling leaves 3', () => {
-  const withRules = (ceilings: number[]) =>
-    mergeLayers([
-      { source: 'a', fragment: { bindings: full().bindings as never, nodes: { 'approve-groom': GROOM_GATE }, rules: { max_rounds_ceiling: ceilings[0]! } } },
-      ...(ceilings[1] ? [{ source: 'b', fragment: { rules: { max_rounds_ceiling: ceilings[1] } } }] : []),
-    ]);
-  assert.equal(buildGraph(withRules([2])).backEdges['approve-groom']!.maxRounds, 2);
-  assert.equal(buildGraph(withRules([5, 2])).backEdges['approve-groom']!.maxRounds, 2);
-  assert.equal(buildGraph(withRules([9])).backEdges['approve-groom']!.maxRounds, 3);
-  assert.equal(buildGraph(full()).backEdges['approve-groom']!.maxRounds, 3);
 });
 
 test('after:X hook may back_to X', () => {

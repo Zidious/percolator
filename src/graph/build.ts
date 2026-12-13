@@ -5,7 +5,7 @@ import { effectiveKind } from '../config/schema.ts';
 import type { NodeDef, Stage } from '../config/schema.ts';
 import { EXITS, EXIT_KINDS, exitTail } from '../tracker/index.ts';
 import type { ExitKind } from '../tracker/index.ts';
-import { CORE_GROOM_GATE, DEFAULT_MAX_ROUNDS, FEATURE, PICK_GATE, ROUTE_CHOOSE, STACK_INIT_STEP, STACK_OPEN_STEP, STAGE_CONTRACTS } from './core.ts';
+import { DEFAULT_MAX_ROUNDS, FEATURE, PICK_GATE, ROUTE_CHOOSE, STACK_INIT_STEP, STACK_OPEN_STEP, STAGE_CONTRACTS } from './core.ts';
 import type { PipelineHeader } from './core.ts';
 import { checkGuards, checkLockedStages } from './guards.ts';
 import type { Merged, MergedPipeline, Sourced } from './merge.ts';
@@ -18,7 +18,7 @@ export type Step = {
   def: NodeDef;
   /** last node of a stage slot: the stage contract is checked here */
   slotLast: boolean;
-  /** layer source of the binding or node this step came from (`core` for the groom gate) */
+  /** layer source of the binding or node this step came from (`core` for a step core adds, such as a default intake or exit) */
   source: string;
   /** index of the layer that set the binding or node (`-1` for core; not fingerprinted) */
   layer: number;
@@ -549,9 +549,8 @@ function deriveEdges(ctx: BuildCtx): Pick<Graph, 'loopStages' | 'backEdges' | 'f
   }
   const loopLast = new Map(loopStages.map((stage) => [lastSlotOf(stage), stage]));
 
-  // the user cannot change these gates' caps, so the rules' ceiling clamps them here
-  const builtInGate = (step: Step) =>
-    (step.role === 'hook' && step.id === CORE_GROOM_GATE.name) || (router && step.role === 'slot' && step.id === PICK_GATE);
+  // the user cannot change the router's pick gate cap, so the rules' ceiling clamps it here
+  const builtInGate = (step: Step) => router && step.role === 'slot' && step.id === PICK_GATE;
   const ceiling = Math.min(...merged.rules.map((r) => r.value.max_rounds_ceiling ?? Infinity));
   const backEdges: Record<string, BackEdge> = {};
   for (const step of steps) {
@@ -605,7 +604,7 @@ function deriveEdges(ctx: BuildCtx): Pick<Graph, 'loopStages' | 'backEdges' | 'f
       fromStepId: step.id,
       toStepIndex: regionStart[onFail.back_to]!,
       jumpAfterIndex: steps.indexOf(step),
-      // rule checks exempt the core gate, so its cap is clamped to the ceiling here
+      // rule checks exempt the router's pick gate, so its cap is clamped to the ceiling here
       maxRounds: builtInGate(step) ? Math.min(onFail.max_rounds, ceiling) : onFail.max_rounds,
       onCap: 'escalate',
     };

@@ -128,31 +128,31 @@ test('the review loop back to a guarded stage needs the same guard on review', (
   assert.deepEqual(buildGraph(pipe({ ...p, bindings: { ...p.bindings, review: { agent: 'claude', when: REPRODUCED } } })).loopStages, ['review']);
 });
 
-test('a guard on groom in feature with a declared approve-groom says to give the gate the same when', () => {
-  throwsAt(
-    () =>
-      buildGraph(
-        mergeLayers([
-          {
-            source: 'profile:default',
-            fragment: {
-              bindings: {
-                intake: { builtin: 'github.intake' },
-                groom: { agent: 'claude', when: { output: 'ticket' } },
-                plan: { agent: 'claude' },
-                implement: { agent: 'claude' },
-                review: { agent: 'claude' },
-                deliver: { builtin: 'github.open_pr' },
-              },
-              nodes: { 'approve-groom': { kind: 'gate', after: 'groom' } },
-            },
-            locator: { file: 'c.yaml', lines: {}, prefix: 'profiles.default' },
+test('a guard on groom asks approve-groom for the same when, like any gate', () => {
+  const groomed = (gateWhen?: Record<string, unknown>) =>
+    mergeLayers([
+      {
+        source: 'profile:default',
+        fragment: {
+          bindings: {
+            intake: { builtin: 'github.intake' },
+            groom: { agent: 'claude', when: { output: 'ticket' } },
+            plan: { agent: 'claude' },
+            implement: { agent: 'claude' },
+            review: { agent: 'claude' },
+            deliver: { builtin: 'github.open_pr' },
           },
-        ]),
-      ),
+          nodes: { 'approve-groom': { kind: 'gate', after: 'groom', ...(gateWhen && { when: gateWhen }) } as never },
+        },
+        locator: { file: 'c.yaml', lines: {}, prefix: 'profiles.default' },
+      },
+    ]);
+  throwsAt(
+    () => buildGraph(groomed()),
     'approve-groom loops back to groom, which has a when (output ticket); give approve-groom the same when, or loop back elsewhere',
     'profiles.default.nodes.approve-groom.when',
   );
+  assert.ok(buildGraph(groomed({ output: 'ticket' })).backEdges['approve-groom']);
 });
 
 const TAIL: Pipeline = {

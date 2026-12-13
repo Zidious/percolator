@@ -152,6 +152,25 @@ test('a config without approve-groom runs groom then plan without waiting', asyn
   }
 });
 
+test('a run waits at a renamed groom gate', async () => {
+  const e = await setup(`${NO_GATE}\n    nodes:\n      groom-ok: { kind: gate, after: groom, on_fail: { back_to: groom, max_rounds: 3 } }`);
+  try {
+    const meta = await e.prepare();
+    const waiting = path.join(e.runDir(meta), 'waiting.json');
+    e.onSleep.fn = async () => {
+      if (await exists(waiting)) throw new Error('driver killed');
+    };
+    await assert.rejects(drive(meta.runId, e.deps), { message: 'driver killed' });
+    const posted = gateComments(e);
+    assert.equal(posted.length, 1);
+    assert.match(posted[0]!.body, /^<!-- percolator:gate run=\S+ step=groom-ok -->/);
+    assert.equal(posted[0]!.body.includes('step=approve-groom'), false);
+    assert.equal((await loadState(e.runDir(meta))).currentStep, 'groom-ok');
+  } finally {
+    await e.cleanup();
+  }
+});
+
 const claudeGroom = (e: Env) => e.writeConfig(TRACKER, BINDINGS.map((b) => (b.includes('groom:') ? '      groom: { agent: claude }' : b)));
 const groomHomes = async (e: Env, meta: RunMeta) =>
   (JSON.parse(await fs.readFile(path.join(e.runDir(meta), 'steps', 'groom', '1', 'sessions.json'), 'utf8')) as { claudeHome?: string }[]).map((s) => s.claudeHome);

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { main } from '../../src/cli.ts';
 import { ConfigError } from '../../src/config/load.ts';
 import { RuleViolationError } from '../../src/graph/rules.ts';
 import { EXIT_KINDS, EXITS } from '../../src/tracker/index.ts';
@@ -97,6 +98,31 @@ test('approve-groom over max_rounds_ceiling is a rule violation', async () => {
     const v = err.violations.find((x) => x.target === 'nodes.approve-groom.on_fail');
     assert.ok(v, JSON.stringify(err.violations));
     assert.match(v.message, /allows 5 rounds, over max_rounds_ceiling 3 .*; set on_fail\.max_rounds to 3 or less/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('a renamed groom gate with show and findings validates', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'perc-cfg-'));
+  try {
+    const cfg = path.join(dir, 'config.yaml');
+    const nodes = '        nodes:\n          groom-ok: { kind: gate, after: groom, show: [groomed_ticket], findings: groomed_ticket }\n';
+    await fs.writeFile(cfg, groomConfig(nodes));
+    let err = '';
+    const sink = { stdout: () => {}, stderr: (s: string) => (err += s) };
+    assert.equal(await main(['validate', '--config', cfg, '--profile', 'work'], sink, { home: tmpHome }), 0, err);
+    let out = '';
+    const code = await main(
+      ['pipelines', '--json', '--repo', dir, '--config', cfg, '--profile', 'work'],
+      { stdout: (s) => (out += s), stderr: (s) => (err += s) },
+      { home: tmpHome },
+    );
+    assert.equal(code, 0, err);
+    const feature = JSON.parse(out).pipelines.find((p: { name: string }) => p.name === 'feature');
+    const step = feature.steps.find((s: { id: string }) => s.id === 'groom-ok');
+    assert.equal(step.kind, 'gate');
+    assert.deepEqual(step.show, ['groomed_ticket']);
   } finally {
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
