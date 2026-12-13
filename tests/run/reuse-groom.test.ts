@@ -71,6 +71,28 @@ test('groomGates: a gate after groom and a gate with on_fail back_to groom, not 
   assert.deepEqual([...groomGates(g)].sort(), ['groom-ok', 'recheck']);
 });
 
+test('groomGates: a gate after a script-bound plan, whose implicit edge lands on groom, is not a groom gate', () => {
+  const g = buildGraph(
+    mergePipelines([
+      {
+        source: 'test',
+        fragment: {
+          pipelines: {
+            groomed: {
+              stages: ['intake', 'groom', 'plan', 'deliver'],
+              exit: 'pr',
+              nodes: { 'groom-ok': { kind: 'gate', after: 'groom' }, 'sign-off': { kind: 'gate', after: 'plan' } },
+              bindings: { ...BINDINGS, plan: { command: ['true'] } },
+            },
+          } as never,
+        },
+      },
+    ]).groomed!,
+  );
+  assert.equal(g.backEdges['sign-off']?.toStepIndex, g.regionStart.groom, 'premise: the implicit edge lands on groom');
+  assert.deepEqual([...groomGates(g)], ['groom-ok']);
+});
+
 test('groomGates: none without a groom stage', () => {
   const g = named({ ok: { kind: 'gate', after: 'plan' } }, ['intake', 'plan', 'deliver']);
   assert.deepEqual([...groomGates(g)], []);

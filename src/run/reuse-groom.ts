@@ -18,13 +18,18 @@ async function readPrior(runDir: string): Promise<PriorGroom | undefined> {
   }
 }
 
-/** The gates whose rejection goes back to groom: the ones the earlier approval can stand in for. */
+/**
+ * The gates whose rejection goes back to groom: the ones the earlier approval can stand in for. That is an
+ * explicit `on_fail.back_to: groom`, or the implicit back-edge of a gate placed right after groom; a gate
+ * after a later stage that merely falls back to groom (no agent in between) is a different approval.
+ */
 export function groomGates(graph: Pick<Graph, 'steps' | 'backEdges' | 'regionStart'>): Set<string> {
   const groom = graph.regionStart.groom;
   const out = new Set<string>();
   if (groom === undefined) return out;
   for (const step of graph.steps) {
-    if (effectiveKind(step.def) === 'gate' && graph.backEdges[step.id]?.toStepIndex === groom) out.add(step.id);
+    if (effectiveKind(step.def) !== 'gate' || graph.backEdges[step.id]?.toStepIndex !== groom) continue;
+    if (step.def.on_fail !== undefined || step.def.after === 'groom') out.add(step.id);
   }
   return out;
 }
