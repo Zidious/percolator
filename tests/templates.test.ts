@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { loadUserConfig } from '../src/config/load.ts';
 import { selectProfile } from '../src/config/profile.ts';
 import { STAGES } from '../src/config/schema.ts';
+import { groomGates } from '../src/run/reuse-groom.ts';
 import { validate, validateAll, validateText } from '../src/validate.ts';
 
 const TEMPLATE = path.resolve(import.meta.dirname, '..', 'templates', 'config.yaml');
@@ -297,6 +298,7 @@ test('the template pauses after groom at approve-groom: a reject goes back to gr
     const edge = r.graph.backEdges['approve-groom']!;
     assert.deepEqual([edge.toStepIndex, edge.maxRounds, edge.onCap], [groom, 3, 'escalate']);
     assert.notEqual(r.graph.steps.find((s) => s.id === 'approve-groom')!.source, 'core');
+    assert.deepEqual([...groomGates(r.graph)], ['approve-groom'], 'an approved earlier groom is reused at the template gate');
   });
 });
 

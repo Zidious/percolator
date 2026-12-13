@@ -1,7 +1,7 @@
 ---
 name: percolator-config
 description: "Use when the user wants to create or modify a Percolator config (perc): agents, models and effort per stage, prompts, pipelines and their inputs and exits, triage routers, triggers that start runs (perc watch), fan-out of a stage over slices, which repos a profile matches, approvers, extra steps or commands before/after a stage, test or audit loops, gates, grounds and policies, rules, or the review round cap; also when they ask to make runs cheaper or to turn off the approval."
-version: 1.0.1
+version: 1.0.2
 ---
 
 # Configuring Percolator
@@ -73,7 +73,7 @@ The command runs in the run's worktree; a non-zero exit is a fail, and the stage
 
 **A human sign-off after a stage**: `nodes: { sign-off: { kind: gate, after: plan } }`. The run waits there, as it does at `approve-groom`, a gate of the same kind in the init config. A rejection sends the feedback back to the stage the gate follows (or the nearest earlier stage with an agent), 3 rounds at most; give the gate `on_fail: { back_to: <stage>, max_rounds: <n> }` to send it elsewhere. A gate needs a stage to go back to, so not `before: intake`, `before: all`, `after: all` or after the exit stage, unless it has `on_fail`.
 
-**The groom approval is a gate you own.** To skip it, delete `approve-groom` from `feature`'s nodes. To retune it, give it `on_fail: { back_to: groom, max_rounds: <n> }`. To use it elsewhere, copy it into another pipeline that has groom; an approved groomed ticket from an earlier run on the issue is reused there too. To make sure it stays, set `rules.required_nodes: [approve-groom]`, or `required: true` on the node in a ground.
+**The groom approval is a gate you own.** To skip it, delete `approve-groom` from `feature`'s nodes. To retune it, give it `on_fail: { back_to: groom, max_rounds: <n> }`. To use it elsewhere, copy it into another pipeline that has groom; an approved groomed ticket from an earlier run on the issue is reused there too. To make sure it stays, set `rules.required_nodes: [{ name: approve-groom, after: groom }]` (a bare name applies to every pipeline, so it would fail validation in one without groom; the position limits it to pipelines that have groom), or `required: true` on the node in a ground.
 
 **A gate where the owner ticks findings** (an advisor's concerns, review comments to act on) instead of retyping them in a reject. The recommended config carries this one commented out:
 

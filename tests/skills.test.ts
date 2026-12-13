@@ -25,7 +25,7 @@ test('percolator-config skill covers local development, the tracker kind and the
   assert.ok(text.includes('node src/cli.ts'), 'local development must say how to run perc from a checkout');
   assert.ok(text.includes('tracker: { kind: github, approvers:'), 'approvers must be shown with the required tracker kind');
   assert.ok(text.includes('approve-groom'), 'the skill shows approve-groom as an ordinary gate');
-  assert.ok(text.includes('required_nodes: [approve-groom]'), 'the skill shows how to enforce approve-groom');
+  assert.ok(text.includes('required_nodes: [{ name: approve-groom, after: groom }]'), 'the skill enforces approve-groom by position, so pipelines without groom still validate');
   assert.ok(!text.includes('built into `feature`'), 'approve-groom is not built into feature');
 });
 
@@ -212,6 +212,7 @@ test('the config skill can configure stacked PRs on gh stack', async () => {
 const SKILL_TEXT: Record<string, string> = {
   '1.0.0': '17de25059aa949cf699ab5db27e4f4c315f36f3e22f52cff0dec50c931f44dde',
   '1.0.1': 'e6d8f772f773058905cc710b1e8d74ef7ae5aff349f803f711b9888898341569',
+  '1.0.2': '0714aa0494fac0de3df9ddcbfdae90bdf2f895670530481e221bd73a2edc2f44',
 };
 
 /** sha256 hex of the skill text, line endings as LF and the frontmatter's version line left out, followed by the rendered stub template. */
@@ -237,13 +238,13 @@ test('the skill text matches the hash pinned for its version', async () => {
 });
 
 test('an edit without a version bump fails and says to bump the skill version', async () => {
-  const pins = { ...SKILL_TEXT, '1.0.0': skillTextHash(await shippedSkill()) };
+  const pins = { ...SKILL_TEXT, '1.0.2': skillTextHash(await shippedSkill()) };
   assert.match(checkSkillVersion(`${await shippedSkill()}\nextra\n`, pins) ?? '', /changed without a version bump: raise version: in the skill's frontmatter/);
 });
 
 test('a bump with its pinned hash passes', async () => {
-  const t = `${(await shippedSkill()).replace('version: 1.0.0', 'version: 1.0.1')}\nextra\n`;
-  assert.equal(checkSkillVersion(t, { ...SKILL_TEXT, '1.0.1': skillTextHash(t) }), undefined);
+  const t = `${(await shippedSkill()).replace('version: 1.0.2', 'version: 1.0.3')}\nextra\n`;
+  assert.equal(checkSkillVersion(t, { ...SKILL_TEXT, '1.0.3': skillTextHash(t) }), undefined);
 });
 
 test('a stub template change without a version bump fails and names the stub template', async () => {
